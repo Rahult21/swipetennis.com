@@ -632,6 +632,7 @@ struct PracticeEngine: Codable {
       duration = max(duration, (travel + 0.15) / 0.86)
     }
     let receiver = 1 - side
+    let finishedAirChase = (stroke == .overhead || stroke == .volley) && players[side].receiveFlight == contactSerial
     let closeRun = (receiver == 0 || settings.local) && flight?.hitter == receiver
       && (followingApproach[receiver] || ((flight?.progress ?? 1) < 0.8 && advancingToNet(receiver)))
     let returnedShort = !serve && fault == nil && stroke != .volley && stroke != .overhead
@@ -679,6 +680,11 @@ struct PracticeEngine: Codable {
       // The run to the incoming ball ends at contact. A fresh swipe starts the approach.
       players[side].destination = players[side].pos
       players[side].velocity = .zero
+    } else if !bot && finishedAirChase {
+      // The airborne contact ends this run. Braking from the current stride
+      // leaves the player ready for the next lob instead of chasing the old bounce.
+      players[side].destination = players[side].pos
+      players[side].receiveFlight = nil
     }
     followingApproach[receiver] = false
     approachAvailable[receiver] = false
@@ -1026,9 +1032,13 @@ struct PracticeEngine: Codable {
       if exchange?.wantsLob == true && p.aim == nil {
         // An instinctive body attack gives the defender a running chance.
         // Preserve deliberate placement even when it beats the defender.
-        let defender = players[1].pos
-        let outside = defender.x < Self.width / 2 ? 1.0 : -1.0
-        let pickup = Vec(x: defender.x + 1.65 * outside, y: defender.y)
+        let defender = players[1]
+        let towardMiddle = defender.pos.x < Self.width / 2 ? 1.0 : -1.0
+        let direction = abs(defender.velocity.x) < 1 ? towardMiddle : (defender.velocity.x > 0 ? 1.0 : -1.0)
+        // On the next smash the defender is often still recovering from
+        // the dive. Lead that stride instead of demanding a full reversal.
+        let pickup = Vec(x:clamp(defender.pos.x + 1.65*direction,0.35,Self.width-0.35),
+                         y:defender.pos.y + 0.16*defender.velocity.y)
         let depth = min(Self.net - 1, max(0.25, pickup.y + 1.83))
         aim = Self.aim(side, pickup.projected(from: f.position, toDepth: depth))
       }

@@ -299,4 +299,46 @@ final class DefensiveMovementTests: XCTestCase {
     }
   }
 
+  func testGuidedAirContactEndsTheRunTowardTheOldBounce() {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.phase = .live
+      let depth = side == 0 ? 16.7 : PracticeEngine.length-16.7
+      let behind = side == 0 ? 4.0 : -4.0
+      let feet = Vec(x:4,y:depth)
+      game.players[side].pos = feet
+      game.launch(1-side,aim:feet,kind:.lob)
+      game.players[side].receiveFlight = game.contactSerial
+      game.players[side].destination = Vec(x:feet.x,y:feet.y+behind)
+      game.players[side].velocity = Vec(x:0,y:behind*0.10)
+      game.ball = feet
+      game.returnBall(side,volley:true,overhead:true,random:{0.85})
+      XCTAssertEqual(game.players[side].destination,feet)
+      XCTAssertNil(game.players[side].receiveFlight)
+      XCTAssertEqual(game.players[side].velocity.y,behind*0.10,accuracy:0.001)
+      for _ in 0..<30 { game.step(PointReplay.tick,interactiveRally:true,random:{0.85}) }
+      XCTAssertLessThan(game.players[side].pos.distance(to:feet),0.10)
+    }
+  }
+
+  func testPlannedSmashSaveLeadsTheDefendersCurrentStride() throws {
+    var game = PracticeEngine(settings:.init(allCourtTraining:false))
+    game.phase = .live
+    game.players[0].pos = Vec(x:4,y:16)
+    game.players[1].pos = Vec(x:4.7,y:1.5)
+    game.launch(1,aim:game.players[0].pos,kind:.lob)
+    game.players[1].velocity = Vec(x:3.0,y:-0.65)
+    game.flight!.elapsed = game.flight!.time(at:0.75)
+    game.ball = game.players[0].pos
+    game.returnBall(0,volley:true,overhead:true,random:{0.35})
+    let attack = try XCTUnwrap(game.flight)
+    XCTAssertTrue(attack.defendedAttack)
+    XCTAssertGreaterThan(attack.reboundEnd.x,game.players[1].pos.x)
+    XCTAssertEqual(attack.launchSpeedKPH,145)
+    for _ in 0..<240 where game.flight?.hitter == 0 {
+      game.step(PointReplay.tick,interactiveRally:true,random:{0.35})
+    }
+    XCTAssertTrue(game.flight?.netExchangeLob == true)
+  }
+
 }
