@@ -239,7 +239,7 @@ final class PracticeGestureTests: XCTestCase {
     for side in 0...1 {
       let incomingY = side == 0 ? 22.0 : 2.0
       var previousDepth = 0.0
-      for (distance, metres, width) in [(16.0, 3.0, 3.0), (82.0, 6.0, 16.5), (148.0, 9.0, 30.0), (240.0, 9.0, 30.0)] {
+      for (distance, metres, width) in [(16.0, 5.0, 3.0), (82.0, 10.0, 16.5), (148.0, 15.0, 30.0), (240.0, 15.0, 30.0)] {
         var game = PracticeEngine(settings: .init(local: true))
         game.phase = .live
         let player = Vec(x: 4.1, y: incomingY)

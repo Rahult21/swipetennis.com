@@ -210,6 +210,7 @@ struct BallFlight: Codable {
   var acknowledge = false
   var serve = false
   var serveNumber = 1
+  var servePlacement: Vec?
   var serveAim: Vec?
   var serveSwipeStrength: Double?
   var serveReleaseTime: Double?

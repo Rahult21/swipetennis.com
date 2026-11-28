@@ -225,8 +225,9 @@ struct PracticeGesture {
 /// A local aiming cue starts on the accepted swipe, even before racket contact.
 struct ShotDirection {
   let landing: Vec
-  private let strength: Double
-  var length: Double { 3 + 6 * strength }
+  let strength: Double
+  static let minimumLength = 5.0
+  var length: Double { Self.minimumLength + 10 * strength }
   let isForwardSwipe: Bool
   var lineWidth: Double { isForwardSwipe ? 3 + 27 * strength : 3 }
   let side, serial: Int
@@ -265,8 +266,9 @@ struct ShotDirection {
     start = time
   }
 
-  /// Draw the last metres of the flight so the far tip marks the first bounce.
-  func startPoint(in game: PracticeEngine) -> Vec {
+  /// Measure backwards along the bearing so the tip stays on the intended bounce.
+  func startPoint(in game: PracticeEngine, visibleLength: Double? = nil) -> Vec {
+    let length = visibleLength ?? self.length
     let contact: Vec
     if let strikePosition {
       contact = strikePosition
@@ -279,7 +281,9 @@ struct ShotDirection {
       contact = game.players[side].pos
     }
     let distance = contact.distance(to: landing)
-    guard distance > length else { return contact }
+    guard distance > 0.000001 else {
+      return Vec(x: landing.x, y: landing.y + (side == 0 ? length : -length))
+    }
     return Vec(x: landing.x + (contact.x - landing.x) * length / distance,
                y: landing.y + (contact.y - landing.y) * length / distance)
   }
@@ -293,6 +297,25 @@ struct ShotDirection {
     let remaining = clamp((start + 1 - time) / 0.28, 0, 1)
     let contactFade = opponentContact.map { clamp(1 - (time - $0) / 0.10, 0, 1) } ?? 1
     return min(remaining, contactFade)
+  }
+}
+
+/// Grow to the measured swipe length even when a fast flick has only a release sample.
+struct ShotRibbonMotion {
+  private var last: (side: Int, serial: Int, time: Double)?
+  private var metres = ShotDirection.minimumLength
+
+  mutating func length(for cue: ShotDirection, at time: Double, reduceMotion: Bool) -> Double {
+    if reduceMotion {
+      metres = cue.length
+    } else if let last, last.side == cue.side, last.serial == cue.serial {
+      let travel = max(0,time-last.time)*90
+      metres += clamp(cue.length-metres,-travel,travel)
+    } else {
+      metres = ShotDirection.minimumLength
+    }
+    last = (cue.side,cue.serial,time)
+    return metres
   }
 }
 

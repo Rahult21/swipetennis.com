@@ -145,29 +145,52 @@ final class ShotRiskAndServeTests: XCTestCase {
     XCTAssertEqual(copy.servePreparation?.tossID, game.servePreparation?.tossID)
   }
 
-  func testServeRibbonTracksBlueAimAndSwipeThroughContactOnBothEnds() throws {
+  func testTossLocksBlueWhileTheSwipeAnimatesAndSetsServeDepthOnBothEnds() throws {
     for side in 0...1 {
       var setup = PracticeEngine(settings: .init(local: true))
       setup.settings.tournament = true
       setup.scoring = PracticeScore(format: .tennis, firstServer: side)
       setup.start()
-      setup.requestServe(side)
+      setup.aimServe(at: Vec(x:4,y:side == 0 ? 8 : PracticeEngine.length-8), side:side)
       for _ in 0..<60 { setup.step(1/120) }
       XCTAssertNil(setup.serveDirection(viewer: side))
       setup.swingServe(Vec(x: 120, y: 0), side: side, tossID: setup.servePreparation?.tossID)
       XCTAssertNil(setup.serveDirection(viewer: side))
       XCTAssertNil(setup.serveDirection(viewer: 1-side))
-      for distance in [16.0, 82, 148] {
+      let blue = try XCTUnwrap(setup.servePreparation?.target)
+      let id = try XCTUnwrap(setup.servePreparation?.tossID)
+      var previousDepth = 0.0
+      for (distance, metres) in [(16.0,5.0),(82.0,10.0),(148.0,15.0)] {
         var game = setup
+        let swipe = Vec(x:0,y:distance)
+        let drag = try XCTUnwrap(game.serveDirection(viewer:side, swipe:swipe, tossID:id))
+        XCTAssertNil(game.serveDirection(viewer:1-side, swipe:swipe, tossID:id))
+        XCTAssertNil(game.serveDirection(viewer:side, swipe:swipe, tossID:UUID()))
+        XCTAssertNil(game.servePreparation?.swingCommitted)
         game.swingAtTestToss(side, length: distance)
+        CupInput(kind:"serveAim", point:Vec(x:1,y:6)).apply(to:&game,side:side)
+        game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+        XCTAssertEqual(game.servePreparation?.target,blue)
+        XCTAssertEqual(game.servePreparation?.destination,blue)
         XCTAssertNil(game.serveDirection(viewer: 1-side))
         let preview = try XCTUnwrap(game.serveDirection(viewer: side))
-        XCTAssertEqual(preview.landing, game.servePreparation?.target)
-        XCTAssertEqual(preview.length, 3 + 6 * ShotSwipe.strength(distance))
+        XCTAssertEqual(preview.landing, drag.landing)
+        XCTAssertEqual(preview.length,metres)
+        XCTAssertEqual(drag.length,metres)
+        let depth = abs(preview.landing.y-PracticeEngine.net)
+        XCTAssertGreaterThan(depth,previousDepth)
+        previousDepth = depth
+        var motion = ShotRibbonMotion()
+        XCTAssertEqual(motion.length(for:drag, at:0, reduceMotion:false),5)
+        let growing = motion.length(for:preview, at:0.04, reduceMotion:false)
+        if metres > 5 { XCTAssertGreaterThan(growing,5); XCTAssertLessThan(growing,metres) }
+        XCTAssertEqual(motion.length(for:preview, at:0.2, reduceMotion:false),metres)
+        XCTAssertEqual(motion.length(for:preview, at:0.2, reduceMotion:true),metres)
         XCTAssertEqual(preview.lineWidth, 3 + 27 * ShotSwipe.strength(distance))
         XCTAssertEqual(preview.startPoint(in: game).distance(to: preview.landing), preview.length, accuracy: 0.00001)
         for _ in 0..<120 where game.phase == .serving { game.step(1/120, random: { 0.99 }) }
         let flight = try XCTUnwrap(game.flight)
+        XCTAssertEqual(flight.servePlacement,blue)
         var live = try XCTUnwrap(game.serveDirection(viewer: 1-side))
         XCTAssertEqual(live.landing, flight.landing)
         XCTAssertEqual(live.landing, preview.landing)

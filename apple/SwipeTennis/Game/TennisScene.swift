@@ -142,6 +142,7 @@ import SwiftUI
     var dragging = false
     var tossID: UUID?
     var lastAimPoint: CGPoint
+    var swing: Vec?
   }
   private var serveTouches: [UITouch: ServeTouch] = [:]
   private var affirmationTouches: [UITouch: CGPoint] = [:]
@@ -154,6 +155,7 @@ import SwiftUI
   private let swipeTouch = SKShapeNode(circleOfRadius: 6)
   private let demoGesturePath = SKShapeNode()
   private let shotLine = SKSpriteNode()
+  private var ribbonMotion = ShotRibbonMotion()
   private var shotDirection: ShotDirection?
   private let trail = SKShapeNode()
   private var trails: [CourtPoint3D] = []
@@ -770,13 +772,13 @@ import SwiftUI
     }
     let serveInFlight = engine.phase == .live && engine.flight?.serve == true && (engine.flight?.progress ?? 1) < 0.8
     serveRing.isHidden = !visualAids.blue || (engine.phase != .serving && !serveInFlight)
-    if serveInFlight, let flight = engine.flight { placeRing(serveRing, at: flight.serveAim ?? flight.landing, radius: 0.58) }
+    if serveInFlight, let flight = engine.flight { placeRing(serveRing, at: flight.servePlacement ?? flight.serveAim ?? flight.landing, radius: 0.58) }
     servePath.isHidden = !visualAids.blue || !visualAids.yellow || engine.phase != .serving || engine.servePreparation?.swingCommitted != true
     if engine.phase == .serving, let serve = engine.servePreparation {
       placeRing(serveRing, at: serve.target, radius: 0.58)
       serveRing.alpha = serve.isTossing ? 1 : 0.85
       let line = CGMutablePath()
-      line.move(to: project(serve.target))
+      line.move(to: project(serve.intendedLanding))
       if let receiver = engine.serveReceiveTarget(1 - serve.server) { line.addLine(to: project(receiver)) }
       servePath.path = line.copy(dashingWithPhase: 0, lengths: [4, 5])
     }
@@ -1013,7 +1015,8 @@ import SwiftUI
     let cue: ShotDirection
     let opacity: Double
     var serveRibbon = false
-    if let preview = aimPreview, preview.cue.isForwardSwipe, engine.phase.isPlaying,
+    let serveTouch = serveTouches.values.first { $0.swing != nil && $0.tossID == engine.servePreparation?.tossID }
+    if let preview = aimPreview, engine.phase.isPlaying,
        preview.epoch == engine.shotGestureEpoch(preview.cue.side) {
       cue = preview.cue
       opacity = 1
@@ -1022,7 +1025,7 @@ import SwiftUI
       let committed = shotDirection, engine.phase == .live {
       cue = committed
       opacity = alpha
-    } else if visualAids.blue, var serve = engine.serveDirection(viewer: controlledSide) {
+    } else if visualAids.blue, var serve = engine.serveDirection(viewer: controlledSide, swipe: serveTouch?.swing, tossID: serveTouch?.tossID) {
       opacity = serve.opacity(at: engine.time, serial: engine.contactSerial, hitter: engine.flight?.hitter)
       guard opacity > 0 else { shotLine.isHidden = true; return }
       cue = serve
@@ -1032,7 +1035,9 @@ import SwiftUI
       shotLine.isHidden = true
       return
     }
-    let start = projectWorld(cue.startPoint(in: engine).world())
+    if shotLine.isHidden { ribbonMotion = ShotRibbonMotion() }
+    let metres = ribbonMotion.length(for: cue, at: ProcessInfo.processInfo.systemUptime, reduceMotion: reduceMotion)
+    let start = projectWorld(cue.startPoint(in: engine, visibleLength: metres).world())
     let end = projectWorld(cue.landing.world())
     let dx = end.x - start.x, dy = end.y - start.y
     shotLine.color = serveRibbon ? .systemCyan : .white
@@ -1051,19 +1056,22 @@ import SwiftUI
       if let serve = engine.servePreparation, serve.isTossing {
         let id = serveTouch.tossID ?? serve.tossID
         serveTouch.tossID = id
-        serveTouches[touch] = serveTouch
-        if ended, serve.acceptsSwing, id == serve.tossID {
+        if serve.acceptsSwing, id == serve.tossID {
           let feet = project(engine.players[serve.server].pos), blue = project(serve.target)
           let dx = blue.x - feet.x, dy = blue.y - feet.y
           let length = hypot(dx, dy)
           if length > 0 {
             let x = point.x - serveTouch.lastAimPoint.x, y = point.y - serveTouch.lastAimPoint.y
             let swipe = Vec(x: (x * dy - y * dx) / length, y: (x * dx + y * dy) / length)
-            var input = CupInput(kind: "serveSwing", point: swipe)
-            input.tossID = id
-            cupInput(input, side: serve.server)
+            serveTouch.swing = swipe
+            if ended {
+              var input = CupInput(kind: "serveSwing", point: swipe)
+              input.tossID = id
+              cupInput(input, side: serve.server)
+            }
           }
         }
+        serveTouches[touch] = serveTouch
         return
       }
       guard serveTouch.tossID == nil else { return }

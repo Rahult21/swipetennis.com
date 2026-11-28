@@ -58,6 +58,8 @@ struct ServePreparation: Codable {
   var tossID: UUID?
   var swingCommitted: Bool?
   var swipeStrength: Double?
+  var swipeLanding: Vec?
+  var intendedLanding: Vec { swipeLanding ?? target }
   var catching: Bool?
   var customProfile: ServeProfile?
   var profile: ServeProfile { customProfile ?? .standard(number) }
@@ -90,7 +92,7 @@ enum ServeMotion {
   }
 }
 
-/// Blue is the bounce in the diagonal service box; yellow is the same trajectory after it bounces.
+/// Blue sets the pre-toss bearing. Swipe length sets the bounce along that bearing.
 enum ServeGeometry {
   static let serviceLine = 5.485
 
@@ -226,25 +228,31 @@ extension PracticeEngine {
   }
 
   /// Screen points in a frame whose positive y-axis points along the projected blue line.
-  mutating func swingServe(_ swipe: Vec, side: Int, tossID: UUID?) {
+  private func serveSwingCue(_ swipe: Vec, side: Int, tossID: UUID?) -> ShotDirection? {
     guard humanServing, let serve = servePreparation, serve.server == side, serve.acceptsSwing,
           let tossID, tossID == serve.tossID, swipe.length.isFinite, swipe.length >= 16,
-          swipe.y >= swipe.length * 0.8660254 else { return }
+          swipe.y >= swipe.length * 0.8660254 else { return nil }
     let origin = serviceImpact(at: players[side].pos, side: side, explosive: queuedPower == .ace)
     let bounce = ServeGeometry.swipeLanding(through: serve.target, from: origin.courtPosition,
       server: side, length: swipe.length)
-    servePreparation?.target = bounce
-    servePreparation?.destination = bounce
-    servePreparation?.swipeStrength = ShotSwipe.strength(swipe.length)
+    return ShotDirection(serveTarget: bounce, origin: origin.courtPosition,
+      strength: ShotSwipe.strength(swipe.length), side: side, serial: contactSerial, time: time)
+  }
+
+  mutating func swingServe(_ swipe: Vec, side: Int, tossID: UUID?) {
+    guard let cue = serveSwingCue(swipe, side: side, tossID: tossID) else { return }
+    servePreparation?.swipeLanding = cue.landing
+    servePreparation?.swipeStrength = cue.strength
     servePreparation?.swingCommitted = true
   }
 
-  func serveDirection(viewer: Int?) -> ShotDirection? {
+  func serveDirection(viewer: Int?, swipe: Vec? = nil, tossID: UUID? = nil) -> ShotDirection? {
     if phase == .serving, let serve = servePreparation {
-      guard serve.swingCommitted == true, let strength = serve.swipeStrength,
-        !(settings.tournament && settings.local) || viewer == serve.server else { return nil }
+      guard !(settings.tournament && settings.local) || viewer == serve.server else { return nil }
+      if let swipe, let preview = serveSwingCue(swipe, side: serve.server, tossID: tossID) { return preview }
+      guard serve.swingCommitted == true, let strength = serve.swipeStrength else { return nil }
       let origin = serviceImpact(at: players[serve.server].pos, side: serve.server, explosive: queuedPower == .ace)
-      return ShotDirection(serveTarget: serve.target, origin: origin.courtPosition,
+      return ShotDirection(serveTarget: serve.intendedLanding, origin: origin.courtPosition,
         strength: strength, side: serve.server, serial: contactSerial, time: time)
     }
     guard phase == .live, let flight, flight.serve, let strength = flight.serveSwipeStrength else { return nil }
@@ -260,7 +268,7 @@ extension PracticeEngine {
     guard phase == .serving, let servePreparation, servePreparation.server != side else { return nil }
     let server = servePreparation.server
     let origin = serviceImpact(at: players[server].pos, side: server, explosive: false).courtPosition
-    return ServeGeometry.returnMark(through: servePreparation.target, from: origin, server: server, number: servePreparation.number)
+    return ServeGeometry.returnMark(through: servePreparation.intendedLanding, from: origin, server: server, number: servePreparation.number)
   }
 
   mutating func stepServe(_ dt: Double, random: () -> Double = { Double.random(in: 0..<1) }) {
@@ -314,7 +322,7 @@ extension PracticeEngine {
        !humanServing || serve.swingCommitted == true {
       phase = .live
       servePreparation = nil
-      let depth = ServeDepth(target: serve.target)
+      let depth = ServeDepth(target: serve.intendedLanding)
       let chance = depth.faultChance(profile: serve.profile)
       let miss = demo == nil && queuedPower != .ace && random() < chance
       let odds = abs(chance - 2.0/3) < 0.000001 ? "2 in 3 fault risk"
@@ -322,13 +330,14 @@ extension PracticeEngine {
       serveExplanation = queuedPower == .ace ? "The on-demand ace guaranteed this serve."
         : "\(name(serve.server)) served \(depth.rawValue) with \(serve.profile.speed.label.lowercased()) speed and \(serve.profile.spin.label.lowercased()) spin (\(odds))."
       let fault = miss ? ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] : nil
-      launch(serve.server, aim: serve.target, kind: .cross, fault: fault, serve: true,
+      launch(serve.server, aim: serve.intendedLanding, kind: .cross, fault: fault, serve: true,
         serveNumber: serve.number, serveProfile: serve.profile)
       if queuedPower == .ace { commitPowerFlight(.ace, random: random) }
-      flight?.serveAim = serve.target
+      flight?.servePlacement = serve.target
+      flight?.serveAim = serve.intendedLanding
       flight?.serveSwipeStrength = serve.swipeStrength
       flight?.serveReleaseTime = time
-      feedback = Coaching(title: "Serve in play.", reason: "Blue marked the bounce. Yellow marks the return.",
+      feedback = Coaching(title: "Serve in play.", reason: "Blue marked the serve aim. Yellow marks the return.",
         tip: "Reach yellow after the bounce, then follow your shot or recover.")
     }
   }
