@@ -382,7 +382,7 @@ struct AthleteMotion {
     let jumping = effort?.stroke == .jump || activePower == .overhead || highOverhead
     let jump = jumping ? ramp(jumpTime, activePower == .overhead ? -0.24 : windup, 0)
       * (1 - ramp(jumpTime, 0.015, 0.28)) * actionScale : 0
-    let jumpHeight = activePower == .overhead ? Float(0.44) : min(0.49, max(0.12, (effort?.target.y ?? strike.y) - 2.55))
+    let jumpHeight = activePower == .overhead ? Float(0.44) : min(0.59, max(0.12, (effort?.target.y ?? strike.y) - 2.32))
     let saveLift = saving ? ramp(effortTime,-0.16,0.016)*(1-ramp(effortTime,0.016,0.22))*actionScale : 0
     let saveLoad = saving ? ramp(effortTime,-0.31,-0.17)*(1-ramp(effortTime,-0.17,-0.028))
       + 0.70*ramp(effortTime,0.12,0.23)*(1-ramp(effortTime,0.23,0.37)) : 0

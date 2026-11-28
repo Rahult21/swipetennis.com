@@ -38,7 +38,8 @@ struct RecordedStrike {
   let gain: Double
   let power: CourtPower?
   var serve = false
-  var preparation: Double { serve || power == .ace ? 1.05 : 0.55 }
+  var jumpingSmash = false
+  var preparation: Double { serve || power == .ace ? 1.05 : jumpingSmash ? 0.8 : 0.55 }
   var blocked = false
   var fault = false
 }
@@ -103,8 +104,10 @@ struct PointReplay {
         decisions[receiver] = DecisionSnapshot(game: game, frame: frame, receiver: receiver)
       }
       if !flight.serve { heights[flight.hitter] = ContactReading(frame: frame, hitter: flight.hitter, flight: flight) }
+      let hitter = flight.hitter == 0 ? frame.near : frame.far
+      let jumpingSmash = flight.stroke == .overhead && min(hitter[.leftShoe].y,hitter[.rightShoe].y) > 0.20
       strikes.append(RecordedStrike(time: duration, hitter: flight.hitter, point: frame.ball,
-        gain: flight.power?.contactGain ?? 1, power: flight.power, serve: flight.serve, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil))
+        gain: flight.power?.contactGain ?? 1, power: flight.power, serve: flight.serve, jumpingSmash: jumpingSmash, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil))
     }
   }
 
@@ -118,7 +121,7 @@ struct PointReplay {
     let origin = Double(first) * Self.tick
     clip.bounceTimes = bounceTimes.filter { $0 >= origin && $0 < Double(limit)*Self.tick }.map { $0 - origin }
     clip.strikes = strikes.filter { $0.time >= origin - 0.000001 && $0.time < Double(limit)*Self.tick - 0.000001 }.map {
-      RecordedStrike(time: max(0,$0.time-origin), hitter: $0.hitter, point: $0.point, gain: $0.gain, power: $0.power, serve: $0.serve, blocked: $0.blocked, fault:$0.fault)
+      RecordedStrike(time: max(0,$0.time-origin), hitter: $0.hitter, point: $0.point, gain: $0.gain, power: $0.power, serve: $0.serve, jumpingSmash: $0.jumpingSmash, blocked: $0.blocked, fault:$0.fault)
     }
     clip.cuts = Set(cuts.filter { $0 >= first && $0 < limit }.map { $0 - first })
     return clip
@@ -127,10 +130,25 @@ struct PointReplay {
   /// A forced error features the winner's preceding legal shot. On a double
   /// fault there is no such stroke, so preserve the actual point-ending serve.
   func winningShot(for winner: Int) -> Self {
-    guard let last = strikes.indices.last else { return self }
-    let segment = cuts.max() ?? 0
-    let since = Double(segment)*Self.tick
-    let index = strikes.indices.last { strikes[$0].time >= since && strikes[$0].hitter == winner && !strikes[$0].fault } ?? last
+    guard let index = winningStrike(for:winner) else { return self }
+    return strokeClip(at:index)
+  }
+
+  /// An earlier jumping smash can be replayed as well as the point-winning stroke.
+  func additionalSmash(for winner: Int) -> Self? {
+    let since = Double(cuts.max() ?? 0)*Self.tick
+    guard let index = strikes.lastIndex(where: { $0.time >= since && $0.jumpingSmash }) else { return nil }
+    return index == winningStrike(for:winner) ? nil : strokeClip(at:index)
+  }
+
+  private func winningStrike(for winner: Int) -> Int? {
+    let since = Double(cuts.max() ?? 0)*Self.tick
+    return strikes.lastIndex { $0.time >= since && $0.hitter == winner && !$0.fault } ?? strikes.indices.last
+  }
+
+  private func strokeClip(at index: Int) -> Self {
+    let since = Double(cuts.max() ?? 0)*Self.tick
+    let last = strikes.count-1
     let hit = strikes[index]
     let prior = index > 0 ? strikes[index-1].time+Self.tick : 0
     let first = Int(ceil(max(since,prior,hit.time-hit.preparation)/Self.tick))

@@ -10,6 +10,8 @@ extension PracticeEngine {
   var promptsReturnSwipe: Bool {
     guard phase == .live, let flight, let contact = flight.expectedContactTime,
       canChooseShot(1-flight.hitter), flight.returnSwipeTiming == nil || players[1-flight.hitter].swingStrength == nil else { return false }
+    let receiver = 1-flight.hitter
+    if let window = contactWindow(receiver), window.overhead || (attacking[receiver] && window.volley) { return false }
     let cueTime = min(contact, flight.time(at: 0.8)) - 0.35
     return flight.elapsed >= cueTime && flight.elapsed <= flight.swipeDeadline
   }
@@ -101,7 +103,7 @@ extension PracticeEngine {
       {
         return CourtInstruction(
           title: "Get under the lob",
-          detail: "Swipe toward yellow to get under it, then tap in position to smash into open space.", symbol: "arrow.up.to.line"
+          detail: "Tap your half or nudge toward yellow. Reach the lob and your player smashes into open court.", symbol: "arrow.up.to.line"
         )
       }
       return CourtInstruction(
@@ -112,7 +114,7 @@ extension PracticeEngine {
     if attacking[0] && flight.hitter == 1 {
       return CourtInstruction(
         title: "Racket up. Volley forward.",
-        detail: "Swipe toward yellow if you need to move, then tap in position to volley into open space.", symbol: "hand.tap")
+        detail: "Move to yellow to volley. Tap the far court to choose a target.", symbol: "hand.tap")
     }
     if flight.hitter == 0 {
       return CourtInstruction(

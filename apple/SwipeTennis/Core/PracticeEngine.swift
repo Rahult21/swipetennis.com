@@ -666,8 +666,9 @@ struct PracticeEngine: Codable {
   private func readInterception(_ side: Int, flight f: BallFlight) -> CourtIntercept {
     let p = players[side].pos
     if f.kind == .drop, !attacking[side] { return CourtIntercept(point:f.contact,progress:1) }
-    if attacking[side] || abs(p.y - Self.net) < 6.5 || f.isDefensiveLob || (side == 1 && !settings.local && f.kind == .lob),
-      let overhead = BallContactWindow.overheadTarget(flight: f, side: side),
+    if let overhead = BallContactWindow.overheadTarget(flight: f, side: side),
+      attacking[side] || abs(p.y - Self.net) < 6.5 || f.isDefensiveLob || (side == 1 && !settings.local)
+        || p.distance(to: overhead.point) <= Self.contactRadius,
       f.progress <= overhead.progress
     {
       let bot = side == 1 && !settings.local
@@ -726,11 +727,11 @@ struct PracticeEngine: Codable {
     return window
   }
 
-  mutating func prepareNetEffort(_ side: Int, flight f: BallFlight, dt: Double) {
+  mutating func prepareNetEffort(_ side: Int, flight f: BallFlight, dt: Double, overheadOnly: Bool = false) {
     guard players[side].netEffort == nil, assist == nil, queuedPower == nil,
       f.opponentError != .unreachable, f.dropReachable != false,
       let air = BallContactWindow.netOpportunity(flight: f, player: players[side].pos, side: side, after: f.progress),
-      let stroke = air.netStroke, stroke.extended else { return }
+      let stroke = air.netStroke, stroke.extended, !overheadOnly || (stroke.overhead && air.reachable) else { return }
     let remaining = max(0, f.time(at:air.entry) - f.elapsed)
     guard remaining <= (stroke == .jump ? 0.23 : 0.21) else { return }
     if stroke == .dive, remaining > 0 {
@@ -806,16 +807,16 @@ struct PracticeEngine: Codable {
     let bot = side == 1 && !settings.local
     let effort = p.netEffort.flatMap { $0.serial == contactSerial && $0.reachable ? $0 : nil }
     let jumpLob = effort?.stroke == .jumpLob
-    let smashLob = bot && overhead && f.kind == .lob && queuedPower == nil && demo == nil
-    let swipeLanding = !bot && !jumpLob && p.swipeDepth != nil ? p.aim : nil
+    let smash = overhead && queuedPower == nil && demo == nil
+    let swipeLanding = !bot && !jumpLob && !smash && p.swipeDepth != nil ? p.aim : nil
     let easyBot = bot && settings.difficulty == .easy
-    let ordinaryBot = bot && !jumpLob && !smashLob
+    let ordinaryBot = bot && !jumpLob && !smash
     let netReply = ordinaryBot ? f.approachReply : nil
     let dropReply = ordinaryBot && f.kind == .drop
     var aim = p.aim ?? Self.preset(side, p.kind, p.pos)
     var kind = p.kind
-    if smashLob {
-      aim = CourtTactics.openCourt(side:side,opponent:players[0].pos,overhead:true)
+    if smash {
+      aim = CourtTactics.openCourt(side:side,opponent:players[1-side].pos,overhead:true)
       kind = .cross
     } else if dropReply {
       aim = Vec(x: Self.width / 2, y: Self.length - 0.55)
@@ -882,7 +883,7 @@ struct PracticeEngine: Codable {
     if !bot && (volley || overhead) && p.aim == nil {
       aim = CourtTactics.openCourt(side: side, opponent: players[1 - side].pos, overhead: overhead)
     }
-    if let target = p.tappedLanding { aim = target }
+    if !smash, let target = p.tappedLanding { aim = target }
     var quality = demo == nil && !overhead ? p.rallyContact(gap: gap) : .neutral
     if timing != nil && quality == .stretched { quality = .neutral }
     if volley && quality == .planted { quality = .neutral }
@@ -931,16 +932,18 @@ struct PracticeEngine: Codable {
     // A reachable lob smash gets a single placement decision. Stacking an
     // ordinary baseline error roll on top would reduce its 75% accuracy.
     let miss: Bool
-    if let timing {
+    if smash {
+      miss = random() < 0.25
+    } else if let timing {
       miss = timing.mishitChance > 0 && random() < timing.mishitChance
     } else {
-      miss = smashLob ? random() < 0.25 : !jumpLob && (forcedMiss || missedContact
+      miss = !jumpLob && (forcedMiss || missedContact
         || (placementChance < 1 && random() < 1 - placementChance))
     }
     let reason =
       timing == .slightlyLate ? (miss ? "The swipe finished just after the bounce and the return was mishit." : "The swipe was slightly late, but the return landed cleanly.")
       : timing == .clean ? "The return was ready by the bounce."
-      : smashLob ? (miss ? "The opponent reached the lob but missed the overhead." : "The opponent read the lob early and smashed into the open court.")
+      : smash ? (miss ? "The overhead smash missed." : "The overhead smash landed in the open court.")
       : miss ? "\(name(side)) missed the \(kind.rawValue.lowercased()) shot."
       : jumpLob ? "A running jump lifted a defensive lob."
       : quality == .diving ? "A full-stretch dive lifted a defensive lob."
@@ -1013,7 +1016,9 @@ struct PracticeEngine: Codable {
       let forward = kind == .line ? 1.5 : 1
       flight!.duration /= forward * quality.pace
     }
-    if !bot, !jumpLob, quality != .diving, f.expectedContactTime != nil, let strength = p.swingStrength {
+    if smash {
+      flight?.setLaunchSpeed(kph: 145)
+    } else if !bot, !jumpLob, quality != .diving, f.expectedContactTime != nil, let strength = p.swingStrength {
       let pace: Double
       switch kind {
       case .drop: pace = 28 + 20 * strength
@@ -1175,9 +1180,13 @@ struct PracticeEngine: Codable {
     } ?? false
     let timing = manualStrike && !saving && players[receiver].swingStrength != nil ? current.returnSwipeTiming : nil
     let swingReady = saving || !manualStrike || timing != nil
-    if current.bounceDestinations == nil && swingReady && (settings.local || receiver == 0 || time >= reactAt) {
-      prepareNetEffort(receiver, flight: current, dt: dt)
-      attemptRunningDive(receiver, incoming: current)
+    // Airborne finishes have their own contact clock. The player still has
+    // to reach the ball, but a bounce-timed groundstroke is unnecessary.
+    let attackingVolley = attacking[receiver] || (manualStrike && current.swipeFinishedAt != nil && players[receiver].aim != nil)
+    let readAirBall = attackingVolley || current.kind == .lob
+    if current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
+      prepareNetEffort(receiver, flight: current, dt: dt, overheadOnly: !swingReady && !attackingVolley)
+      if swingReady { attemptRunningDive(receiver, incoming: current) }
     }
     if current.power == nil && !settings.local && receiver == 1 &&
       (interactiveRally || (current.bounceDestinations == nil && time >= reactAt)) {
@@ -1199,12 +1208,13 @@ struct PracticeEngine: Codable {
     if manualStrike && !saving && timing == nil && f.elapsed > f.swipeDeadline {
       flight?.missedSwingWindow = true
     }
-    if swingReady, let window, window.netStroke != nil, progress + 0.000001 >= window.entry {
+    if let window, window.volley || window.netStroke != nil,
+       swingReady || window.overhead || (attackingVolley && window.volley), progress + 0.000001 >= window.entry {
       let impact = min(progress, max(window.entry, window.exit))
       flight!.elapsed = f.time(at:impact)
       let hit = f.worldBall(at: impact)
       ball = Vec(x: Double(hit.x), y: Double(hit.z))
-      returnBall(receiver, volley: window.volley, overhead: window.overhead, timing: timing, random: random)
+      returnBall(receiver, volley: window.volley, overhead: window.overhead, timing: window.overhead ? nil : timing, random: random)
       return
     }
     if current.progress < 0.8 && progress >= 0.8 {

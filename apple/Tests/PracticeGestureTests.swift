@@ -408,6 +408,40 @@ final class PracticeGestureTests: XCTestCase {
     }
   }
 
+  func testLiveSmallSwipeAndTapReleaseReceiveRunAndForwardFlickFollowsShot() throws {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.phase = .live
+      let sign = side == 0 ? -1.0 : 1.0
+      game.launch(1-side, aim:Vec(x:1,y:side == 0 ? 18 : 5.77), kind:.cross)
+      let feet = game.players[side].pos
+      let guide = try XCTUnwrap(game.swipeMovementGuide(side))
+      var tapped = game
+      tapped.apply(.courtTap(feet),side:side,movementEpoch:tapped.contactSerial)
+      var nudge = PracticeGesture(side:side,intent:.rally,targetGuide:guide,movementOrigin:feet)
+      _ = nudge.update(at:feet,screenPoint:.zero,timestamp:0)
+      let input = try XCTUnwrap(nudge.update(at:Vec(x:feet.x+0.2,y:feet.y),screenPoint:Vec(x:9,y:0),ended:true,timestamp:0.16))
+      XCTAssertEqual(input,.guidedMove(.receive))
+      game.apply(input,side:side,movementEpoch:game.contactSerial)
+      XCTAssertEqual(game.players[side].receiveFlight,tapped.players[side].receiveFlight)
+      XCTAssertEqual(game.players[side].destination,tapped.players[side].destination)
+      game.selectShotSwipe(Vec(x:0,y:-70),side:side)
+      game.flight?.duration = 4
+      for _ in 0..<600 where game.flight?.hitter != side && game.phase == .live {
+        game.step(1/120,interactiveRally:true,random:{0.5})
+      }
+      XCTAssertEqual(game.flight?.hitter,side)
+      XCTAssertNil(game.flight?.fault)
+      let from = game.players[side].pos
+      var approach = PracticeGesture(side:side,intent:.rally,movementOrigin:from,allowsApproach:game.canFollowShot(side))
+      _ = approach.update(at:from,screenPoint:.zero,timestamp:0)
+      let forward = try XCTUnwrap(approach.update(at:Vec(x:from.x,y:from.y+sign),screenPoint:Vec(x:0,y:sign*24),ended:true,timestamp:0.08))
+      game.apply(forward,side:side,movementEpoch:game.contactSerial)
+      XCTAssertTrue(game.followingApproach[side])
+      XCTAssertLessThan(abs(game.players[side].destination.y-PracticeEngine.net),abs(from.y-PracticeEngine.net))
+    }
+  }
+
   func testForwardCourtSwipeApproachesAfterAnyShotWithoutSelectingLine() {
     var engine = PracticeEngine(settings: .init(allCourtTraining: false))
     engine.phase = .live
@@ -437,11 +471,11 @@ final class PracticeGestureTests: XCTestCase {
     XCTAssertEqual(engine.tactics[0].splitSteps, 0)
   }
 
-  func testTapsBounceWithCooldownAndNeverChangeMovementOrAim() {
+  func testReceiveTapsCommitTheRunAndRespectSplitCooldownAndAim() {
     var engine = PracticeEngine(settings: .init())
     engine.startRally()
     engine.choose(0, .line)
-    let destination = engine.players[0].destination
+    let destination = engine.contactGuide(0)!
     let aim = engine.players[0].aim
     engine.tapCourt(0, at: Vec(x: 0, y: 14))
     XCTAssertNotNil(engine.splitProgress(0))

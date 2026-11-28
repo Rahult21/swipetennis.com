@@ -179,26 +179,31 @@ final class DefensiveMovementTests: XCTestCase {
   }
 
   func testThreeOfFourPlayableLobSmashesLandAndTheMissIsARealFault() throws {
-    for defensive in [true,false] {
-      var made = 0
-      for roll in [0.125,0.375,0.625,0.875] {
-        var game = PracticeEngine(settings:.init())
-        game.phase = .live
-        game.launch(0,aim:Vec(x:5.5,y:3),kind:.lob)
-        game.flight?.jumpLob = defensive
-        let mark = try XCTUnwrap(BallContactWindow.overheadTarget(flight:game.flight!,side:1))
-        game.players[1].pos = mark.point
-        game.players[1].destination = mark.point
-        for _ in 0..<600 where game.flight?.hitter == 0 && game.phase == .live {
-          game.step(1/120,interactiveRally:true,random:{roll})
+    // The solo opponent and both human court orientations use the live contact clock.
+    for (side, local) in [(1,false), (0,false), (0,true), (1,true)] {
+      for defensive in [true,false] {
+        var made = 0
+        for roll in [0.125,0.375,0.625,0.875] {
+          var game = PracticeEngine(settings:.init(local:local))
+          game.phase = .live
+          let depth = side == 0 ? PracticeEngine.length-3 : 3
+          game.launch(1-side,aim:Vec(x:5.5,y:depth),kind:.lob)
+          game.flight?.jumpLob = defensive
+          let mark = try XCTUnwrap(BallContactWindow.overheadTarget(flight:game.flight!,side:side))
+          game.players[side].pos = mark.point
+          game.players[side].destination = mark.point
+          for _ in 0..<600 where game.flight?.hitter != side && game.phase == .live {
+            game.step(1/120,interactiveRally:true,random:{roll})
+          }
+          XCTAssertEqual(game.flight?.hitter,side)
+          XCTAssertEqual(game.flight?.stroke,.overhead)
+          let shot = try XCTUnwrap(game.flight)
+          XCTAssertGreaterThan(shot.launchPoint.y,2)
+          XCTAssertEqual(shot.launchSpeedKPH,145)
+          if shot.fault == nil { made += 1 } else { XCTAssertTrue(["net","wide","long"].contains(shot.fault!)) }
         }
-        XCTAssertEqual(game.flight?.hitter,1)
-        XCTAssertEqual(game.flight?.stroke,.overhead)
-        let shot = try XCTUnwrap(game.flight)
-        XCTAssertGreaterThan(shot.launchPoint.y,2)
-        if shot.fault == nil { made += 1 } else { XCTAssertTrue(["net","wide","long"].contains(shot.fault!)) }
+        XCTAssertEqual(made,3)
       }
-      XCTAssertEqual(made,3)
     }
   }
 }

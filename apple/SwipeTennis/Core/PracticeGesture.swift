@@ -84,6 +84,16 @@ struct PracticeGesture {
     let forwardApproach = incomingShortBall && targetGuide?.kind == .receive &&
       targetGuide.map { ($0.to.y-$0.from.y)*sign > PracticeEngine.contactRadius } == true &&
       forward > 0 && abs(courtDelta.x) <= forward*0.75
+    // A quick forward cue after contact commits the run all the way to net coverage.
+    if allowsApproach && !positioning && elapsed < Self.flickDuration && distance >= 6 &&
+       forward > 0 && abs(courtDelta.x) <= forward*0.75 && distance >= pathLength*0.9 {
+      return ended ? .guidedMove(.approach) : nil
+    }
+    // A short nudge below the shot threshold is enough to release the receiving run.
+    if ended, elapsed < Self.flickDuration, (6..<16).contains(screenTravelled),
+       distance >= pathLength*0.9, targetGuide?.kind == .receive {
+      return .guidedMove(.receive)
+    }
     if positioning {
       previewDelta = nil
       let gain = 1.5 * movementGain * 0.8
@@ -397,6 +407,9 @@ extension PracticeEngine {
       return
     }
     beginSplit(side)
+    if phase == .live, demo == nil, swipeMovementGuide(side)?.kind == .receive {
+      receiveAtGuide(side)
+    }
   }
 
   func canTapNetShot(_ side: Int) -> Bool {

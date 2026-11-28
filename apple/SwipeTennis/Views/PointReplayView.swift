@@ -3,6 +3,7 @@ import SwiftUI
 struct ReplayReview: Identifiable {
   let id = UUID()
   let clip: PointReplay
+  let additionalSmash: PointReplay?
   let surface: CourtSurface
   let side: Int
   let venue: TennisVenue?
@@ -14,6 +15,7 @@ struct ReplayReview: Identifiable {
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
+    additionalSmash = clip.additionalSmash(for:winner)
     var shot = clip.winningShot(for:winner)
     let hit = clip.strikes.last
     let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
@@ -28,6 +30,25 @@ struct ReplayReview: Identifiable {
 }
 
 struct PointReplayView: View {
+  let review: ReplayReview
+  let close: () -> Void
+  @State private var finishedSmash = false
+
+  var body: some View {
+    if review.automatic, let smash = review.additionalSmash, !finishedSmash {
+      ReplayPlayback(review:review, clip:smash, broadcast:PointBroadcast(smash, celebration:nil),
+        isSmash:true, close:{ finishedSmash = true })
+    } else {
+      ReplayPlayback(review:review, clip:review.clip, broadcast:review.broadcast,
+        isSmash:review.clip.strikes.last?.jumpingSmash == true, close:close)
+    }
+  }
+}
+
+private struct ReplayPlayback: View {
+  let clip: PointReplay
+  let broadcast: PointBroadcast
+  let isSmash: Bool
   let close: () -> Void
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,16 +63,19 @@ struct PointReplayView: View {
   @State private var ready = false
   @State private var highlight: Image?
 
-  init(review: ReplayReview, close: @escaping () -> Void) {
+  init(review: ReplayReview, clip: PointReplay, broadcast: PointBroadcast, isSmash: Bool, close: @escaping () -> Void) {
     self.close = close
+    self.clip = clip
+    self.broadcast = broadcast
+    self.isSmash = isSmash
     self.review = review
     _offset = State(initialValue: 0)
   }
   private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
-  private var length: Double { review.automatic ? review.broadcast.duration : review.clip.duration }
+  private var length: Double { review.automatic ? broadcast.duration : clip.duration }
   private var cursor: Double {
     let elapsed = offset + (anchor.map { max(0, clock - $0) * (review.automatic ? 1 : PointReplay.speed) } ?? 0)
-    if looping, let window = review.clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
+    if looping, let window = clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
     return min(length,elapsed)
   }
   private func pause() { offset = cursor; anchor = nil }
@@ -77,10 +101,10 @@ struct PointReplayView: View {
       header
       TimelineView(.animation(minimumInterval: 1.0 / 60, paused: anchor == nil)) { _ in
         let elapsed = cursor
-        let reacting = review.automatic && elapsed < review.broadcast.reactionDuration
-        let time = review.automatic ? review.broadcast.sourceTime(at:elapsed) : elapsed
-        ReplayCourt(replay: review.clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-          playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:review.broadcast.celebration, winner:review.winner, liveStadium:review.stadium) {
+        let reacting = review.automatic && elapsed < broadcast.reactionDuration
+        let time = review.automatic ? broadcast.sourceTime(at:elapsed) : elapsed
+        ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
+          playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium) {
             ready = true
             if (review.automatic || !reduceMotion) && phase == .active { play() }
           }
@@ -112,11 +136,11 @@ struct PointReplayView: View {
                 Button {
                   if anchor != nil { pause() } else { play() }
                 } label: {
-                  Image(systemName: anchor != nil ? "pause.fill" : time >= review.clip.duration ? "arrow.counterclockwise" : "play.fill")
+                  Image(systemName: anchor != nil ? "pause.fill" : time >= clip.duration ? "arrow.counterclockwise" : "play.fill")
                     .frame(width: 44,height: 44)
                 }.accessibilityLabel(anchor != nil ? "Pause replay" : "Play replay")
                   .accessibilityIdentifier("replayPlay")
-                if let window = review.clip.contactWindow {
+                if let window = clip.contactWindow {
                   Button {
                     if looping { let here = cursor; looping = false; seek(here) }
                     else { looping = true; seek(window.lowerBound); play() }
@@ -127,7 +151,7 @@ struct PointReplayView: View {
                     .accessibilityAddTraits(looping ? .isSelected : [])
                     .accessibilityIdentifier("loopContact")
                 }
-                Slider(value: Binding(get: { time }, set: { looping = false; seek($0) }), in: 0...max(PointReplay.tick,review.clip.duration)) { editing in
+                Slider(value: Binding(get: { time }, set: { looping = false; seek($0) }), in: 0...max(PointReplay.tick,clip.duration)) { editing in
                   if editing { resumeAfterScrub = anchor != nil; pause() }
                   else if resumeAfterScrub { resumeAfterScrub = false; play() }
                 }.accessibilityLabel("Point timeline").accessibilityValue(timeText(time))
@@ -136,16 +160,16 @@ struct PointReplayView: View {
               HStack {
                 Text(timeText(time)).accessibilityIdentifier("replayTime")
                 Spacer()
-                if let contact = review.clip.strikes.last {
+                if let contact = clip.strikes.last {
                   Button("Contact", systemImage:"scope") { inspect(contact.time) }
                     .accessibilityLabel("Freeze at racket contact").accessibilityIdentifier("freezeContact")
                 }
-                if let bounce = review.clip.lastShotBounceTime {
+                if let bounce = clip.lastShotBounceTime {
                   Button("Bounce", systemImage:"smallcircle.filled.circle") { inspect(bounce) }
                     .accessibilityLabel("Freeze at ball bounce").accessibilityIdentifier("freezeBounce")
                 }
                 Spacer()
-                Text(timeText(review.clip.duration))
+                Text(timeText(clip.duration))
               }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
           }
@@ -156,11 +180,11 @@ struct PointReplayView: View {
     .contentShape(Rectangle())
     .accessibilityAddTraits(.isModal)
     .sheet(isPresented:$decision) {
-      if let moment = review.clip.decisions[review.side] {
+      if let moment = clip.decisions[review.side] {
         NavigationStack {
           DecisionReviewView(moment:moment)
             .safeAreaInset(edge:.bottom) {
-              if let height = review.clip.heights[review.side] { Text(height.label + " · " + height.cue).font(.subheadline).padding() }
+              if let height = clip.heights[review.side] { Text(height.label + " · " + height.cue).font(.subheadline).padding() }
             }
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { decision = false } } }
         }
@@ -182,7 +206,7 @@ struct PointReplayView: View {
     HStack(spacing:12) {
       if review.automatic && ready {
         TimelineView(.animation(minimumInterval:0.1,paused:anchor == nil)) { _ in
-          Text(cursor < review.broadcast.reactionDuration ? "Courtside" : "Shot replay")
+          Text(cursor < broadcast.reactionDuration ? "Courtside" : "Shot replay")
             .font(.subheadline).accessibilityIdentifier("playingHighlight")
         }
       } else if let highlight {
@@ -191,9 +215,9 @@ struct PointReplayView: View {
         }
       }
       Spacer()
-      Text(review.automatic ? "Point highlight" : "Point-ending shot").font(.headline)
+      Text(isSmash ? "Jump smash" : review.automatic ? "Point highlight" : "Point-ending shot").font(.headline)
       Spacer()
-      if !review.automatic, review.clip.decisions[review.side] != nil {
+      if !review.automatic, clip.decisions[review.side] != nil {
         Button { pause(); decision = true } label: { Image(systemName:"scope") }
           .accessibilityLabel("Replay the decision")
       }

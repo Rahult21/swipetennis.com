@@ -157,7 +157,7 @@ extension CourtPresentationTests {
     var motion = CourtPerformance(game:game)
     var contact: RecordedStrike?
     for _ in 0..<720 {
-      game.step(PointReplay.tick,random:{0.50})
+      game.step(PointReplay.tick,interactiveRally:true,random:{0.50})
       motion.update(game:game,dt:PointReplay.tick)
       if contact == nil && game.flight?.stroke == .overhead {
         contact = motion.replay.strikes.last(where:{ $0.hitter == 0 })
@@ -165,6 +165,8 @@ extension CourtPresentationTests {
       if let contact, motion.replay.duration > contact.time+0.36 { break }
     }
     let strike = try XCTUnwrap(contact)
+    XCTAssertTrue(strike.jumpingSmash)
+    XCTAssertTrue(motion.replay.winningShot(for:0).strikes.last?.jumpingSmash == true)
     let trophy = try XCTUnwrap(motion.replay.frame(at:strike.time-0.30)).near
     let impact = try XCTUnwrap(motion.replay.frame(at:strike.time)).near
     let finish = try XCTUnwrap(motion.replay.frame(at:strike.time+0.20)).near
@@ -175,6 +177,16 @@ extension CourtPresentationTests {
     XCTAssertGreaterThan(min(impact[.leftShoe].y,impact[.rightShoe].y),0.13)
     XCTAssertLessThan(finish[.grip].x,finish[.rightShoulder].x)
     XCTAssertLessThan(finish[.strings].y,finish[.head].y)
+    XCTAssertNil(motion.replay.additionalSmash(for:0))
+
+    game.launch(1,aim:Vec(x:5,y:21),kind:.line)
+    motion.update(game:game,dt:PointReplay.tick)
+    let highlight = try XCTUnwrap(motion.replay.additionalSmash(for:1))
+    let smash = try XCTUnwrap(highlight.strikes.last)
+    let airborne = try XCTUnwrap(highlight.frame(at:smash.time)).near
+    XCTAssertGreaterThan(min(airborne[.leftShoe].y,airborne[.rightShoe].y),0.20)
+    XCTAssertEqual(simd_distance(airborne[.strings],smash.point),0,accuracy:0.001)
+    XCTAssertEqual(motion.replay.winningShot(for:1).strikes.last?.hitter,1)
   }
 
   func testServeDropsTheHeadOfTheRacketThenExtendsThroughTheToss() throws {
