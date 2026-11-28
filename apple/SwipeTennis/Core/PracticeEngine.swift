@@ -687,7 +687,9 @@ struct PracticeEngine: Codable {
       let origin = f.worldBall(at: 0)
       let dy = f.landing.y - Double(origin.z)
       let t = abs(dy) > 0.001 ? (p.y - Double(origin.z)) / dy : -1
-      if BallContactWindow.inServiceBox(p, side: side), f.hitter != side, f.progress < 0.8, t > 0 {
+      // A receiver behind the first bounce is setting up for a groundstroke,
+      // even when that stance happens to be inside the service box.
+      if BallContactWindow.inServiceBox(p, side: side), f.hitter != side, f.progress < 0.8, t > 0 && t < 1 {
         let at = min(0.94,t)*0.8
         let intercept = f.worldBall(at:at)
         if f.progress <= at && (f.loft < 2 || intercept.y < 3.12) {

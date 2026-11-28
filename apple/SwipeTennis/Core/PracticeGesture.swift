@@ -141,6 +141,13 @@ struct PracticeGesture {
     screenTravelled = max(screenTravelled, screenStart!.distance(to: screen))
     if startedAt == nil { startedAt = timestamp }
     if intent == .rally, let timestamp {
+      // The feet can reach yellow between touch-down and release. Recheck
+      // before a shot-length flick is interpreted as another run command.
+      if shotEpoch != nil, screenTravelled >= 16, let playerPosition,
+         let guide = targetGuide, guide.kind == .receive,
+         playerPosition.distance(to: guide.to) <= PracticeEngine.contactRadius {
+        targetGuide = nil
+      }
       if allowsDrop && circlePoints.count < 160 && circlePoints.last.map({ $0.distance(to: screen) >= 2 }) ?? true {
         circlePoints.append(screen)
       }
@@ -366,6 +373,11 @@ extension PracticeEngine {
     guard canChooseShot(side) else { return }
     if delta.length < 12 { beginSplit(side); return }
     guard let selection = ShotSwipe.read(delta) else { return }
+    if phase == .live, let yellow = contactGuide(side),
+       players[side].pos.distance(to: yellow) <= Self.contactRadius,
+       players[side].destination.distance(to: yellow) > Self.contactRadius {
+      receiveAtGuide(side)
+    }
     choose(side, selection.kind)
     // Distance inside the far baseline, in metres. A short angle stays shorter than a drive.
     guard let landing = displayedLanding ?? swipeLanding(delta, side:side) else { return }

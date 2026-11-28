@@ -310,11 +310,11 @@ final class ShotRiskAndServeTests: XCTestCase {
   func testReturnSwipeTimingOnBothEndsForRalliesAndServes() throws {
     let swipe = Vec(x: 28, y: -85)
     for side in 0...1 {
-      for serve in [false, true] {
+      for (serve, depth) in [(false, 1.77), (false, 6.2), (false, 9.5), (true, 6.77)] {
         var setup = PracticeEngine(settings: .init(local: true))
         setup.phase = .live
         setup.players[1-side].pos = Vec(x: 4, y: side == 0 ? -0.5 : 24.27)
-        setup.launch(1-side, aim: Vec(x: 4, y: side == 0 ? (serve ? 17 : 22) : (serve ? 6.77 : 1.77)),
+        setup.launch(1-side, aim: Vec(x: 4, y: side == 0 ? PracticeEngine.length-depth : depth),
           kind: .line, serve: serve)
         let incoming = try XCTUnwrap(setup.flight)
         setup.players[side].pos = incoming.contact

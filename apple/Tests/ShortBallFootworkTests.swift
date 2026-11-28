@@ -2,6 +2,74 @@ import XCTest
 @testable import TennisCore
 
 final class ShortBallFootworkTests: XCTestCase {
+  func testForwardFlickFinishingInsideYellowHitsTheActualApproach() throws {
+    for side in 0...1 {
+      let sign = side == 0 ? 1.0 : -1.0
+      let depth = side == 0 ? 16.0 : PracticeEngine.length - 16
+      for dt in [1.0/30, 1.0/120] {
+        var game = PracticeEngine(settings: .init(local: side == 1))
+        game.phase = .live
+        game.launch(1-side, aim: Vec(x:4, y:depth), kind:.cross)
+        let yellow = try XCTUnwrap(game.flight?.contact)
+        let feet = Vec(x:yellow.x,y:yellow.y + sign * 1.05)
+        game.players[side].pos = feet
+        game.players[side].destination = feet
+        game.step(dt,interactiveRally:true,random:{0.99})
+        let guide = try XCTUnwrap(game.swipeMovementGuide(side))
+        var flick = PracticeGesture(side:side,intent:.rally,shotEpoch:game.shotGestureEpoch(side),
+          targetGuide:guide,movementOrigin:feet,incomingShortBall:true)
+        _ = flick.update(at:feet,screenPoint:.zero,timestamp:0)
+        for _ in 0..<Int(0.24/dt) { game.step(dt,interactiveRally:true,random:{0.99}) }
+        let atRelease = game.players[side].pos
+        XCTAssertLessThan(atRelease.distance(to:yellow),PracticeEngine.contactRadius)
+        let action = try XCTUnwrap(flick.update(at:yellow,screenPoint:Vec(x:0,y:-80*sign),
+          ended:true,timestamp:0.24,playerPosition:atRelease))
+        XCTAssertEqual(action,.shotSwipe(Vec(x:0,y:-80)))
+        game.apply(action,side:side,shotEpoch:flick.shotEpoch)
+        let aim = game.players[side].aim
+        for _ in 0..<300 where game.phase == .live && game.flight?.hitter != side {
+          game.step(dt,interactiveRally:true,random:{0.99})
+        }
+        XCTAssertEqual(game.flight?.hitter,side)
+        XCTAssertEqual(game.flight?.landing,aim)
+        XCTAssertNil(game.flight?.fault)
+        XCTAssertEqual(game.players[side].lastReturn?.swipeTiming,.clean)
+      }
+    }
+  }
+
+  func testRunningAcrossServiceLineKeepsTheCalledGroundstrokeAtYellow() throws {
+    for side in 0...1 {
+      let sign = side == 0 ? 1.0 : -1.0
+      for depth in [6.0, 9.5] {
+        var game = PracticeEngine(settings:.init(local:side == 1))
+        game.phase = .live
+        let bounce = Vec(x:4,y:side == 0 ? PracticeEngine.length-depth : depth)
+        game.launch(1-side,aim:bounce,kind:.cross)
+        let yellow = try XCTUnwrap(game.flight?.contact)
+        game.players[side].pos = Vec(x:4,y:side == 0 ? 20.0 : PracticeEngine.length-20)
+        game.players[side].destination = game.players[side].pos
+        game.flight!.duration = 2.1
+        game.step(1/60,interactiveRally:true,random:{0.99})
+        game.tapCourt(side,at:yellow)
+        var swung = false
+        for _ in 0..<180 where game.phase == .live && game.flight?.hitter != side {
+          let mark = try XCTUnwrap(game.contactGuide(side))
+          XCTAssertEqual(mark,yellow)
+          if !swung && game.players[side].pos.distance(to:yellow) <= PracticeEngine.contactRadius {
+            game.apply(.shotSwipe(Vec(x:45*sign,y:-85)),side:side,shotEpoch:game.shotGestureEpoch(side))
+            swung = true
+          }
+          game.step(1/60,interactiveRally:true,random:{0.99})
+        }
+        XCTAssertTrue(swung)
+        XCTAssertEqual(game.flight?.hitter,side)
+        XCTAssertEqual(game.flight?.stroke,.groundstroke)
+        XCTAssertNil(game.flight?.fault)
+      }
+    }
+  }
+
   private func incoming(side: Int = 0, local: Bool = false, depth: Double = 6) -> PracticeEngine {
     var engine = PracticeEngine(settings: .init(local: local))
     engine.phase = .live
