@@ -178,12 +178,12 @@ final class DefensiveMovementTests: XCTestCase {
     XCTAssertEqual(game.settings.opponentRunSpeed(),1.2*game.settings.style.speed*game.settings.botSpeed,accuracy:1e-8)
   }
 
-  func testThreeOfFourPlayableLobSmashesLandAndTheMissIsARealFault() throws {
+  func testFourOfFivePlayableLobSmashesLandAndTheMissIsARealFault() throws {
     // The solo opponent and both human court orientations use the live contact clock.
     for (side, local) in [(1,false), (0,false), (0,true), (1,true)] {
       for defensive in [true,false] {
         var made = 0
-        for roll in [0.125,0.375,0.625,0.875] {
+        for roll in [0.1,0.3,0.5,0.7,0.9] {
           var game = PracticeEngine(settings:.init(local:local))
           game.phase = .live
           let depth = side == 0 ? PracticeEngine.length-3 : 3
@@ -202,8 +202,69 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertEqual(shot.launchSpeedKPH,145)
           if shot.fault == nil { made += 1 } else { XCTAssertTrue(["net","wide","long"].contains(shot.fault!)) }
         }
-        XCTAssertEqual(made,3)
+        XCTAssertEqual(made,4)
       }
     }
   }
+  func testDefenderRunsAndReturnsTheSelectedNumberOfAttackLobs() throws {
+    for firstVolley in [false,true] {
+      for (roll,quota) in [(0.35,2),(0.58,3),(0.85,0)] {
+        var game = PracticeEngine(settings:.init(difficulty:.medium,allCourtTraining:false))
+        game.phase = .live
+        game.players[0].pos = Vec(x:4,y:15.8)
+        game.players[1].pos = Vec(x:2,y:0.6)
+        game.launch(1,aim:game.players[0].pos,kind:.lob)
+        game.ball = game.players[0].pos
+        game.flight!.elapsed = game.flight!.time(at:0.75)
+        game.returnBall(0,volley:true,overhead:!firstVolley,random:{roll})
+        XCTAssertEqual(game.flight?.netExchange?.lobQuota,quota)
+        var sawDive = false
+        for count in 0..<quota {
+          game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+          for _ in 0..<1200 where game.phase == .live && game.flight?.hitter == 0 {
+            game.step(1/120,interactiveRally:true,random:{roll})
+            if game.players[1].netEffort?.stroke == .dive { sawDive = true }
+          }
+          let reply = try XCTUnwrap(game.flight)
+          XCTAssertEqual(reply.hitter,1)
+          XCTAssertEqual(reply.kind,.lob)
+          XCTAssertNil(reply.fault)
+          XCTAssertEqual(reply.netExchange?.lobsReturned,count+1)
+          guard reply.hitter == 1 else { return }
+          game.receiveAtGuide(0)
+          for _ in 0..<1100 where game.phase == .live && game.flight?.hitter == 1 {
+            game.step(1/120,interactiveRally:true,random:{roll})
+          }
+          XCTAssertEqual(game.flight?.hitter,0)
+          XCTAssertEqual(game.flight?.stroke,.overhead)
+          XCTAssertNil(game.flight?.fault)
+        }
+        if quota > 0 {
+          XCTAssertTrue(sawDive)
+          XCTAssertFalse(game.flight!.defendedAttack)
+          for _ in 0..<900 where game.phase == .live { game.step(1/120,interactiveRally:true,random:{roll}) }
+          XCTAssertEqual(game.coach.records.last?.winner,0)
+          XCTAssertEqual(game.pointResolution?.celebration,.saluteCrowd)
+          game.pointResolution?.elapsed = 4
+          XCTAssertNotNil(game.arenaOvationTime)
+        }
+      }
+    }
+  }
+
+  func testPlayableVolleyUsesOneTwentyPercentMissRoll() {
+    for side in 0...1 {
+      var faults = 0
+      for roll in [0.0,0.2,0.4,0.6,0.8] {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.phase = .live
+        game.launch(1-side,aim:game.players[side].pos,kind:.cross)
+        game.returnBall(side,volley:true,timing:.slightlyLate,random:{roll})
+        XCTAssertEqual(game.flight?.hitter,side)
+        if game.flight?.fault != nil { faults += 1 }
+      }
+      XCTAssertEqual(faults,1)
+    }
+  }
+
 }

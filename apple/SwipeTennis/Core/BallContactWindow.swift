@@ -65,7 +65,7 @@ struct NetEffort: Codable {
 }
 
 extension BallFlight {
-  var isDefensiveLob: Bool { kind == .lob && (contactQuality == .diving || jumpLob == true) }
+  var isDefensiveLob: Bool { kind == .lob && (contactQuality == .diving || jumpLob == true || netExchangeLob) }
 }
 
 /// One contact clock shared by the simulation, swing preparation and drawn ball.

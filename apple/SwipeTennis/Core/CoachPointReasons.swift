@@ -7,12 +7,15 @@ struct ReturnDecision: Codable {
   let split: Bool
   let baseAccuracy: Double
   var swipeTiming: ReturnSwipeTiming? = nil
+  var netAttack: Bool? = nil
   var accuracy: Double {
+    if netAttack == true { return 1 - NetExchange.missChance }
     if let swipeTiming { return 1 - swipeTiming.mishitChance }
     return min(1, baseAccuracy * (split ? 1.2 : 1))
   }
 
   var splitSummary: String {
+    if netAttack == true { return "Playable net attack · 80% placement" }
     if swipeTiming == .slightlyLate { return "Slightly late swipe · 1 in 3 mishit chance" }
     if swipeTiming == .clean { return "Swipe ready by the bounce · clean contact" }
     let base = Int((baseAccuracy * 100).rounded()), final = Int((accuracy * 100).rounded())
@@ -21,6 +24,7 @@ struct ReturnDecision: Codable {
       : "No timed split on your last shot · \(base)% placement"
   }
   var lesson: String {
+    if netAttack == true { return "A reachable smash or volley lands four times in five." }
     if swipeTiming == .slightlyLate { return "The swipe was slightly late. Finish by the bounce to avoid a timing mishit." }
     if redirected {
       let change = shorterSide ? "Changing direction to the shorter side was the lower-percentage play." : "Changing direction was the lower-percentage play."

@@ -230,6 +230,7 @@ struct BallFlight: Codable {
   var serveProfile: ServeProfile?
   var contactQuality: RallyContact?
   var jumpLob: Bool?
+  var netExchange: NetExchange?
   var opponentIntercept: CourtIntercept?
   var receiverWrongFooted: Bool?
   var kind: ShotKind = .cross
@@ -810,10 +811,11 @@ struct PracticeEngine: Codable {
     let bot = side == 1 && !settings.local
     let effort = p.netEffort.flatMap { $0.serial == contactSerial && $0.reachable ? $0 : nil }
     let jumpLob = effort?.stroke == .jumpLob
-    let smash = overhead && queuedPower == nil && demo == nil
+    let defense = bot && f.defendedAttack && queuedPower == nil
+    let smash = overhead && queuedPower == nil && demo == nil && !defense
     let swipeLanding = !bot && !jumpLob && !smash && p.swipeDepth != nil ? p.aim : nil
     let easyBot = bot && settings.difficulty == .easy
-    let ordinaryBot = bot && !jumpLob && !smash
+    let ordinaryBot = bot && !jumpLob && !smash && !defense
     let netReply = ordinaryBot ? f.approachReply : nil
     let dropReply = ordinaryBot && f.kind == .drop
     var aim = p.aim ?? Self.preset(side, p.kind, p.pos)
@@ -906,6 +908,13 @@ struct PracticeEngine: Codable {
       aim = Vec(x: Self.width/2, y: side == 0 ? 2.2 : Self.length-2.2)
       quality = .stretched
     }
+    if defense {
+      // Lead the receiver so the descending lob meets their overhead reach.
+      let origin = f.position, attacker = players[0].pos
+      aim = Self.aim(1,Vec(x:origin.x+(attacker.x-origin.x)/0.85,
+                           y:origin.y+(max(Self.net+1.15,attacker.y)-origin.y)/0.85))
+      kind = .lob
+    }
     let risk = Self.red(aim)
     let settled = onTime && p.settled >= 0.18 && speed < 2.2
     attempts[side] += 1
@@ -916,13 +925,14 @@ struct PracticeEngine: Codable {
     let controlledFeed = bot && ((overhead && f.isDefensiveLob) || dropReply || f.kind == .slice || f.trainingApproach
       || netReply == .volley || queuedPower == .overhead)
     let redirect = !f.serve && CourtTactics.redirects(from: f.from, at: p.pos, to: aim)
+    let netAttack = (smash || volley) && !defense && !jumpLob && quality != .diving && queuedPower == nil && demo == nil
     let decision = ReturnDecision(shot: kind, redirected: redirect,
       shorterSide: redirect && CourtTactics.courtLength(from: p.pos, toward: aim, side: side) + 0.35
         < CourtTactics.courtLength(from: p.pos, toward: f.from, side: side),
       split: !bot && p.splitForReturn == contactSerial,
       baseAccuracy: swipeLanding != nil || quality == .diving || demo != nil || controlledFeed
         ? 1 : CourtTactics.landingChance(kind: kind, redirects: redirect),
-      swipeTiming: timing)
+      swipeTiming: timing, netAttack: netAttack ? true : nil)
     if !bot { players[side].lastReturn = decision }
     let placementChance = decision.accuracy
     let forcedMiss = bot && f.opponentError != nil && queuedPower != .overhead
@@ -932,11 +942,14 @@ struct PracticeEngine: Codable {
           tip: "Move toward the contact circle earlier.", random: random)
       return
     }
-    // A reachable lob smash gets a single placement decision. Stacking an
-    // ordinary baseline error roll on top would reduce its 75% accuracy.
+    // A playable attacking net stroke gets one placement roll. A defensive
+    // pickup and a special power retain their own rules.
+
     let miss: Bool
-    if smash {
-      miss = random() < 0.25
+    if defense {
+      miss = false
+    } else if netAttack {
+      miss = random() < NetExchange.missChance
     } else if let timing {
       miss = timing.mishitChance > 0 && random() < timing.mishitChance
     } else {
@@ -944,7 +957,9 @@ struct PracticeEngine: Codable {
         || (placementChance < 1 && random() < 1 - placementChance))
     }
     let reason =
-      timing == .slightlyLate ? (miss ? "The swipe finished just after the bounce and the return was mishit." : "The swipe was slightly late, but the return landed cleanly.")
+      defense ? "Opponent scrambled back a defensive lob."
+      : netAttack ? (miss ? "The net attack missed." : "Clean attacking contact.")
+      : timing == .slightlyLate ? (miss ? "The swipe finished just after the bounce and the return was mishit." : "The swipe was slightly late, but the return landed cleanly.")
       : timing == .clean ? "The return was ready by the bounce."
       : smash ? (miss ? "The overhead smash missed." : "The overhead smash landed in the open court.")
       : miss ? "\(name(side)) missed the \(kind.rawValue.lowercased()) shot."
@@ -981,7 +996,8 @@ struct PracticeEngine: Codable {
       tactics[side].openCourtShots += 1
     }
     let title: String
-    if timing == .slightlyLate { title = miss ? "Late swipe. Mishit." : "Late swipe. Clean return." }
+    if netAttack { title = miss ? "Net attack missed." : "Clean net attack." }
+    else if timing == .slightlyLate { title = miss ? "Late swipe. Mishit." : "Late swipe. Clean return." }
     else if miss { title = "Shot missed." }
     else if timing == .clean || onTime && !bot { title = "On time. Clean return." }
     else { title = settled ? "Early feet. Quiet contact." : "Give yourself more time." }
@@ -990,7 +1006,7 @@ struct PracticeEngine: Codable {
     launch(
       side, aim: aim, kind: kind, fault: fault,
       explanation: reason,
-      stroke: overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
+      stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
       trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply)
     if jumpLob {
       flight?.jumpLob = true
@@ -1030,6 +1046,28 @@ struct PracticeEngine: Codable {
       }
       flight?.setLaunchSpeed(kph: pace)
       flight?.swingStrength = strength
+    }
+    if !settings.local, queuedPower == nil, demo == nil {
+      var exchange = f.netExchange
+      if !bot && netAttack && !miss {
+        if exchange == nil { exchange = NetExchange(random:random) }
+        exchange?.attacks += 1
+      } else if defense {
+        exchange?.lobsReturned += 1
+        flight?.loft = 3.3
+        let duration = max(2.0, flight!.duration)
+        flight?.duration = duration
+      } else if !bot && !netAttack {
+        exchange = nil
+      }
+      flight?.netExchange = exchange
+      if flight?.defendedAttack == true {
+        chaseNetAttack()
+      } else if !bot && netAttack && !miss && exchange?.exhausted == true {
+        // The defender has spent their saves. Let the last clean attack play out.
+        flight?.opponentError = .unreachable
+        flight?.opponentReplyPrepared = true
+      }
     }
     if !bot {
       if volley && !overhead && !miss && abs(p.pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine {
@@ -1173,7 +1211,9 @@ struct PracticeEngine: Codable {
     }
     let current = flight!
     let guidedChase = manualStrike && players[receiver].receiveFlight == contactSerial
-    if guidedChase {
+    if current.defendedAttack {
+      defendNetAttack(current)
+    } else if guidedChase {
       attemptRunningDive(receiver, incoming: current, guided: true)
     } else if interactiveRally {
       prepareJumpLob(receiver, incoming: current, dt: dt)
@@ -1187,12 +1227,12 @@ struct PracticeEngine: Codable {
     // to reach the ball, but a bounce-timed groundstroke is unnecessary.
     let attackingVolley = attacking[receiver] || (manualStrike && current.swipeFinishedAt != nil && players[receiver].aim != nil)
     let readAirBall = attackingVolley || current.kind == .lob
-    if current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
+    if !current.defendedAttack && current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
       prepareNetEffort(receiver, flight: current, dt: dt, overheadOnly: !swingReady && !attackingVolley)
       if swingReady { attemptRunningDive(receiver, incoming: current) }
     }
     if current.power == nil && !settings.local && receiver == 1 &&
-      (interactiveRally || (current.bounceDestinations == nil && time >= reactAt)) {
+      (current.defendedAttack || interactiveRally || (current.bounceDestinations == nil && time >= reactAt)) {
       if botChasesOut { players[1].destination = Self.own(1, current.contact) }
       else if current.fault == nil {
         players[1].recoveryFlight = nil

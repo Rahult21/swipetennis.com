@@ -1341,6 +1341,10 @@ struct AthleteMotion {
     carryingAxis = shaft
     freePalm = pose[.leftHand]-pose[.leftShoulder]
     previousStrings = strings
+    if game.isResolvingPoint, game.pointResolution?.celebration == .saluteCrowd,
+       game.coach.records.last?.winner == side {
+      pose.saluteCrowd(at: game.pointResolution?.elapsed ?? 0, reduceMotion: reduceMotion)
+    }
     return pose
   }
 }
@@ -1377,6 +1381,25 @@ extension AthletePose {
 }
 
 extension AthletePose {
+  /// Lift one open hand toward the stands and nod twice before lowering it.
+  mutating func saluteCrowd(at seconds: Double, reduceMotion: Bool = false) {
+    let t = Float(seconds)
+    let lift = ramp(t,0.15,0.85)*(1-ramp(t,3.8,4.8))
+    guard lift > 0 else { return }
+    let across = unit(self[.rightShoulder]-self[.leftShoulder],fallback:[1,0,0])
+    let up = CourtPoint3D(0,1,0), forward = simd_cross(up,across)
+    let shoulder = self[.leftShoulder]
+    let raised = shoulder - across*0.26 + up*0.53 + forward*0.12
+    self[.leftHand] += (raised-self[.leftHand])*lift
+    self[.leftElbow] = hinge(shoulder,self[.leftHand],length:0.34,bend:-across+forward*0.2)
+    fingerCurl.x *= 1-lift
+    reactionFist *= 1-lift
+    let nod = reduceMotion ? 0 : ramp(t,1.1,1.42)*(1-ramp(t,1.42,1.85))
+      + ramp(t,2.1,2.45)*(1-ramp(t,2.45,2.92))
+    gaze += (SIMD2<Float>(-0.72,0.12-0.54*nod)-gaze)*lift
+    self[.head] += (forward*0.027-up*0.025)*nod
+  }
+
   /// Upper-body performance in player space, facing the net.
   static func winnerReaction(at seconds: Double, celebration: WinnerCelebration) -> Self {
     let t = Float(max(0,min(2,seconds)))
@@ -1428,6 +1451,7 @@ extension AthletePose {
     p.lipRound = rising ? second : 0
     p.blink = beat(1.13,1.19,1.21,1.30)
     p.reactionFist = beat(0.09,0.31,1.03,1.42)
+    if celebration == .saluteCrowd { p.saluteCrowd(at:seconds) }
     return p
   }
 }
@@ -1444,7 +1468,7 @@ struct WinnerWalk {
 
   init?(shot: PointReplay, winner: Int, celebration: WinnerCelebration) {
     guard let ending = shot.frames.last, let strike = shot.strikes.last,
-          strike.hitter == winner, !strike.fault else { return nil }
+          celebration == .saluteCrowd || (strike.hitter == winner && !strike.fault) else { return nil }
     let pose = winner == 0 ? ending.near : ending.far
     let hip = (pose[.leftHip]+pose[.rightHip])*0.5
     origin = [hip.x,0,hip.z]

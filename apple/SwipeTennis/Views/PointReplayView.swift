@@ -19,7 +19,7 @@ struct ReplayReview: Identifiable {
     var shot = clip.winningShot(for:winner)
     let hit = clip.strikes.last
     let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
-    broadcast = PointBroadcast(shot, celebration: localWinner ? game.pointResolution?.celebration : nil)
+    broadcast = PointBroadcast(shot, celebration: localWinner || (automatic && game.pointResolution?.celebration == .saluteCrowd) ? game.pointResolution?.celebration : nil)
     if game.phase == .finished && !automatic { shot.appendHandshake() }
     self.clip = shot
     surface = game.settings.surface

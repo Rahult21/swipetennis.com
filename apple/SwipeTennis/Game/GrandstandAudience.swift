@@ -122,10 +122,11 @@ struct TerraceCorner {
     for section in sections { section.entity.isEnabled = section.end != end }
   }
 
-  func face(camera: CourtPoint3D, ovation: Double? = nil, reduceMotion: Bool = false) {
+  func face(camera: CourtPoint3D, ovation: Double? = nil, reduceMotion: Bool = false, fullOvation: Bool = false) {
     let beat = ovation.map { reduceMotion ? 0 : Int($0 * 7) } ?? -1
-    if beat == lastBeat, let previous = lastEye, simd_distance_squared(camera,previous)<0.16 { return }
-    lastBeat = beat
+    let displayBeat = fullOvation && beat >= 0 ? beat + 1000 : beat
+    if displayBeat == lastBeat, let previous = lastEye, simd_distance_squared(camera,previous)<0.16 { return }
+    lastBeat = displayBeat
     lastEye = camera
     for section in sections {
       let toEye = camera-section.middle
@@ -134,12 +135,12 @@ struct TerraceCorner {
       let angle = (Int((radians/(.pi/4)).rounded())+8)%8
       // Stand in small waves so adjacent sections do not applaud in unison.
       let standing = beat >= 0 && (reduceMotion || beat >= section.id % 5) && Self.standingMap != nil
-      let pose = standing ? 1+(beat+section.id)%4 : 0
+      let pose = standing ? (fullOvation && !reduceMotion ? 5 : 1)+(beat+section.id)%4 : 0
       let pitch = atan2(toEye.y,max(0.001,hypot(toEye.x,toEye.z)))
       let tier = pitch < 0.39 ? 0 : pitch < 0.98 ? 1 : 2
-      let bearing = (tier*8+angle)*5+pose
+      let bearing = (tier*8+angle)*9+pose
       if section.bearing == bearing { continue }
-      let key = section.id*120+bearing
+      let key = section.id*216+bearing
       if Self.meshes[key] == nil { Self.meshes[key] = mesh(section,angle:angle,pose:pose,tier:tier) }
       if let mesh = Self.meshes[key] {
         section.entity.model = .init(mesh:mesh,materials:[standing ? ovationMaterial : material])
@@ -156,7 +157,9 @@ struct TerraceCorner {
     var positions: [CourtPoint3D] = [], uv: [SIMD2<Float>] = [], indices: [UInt32] = []
     for seat in section.seats {
       let halfHeight:Float = pose == 0 ? 0.715 : 1.02
-      let center = seat.center+[0,halfHeight*seat.scale-0.525,0]+right*seat.lean
+      let phase = (pose+seat.appearance+section.id)%4
+      let bounce: Float = pose >= 5 ? [0,0.09,0.18,0.09][phase] : 0
+      let center = seat.center+[0,halfHeight*seat.scale-0.525+bounce,0]+right*seat.lean
       let w = right*(halfHeight*2/3*seat.scale), h = vertical*halfHeight*seat.scale
       let base = UInt32(positions.count)
       positions += [center-w-h,center+w-h,center+w+h,center-w+h]

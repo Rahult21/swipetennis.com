@@ -496,6 +496,9 @@ import SwiftUI
     }
     cameraPlayerX += (Float(engine.players[perspectiveSide].pos.x)-cameraPlayerX)*Float(1-exp(-dt*2.5))
     animationTime += dt
+    if engine.pointResolution?.celebration == .saluteCrowd {
+      Immersion.shared.updateOvation(at:engine.arenaOvationTime,playing:!suspended)
+    }
     let oldMiss = missPresentation.current
     missPresentation.update(coach: engine.coach, delta: dt)
     if oldMiss != missPresentation.current { publishCoachMiss?(missPresentation.current) }
@@ -669,7 +672,8 @@ import SwiftUI
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
-        style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime)
+        style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime,
+        fullOvation:engine.pointResolution?.celebration == .saluteCrowd)
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }

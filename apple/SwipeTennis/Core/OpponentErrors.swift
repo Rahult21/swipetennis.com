@@ -38,7 +38,8 @@ struct OpponentErrors: Codable {
 
 extension PracticeEngine {
   mutating func prepareOpponentReply(contestEveryBall: Bool = false, random: () -> Double) {
-    guard !settings.local, flight?.isDefensiveLob != true else { return }
+    guard !settings.local, flight?.isDefensiveLob != true, flight?.defendedAttack != true else { return }
+    if flight?.netExchange?.exhausted == true && flight?.opponentError == .unreachable { return }
     if prepareApproachReply(contestEveryBall: contestEveryBall, random: random) { return }
     guard !settings.local, let incoming = flight, incoming.hitter == 0,
       incoming.fault == nil, !incoming.opponentReplyPrepared else { return }

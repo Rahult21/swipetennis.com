@@ -35,7 +35,7 @@ extension PointReplay {
 /// time to reach their first bounce without cutting across a racket contact.
 struct PointBroadcast {
   let celebration: WinnerCelebration?
-  var reactionDuration: Double { celebration == nil ? 0 : 2 }
+  var reactionDuration: Double { celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : celebration == nil ? 0 : 2 }
   static let shotDuration = 3.0
   var duration: Double { reactionDuration + Self.shotDuration }
   let start, contactEnd, end: Double

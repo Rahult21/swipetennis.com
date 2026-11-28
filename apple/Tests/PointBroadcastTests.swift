@@ -18,6 +18,19 @@ final class PointBroadcastTests: XCTestCase {
     }
     return clip
   }
+  func testCrowdSaluteRaisesAnOpenHandAndNodsDuringTheLongOvation() {
+    let hold = AthletePose.winnerReaction(at:1,celebration:.saluteCrowd)
+    let nod = AthletePose.winnerReaction(at:1.42,celebration:.saluteCrowd)
+    let second = AthletePose.winnerReaction(at:2.45,celebration:.saluteCrowd)
+    let finish = AthletePose.winnerReaction(at:5,celebration:.saluteCrowd)
+    XCTAssertGreaterThan(hold[.leftHand].y,hold[.head].y)
+    XCTAssertLessThan(hold.fingerCurl.x,0.1)
+    XCTAssertLessThan(nod.gaze.y,hold.gaze.y-0.3)
+    XCTAssertLessThan(second.gaze.y,hold.gaze.y-0.3)
+    XCTAssertLessThan(finish[.leftHand].y,finish[.leftShoulder].y)
+    XCTAssertEqual(PointResolution(impact:nil,celebration:.saluteCrowd).duration,5)
+  }
+
   func testWinnerDriveEndsBeforeOpponentsErrorAndDoubleFaultStillHasAFilm() throws {
     let clip = rally([(60,1,false),(180,0,false),(345,1,true)])
     let shot = clip.winningShot(for:0)

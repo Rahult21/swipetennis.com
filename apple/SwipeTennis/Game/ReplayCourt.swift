@@ -84,6 +84,7 @@ enum ReplayAngle: String, CaseIterable {
     guard view.isReviewing else { return }
     if let walk = stage.winnerWalk {
       if let time = reactionTime {
+        if walk.celebration == .saluteCrowd { Immersion.shared.updateOvation(at:time,playing:playing) }
         view.drawWinner(walk,at:time,reduceMotion:reduceMotion)
         return
       }
@@ -619,7 +620,7 @@ enum ReplayAngle: String, CaseIterable {
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
-                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil) {
+                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, fullOvation: Bool = false) {
     // The adaptive portrait camera can back through the gallery behind its baseline.
     hideBaselineStand(side == 0 ? 1 : 0)
     let aspect = max(0.32,Float(bounds.width/max(bounds.height,1)))
@@ -644,7 +645,7 @@ enum ReplayAngle: String, CaseIterable {
       let frame = freeze || reduceMotion ? trackedFrame : trackedFrame.including(ball,aspect:aspect)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV
       camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
-      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion)
+      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion,fullOvation:fullOvation)
     }
   }
   func portraitCamera(azimuth: Float) {
@@ -698,7 +699,7 @@ enum ReplayAngle: String, CaseIterable {
     let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.70,-cos(azimuth)*sign*distance)
     camera.camera.fieldOfViewInDegrees = 39
     camera.look(at:target,from:eye,relativeTo:nil)
-    audience?.face(camera:eye)
+    audience?.face(camera:eye,ovation:walk.celebration == .saluteCrowd ? time : nil,reduceMotion:reduceMotion,fullOvation:walk.celebration == .saluteCrowd)
   }
 
   func finishWinnerWalk() {

@@ -1,9 +1,12 @@
 import Foundation
 
 enum WinnerCelebration: String, Codable {
-  case fistPump, risingFist
+  case fistPump, risingFist, saluteCrowd
+
+  static let netOvationDuration = 5.0
 
   static func select(winner: Int, flight: BallFlight?, random: () -> Double) -> Self? {
+    if (flight?.netExchange?.attacks ?? 0) >= 2 { return .saluteCrowd }
     guard let flight, flight.hitter == winner, flight.fault == nil else { return nil }
     let roll = random()
     if roll < 1.0/6 { return .fistPump }
@@ -27,7 +30,9 @@ struct PointResolution: Codable {
     self.impact = impact
     self.reaction = reaction
   }
-  var duration: Double { reaction?.duration ?? Self.resultDelay }
+  var duration: Double {
+    max(reaction?.duration ?? Self.resultDelay, celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : 0)
+  }
 
   var isWaiting: Bool { elapsed < duration - 0.000001 }
   var showsMarker: Bool { impact != nil && elapsed < Self.markerDuration - 0.000001 }
@@ -71,8 +76,9 @@ extension PracticeEngine {
   // The scored point already has a random UUID shared by both Cup peers.
   // Use one stable draw per point so render ticks and reconnects cannot reroll it.
   var arenaOvationTime: Double? {
-    guard isResolvingPoint, phase == .point || phase == .finished, let point = coach.records.last,
-          point.id.uuid.0 < 85, let time = pointResolution?.elapsed, time < 1.45 else { return nil }
+    guard isResolvingPoint, phase == .point || phase == .finished, let time = pointResolution?.elapsed else { return nil }
+    if pointResolution?.celebration == .saluteCrowd { return time < WinnerCelebration.netOvationDuration ? time : nil }
+    guard let point = coach.records.last, point.id.uuid.0 < 85, time < 1.45 else { return nil }
     return time
   }
 
