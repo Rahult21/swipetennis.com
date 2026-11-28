@@ -48,10 +48,7 @@ extension PracticeEngine {
     let stride = min(1.12, max(0, gap - 0.85))
     let run = Self.own(1, Vec(x: ball.x + (feet.x-ball.x)*stride/max(0.001,gap),
                               y: ball.y + (feet.y-ball.y)*stride/max(0.001,gap)))
-    let travel = CourtTactics.travelTime(distance: feet.distance(to:run), speed:settings.opponentRunSpeed())
-    let recovery = max(0, (players[1].netEffort.map { $0.impactTime + $0.stroke.recovery } ?? time) - time)
     shot.contact = ball
-    shot.extendedReboundDuration = max(shot.reboundDuration, recovery + travel + 0.30 - shot.time(at:0.8))
     shot.opponentIntercept = CourtIntercept(point:run,progress:1)
     players[1].destination = run
     reactAt = time
@@ -60,7 +57,7 @@ extension PracticeEngine {
 
   mutating func defendNetAttack(_ shot: BallFlight) {
     guard shot.defendedAttack, let run = shot.opponentIntercept,
-          players[1].netEffort == nil, shot.progress >= 0.8 else { return }
+          players[1].netEffort == nil else { return }
     let remaining = shot.time(at:1) - shot.elapsed
     let target = shot.worldBall(at:1)
     let ball = target.courtPosition, feet = players[1].pos, gap = feet.distance(to:ball)

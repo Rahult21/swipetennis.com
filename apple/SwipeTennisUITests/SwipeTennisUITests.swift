@@ -1,6 +1,15 @@
 import XCTest
 
 final class SwipeTennisUITests: XCTestCase {
+  private func chooseOpeningService(_ app: XCUIApplication, receive: Bool = true) {
+    let call = app.buttons["coinHeads"]
+    XCTAssertTrue(call.waitForExistence(timeout: 20))
+    call.tap()
+    let choice = app.buttons[receive ? "coinReceive" : "coinServe"]
+    XCTAssertTrue(choice.waitForExistence(timeout: 10))
+    choice.tap()
+  }
+
   /// Finish a live point by returning playable balls until the highlight starts.
   private func playUntilHighlight(_ app: XCUIApplication, timeout: TimeInterval = 75) {
     let court = app.descendants(matching: .any)["livePracticeCourt"].firstMatch
@@ -14,6 +23,78 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testCallCoinAndChooseToServeOnTheMatchCourt() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let quick = app.buttons["matchdayQuickMatch"]
+    XCTAssertTrue(quick.waitForExistence(timeout:20))
+    quick.tap()
+    let tails = app.buttons["coinTails"]
+    XCTAssertTrue(tails.waitForExistence(timeout:20))
+    let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    opening.name = "Players and umpire at the net"; opening.lifetime = .keepAlways; add(opening)
+    tails.tap()
+    let choose = app.buttons["coinServe"]
+    XCTAssertTrue(choose.waitForExistence(timeout:10))
+    choose.tap()
+    XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
+    XCTAssertFalse(tails.exists)
+    let serve = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    serve.name = "Server at the baseline"; serve.lifetime = .keepAlways; add(serve)
+  }
+
+  func testMatchPointAutomaticallyWalksToTheNetBeforeShowingTheResult() throws {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "1"
+    app.launch()
+    let resume = app.buttons["matchdayResume"]
+    XCTAssertTrue(resume.waitForExistence(timeout:20))
+    resume.tap()
+    let panel = app.staticTexts["playingHighlight"]
+    let walk = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND label == %@", "At the net"),object:panel)
+    XCTAssertEqual(XCTWaiter.wait(for:[walk],timeout:75),.completed)
+    let wide = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    wide.name = "Final walk from the baselines"; wide.lifetime = .keepAlways; add(wide)
+    let greeting = app.descendants(matching:.any)["netGreetingFirst"].firstMatch
+    XCTAssertTrue(greeting.waitForExistence(timeout:30))
+    let clasp = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    clasp.name = "Handshake and parting words"; clasp.lifetime = .keepAlways; add(clasp)
+    let reply = app.descendants(matching:.any)["netGreetingReply"].firstMatch
+    XCTAssertTrue(reply.waitForExistence(timeout:6))
+    let response = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    response.name = "Opponent replies at the net"; response.lifetime = .keepAlways; add(response)
+    XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:25))
+    XCTAssertFalse(panel.exists)
+  }
+
+  func testCalledCoinSurvivesSavingAndReopeningTheCourt() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let quick = app.buttons["matchdayQuickMatch"]
+    XCTAssertTrue(quick.waitForExistence(timeout:20))
+    quick.tap()
+    let heads = app.buttons["coinHeads"]
+    XCTAssertTrue(heads.waitForExistence(timeout:20))
+    heads.tap()
+    XCTAssertTrue(app.buttons["coinReceive"].waitForExistence(timeout:12))
+    app.buttons["Pause practice"].tap()
+    app.buttons["Leave practice"].tap()
+    app.buttons["saveAndLeave"].tap()
+    app.terminate()
+    app.launch()
+    let resume = app.buttons["matchdayResume"]
+    XCTAssertTrue(resume.waitForExistence(timeout:20))
+    resume.tap()
+    let serve = app.buttons["coinServe"]
+    XCTAssertTrue(serve.waitForExistence(timeout:20))
+    XCTAssertFalse(heads.exists)
+    serve.tap()
+    XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
+  }
+
   func testFullCourtAndPauseInBothOrientations() {
     let app = XCUIApplication()
     defer { XCUIDevice.shared.orientation = .portrait }
@@ -23,6 +104,7 @@ final class SwipeTennisUITests: XCTestCase {
       let quick = app.buttons["matchdayQuickMatch"]
       XCTAssertTrue(quick.waitForExistence(timeout: 15))
       quick.tap()
+      chooseOpeningService(app)
       // Hold the player's service turn so the result sheet cannot cover the
       // court during the orientation, framing and pause assertions.
       let next = app.buttons["nextPracticePoint"]
@@ -97,6 +179,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(feed.label, "Short backhand")
     if !app.buttons["warmupNext"].exists { app.buttons["Pause warm up"].tap() }
     app.buttons["warmupNext"].tap()
+    chooseOpeningService(app, receive: false)
     let pauseMatch = app.buttons["Pause practice"]
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["startPractice"].exists)
@@ -117,6 +200,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["Leave practice"].tap()
     app.buttons["saveAndLeave"].tap()
     app.buttons["matchdayQuickMatch"].tap()
+    chooseOpeningService(app, receive: false)
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 12))
     XCTAssertFalse(app.buttons["startPractice"].exists)
     pauseMatch.tap()
@@ -198,9 +282,8 @@ final class SwipeTennisUITests: XCTestCase {
       let start = app.buttons["startPractice"]
       XCTAssertTrue(start.waitForExistence(timeout:15))
       start.tap()
+      chooseOpeningService(app)
       playUntilHighlight(app)
-      let skip = app.buttons["Skip"]
-      if skip.exists && skip.isHittable { skip.tap() }
       let replay = app.buttons["replayPracticePoint"]
       XCTAssertTrue(replay.waitForExistence(timeout:75))
       replay.tap()
@@ -232,6 +315,7 @@ final class SwipeTennisUITests: XCTestCase {
     let start = app.buttons["startPractice"]
     XCTAssertTrue(start.waitForExistence(timeout:20))
     start.tap()
+    chooseOpeningService(app)
     playUntilHighlight(app)
     let panel = app.staticTexts["playingHighlight"]
     XCTAssertTrue(panel.waitForExistence(timeout:70))
@@ -247,7 +331,9 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.buttons["replayCameraStroke"].isSelected)
     XCUIDevice.shared.orientation = .landscapeLeft
     defer { XCUIDevice.shared.orientation = .portrait }
-    XCTAssertTrue(contact.isHittable)
+    let afterRotation = XCTNSPredicateExpectation(predicate:NSPredicate(format:"hittable == true"),object:contact)
+    XCTAssertEqual(XCTWaiter.wait(for:[afterRotation],timeout:10),.completed)
+    contact.tap()
     let wide = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     wide.name = "Stroke replay at contact in landscape"; wide.lifetime = .keepAlways; add(wide)
     app.buttons["Done"].tap()
@@ -480,7 +566,7 @@ final class SwipeTennisUITests: XCTestCase {
     guard play.waitForExistence(timeout: 5) else { throw XCTSkip("The club chapter is already complete on this simulator.") }
     play.tap()
     let start = app.buttons["startPractice"]
-    if start.waitForExistence(timeout: 3) { start.tap() }
+    if start.waitForExistence(timeout: 3) { start.tap(); chooseOpeningService(app) }
     let next = app.buttons["nextPracticePoint"]
     XCTAssertTrue(next.waitForExistence(timeout: 35))
     let savedScore = app.staticTexts["resultScore"].label
@@ -492,6 +578,7 @@ final class SwipeTennisUITests: XCTestCase {
     if quick.exists { quick.tap() } else { app.buttons["takeCourt"].tap() }
     XCTAssertTrue(start.waitForExistence(timeout: 8))
     start.tap()
+    chooseOpeningService(app)
     XCTAssertTrue(next.waitForExistence(timeout: 35))
     app.terminate()
     app.launch()
@@ -536,6 +623,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCUIDevice.shared.orientation = .landscapeLeft
     capture("Landscape-ready")
     start.tap()
+    chooseOpeningService(app)
     let playing = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:start)
     XCTAssertEqual(XCTWaiter.wait(for:[playing],timeout:10),.completed)
     capture("Landscape-rally")
@@ -603,9 +691,14 @@ final class SwipeTennisUITests: XCTestCase {
     play.tap()
     let ready = app.buttons["I'm ready to play"]
     XCTAssertTrue(ready.waitForExistence(timeout:12)); ready.tap()
+    if env["TOUR_TEST_GUEST"] == "1" {
+      let receive = app.buttons["coinReceive"]
+      XCTAssertTrue(receive.waitForExistence(timeout:18))
+      XCTAssertFalse(app.buttons["coinHeads"].exists)
+      receive.tap()
+    } else { chooseOpeningService(app) }
     let automatic = app.buttons["Skip"]
     XCTAssertTrue(automatic.waitForExistence(timeout:50))
-    if automatic.isHittable { automatic.tap() }
     let replay = app.buttons["replayCupPoint"]
     let accessible = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND hittable == true"),object:replay)
     XCTAssertEqual(XCTWaiter.wait(for:[accessible],timeout:30),.completed)
@@ -615,6 +708,26 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["Done"].tap()
     XCTAssertTrue(app.buttons["Next point"].isEnabled)
     XCTAssertTrue(replay.exists)
+  }
+  /// The local API fixture can hold POST /points open through the next service turn.
+  func testSignedInPlayerCanStartTheNextServiceTurnDuringScoreUpload() throws {
+    let environment = ProcessInfo.processInfo.environment
+    guard let token = environment["PACE_TEST_TOKEN"], let owner = environment["PACE_TEST_USER"] else {
+      throw XCTSkip("Requires a signed-in local score-upload fixture.")
+    }
+    let app = XCUIApplication()
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER":owner,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    app.launch()
+    app.buttons["matchdayQuickMatch"].tap()
+    chooseOpeningService(app)
+    let next = app.buttons["nextPracticePoint"]
+    XCTAssertTrue(next.waitForExistence(timeout:85))
+    next.tap()
+    let speed = app.sliders["serveGaugeSpeed"]
+    XCTAssertTrue(speed.waitForExistence(timeout:20))
+    app.buttons["Pause practice"].tap()
+    XCTAssertTrue(app.navigationBars["Match paused"].waitForExistence(timeout:10))
   }
   func testPracticeFlow() {
     let app = XCUIApplication()
@@ -644,6 +757,7 @@ final class SwipeTennisUITests: XCTestCase {
     let start = app.buttons["startPractice"]
     XCTAssertTrue(start.waitForExistence(timeout: 5))
     start.tap()
+    chooseOpeningService(app, receive: false)
     let pause = app.buttons["Pause practice"]
     XCTAssertTrue(pause.waitForExistence(timeout: 5))
     pause.tap()

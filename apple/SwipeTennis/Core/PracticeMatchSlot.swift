@@ -1,6 +1,46 @@
 import Foundation
 import Combine
 
+/// A gameplay autosave and a later explicit save or deletion must reach disk
+/// in that order. Leaving the court waits for the last committed checkpoint.
+@MainActor final class MatchSaveFile {
+  private let url: URL
+  private let writer = DispatchQueue(label: "com.swipetennis.match-save", qos: .utility)
+  private var revision = 0
+  init(_ url: URL) { self.url = url }
+
+  private func perform(onBackgroundFailure: ((Error) -> Void)?, _ work: @escaping @Sendable () throws -> Void) throws {
+    revision += 1
+    guard let onBackgroundFailure else { return try writer.sync(execute: work) }
+    let requested = revision
+    writer.async { [weak self] in
+      do { try work() }
+      catch {
+        Task { @MainActor [weak self] in
+          if self?.revision == requested { onBackgroundFailure(error) }
+        }
+      }
+    }
+  }
+
+  func save<T: Encodable>(_ value: T, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
+    let file = url
+    try perform(onBackgroundFailure: onBackgroundFailure) {
+      let data = try JSONEncoder().encode(value)
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+  }
+
+  func remove() throws {
+    let file = url
+    try perform(onBackgroundFailure: nil) {
+      do { try FileManager.default.removeItem(at: file) }
+      catch let error as CocoaError where error.code == .fileNoSuchFile { }
+    }
+  }
+}
+
 /// One on-device slot shared by the court screens. Only the owning account can resume it.
 struct SavedPracticeMatch: Codable, Identifiable {
   let owner: String
@@ -18,11 +58,11 @@ struct SavedPracticeMatch: Codable, Identifiable {
 @MainActor final class PracticeMatchSlot: ObservableObject {
   @Published private(set) var saved: SavedPracticeMatch?
   @Published private(set) var loadError: String?
-  private let file: URL
+  private let storage: MatchSaveFile
 
   init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("SwipeTennis/practice-match.json")) {
-    self.file = file
+    storage = MatchSaveFile(file)
     do {
       let data = try Data(contentsOf: file)
       saved = try JSONDecoder().decode(SavedPracticeMatch.self, from: data)
@@ -38,20 +78,18 @@ struct SavedPracticeMatch: Codable, Identifiable {
     return saved
   }
 
-  func save(_ engine: PracticeEngine, owner: String) throws {
-    guard engine.settings.clubEncounter == nil, engine.phase != .ready, engine.phase != .finished, engine.demo == nil else { return }
+  func save(_ engine: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
+    guard engine.settings.clubEncounter == nil, engine.phase != .finished, engine.demo == nil,
+          engine.phase != .ready || engine.openingToss != nil else { return }
     let match = SavedPracticeMatch(owner: owner, engine: engine)
-    let data = try JSONEncoder().encode(match)
-    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    try storage.save(match,onBackgroundFailure:onBackgroundFailure)
     saved = match
     loadError = nil
   }
 
   func discard(_ id: UUID, owner: String) throws {
     guard match(for: owner)?.id == id else { return }
-    do { try FileManager.default.removeItem(at: file) }
-    catch let error as CocoaError where error.code == .fileNoSuchFile { }
+    try storage.remove()
     saved = nil
   }
 }

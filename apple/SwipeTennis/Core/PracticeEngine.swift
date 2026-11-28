@@ -171,6 +171,7 @@ struct CourtPlayer: Codable {
   var kind: ShotKind = .cross
   var madeNetVolley: Bool?
   var splitForReturn: Int?
+  var servedAndLandedAt: Double?
   var lastReturn: ReturnDecision?
   var netEffort: NetEffort?
   var energy: Double?
@@ -199,6 +200,7 @@ struct BallFlight: Codable {
   var strikeOrigin: CourtPoint3D?
   var reboundDepth: Double?
   var extendedReboundDuration: Double?
+  var ballisticLob: Bool?
   var elapsed = 0.0
   var duration: Double
   var hitter: Int
@@ -264,7 +266,7 @@ struct PracticeEngine: Codable {
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
     case splitStarted, splitTimed, tactics, opponentErrors, coach, dropGestureEpoch, dropReturns
-    case scoutedReplies, rivalReads
+    case scoutedReplies, rivalReads, matchToss
     case inventory, powerEarnedThisPoint, queuedPower, assist, momentum
   }
 
@@ -276,6 +278,7 @@ struct PracticeEngine: Codable {
     CourtPlayer(pos: Vec(x: 4.115, y: $0), destination: Vec(x: 4.115, y: $0))
   }
   var scoring: PracticeScore
+  var matchToss: MatchCoinToss?
   var scoutedReplies: [ScoutedReply]?
   var rivalReads: RivalReads?
   var phase: PracticePhase = .ready
@@ -346,6 +349,34 @@ struct PracticeEngine: Codable {
     min(p.x, 8.23 - p.x) < 0.85 || min(p.y, 23.77 - p.y) < 0.8
       || (abs(p.y - 11.885) < 5 && min(p.x, 8.23 - p.x) < 2)
   }
+  /// A match can be saved before the toss or between racket contact and landing.
+  /// Preserve the chosen target, the toss clock and any ball already in flight.
+  mutating func restoreCourtFootwork() {
+    restoreReceiveMark()
+    guard demo == nil else { return }
+    if phase == .serving, let serve = servePreparation {
+      let side = serve.server
+      let depth = ServeGeometry.stanceDepth(side)
+      guard players[side].pos.y != depth else { return }
+      players[side].pos.y = depth
+      players[side].destination.y = depth
+      players[side].velocity = .zero
+      ball = players[side].pos
+    } else if phase == .live, let old = serveLanding {
+      let side = old.server
+      let stance = Vec(x:old.from.x,y:ServeGeometry.stanceDepth(side))
+      let plant = Vec(x:old.to.x,y:ServeGeometry.landingDepth(side))
+      guard old.from != stance || old.to != plant else { return }
+      let landing = ServeLanding(server:side,from:stance,to:plant,elapsed:old.elapsed)
+      serveLanding = landing
+      players[side].pos = landing.position
+      players[side].velocity = .zero
+      if players[side].destination == old.to || players[side].destination == old.from {
+        players[side].destination = Vec(x:plant.x,y:ServeGeometry.recoveryDepth(side))
+      }
+    }
+  }
+
   // Saved rallies keep their original rebound, even when the footwork guide changes.
   mutating func restoreReceiveMark() {
     guard phase == .live, var shot = flight, shot.power == nil, shot.reboundDepth == nil else { return }
@@ -421,7 +452,8 @@ struct PracticeEngine: Codable {
 
   private mutating func lockRunsAtBounce() {
     guard flight?.bounceDestinations == nil, flight?.fault == nil, flight?.power == nil else { return }
-    let routes = players.map { player -> Vec in
+    let routes = players.enumerated().map { side, player -> Vec in
+      if serveLanding?.server == side { return player.destination }
       let dx = player.destination.x - player.pos.x, dy = player.destination.y - player.pos.y
       let distance = hypot(dx, dy), speed = player.velocity.length
       if let effort = player.netEffort, effort.serial == contactSerial { return effort.landing }
@@ -469,6 +501,7 @@ struct PracticeEngine: Codable {
   }
   mutating func start(random: () -> Double = { Double.random(in: 0..<1) }) {
     guard phase == .ready || phase == .point else { return }
+    guard phase != .ready || matchToss == nil || matchToss?.server != nil else { return }
     for i in 0...1 {
       let p = Vec(x: 4.115, y: i == 0 ? 24.6 : -0.8)
       players[i].pos = p
@@ -476,6 +509,7 @@ struct PracticeEngine: Codable {
       players[i].velocity = .zero
       players[i].madeNetVolley = nil
       players[i].splitForReturn = nil
+      players[i].servedAndLandedAt = nil
       players[i].lastReturn = nil
       players[i].netEffort = nil
       players[i].runPace = nil
@@ -506,6 +540,7 @@ struct PracticeEngine: Codable {
     // Each server keeps serving for the game, alternating deuce/ad service courts.
     let serverX = server == 0 ? (fromRight ? 4.8 : 3.43) : (fromRight ? 3.43 : 4.8)
     players[server].pos.x = serverX
+    players[server].pos.y = ServeGeometry.stanceDepth(server)
     players[server].destination = players[server].pos
     let receiver = 1 - server
     let receiverX = serverX < Self.width / 2 ? 6.1 : Self.width - 6.1
@@ -648,10 +683,11 @@ struct PracticeEngine: Codable {
     followingApproach[receiver] = false
     approachAvailable[receiver] = false
     if serve {
-      let landing = Vec(x: from.x, y: side == 0 ? Self.length - 0.65 : 0.65)
+      let landing = Vec(x: from.x, y: ServeGeometry.landingDepth(side))
       serveLanding = ServeLanding(server: side, from: from, to: landing)
-      // Landing inside the baseline belongs to the serve. A net approach still needs a swipe.
-      if !bot { players[side].destination = landing }
+      // Load the lead foot, then push back to read the return. A fresh movement
+      // command or the next ball can replace this recovery destination.
+      players[side].destination = Vec(x: from.x, y: ServeGeometry.recoveryDepth(side))
     }
     registerCoachFlight()
   }
@@ -813,7 +849,7 @@ struct PracticeEngine: Codable {
     let jumpLob = effort?.stroke == .jumpLob
     let defense = bot && f.defendedAttack && queuedPower == nil
     let smash = overhead && queuedPower == nil && demo == nil && !defense
-    let swipeLanding = !bot && !jumpLob && !smash && p.swipeDepth != nil ? p.aim : nil
+    let swipeLanding = !bot && !jumpLob && p.swipeDepth != nil ? p.aim : nil
     let easyBot = bot && settings.difficulty == .easy
     let ordinaryBot = bot && !jumpLob && !smash && !defense
     let netReply = ordinaryBot ? f.approachReply : nil
@@ -983,6 +1019,20 @@ struct PracticeEngine: Codable {
       if bot, let planned = f.opponentError { fault = planned.rawValue }
       else { fault = ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] }
     }
+    var exchange = f.netExchange
+    if !settings.local && !bot && netAttack && !miss {
+      if exchange == nil { exchange = NetExchange(random: random) }
+      exchange?.attacks += 1
+      if exchange?.wantsLob == true && p.aim == nil {
+        // An instinctive body attack gives the defender a running chance.
+        // Preserve deliberate placement even when it beats the defender.
+        let defender = players[1].pos
+        let outside = defender.x < Self.width / 2 ? 1.0 : -1.0
+        let pickup = Vec(x: defender.x + 1.65 * outside, y: defender.y)
+        let depth = min(Self.net - 1, max(0.25, pickup.y + 1.83))
+        aim = Self.aim(side, pickup.projected(from: f.position, toDepth: depth))
+      }
+    }
     if side == 0 { assessCoachReturn(incoming: f, aim: aim, kind: kind, clean: fault == nil, explicit: p.aim != nil) }
     players[side].aim = nil
     players[side].tappedLanding = nil
@@ -1048,15 +1098,8 @@ struct PracticeEngine: Codable {
       flight?.swingStrength = strength
     }
     if !settings.local, queuedPower == nil, demo == nil {
-      var exchange = f.netExchange
-      if !bot && netAttack && !miss {
-        if exchange == nil { exchange = NetExchange(random:random) }
-        exchange?.attacks += 1
-      } else if defense {
+      if defense {
         exchange?.lobsReturned += 1
-        flight?.loft = 3.3
-        let duration = max(2.0, flight!.duration)
-        flight?.duration = duration
       } else if !bot && !netAttack {
         exchange = nil
       }
@@ -1068,6 +1111,12 @@ struct PracticeEngine: Codable {
         flight?.opponentError = .unreachable
         flight?.opponentReplyPrepared = true
       }
+    }
+    if kind == .lob, !miss, queuedPower == nil, demo == nil, var lob = flight {
+      let release = Double(lob.launchPoint.y)
+      let apex = defense ? max(4.8,release+2.8) : max(3.6,release*0.5+1.7*lob.loft)
+      lob.setLobArc(apex:apex)
+      flight = lob
     }
     if !bot {
       if volley && !overhead && !miss && abs(p.pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine {
@@ -1090,15 +1139,16 @@ struct PracticeEngine: Codable {
       }
       if var landing = serveLanding, landing.server == i {
         landing.elapsed = min(ServeLanding.duration, landing.elapsed + dt)
-        let fraction = StrokeAnimation.ease(landing.progress)
-        let position = Vec(x: landing.from.x + (landing.to.x - landing.from.x) * fraction,
-          y: landing.from.y + (landing.to.y - landing.from.y) * fraction)
+        let position = landing.position
         players[i].velocity = Vec(x: (position.x - players[i].pos.x) / max(dt, 0.000001),
           y: (position.y - players[i].pos.y) / max(dt, 0.000001))
         players[i].pos = position
         players[i].settled = 0
         serveLanding = landing.progress >= 1 ? nil : landing
-        if landing.progress >= 1 { landingSerial += 1 }
+        if landing.progress >= 1 {
+          landingSerial += 1
+          if flight?.fault == nil { players[i].servedAndLandedAt = time }
+        }
         continue
       }
       let route = (i == 0 || settings.local) ? committedRun(i) : nil

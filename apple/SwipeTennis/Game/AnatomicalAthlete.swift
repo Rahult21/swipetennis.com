@@ -17,7 +17,7 @@ import UIKit
     case elbowCapInnerL, elbowCapOuterL, elbowCapInnerR, elbowCapOuterR
     case hipCapInnerL, hipCapOuterL, hipCapInnerR, hipCapOuterR
     case kneeCapInnerL, kneeCapOuterL, kneeCapInnerR, kneeCapOuterR
-    case browL, browR, cheekL, cheekR
+    case browL, browR, cheekL, cheekR, lipCornerL, lipCornerR, hemL, hemR, crown
     case waist, clavL, clavR, twistL, twistR, tailBase, tailTip
   }
   struct SoleContact {
@@ -284,6 +284,11 @@ import UIKit
       let shoe = p[right ? .rightShoe : .leftShoe]
       // Pivot around the forefoot and land on whichever sole marker is lower.
       var ankle = shoe+toeAtPlant.act(toe)-rotation.act(toe)
+      if !right, p.serviceToe.y > 0 {
+        // Shoe lengths differ between the two fitted bodies. Set the lead
+        // toe from the actual outsole before solving the knee and pelvis.
+        ankle.z += (p.serviceToe.x-(ankle+rotation.act(toe)).z)*p.serviceToe.y
+      }
       let clearance = max(0,shoe.y-0.06-0.14*sin(p.heelPitch))
       ankle.y = clearance-min(rotation.act(toe).y,rotation.act(heel).y)
       return (rotation,ankle,toe,heel)
@@ -331,7 +336,7 @@ import UIKit
       return simd_quatf(simd_float3x3(columns:(x,simd_cross(z,x),z)))
     }
     let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
-    let gaze = handshake ? SIMD2<Float>.zero : p.gaze
+    let gaze = p.gaze
     let head = simd_slerp(handshake ? hips : facing,chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
       * simd_quatf(angle:gaze.y*0.8,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
@@ -347,7 +352,7 @@ import UIKit
     set(.head,at:headCenter,rotation:head)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:-p.jawOpen*0.20,axis:[1,0,0]))
-    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,p.jawOpen*0.002,-p.lipRound*0.005)
+    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,p.jawOpen*0.002+(p.smile.x+p.smile.y)*0.0008,-p.lipRound*0.005)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
@@ -358,11 +363,18 @@ import UIKit
       let brow: Joint = right ? .browR : .browL
       let cheek: Joint = right ? .cheekR : .cheekL
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*p.focus
-      let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*p.reactionFist
+      let smile = p.smile[right ? 1 : 0]
+      let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*max(p.reactionFist,smile)
+      let corner: Joint = right ? .lipCornerR : .lipCornerL
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0055,0.007,-0.001)*smile
+      set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
     }
     let base = headCenter+head.act(anchor(.tailBase)-anchor(.head))
+    let ruffle = head * simd_quatf(angle:p.hairSway.x*0.31,axis:[0,0,1])
+      * simd_quatf(angle:p.hairSway.y*0.24,axis:[1,0,0])
+    set(.crown,at:headCenter+head.act(anchor(.crown)-anchor(.head)),rotation:ruffle)
     let sway = head * simd_quatf(angle:p.hairSway.x,axis:[0,0,1]) * simd_quatf(angle:p.hairSway.y,axis:[1,0,0])
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
@@ -573,6 +585,10 @@ import UIKit
       let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
       set(thigh,at:h,rotation:femur)
+      let downLeg = simd_normalize(k-h)
+      let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04)
+      let flutter = simd_quatf(from:downLeg,to:simd_normalize(downLeg+drift/0.22))
+      set(right ? .hemR : .hemL, at:h,rotation:flutter*femur)
       set(shin,at:k,rotation:tibia)
       setBendArc(right ? (.hipCapInnerR,.hipCapR,.hipCapOuterR) : (.hipCapInnerL,.hipCapL,.hipCapOuterL),
            at:h,from:hips,to:femur)

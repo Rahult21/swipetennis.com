@@ -129,10 +129,10 @@ struct SoloCareer: Codable {
 @MainActor final class SoloCareerStore: ObservableObject {
   @Published private var saves: [String: SoloCareer] = [:]
   @Published private(set) var loadError: String?
-  private let file: URL
+  private let storage: MatchSaveFile
   init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("SwipeTennis/solo-careers.json")) {
-    self.file = file
+    storage = MatchSaveFile(file)
     do {
       var loaded = try JSONDecoder().decode([String: SoloCareer].self, from: Data(contentsOf: file))
       var upgraded = false
@@ -143,11 +143,9 @@ struct SoloCareer: Codable {
     catch { loadError = "Your career save could not be opened. \(error.localizedDescription)" }
   }
   func progress(for owner: String) -> SoloCareer { saves[owner] ?? SoloCareer() }
-  private func write(_ updated: [String: SoloCareer]) throws {
+  private func write(_ updated: [String: SoloCareer], onBackgroundFailure: ((Error) -> Void)? = nil) throws {
     if let loadError { throw NSError(domain: "SoloCareer", code: 1, userInfo: [NSLocalizedDescriptionKey: loadError]) }
-    let data = try JSONEncoder().encode(updated)
-    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    try storage.save(updated,onBackgroundFailure:onBackgroundFailure)
     saves = updated
   }
   func claimGuest(for owner: String) throws {
@@ -170,7 +168,7 @@ struct SoloCareer: Codable {
     try write(updated)
     return SavedPracticeMatch(owner: owner, engine: game)
   }
-  func checkpoint(_ game: PracticeEngine, owner: String) throws {
+  func checkpoint(_ game: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
     let sessionID = game.coach.sessionID
     var saveOwner = owner
     if owner == DemoProgressArchive.guest, saves[owner]?.active?.coach.sessionID != sessionID,
@@ -183,6 +181,6 @@ struct SoloCareer: Codable {
     career.record(game, encounter: encounter)
     var updated = saves
     updated[saveOwner] = career
-    try write(updated)
+    try write(updated,onBackgroundFailure:onBackgroundFailure)
   }
 }

@@ -15,7 +15,7 @@ enum PracticeAward: String, Codable { case point, game, set, tiebreak }
 
 struct PracticeScore: Codable {
   let format: PracticeScoring
-  let firstServer: Int
+  private(set) var firstServer: Int
   private let oneGame: Bool?
   private let tiebreakTarget: Int?
   private var savedServeFromRight: Bool?
@@ -51,6 +51,13 @@ struct PracticeScore: Codable {
   mutating func keepCurrentServe(from previous: PracticeScore) {
     server = previous.server
     savedServeFromRight = previous.serveFromRight
+  }
+
+  mutating func chooseOpeningServer(_ side: Int) {
+    let rotation = format == .tiebreak ? TieBreak.server(first: 0, played: points.reduce(0, +))
+      : games.reduce(0, +) % 2
+    firstServer = rotation == 0 ? side : 1 - side
+    server = side
   }
 
   mutating func award(_ side: Int) {

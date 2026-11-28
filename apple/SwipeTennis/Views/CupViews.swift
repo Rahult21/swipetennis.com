@@ -265,7 +265,11 @@ struct CupMatchView: View {
   @State private var review: ReplayReview?
   @State private var shownHighlight: UUID?
   @State private var pendingHighlight: UUID?
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !session.scene.performance.replay.canPlay }
+  private var hasPresentation: Bool {
+    if session.result != nil { return game.phase == .finished }
+    return game.phase == .finished || session.scene.performance.replay.canPlay
+  }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation }
   let title: String
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
     title = match.title
@@ -310,6 +314,12 @@ struct CupMatchView: View {
             } else { Text("The rally starts when both players are connected.") }
             if session.error != nil { Button("Return to draw") { dismiss() }.buttonStyle(.bordered) }
           }
+        } else if let toss = game.openingToss {
+          MatchTossPanel(game: game, toss: toss, viewer: session.side) { face in
+            session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))
+          } choose: { serve in
+            session.input(CupInput(kind: serve ? "openServe" : "openReceive"))
+          }.frame(maxHeight: .infinity, alignment: .bottom)
         } else if game.phase == .ready || (game.showsPointResult && highlightFinished) {
           courtCard {
             Text(game.phase == .ready ? "Ready for the \(title.lowercased())?" : game.feedback.title).font(.title3.bold())
@@ -359,8 +369,8 @@ struct CupMatchView: View {
     .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
     .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
     .accessibilityHidden(review != nil)
-    .onChange(of:game.showsPointResult, initial:true) { _, visible in
-      if visible && shownHighlight != game.feedback.id && review == nil && session.scene.performance.replay.canPlay {
+    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil), initial:true) { _, visible in
+      if visible && shownHighlight != game.feedback.id && review == nil && hasPresentation {
         pendingHighlight = game.feedback.id
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
       }
@@ -388,7 +398,7 @@ struct CupMatchView: View {
     } message: { Text("Forfeiting gives your opponent the win. If you leave the court, you have 60 seconds to reconnect.") }
   }
   @ViewBuilder private var replayButton: some View {
-    if !session.waitingForNext && session.scene.performance.replay.canPlay {
+    if !session.waitingForNext && hasPresentation {
       Button("Replay point") {
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,stadium:session.scene.stadium)
       }.accessibilityIdentifier("replayCupPoint")

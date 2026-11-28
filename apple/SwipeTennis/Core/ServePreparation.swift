@@ -71,19 +71,30 @@ struct ServePreparation: Codable {
 
 struct ServeLanding: Codable {
   static let duration = 0.42
+  static let touchdown = 0.82
   let server: Int
   let from: Vec
   let to: Vec
   var elapsed = 0.0
   var progress: Double { clamp(elapsed / Self.duration, 0, 1) }
+  var position: Vec {
+    let t = StrokeAnimation.ease(progress / Self.touchdown)
+    return Vec(x:from.x + (to.x-from.x)*t, y:from.y + (to.y-from.y)*t)
+  }
 }
 
 enum ServeMotion {
+  static func recoveryHop(after seconds: Double) -> Double {
+    // A compact backward split step after loading the front shoe. The run
+    // controller covers the horizontal distance and can still react to a ball.
+    let t = clamp(seconds / 0.26,0,1)
+    return 0.076 * 4*t*(1-t)
+  }
   static func jumpHeight(tossProgress: Double?, landingProgress: Double?) -> Double {
     // Push against the court through knee extension. Leave the ground late,
     // reach the apex at contact, then land before the front knee absorbs the load.
     if let landingProgress {
-      let descent = clamp(landingProgress / 0.82, 0, 1)
+      let descent = clamp(landingProgress / ServeLanding.touchdown, 0, 1)
       return 10 * (1 - descent * descent)
     }
     guard let tossProgress else { return 0 }
@@ -95,6 +106,13 @@ enum ServeMotion {
 /// Blue sets the pre-toss bearing. Swipe length sets the bounce along that bearing.
 enum ServeGeometry {
   static let serviceLine = 5.485
+  // The service marker follows the leading toe from its legal stance to touchdown.
+  static func baselineDepth(server: Int, inside: Double) -> Double {
+    server == 0 ? PracticeEngine.length - inside : inside
+  }
+  static func stanceDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: -0.0508) }
+  static func landingDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: 0.3048) }
+  static func recoveryDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: -0.48) }
 
   static func receivingBaseline(server: Int) -> Double {
     server == 0 ? 0 : PracticeEngine.length
@@ -345,9 +363,10 @@ extension PracticeEngine {
   mutating func prepareSecondServe() {
     let server = scoring.server
     let x = server == 0 ? (scoring.serveFromRight ? 4.8 : 3.43) : (scoring.serveFromRight ? 3.43 : 4.8)
-    players[server].pos = Vec(x: x, y: server == 0 ? 24.6 : -0.8)
+    players[server].pos = Vec(x: x, y: ServeGeometry.stanceDepth(server))
     players[server].destination = players[server].pos
     players[server].velocity = .zero
+    players[server].servedAndLandedAt = nil
     players[server].aim = nil
     let receiver = 1 - server
     players[receiver].swipeDepth = nil

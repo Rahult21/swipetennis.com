@@ -1,0 +1,294 @@
+import XCTest
+import simd
+@testable import TennisCore
+
+final class MatchRealismTests: XCTestCase {
+  func testForegroundClockRecoversElapsedTimeAfterStallsAndResetsAcrossSuspension() {
+    var clock = CourtFrameClock()
+    var advanced = 0.0
+    for now in [0.0,0.016,0.032,0.23,0.246,0.66,0.676,0.692] {
+      let step = clock.advance(to:now)
+      XCTAssertLessThanOrEqual(step,0.25)
+      advanced += step
+    }
+    XCTAssertEqual(advanced,0.692,accuracy:0.000001)
+    clock.reset()
+    XCTAssertEqual(clock.advance(to:300),0)
+    XCTAssertEqual(clock.advance(to:300.033),0.033,accuracy:0.000001)
+  }
+
+  func testGuestSamplesTheHostServeAndBallAtMatchSpeedBetweenPackets() throws {
+    var host = PracticeEngine(settings:.init(local:true,scoring:.tiebreak))
+    host.start()
+    host.requestServe(host.scoring.server)
+    for _ in 0..<110 {
+      host.step(PointReplay.tick)
+      if host.servePreparation?.isTossing == true { break }
+    }
+    for rally in [false,true] {
+      if rally {
+        host.phase = .live
+        host.launch(0,aim:Vec(x:4,y:2),kind:.cross)
+      }
+      let first = host
+      for _ in 0..<12 { host.step(PointReplay.tick) }
+      var window = try XCTUnwrap(CupFrameTransition(from:first,to:host,previousHostTime:first.time))
+      var rendered = host
+      window.advance(0,game:&rendered)
+      XCTAssertEqual(rendered.time,first.time,accuracy:0.00001)
+      for _ in 0..<6 { XCTAssertTrue(window.advance(PointReplay.tick,game:&rendered)) }
+      XCTAssertEqual(rendered.time,first.time+0.05,accuracy:0.00001)
+      if rally {
+        XCTAssertEqual(try XCTUnwrap(rendered.flight?.elapsed),0.05,accuracy:0.00001)
+        XCTAssertEqual(rendered.ball,rendered.worldBall.courtPosition)
+      } else {
+        XCTAssertEqual(try XCTUnwrap(rendered.servePreparation?.tossElapsed),
+                       (first.servePreparation?.tossElapsed ?? 0)+0.05,accuracy:0.001)
+      }
+      window.advance(1,game:&rendered)
+      XCTAssertEqual(rendered.time,host.time,accuracy:0.000001)
+      XCTAssertFalse(window.advance(1,game:&rendered))
+      var disconnected = host
+      disconnected.time += 2
+      XCTAssertNil(CupFrameTransition(from:host,to:disconnected,previousHostTime:host.time))
+    }
+  }
+  func testTossPersistsOneCallAndOnlyTheWinnerCanChooseOnSharedCourt() throws {
+    for face in [CoinFace.heads, .tails] {
+      for heads in [true,false] {
+        for serve in [true,false] {
+          var game = PracticeEngine(settings:.init(local:true,scoring:.tiebreak))
+          game.beginCoinToss()
+          game.callCoin(face,side:1,flip:{ heads })
+          XCTAssertNil(game.openingToss?.call)
+          game.callCoin(face,side:0,flip:{ heads })
+          game.start()
+          XCTAssertEqual(game.phase,.ready)
+          game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+          game.beginCoinToss()
+          game.callCoin(face == .heads ? .tails : .heads,side:0,flip:{ !heads })
+          let winner = (face == .heads) == heads ? 0 : 1
+          XCTAssertEqual(game.openingToss?.winner,winner)
+          game.chooseOpeningServe(serve,side:1-winner)
+          XCTAssertNil(game.openingToss?.server)
+          game.chooseOpeningServe(serve,side:winner)
+          let server = serve ? winner : 1-winner
+          XCTAssertEqual(game.scoring.server,server)
+          game.start()
+          XCTAssertEqual(game.servePreparation?.server,server)
+          XCTAssertNil(game.openingToss)
+          game.scoring.award(1)
+          XCTAssertEqual(game.scoring.server,1-server)
+        }
+      }
+    }
+  }
+
+  func testSoloPlayerMayReceiveWhenOpponentDefersAndSeededScoreKeepsRotation() {
+    var game = PracticeEngine(settings:.init(scoring:.tiebreak))
+    game.scoring.award(1)
+    game.beginCoinToss()
+    game.callCoin(.heads,side:0,flip:{ false })
+    XCTAssertEqual(game.openingToss?.winner,1)
+    XCTAssertEqual(game.openingChooser,0)
+    game.chooseOpeningServe(false,side:0)
+    game.start()
+    XCTAssertEqual(game.scoring.server,1)
+    XCTAssertEqual(game.scoring.points,[0,1])
+    game.scoring.award(1)
+    XCTAssertEqual(game.scoring.server,1)
+    game.scoring.award(1)
+    XCTAssertEqual(game.scoring.server,0)
+  }
+
+  func testCupGuestWithoutTossControlsCanReceiveOrServeAfterReconnect() throws {
+    for serves in [false,true] {
+      var host = PracticeEngine(settings:.init(local:true,scoring:.tiebreak))
+      host.beginCoinToss(guestDefers:true)
+      host.callCoin(.heads,side:0,flip:{false})
+      host = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(host))
+      XCTAssertEqual(host.openingToss?.winner,1)
+      XCTAssertEqual(host.openingChooser,0)
+      host.chooseOpeningServe(serves,side:0)
+      host.start()
+      XCTAssertEqual(host.servePreparation?.server,serves ? 0 : 1)
+    }
+  }
+
+  func testFirstAndSecondServePlantAtTheLineThenRecoverWithoutInput() throws {
+    for side in 0...1 {
+      for second in [false,true] {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.scoring = PracticeScore(format:.tennis,firstServer:side)
+        game.start()
+        if second { game.prepareSecondServe() }
+        let sign: Double = side == 0 ? -1 : 1
+        let baseline = side == 0 ? PracticeEngine.length : 0
+        func inside(_ value: Double) -> Double { (value-baseline)*sign }
+        XCTAssertEqual(inside(game.players[side].pos.y),-0.0508,accuracy:0.00001)
+        game.setUpTestServe(side)
+        let tick = 1.0/120
+        while game.phase == .serving { game.step(tick,interactiveRally:true,random:{0.9}) }
+        let landing = try XCTUnwrap(game.serveLanding)
+        XCTAssertEqual(inside(landing.to.y),0.3048,accuracy:0.00001)
+        XCTAssertLessThan(inside(game.players[side].destination.y),0)
+        var deepest = inside(game.players[side].pos.y)
+        for _ in 0..<108 {
+          game.step(tick,interactiveRally:true,random:{0.9})
+          deepest = max(deepest,inside(game.players[side].pos.y))
+        }
+        XCTAssertEqual(deepest,0.3048,accuracy:0.001)
+        XCTAssertLessThan(inside(game.players[side].pos.y),0)
+        XCTAssertNotNil(game.players[side].servedAndLandedAt)
+        XCTAssertEqual(ServeMotion.recoveryHop(after:0),0,accuracy:0.000001)
+        XCTAssertEqual(ServeMotion.recoveryHop(after:0.13),0.076,accuracy:0.000001)
+        XCTAssertEqual(ServeMotion.recoveryHop(after:0.26),0,accuracy:0.000001)
+      }
+    }
+  }
+
+  func testOlderSavedServeResumesAtTheLineWithoutRestartingTheTossOrFlight() throws {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.scoring = PracticeScore(format:.tennis,firstServer:side)
+      game.start()
+      let oldStance = Vec(x:game.players[side].pos.x,y:side == 0 ? 24.6 : -0.8)
+      game.players[side].pos = oldStance
+      game.players[side].destination = oldStance
+      game.servePreparation?.tossElapsed = 0.38
+      let target = game.servePreparation!.target
+      game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+      game.restoreCourtFootwork()
+      XCTAssertEqual(game.players[side].pos.y,ServeGeometry.stanceDepth(side))
+      XCTAssertEqual(game.servePreparation?.tossElapsed,0.38)
+      XCTAssertEqual(game.servePreparation?.target,target)
+
+      game.phase = .live
+      game.servePreparation = nil
+      game.launch(side,aim:target,kind:.cross,serve:true)
+      let oldPlant = Vec(x:oldStance.x,y:side == 0 ? PracticeEngine.length-0.65 : 0.65)
+      game.serveLanding = ServeLanding(server:side,from:oldStance,to:oldPlant,elapsed:0.21)
+      game.players[side].destination = oldPlant
+      let release = game.flight?.launchPosition
+      game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+      game.restoreCourtFootwork()
+      let landing = try XCTUnwrap(game.serveLanding)
+      XCTAssertEqual(landing.elapsed,0.21)
+      XCTAssertEqual(landing.to.y,ServeGeometry.landingDepth(side))
+      XCTAssertEqual(game.players[side].pos,landing.position)
+      XCTAssertEqual(game.players[side].destination.y,ServeGeometry.recoveryDepth(side))
+      XCTAssertEqual(game.flight?.launchPosition,release)
+      XCTAssertEqual(game.flight?.landing,target)
+    }
+  }
+
+  func testWalkFromFinalPositionsMeetsAtNetWithBothPalmsAndKeepsCameraOnPlayers() {
+    let positions = [Vec(x:0.35,y:25.6),Vec(x:6.5,y:3.25)]
+    let walk = MatchHandshake(starts:positions,ball:.zero)
+    let first = walk.frame(at:0), clasp = walk.frame(at:walk.arrival+1.04)
+    XCTAssertGreaterThan(walk.arrival,7)
+    XCTAssertLessThan(simd_distance(clasp.near[.grip],clasp.far[.grip]),0.002)
+    XCTAssertEqual(clasp.near[.grip].z,Float(PracticeEngine.net),accuracy:0.001)
+    for (i,body) in [first.near,first.far].enumerated() {
+      let center = ((body[.leftHip]+body[.rightHip])*0.5).courtPosition
+      XCTAssertLessThan(center.distance(to:positions[i]),0.14)
+    }
+    for aspect: Float in [0.46,2.12] {
+      for t in stride(from:0.0,through:walk.arrival,by:0.1) {
+        let camera = walk.camera(at:t,aspect:aspect,reduceMotion:false)
+        let frame = walk.frame(at:t)
+        for body in [frame.near,frame.far] {
+          for joint in [BodyJoint.head,.leftShoe,.rightShoe] {
+            let pixel = camera.projected(body[joint],aspect:aspect)
+            XCTAssertLessThan(max(abs(pixel.x),abs(pixel.y)),1)
+          }
+        }
+      }
+    }
+  }
+
+  func testWindMovesFreeFabricInTheSameCourtDirectionAndRespectsReduceMotion() {
+    let here = Vec(x:4,y:12)
+    var near = AthletePose(), far = AthletePose(), next = AthletePose(), still = AthletePose()
+    near.applyBreeze(at:4,position:here,side:0,venue:.lawn,reduceMotion:false)
+    far.applyBreeze(at:4,position:here,side:1,venue:.lawn,reduceMotion:false)
+    next.applyBreeze(at:5.25,position:here,side:0,venue:.lawn,reduceMotion:false)
+    still.applyBreeze(at:4,position:here,side:0,venue:.lawn,reduceMotion:true)
+    XCTAssertEqual(near.hemDrift,far.hemDrift)
+    XCTAssertEqual(near.hairSway,-far.hairSway)
+    XCTAssertGreaterThan(simd_length(near.hemDrift-next.hemDrift),0.001)
+    XCTAssertLessThan(simd_length(near.hemDrift),0.04)
+    XCTAssertEqual(still.hemDrift,.zero)
+    XCTAssertEqual(still.hairSway,.zero)
+  }
+
+  func testBothPlayersExchangeGreetingsBeforeLeavingTheNet() throws {
+    for winner in 0...1 {
+      let walk = MatchHandshake(starts:[Vec(x:1.5,y:22), Vec(x:6,y:2)],ball:.zero,firstSpeaker:winner)
+      XCTAssertNil(walk.greeting(at:walk.arrival))
+      for line in [MatchHandshake.Greeting.thanks,.reply] {
+        let t = walk.arrival+line.start+0.55
+        let greeting = try XCTUnwrap(walk.greeting(at:t))
+        XCTAssertEqual(greeting.line,line)
+        XCTAssertEqual(greeting.speaker,line == .thanks ? winner : 1-winner)
+        let frame = walk.frame(at:t)
+        let players = [frame.near,frame.far]
+        XCTAssertGreaterThan(players[greeting.speaker].jawOpen,0.08)
+        XCTAssertLessThan(players[1-greeting.speaker].jawOpen,0.01)
+        for aspect: Float in [0.46,2.12] {
+          let camera = walk.camera(at:t,aspect:aspect,reduceMotion:false)
+          for body in players {
+            let head = camera.projected(body[.head],aspect:aspect)
+            let hand = camera.projected(body[.grip],aspect:aspect)
+            XCTAssertLessThan(max(abs(head.x),abs(head.y),abs(hand.x),abs(hand.y)),1)
+          }
+        }
+      }
+      XCTAssertNil(walk.greeting(at:walk.arrival+4.0))
+    }
+  }
+
+  func testPlayerSettlesOverPlantedFeetWithoutFoldingTheRacketDuringApplause() throws {
+    let serve = try XCTUnwrap(StrokeStudioClip(.serve))
+    let original = try XCTUnwrap(serve.frame(serve.contactTime+0.40)).near
+    for side in 0...1 {
+      for t in stride(from:0.0, through:1.3, by:1.0/120) {
+        var pose = original
+        pose.settleForApplause(at:t,side:side)
+        pose.saluteCrowd(at:t,reduceMotion:false)
+        XCTAssertEqual(pose[.leftShoe],original[.leftShoe])
+        XCTAssertEqual(pose[.rightShoe],original[.rightShoe])
+        XCTAssertEqual(simd_distance(pose[.grip],pose[.strings]),0.49,accuracy:0.001)
+        XCTAssertEqual(simd_distance(pose[.strings],pose[.racketEdge]),0.132,accuracy:0.001)
+        if t >= 1 {
+          let support = (pose[.leftShoe]+pose[.rightShoe])/2
+          let hips = (pose[.leftHip]+pose[.rightHip])/2
+          XCTAssertLessThan(hypot(support.x-hips.x,support.z-hips.z),0.10)
+          XCTAssertGreaterThan(pose[.leftHand].y,pose[.head].y)
+        }
+      }
+    }
+  }
+
+  func testBothPlayersReactToAnEasyNetMiss() throws {
+    for hitter in 0...1 {
+      for stroke in [TennisStrokeStyle.volley, .overhead] {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.phase = .live
+        game.launch(hitter,aim:Vec(x:4,y:7),kind:.cross)
+        game.flight?.stroke = stroke
+        game.flight?.fault = "net"
+        game.end(1-hitter,reason:"Net",tip:"",random:{0.6})
+        game.pointResolution?.elapsed = 0.55
+        var performance = CourtPerformance(game:game)
+        performance.update(game:game,dt:PointReplay.tick)
+        let frame = try XCTUnwrap(performance.frame)
+        let missed = hitter == 0 ? frame.near : frame.far
+        let won = hitter == 0 ? frame.far : frame.near
+        XCTAssertGreaterThan(missed.smile.x-missed.smile.y,0.3)
+        XCTAssertGreaterThan(won.smile.x,0.7)
+        XCTAssertEqual(won.smile.x,won.smile.y,accuracy:0.001)
+      }
+    }
+  }
+}

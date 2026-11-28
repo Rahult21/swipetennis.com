@@ -115,4 +115,39 @@ final class PracticeMatchSlotTests: XCTestCase {
     XCTAssertThrowsError(try slot.save(other, owner: "B"))
     XCTAssertEqual(slot.match(for: "A")?.id, game.coach.sessionID)
   }
+
+  @MainActor func testQueuedPointSavesCannotRestoreAReplacedOrDiscardedMatch() async throws {
+    let file = try temporaryFile()
+    let slot = PracticeMatchSlot(file:file)
+    var first = PracticeEngine(settings:.init())
+    first.start()
+    for i in 0..<12 {
+      first.time = Double(i)
+      try slot.save(first,owner:"A",onBackgroundFailure:{ XCTFail($0.localizedDescription) })
+    }
+    var replacement = PracticeEngine(settings:.init())
+    replacement.beginCoinToss()
+    replacement.callCoin(.tails,side:0,flip:{false})
+    try slot.save(replacement,owner:"B")
+    let restored = try XCTUnwrap(PracticeMatchSlot(file:file).match(for:"B"))
+    XCTAssertEqual(restored.engine.openingToss?.winner,0)
+    XCTAssertEqual(restored.id,replacement.coach.sessionID)
+    try slot.save(replacement,owner:"B",onBackgroundFailure:{ XCTFail($0.localizedDescription) })
+    try slot.discard(replacement.coach.sessionID,owner:"B")
+    XCTAssertNil(PracticeMatchSlot(file:file).saved)
+  }
+
+  @MainActor func testFailedBackgroundWriteReportsAndExplicitSaveRetries() async throws {
+    let file = try temporaryFile()
+    let slot = PracticeMatchSlot(file:file)
+    try FileManager.default.createDirectory(at:file,withIntermediateDirectories:false)
+    var game = PracticeEngine(settings:.init())
+    game.start()
+    let failed = expectation(description:"The court is informed of the storage failure")
+    try slot.save(game,owner:"A",onBackgroundFailure:{ _ in failed.fulfill() })
+    await fulfillment(of:[failed],timeout:3)
+    try FileManager.default.removeItem(at:file)
+    try slot.save(game,owner:"A")
+    XCTAssertEqual(PracticeMatchSlot(file:file).saved?.id,game.coach.sessionID)
+  }
 }

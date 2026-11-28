@@ -93,6 +93,7 @@ def source_bone(name):
     if stem.startswith(("spine","pelvis","root")):
         return "pelvis"
     if stem == "oculi01": return "brow"+side
+    if side and stem == "oris03": return "lipCorner"+side
     if stem in ("risorius03", "levator05"): return "cheek"+side
     if stem == "orbicularis03": return "lidTop"+side
     if stem == "orbicularis04": return "lidBottom"+side
@@ -292,6 +293,8 @@ class Athlete:
         for side in "LR":
             self.anchors["brow"+side] = pivot("oculi01."+side)
             self.anchors["cheek"+side] = pivot("risorius03."+side)
+            self.anchors["lipCorner"+side] = pivot("oris03."+side)
+            self.anchors["hem"+side] = self.anchors["thigh"+side]
             self.anchors["lidTop"+side] = pivot("orbicularis03."+side)
             self.anchors["lidBottom"+side] = pivot("orbicularis04."+side)
             for seam, joint in [("deltoid","upperArm"),("elbowCap","forearm"),("hipCap","thigh"),("kneeCap","shin")]:
@@ -299,6 +302,8 @@ class Athlete:
                     self.anchors[seam+suffix+side] = self.anchors[joint+side]
         self.anchors.update(digit_anchors)
         self.shorts_length = .185 if model == "female" else .215
+        head = self.anchors["head"]
+        self.anchors["crown"] = (0.,head[1]+.069,head[2])
         self.hair = "ponytail01" if model == "female" else "short01"
         self.brow = "eyebrow005" if model == "female" else "eyebrow009"
         self.parts = {}
@@ -366,6 +371,16 @@ class Athlete:
                 subprocess.run(args,check=True)
 
     def emit(self, name, vertices):
+        if name in ("Shorts", "Skort"):
+            cloth = []
+            for v in vertices:
+                # Keep every original weight, including the blended fabric
+                # between the legs. The hem bones pivot at the hip so the
+                # wind naturally moves the free edge more than the waistband.
+                weights = {("hem"+joint[-1] if joint in ("thighL","thighR") else joint):value
+                           for joint,value in v.weights.items()}
+                cloth.append(Vertex(v.position,v.uv,weights))
+            vertices = cloth
         if name not in self.parts:
             self.parts[name] = Part(name)
         self.parts[name].add(vertices)
@@ -415,6 +430,9 @@ class Athlete:
                 mapped[i] = (point[0],point[1],point[2]-clearance*10)
                 skinning.append({"head":1-hangs,"tailBase":hangs*(1-tip),
                                  "tailTip":hangs*tip*.55,"chest":hangs*tip*.45})
+                if self.model == "male":
+                    loose = min(.85,max(0.,(y-head[1]-.068)/.075))
+                    skinning[-1] = {"head":1-loose,"crown":loose}
         if kind == "Teeth":
             weights = [sum(w for key,w in v.items() if key == "jaw") for v in skinning]
             adjacency = defaultdict(set)

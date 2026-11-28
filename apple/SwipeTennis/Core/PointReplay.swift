@@ -76,7 +76,11 @@ struct PointReplay {
   private var cuts: Set<Int> = []
   private var gap = true
   private(set) var ceremonyStart: Double?
-  var duration: Double { Double(max(0, frames.count - 1)) * Self.tick }
+  private(set) var handshake: MatchHandshake?
+  var duration: Double {
+    if let ceremonyStart, let handshake { return ceremonyStart + handshake.duration }
+    return Double(max(0, frames.count - 1)) * Self.tick
+  }
   var canPlay: Bool { !strikes.isEmpty && frames.count > 1 }
   var opening: Double {
     if let winner = strikes.last, let power = winner.power {
@@ -169,6 +173,7 @@ struct PointReplay {
   }
 
   func frame(at seconds: Double) -> RallyFrame? {
+    if let start = ceremonyStart, seconds >= start, let handshake { return handshake.frame(at: seconds - start) }
     guard let (left,right,t) = samples(at:seconds) else { return nil }
     return left == right ? frames[left] : frames[left].blended(to:frames[right],by:t)
   }
@@ -252,40 +257,16 @@ struct CourtPerformance {
 }
 
 extension PointReplay {
-  /// Cut to the final two steps at the net. This ceremony never advances the match clock.
-  mutating func appendHandshake() {
-    guard ceremonyStart == nil, let last = frames.last else { return }
-    cuts.insert(frames.count)
-    let start = duration + Self.tick
-    ceremonyStart = start
-    var model = PracticeEngine(settings:.init(local:true))
-    var athletes = [AthleteMotion(),AthleteMotion()]
-    for sample in 0...Int(MatchCeremony.duration / Self.tick) {
-      let t = Double(sample)*Self.tick
-      model.time = t
-      let reach = Float(StrokeAnimation.ease((t-0.78)/0.45) * (1-StrokeAnimation.ease((t-1.82)/0.41)))
-      var pair = [AthletePose]()
-      for side in 0...1 {
-        let sign:Double = side == 0 ? 1 : -1
-        let distance = MatchCeremony.distanceToNet(at:t)
-        // After releasing hands the pair walk along their own side of the net.
-        let leave = StrokeAnimation.ease((t-2.26)/2.80)
-        let x = 4.115-sign*0.14
-        let feet = Vec(x:x+2.7*leave,y:PracticeEngine.net+sign*distance)
-        let walkFrame = Vec(x:x,y:feet.y-sign*2.7*leave)
-        model.players[side].pos = walkFrame
-        model.players[side].destination = Vec(x:x,y:PracticeEngine.net+sign*(0.54-(t<2.26 ? 0 : 2.7)))
-        let stride = clamp((t-2.26)/2.80,0,1)
-        let entering = 1.18*6*max(0,t/1.05)*max(0,1-t/1.05)/1.05
-        let leaving = 2.7*6*stride*(1-stride)/2.80
-        model.players[side].velocity = Vec(x:0,y:-sign*(entering+leaving))
-        var pose = athletes[side].sample(game:model,side:side,hit:false,dt:Self.tick,reduceMotion:false)
-        let meet = CourtPoint3D(4.115,1.19 + 0.027*sin(Float(t-1.22)*15),Float(PracticeEngine.net))
-        pose.walkToHandshake(from:walkFrame.world(),at:feet.world(),turn:Float(StrokeAnimation.ease((t-2.09)/0.64)),
-                             side:side,depart:Float(leave),reach:reach,meet:meet)
-        pair.append(pose)
-      }
-      frames.append(RallyFrame(near:pair[0],far:pair[1],ball:last.ball))
+  mutating func appendHandshake(from positions: [Vec]? = nil, finalFrame: RallyFrame? = nil, venue: TennisVenue = .harbor,
+                                winner: Int = 0) {
+    guard ceremonyStart == nil else { return }
+    let last = finalFrame ?? frames.last
+    let feet = positions ?? last.map { frame in
+      [frame.near,frame.far].map { (($0[.leftShoe]+$0[.rightShoe])*0.5).courtPosition }
     }
+    guard let feet, feet.count == 2 else { return }
+    ceremonyStart = frames.isEmpty ? 0 : duration + Self.tick
+    handshake = MatchHandshake(starts: feet, ball: last?.ball ?? .zero, venue:venue, startTime:last?.near.sampleTime ?? 0,
+                               firstSpeaker:winner)
   }
 }

@@ -5,6 +5,8 @@ import UIKit
 @MainActor final class ArenaCourtside {
   private let tickers: [ModelEntity]
   private var tickerFrame: Int?
+  private let flags: [(pole: Entity, panels: [Entity])]
+  private var windFrame: Int?
   private let scores: [ModelEntity]
   private let radars: [ModelEntity]
   private let umpireHead: Entity?
@@ -23,6 +25,10 @@ import UIKit
   }
 
   init(court: Entity) {
+    flags = (0...1).compactMap { end in
+      guard let pole = court.findEntity(named:"wind-flag-" + String(end)) else { return nil }
+      return (pole, (0..<3).compactMap { pole.findEntity(named:"fabric-" + String($0)) })
+    }
     tickers = (0..<5).flatMap { ad in
       (0...1).compactMap { end in court.findEntity(named: "ad-ticker-\(ad)-\(end)") as? ModelEntity }
     }
@@ -42,6 +48,26 @@ import UIKit
       let u = Float(frame) / 24 * 0.17 * material.textureCoordinateTransform.scale.x
       material.textureCoordinateTransform.offset.x = u.truncatingRemainder(dividingBy: 1)
       face.model?.materials = [material]
+    }
+  }
+
+  func moveFlags(at time: Double, venue: TennisVenue, reduceMotion: Bool) {
+    let frame = reduceMotion ? -1 : Int(time*20)
+    guard frame != windFrame else { return }
+    windFrame = frame
+    let t = reduceMotion ? 0 : Double(frame)/20
+    for (pole, panels) in flags {
+      let wind = venue.breeze(at:t,position:pole.position.courtPosition)
+      pole.orientation = simd_quatf(angle:-atan2(wind.y,wind.x),axis:[0,1,0])
+      let strength = simd_length(wind)
+      for (i, panel) in panels.enumerated() {
+        // A ripple travels away from the luff. Each joint carries the next
+        // segment so the cloth stays connected to the pole in a lull.
+        let wave: Float = reduceMotion ? 0 : sin(Float(t)*4.4+pole.position.z*0.3-Float(i)*1.1)
+        let yaw = wave*(0.08+0.15*Float(i))*strength
+        let sag = (1-strength)*(i == 0 ? -0.34 : -0.19)
+        panel.orientation = simd_quatf(angle:yaw,axis:[0,1,0])*simd_quatf(angle:sag,axis:[0,0,1])
+      }
     }
   }
 
@@ -151,6 +177,30 @@ import UIKit
   }
 
   static func build(scenery: Entity, ends: [Entity]) {
+    for (end, stand) in ends.enumerated() {
+      let top = CourtPoint3D(end == 0 ? -9.8 : 18.0, 9.5, end == 0 ? -17.5 : 41.3)
+      let mast = ReplayMeshLines()
+      mast.line(top-[0,4.5,0],top+[0,0.32,0],radius:0.035)
+      stand.addChild(mast.model(color:.lightGray))
+      let flag = Entity()
+      flag.name = "wind-flag-" + String(end)
+      flag.position = top
+      stand.addChild(flag)
+      var previous = flag
+      for i in 0..<3 {
+        let cloth = ReplayMeshLines()
+        let h = Float(3-i)*0.105, next = max(0.012,h-0.105)
+        let a = CourtPoint3D(0,h,0), b = CourtPoint3D(0.45,next,0)
+        let c = CourtPoint3D(0.45,-next,0), d = CourtPoint3D(0,-h,0)
+        cloth.panel(a,b,c,d,facing:[0,0,1])
+        cloth.panel(d,c,b,a,facing:[0,0,-1])
+        let panel = cloth.model(color: i == 1 ? .white : UIColor(red:0.81,green:0.45,blue:0.20,alpha:1))
+        panel.name = "fabric-" + String(i)
+        panel.position.x = i == 0 ? 0.035 : 0.45
+        previous.addChild(panel)
+        previous = panel
+      }
+    }
     let ads: [(String,String,UIColor)] = [
       ("RPSXO","most fun apple watch game",UIColor(red:0.17,green:0.12,blue:0.40,alpha:1)),
       ("Play Judgement,","most addictive family card game",UIColor(red:0.35,green:0.085,blue:0.13,alpha:1)),
@@ -181,12 +231,19 @@ import UIKit
       mount.addChild(strip)
     }
     let chair = crew(.umpire), judge = crew(.line), attendant = crew(.ball)
+    chair.name = "chair-official"
     func place(_ figure: Entity,_ atPoint: CourtPoint3D,_ yaw: Float,_ parent: Entity) {
       let copy = figure.clone(recursive:true)
       copy.position = atPoint; copy.orientation = simd_quatf(angle:yaw,axis:[0,1,0])
       parent.addChild(copy)
     }
     place(chair,[11.10,2.315,11.80],.pi/2,scenery)
+    let official = crew(.toss)
+    official.name = "toss-official"
+    official.position = [5.17,0,12.34]
+    official.orientation = simd_quatf(angle: .pi/2, axis: [0,1,0])
+    official.isEnabled = false
+    scenery.addChild(official)
     for end in 0...1 {
       let sign: Float = end == 0 ? 1 : -1
       let yaw: Float = end == 0 ? 0 : .pi
@@ -264,12 +321,13 @@ import UIKit
     return (material, Float(width))
   }
 
-  private enum Role { case umpire, line, ball }
+  private enum Role { case umpire, toss, line, ball }
 
   /// All uniforms and limbs are built once per role. The chair pose uses
   /// the seat as its origin. Standing and kneeling figures use the sole.
   private static func crew(_ role: Role) -> Entity {
     let shirt = ReplayMeshLines(), skin = ReplayMeshLines(), pants = ReplayMeshLines(), trim = ReplayMeshLines()
+    let tossArm = Entity()
     let seated = role == .umpire, kneeling = role == .ball
     let hips: Float = seated ? 0.07 : kneeling ? 0.60 : 0.88
     let lean: Float = seated ? -0.04 : kneeling ? -0.25 : -0.15
@@ -297,17 +355,31 @@ import UIKit
       lower.line(knee,ankle,radius:kneeling ? 0.056 : 0.066)
       trim.oval(ankle+[0,-0.03,-0.052],radii:[0.069,0.057,0.133])
       let shoulder = pelvis+[side*0.172,0.408,lean]
-      let elbow = shoulder+[side*0.067,-0.235,-0.07]
-      let hand = seated ? knee+[0,0.13,0.06] : kneeling ? elbow+[-side*0.10,-0.22,-0.14] : knee+[0,0.20,-0.03]
+      let tossing = role == .toss && side > 0
+      let elbow = shoulder+[side*0.067,-0.235,tossing ? -0.15 : -0.07]
+      let hand = tossing ? elbow+[-0.11,0.045,-0.215] : seated ? knee+[0,0.13,0.06] : kneeling ? elbow+[-side*0.10,-0.22,-0.14] : knee+[0,0.20,-0.03]
       let sleeve = shoulder+(elbow-shoulder)*0.62
       shirt.oval(shoulder,radii:[0.083,0.076,0.081])
       shirt.line(shoulder,sleeve,radius:0.081); skin.line(sleeve,elbow,radius:0.054)
-      skin.line(elbow,hand,radius:0.047); skin.oval(hand,radii:[0.042,0.061,0.047])
+      if tossing {
+        let forearm = ReplayMeshLines()
+        forearm.line(.zero,hand-elbow,radius:0.045)
+        forearm.oval(hand-elbow,radii:[0.046,0.026,0.066])
+        tossArm.name = "coin-forearm"
+        tossArm.position = elbow
+        tossArm.addChild(forearm.model(color:UIColor(red:0.55,green:0.33,blue:0.22,alpha:1)))
+        let palm = Entity()
+        palm.name = "coin-palm"; palm.position = hand-elbow+[0,0.029,-0.018]
+        tossArm.addChild(palm)
+      } else {
+        skin.line(elbow,hand,radius:0.047); skin.oval(hand,radii:[0.042,0.061,0.047])
+      }
     }
     let root = Entity()
+    if role == .toss { root.addChild(tossArm) }
     root.addChild(shirt.model(color:kneeling ? .init(red:0.09,green:0.18,blue:0.27,alpha:1) : .init(red:0.46,green:0.70,blue:0.77,alpha:1)))
     root.addChild(pants.model(color:UIColor(red:0.105,green:0.14,blue:0.19,alpha:1)))
-    let tone: UIColor = seated ? .init(red:0.55,green:0.33,blue:0.22,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
+    let tone: UIColor = seated || role == .toss ? .init(red:0.55,green:0.33,blue:0.22,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
     root.addChild(skin.model(color:tone))
     let head = Entity()
     head.name = seated ? "chair-umpire-head" : "crew-head"

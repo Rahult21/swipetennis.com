@@ -8,19 +8,23 @@ struct ReplayReview: Identifiable {
   let side: Int
   let venue: TennisVenue?
   let winner: Int
+  let names: [String]
   let broadcast: PointBroadcast
   let automatic: Bool
   let stadium: CourtReplayView?
   init(clip: PointReplay, game: PracticeEngine, side: Int = 0,
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
+    names = [game.name(0), game.name(1)]
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
     additionalSmash = clip.additionalSmash(for:winner)
     var shot = clip.winningShot(for:winner)
     let hit = clip.strikes.last
     let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
     broadcast = PointBroadcast(shot, celebration: localWinner || (automatic && game.pointResolution?.celebration == .saluteCrowd) ? game.pointResolution?.celebration : nil)
-    if game.phase == .finished && !automatic { shot.appendHandshake() }
+    if game.phase == .finished {
+      shot.appendHandshake(from: game.players.map(\.pos), finalFrame: clip.frames.last, venue:game.settings.matchVenue, winner:winner)
+    }
     self.clip = shot
     surface = game.settings.surface
     venue = game.settings.matchVenue
@@ -72,7 +76,8 @@ private struct ReplayPlayback: View {
     _offset = State(initialValue: 0)
   }
   private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
-  private var length: Double { review.automatic ? broadcast.duration : clip.duration }
+  private var shotDuration: Double { clip.canPlay ? broadcast.duration : 0 }
+  private var length: Double { review.automatic ? shotDuration + (clip.handshake?.duration ?? 0) : clip.duration }
   private var cursor: Double {
     let elapsed = offset + (anchor.map { max(0, clock - $0) * (review.automatic ? 1 : PointReplay.speed) } ?? 0)
     if looping, let window = clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
@@ -96,85 +101,122 @@ private struct ReplayPlayback: View {
     String(format: "%d:%04.1f", Int(time) / 60, time.truncatingRemainder(dividingBy: 60))
   }
 
-  var body: some View {
-    VStack(spacing: 0) {
-      header
-      TimelineView(.animation(minimumInterval: 1.0 / 60, paused: anchor == nil)) { _ in
-        let elapsed = cursor
-        let reacting = review.automatic && elapsed < broadcast.reactionDuration
-        let time = review.automatic ? broadcast.sourceTime(at:elapsed) : elapsed
-        ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-          playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium) {
-            ready = true
-            if (review.automatic || !reduceMotion) && phase == .active { play() }
+  private var viewport: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 60, paused: anchor == nil)) { _ in
+      let elapsed = cursor
+      let reacting = review.automatic && elapsed < broadcast.reactionDuration
+      let closing = review.automatic && elapsed >= shotDuration
+      let time = review.automatic ? (closing ? (clip.ceremonyStart ?? broadcast.end) + elapsed - shotDuration
+        : broadcast.sourceTime(at:elapsed)) : elapsed
+      ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
+        playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium) {
+          ready = true
+          if (review.automatic || !reduceMotion) && phase == .active { play() }
+        }
+        .overlay { if !ready { ProgressView().tint(.white).padding(14).background(.black.opacity(0.52),in:Circle()).accessibilityLabel("Preparing replay") } }
+        .overlay(alignment: .bottom) {
+          if let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
+            VStack(spacing: 3) {
+              Text(review.names[greeting.speaker]).font(.caption.bold()).foregroundStyle(.mint)
+              Text(greeting.line.words)
+                .font(.subheadline.weight(.semibold))
+            }.multilineTextAlignment(.center).foregroundStyle(.white)
+              .padding(.horizontal, 14).padding(.vertical, 8)
+              .background(.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 12))
+              .padding(.bottom, 10).accessibilityElement(children:.combine)
+              .accessibilityIdentifier(greeting.line == .thanks ? "netGreetingFirst" : "netGreetingReply")
           }
-          .overlay { if !ready { ProgressView().tint(.white).padding(14).background(.black.opacity(0.52),in:Circle()).accessibilityLabel("Preparing replay") } }
-          .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
-          .onChange(of: elapsed >= length) { _, ended in if ended { pause(); if review.automatic { close() } } }
+        }
+        .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
+        .onChange(of: elapsed >= length) { _, ended in if ended { pause(); if review.automatic { close() } } }
+    }
+  }
+
+  private func controls(sideBySide: Bool) -> some View {
+    VStack(spacing: 10) {
+      let columns = Array(repeating:GridItem(.flexible(),spacing:4),count:sideBySide ? 2 : ReplayAngle.allCases.count)
+      LazyVGrid(columns:columns,spacing:4) {
+        ForEach(ReplayAngle.allCases, id: \.self) { view in
+          Button { angle = view } label: {
+            Text(view.rawValue).font(.subheadline.weight(.semibold))
+              .frame(maxWidth: .infinity, minHeight: 44)
+              .foregroundStyle(view == angle ? Color.white : Color.primary)
+              .background(view == angle ? Color(red: 0.10, green: 0.38, blue: 0.29) : .clear, in: Capsule())
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(view == angle ? .isSelected : [])
+          .accessibilityIdentifier("replayCamera\(view.rawValue)")
+        }
       }
-      if !review.automatic {
+      .padding(3).background(.quaternary, in: RoundedRectangle(cornerRadius:sideBySide ? 18 : 28))
+      TimelineView(.animation(minimumInterval: 0.1, paused: anchor == nil)) { _ in
+        let time = cursor
         VStack(spacing: 10) {
-          HStack(spacing: 4) {
-            ForEach(ReplayAngle.allCases, id: \.self) { view in
-              Button { angle = view } label: {
-                Text(view.rawValue).font(.subheadline.weight(.semibold))
-                  .frame(maxWidth: .infinity, minHeight: 44)
-                  .foregroundStyle(view == angle ? Color.white : Color.primary)
-                  .background(view == angle ? Color(red: 0.10, green: 0.38, blue: 0.29) : .clear, in: Capsule())
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              .accessibilityAddTraits(view == angle ? .isSelected : [])
-              .accessibilityIdentifier("replayCamera\(view.rawValue)")
+          HStack(spacing: 12) {
+            Button {
+              if anchor != nil { pause() } else { play() }
+            } label: {
+              Image(systemName: anchor != nil ? "pause.fill" : time >= clip.duration ? "arrow.counterclockwise" : "play.fill")
+                .frame(width: 44,height: 44)
+            }.accessibilityLabel(anchor != nil ? "Pause replay" : "Play replay")
+              .accessibilityIdentifier("replayPlay")
+            if let window = clip.contactWindow {
+              Button {
+                if looping { let here = cursor; looping = false; seek(here) }
+                else { looping = true; seek(window.lowerBound); play() }
+              } label: {
+                Image(systemName:"repeat.1").frame(minWidth:34,minHeight:44)
+              }.foregroundStyle(looping ? Color.accentColor : Color.secondary)
+                .accessibilityLabel(looping ? "Stop looping contact" : "Loop racket contact")
+                .accessibilityAddTraits(looping ? .isSelected : [])
+                .accessibilityIdentifier("loopContact")
             }
+            Slider(value: Binding(get: { time }, set: { looping = false; seek($0) }), in: 0...max(PointReplay.tick,clip.duration)) { editing in
+              if editing { resumeAfterScrub = anchor != nil; pause() }
+              else if resumeAfterScrub { resumeAfterScrub = false; play() }
+            }.accessibilityLabel("Point timeline").accessibilityValue(timeText(time))
+            Text("0.5×").font(.subheadline.bold().monospacedDigit())
           }
-          .padding(3).background(.quaternary, in: Capsule())
-          TimelineView(.animation(minimumInterval: 0.1, paused: anchor == nil)) { _ in
-            let time = cursor
-            VStack(spacing: 10) {
-              HStack(spacing: 12) {
-                Button {
-                  if anchor != nil { pause() } else { play() }
-                } label: {
-                  Image(systemName: anchor != nil ? "pause.fill" : time >= clip.duration ? "arrow.counterclockwise" : "play.fill")
-                    .frame(width: 44,height: 44)
-                }.accessibilityLabel(anchor != nil ? "Pause replay" : "Play replay")
-                  .accessibilityIdentifier("replayPlay")
-                if let window = clip.contactWindow {
-                  Button {
-                    if looping { let here = cursor; looping = false; seek(here) }
-                    else { looping = true; seek(window.lowerBound); play() }
-                  } label: {
-                    Image(systemName:"repeat.1").frame(minWidth:34,minHeight:44)
-                  }.foregroundStyle(looping ? Color.accentColor : Color.secondary)
-                    .accessibilityLabel(looping ? "Stop looping contact" : "Loop racket contact")
-                    .accessibilityAddTraits(looping ? .isSelected : [])
-                    .accessibilityIdentifier("loopContact")
-                }
-                Slider(value: Binding(get: { time }, set: { looping = false; seek($0) }), in: 0...max(PointReplay.tick,clip.duration)) { editing in
-                  if editing { resumeAfterScrub = anchor != nil; pause() }
-                  else if resumeAfterScrub { resumeAfterScrub = false; play() }
-                }.accessibilityLabel("Point timeline").accessibilityValue(timeText(time))
-                Text("0.5×").font(.subheadline.bold().monospacedDigit())
-              }
-              HStack {
-                Text(timeText(time)).accessibilityIdentifier("replayTime")
-                Spacer()
-                if let contact = clip.strikes.last {
-                  Button("Contact", systemImage:"scope") { inspect(contact.time) }
-                    .accessibilityLabel("Freeze at racket contact").accessibilityIdentifier("freezeContact")
-                }
-                if let bounce = clip.lastShotBounceTime {
-                  Button("Bounce", systemImage:"smallcircle.filled.circle") { inspect(bounce) }
-                    .accessibilityLabel("Freeze at ball bounce").accessibilityIdentifier("freezeBounce")
-                }
-                Spacer()
-                Text(timeText(clip.duration))
-              }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          HStack {
+            Text(timeText(time)).accessibilityIdentifier("replayTime")
+            Spacer()
+            if let contact = clip.strikes.last {
+              Button("Contact", systemImage:"scope") { inspect(contact.time) }
+                .frame(minHeight:44)
+                .accessibilityLabel("Freeze at racket contact").accessibilityIdentifier("freezeContact")
             }
-          }
-        }.disabled(!ready).padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
+            if let bounce = clip.lastShotBounceTime {
+              Button("Bounce", systemImage:"smallcircle.filled.circle") { inspect(bounce) }
+                .frame(minHeight:44)
+                .accessibilityLabel("Freeze at ball bounce").accessibilityIdentifier("freezeBounce")
+            }
+            Spacer()
+            Text(timeText(clip.duration))
+          }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
       }
+    }.disabled(!ready).padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
+  }
+
+  var body: some View {
+    GeometryReader { bounds in
+      let sideBySide = !review.automatic && bounds.size.width > bounds.size.height
+      VStack(spacing:0) {
+        header
+        GeometryReader { area in
+          let layout = sideBySide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
+          layout {
+            viewport.frame(maxWidth:.infinity,maxHeight:.infinity)
+            if !review.automatic {
+              controls(sideBySide:sideBySide)
+                .frame(width:sideBySide ? min(318,area.size.width*0.37) : nil)
+                .frame(maxHeight:sideBySide ? .infinity : nil)
+                .background(.bar)
+            }
+          }.frame(width:area.size.width,height:area.size.height)
+        }
+      }.frame(width:bounds.size.width,height:bounds.size.height)
     }
     .frame(maxWidth:.infinity,maxHeight:.infinity)
     .contentShape(Rectangle())
@@ -206,7 +248,7 @@ private struct ReplayPlayback: View {
     HStack(spacing:12) {
       if review.automatic && ready {
         TimelineView(.animation(minimumInterval:0.1,paused:anchor == nil)) { _ in
-          Text(cursor < broadcast.reactionDuration ? "Courtside" : "Shot replay")
+          Text(clip.handshake != nil && cursor >= shotDuration ? "At the net" : cursor < broadcast.reactionDuration ? "Courtside" : "Shot replay")
             .font(.subheadline).accessibilityIdentifier("playingHighlight")
         }
       } else if let highlight {
@@ -221,7 +263,10 @@ private struct ReplayPlayback: View {
         Button { pause(); decision = true } label: { Image(systemName:"scope") }
           .accessibilityLabel("Replay the decision")
       }
-      Button(review.automatic ? "Skip" : "Done",action:close).frame(minHeight:44)
+      Button(review.automatic ? "Skip" : "Done") {
+        if review.automatic, clip.handshake != nil, cursor < shotDuration { seek(shotDuration) }
+        else { close() }
+      }.frame(minHeight:44)
     }.padding(.horizontal,16).background(.regularMaterial)
   }
 

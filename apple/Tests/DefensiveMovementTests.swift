@@ -206,6 +206,31 @@ final class DefensiveMovementTests: XCTestCase {
       }
     }
   }
+  func testDirectedSmashKeepsItsPaceAndUsesTheSwipedDepth() throws {
+    for side in 0...1 {
+      var depths: [Double] = []
+      for length in [35.0,150.0] {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.phase = .live
+        game.players[side].pos = Vec(x:4, y:side == 0 ? 15.8 : 7.97)
+        game.launch(1-side,aim:game.players[side].pos,kind:.lob)
+        game.ball = game.players[side].pos
+        game.flight!.elapsed = game.flight!.time(at:0.75)
+        let gesture = Vec(x:0,y:-length)
+        let target = try XCTUnwrap(game.swipeLanding(gesture,side:side))
+        game.selectShotSwipe(gesture,side:side)
+        game.returnBall(side,volley:true,overhead:true,random:{0.8})
+        let smash = try XCTUnwrap(game.flight)
+        XCTAssertEqual(smash.stroke,.overhead)
+        XCTAssertEqual(smash.launchSpeedKPH,145)
+        XCTAssertNil(smash.fault)
+        XCTAssertEqual(smash.landing.y,target.y,accuracy:0.001)
+        depths.append(side == 0 ? smash.landing.y : PracticeEngine.length-smash.landing.y)
+      }
+      XCTAssertLessThan(depths[1],depths[0])
+    }
+  }
+
   func testDefenderRunsAndReturnsTheSelectedNumberOfAttackLobs() throws {
     for firstVolley in [false,true] {
       for (roll,quota) in [(0.35,2),(0.58,3),(0.85,0)] {
@@ -221,6 +246,8 @@ final class DefensiveMovementTests: XCTestCase {
         var sawDive = false
         for count in 0..<quota {
           game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+          XCTAssertNil(game.flight?.extendedReboundDuration)
+          if game.flight?.stroke == .overhead { XCTAssertEqual(game.flight?.launchSpeedKPH,145) }
           for _ in 0..<1200 where game.phase == .live && game.flight?.hitter == 0 {
             game.step(1/120,interactiveRally:true,random:{roll})
             if game.players[1].netEffort?.stroke == .dive { sawDive = true }
@@ -229,6 +256,11 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertEqual(reply.hitter,1)
           XCTAssertEqual(reply.kind,.lob)
           XCTAssertNil(reply.fault)
+          XCTAssertEqual(reply.ballisticLob,true)
+          XCTAssertTrue((1.65...2.35).contains(reply.time(at:0.8)))
+          let t = reply.time(at:0.8)/4
+          let acceleration = (reply.altitude(at:0.6)-2*reply.altitude(at:0.4)+reply.altitude(at:0.2))/(t*t)
+          XCTAssertEqual(acceleration,-9.81,accuracy:0.0001)
           XCTAssertEqual(reply.netExchange?.lobsReturned,count+1)
           guard reply.hitter == 1 else { return }
           game.receiveAtGuide(0)

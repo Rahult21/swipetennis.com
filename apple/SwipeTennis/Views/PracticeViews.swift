@@ -144,7 +144,8 @@ struct PracticeGameView: View {
   @State private var replayReview: ReplayReview?
   @State private var shownHighlight: UUID?
   @State private var pendingHighlight: UUID?
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !session.scene.performance.replay.canPlay }
+  private var hasPresentation: Bool { game.phase == .finished || session.scene.performance.replay.canPlay }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var confirmingExit = false
@@ -246,7 +247,7 @@ struct PracticeGameView: View {
           LiveCoachAward(event: event, recent: game.time - game.coach.lastEventAt < 1.5)
             .id(event.id)
         }
-        if !session.paused && game.phase != .ready && !game.showsPointResult {
+        if !session.paused && (game.phase != .ready || game.openingToss != nil) && !game.showsPointResult {
           Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
             .buttonStyle(.plain).accessibilityLabel("Pause practice")
             .padding(.trailing, 6).padding(.top, 2)
@@ -256,18 +257,31 @@ struct PracticeGameView: View {
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.black.ignoresSafeArea()).statusBarHidden(true)
       .accessibilityHidden(game.showsPointResult && !session.paused)
+      .overlay(alignment: .bottom) {
+        if let toss = game.openingToss, !session.paused {
+          MatchTossPanel(game: game, toss: toss, viewer: nil) { face in
+            session.scene.engine.callCoin(face, side: 0)
+            session.snapshot = session.scene.engine
+            checkpoint()
+          } choose: { serve in
+            guard let side = game.openingChooser else { return }
+            session.scene.engine.chooseOpeningServe(serve, side: side)
+            advance()
+          }
+        }
+      }
       .overlay {
         if replayReview == nil && game.showsPointResult && !session.paused && highlightFinished {
           PointResultOverlay(game: game, onContinue: advance, onDetails: { showPointDetails = true },
             onRetry: retrySeed == nil || game.coach.records.last?.winner != 1 || game.settings.local ? nil : { training = .retry },
             contact: session.scene.performance.replay.heights[0]?.label,
-            onReplay: session.scene.performance.replay.canPlay ? {
+            onReplay: hasPresentation ? {
               replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,stadium:session.scene.stadium)
             } : nil)
         }
       }
       .onChange(of: game.showsPointResult, initial:true) { _, visible in
-        if visible && shownHighlight != game.feedback.id && replayReview == nil && session.scene.performance.replay.canPlay {
+        if visible && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
           pendingHighlight = game.feedback.id
           replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,automatic:true,stadium:session.scene.stadium)
         }
@@ -320,7 +334,7 @@ struct PracticeGameView: View {
       .onChange(of: game.coach.records.last?.id) { _, id in
         if id != nil {
           if game.settings.pressureDay == nil, !game.settings.local, let point = game.coach.records.last { account.enqueue([point], owner: owner) }
-          checkpoint()
+          checkpoint(duringPlay:true)
         }
       }
       .onChange(of: game.scoring.winner) { _, winner in
@@ -331,16 +345,16 @@ struct PracticeGameView: View {
       .onChange(of: session.paused) { _, paused in
         if paused && game.settings.clubEncounter != nil && saveError == nil { checkpoint() }
       }
-      .onChange(of: game.inventory) { _, _ in checkpoint() }
+      .onChange(of: game.inventory) { _, _ in checkpoint(duringPlay:true) }
       .sheet(isPresented: Binding(
-        get: { ((game.phase == .ready && (!startImmediately || saveError != nil)) || session.paused) },
+        get: { (game.phase == .ready && ((game.openingToss == nil && !startImmediately) || saveError != nil)) || session.paused },
         set: { shown in if !shown && session.paused && !confirmingExit { session.resume() } }
       )) {
         PracticeSessionSheet(session: session, confirmingExit: confirmingExit, saveError: saveError,
-          onStart: advance, onLeave: requestExit, onCancel: cancelExit,
+          onStart: advance, onRetrySave: retrySave, onLeave: requestExit, onCancel: cancelExit,
           onSave: { leave(saving: true) }, onDiscard: { leave(saving: false) })
           .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-          .interactiveDismissDisabled(confirmingExit || !session.paused || game.phase == .ready)
+          .interactiveDismissDisabled(confirmingExit || !session.paused || (game.phase == .ready && game.openingToss == nil))
       }
   }
   private var retrySeed: PracticeEngine? {
@@ -368,13 +382,27 @@ struct PracticeGameView: View {
     if engine.settings.clubEncounter != nil { try career.checkpoint(engine, owner: owner) }
     else if engine.settings.pressureDay == nil { try slot.save(engine, owner: owner) }
   }
-  private func checkpoint() {
+  private func checkpoint(duringPlay: Bool = false) {
+    do { try persistCheckpoint(duringPlay:duringPlay) }
+    catch { showSaveError(error) }
+  }
+  private func persistCheckpoint(duringPlay: Bool) throws {
     let engine = session.scene.engine
+    let backgroundFailure: ((Error) -> Void)? = duringPlay && engine.phase != .finished ? showSaveError : nil
+    if engine.settings.clubEncounter != nil {
+      try career.checkpoint(engine, owner: owner, onBackgroundFailure:backgroundFailure)
+      return
+    }
+    guard slot.match(for: owner)?.id == engine.coach.sessionID else { return }
+    if engine.phase == .finished { try slot.discard(engine.coach.sessionID, owner: owner) }
+    else { try slot.save(engine, owner: owner, onBackgroundFailure:backgroundFailure) }
+  }
+  private func retrySave() {
+    if game.phase == .ready { advance(); return }
     do {
-      if engine.settings.clubEncounter != nil { try career.checkpoint(engine, owner: owner); return }
-      guard slot.match(for: owner)?.id == engine.coach.sessionID else { return }
-      if engine.phase == .finished { try slot.discard(engine.coach.sessionID, owner: owner) }
-      else { try slot.save(engine, owner: owner) }
+      try persistCheckpoint(duringPlay:false)
+      saveError = nil
+      session.resume()
     } catch { showSaveError(error) }
   }
   private func showSaveError(_ error: Error) {
@@ -382,7 +410,7 @@ struct PracticeGameView: View {
     session.pause()
   }
   private func requestExit() {
-    resumeAfterCancel = game.phase != .ready
+    resumeAfterCancel = game.phase != .ready || game.openingToss != nil
     if resumeAfterCancel { session.pause() }
     confirmingExit = true
   }
@@ -469,6 +497,7 @@ struct PracticeSessionSheet: View {
   let confirmingExit: Bool
   let saveError: String?
   let onStart: () -> Void
+  let onRetrySave: () -> Void
   let onLeave: () -> Void
   let onCancel: () -> Void
   let onSave: () -> Void
@@ -476,12 +505,15 @@ struct PracticeSessionSheet: View {
   @State private var confirmRestart = false
   @State private var showGuide = false
   var game: PracticeEngine { session.snapshot }
-  private var canSave: Bool { game.settings.pressureDay == nil && game.phase != .ready && game.phase != .finished }
+  private var beforeOpening: Bool { game.phase == .ready && game.openingToss == nil }
+  private var canSave: Bool { game.settings.pressureDay == nil && !beforeOpening && game.phase != .finished }
   private var title: String {
-    confirmingExit ? "Leaving the court" : game.phase == .ready ? (game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
+    confirmingExit ? "Leaving the court" : beforeOpening ? (game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
   }
   private var primary: String {
-    confirmingExit ? (canSave ? "Save & leave" : "Leave court") : game.phase == .ready ? "Start match" : "Resume match"
+    if confirmingExit { return canSave ? "Save & leave" : "Leave court" }
+    if saveError != nil { return "Retry save" }
+    return beforeOpening ? "Start match" : "Resume match"
   }
   var body: some View {
     NavigationStack {
@@ -493,7 +525,7 @@ struct PracticeSessionSheet: View {
             ForEach(0..<2) { side in
               HStack {
                 Text(game.name(side)).font(.title3.weight(.semibold))
-                if game.scoring.server == side {
+                if game.openingToss == nil && game.scoring.server == side {
                   Image(systemName: "tennisball.fill").font(.caption).foregroundStyle(TennisTheme.lime)
                     .accessibilityLabel("Serving")
                 }
@@ -520,7 +552,9 @@ struct PracticeSessionSheet: View {
           }
           Button {
             if confirmingExit { if canSave { onSave() } else { onDiscard() } }
-            else if game.phase == .ready { onStart() } else { session.resume() }
+            else if saveError != nil { onRetrySave() }
+            else if beforeOpening { onStart() }
+            else { session.resume() }
           } label: {
             Label(primary, systemImage: confirmingExit ? (canSave ? "bookmark.fill" : "door.left.hand.open") : "play.fill")
               .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
@@ -788,5 +822,54 @@ struct DailyPressureSection: View {
     }.task(id:owner) { results = DailyRival.results(owner) }
       .onChange(of: match?.id) { _, id in playingChanged(id != nil) }
       .fullScreenCover(item:$match,onDismiss:{ results = DailyRival.results(owner) }) { PracticeGameView(match:$0) }
+  }
+}
+
+struct MatchTossPanel: View {
+  let game: PracticeEngine
+  let toss: MatchCoinToss
+  /// A nil viewer shares the device with both players.
+  let viewer: Int?
+  let call: (CoinFace) -> Void
+  let choose: (Bool) -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var landed = false
+
+  var body: some View {
+    VStack(spacing: 8) {
+      Text("Chair umpire").font(.caption.weight(.semibold)).foregroundStyle(.mint)
+      if let result = toss.result, let winner = toss.winner {
+        if landed {
+          Text(result.rawValue + ". " + (winner != game.openingChooser
+            ? game.name(1) + " defers the choice." : game.name(winner) + " won the toss."))
+            .font(.subheadline)
+          if viewer == nil || viewer == game.openingChooser {
+            Text("Serve or receive?").font(.headline)
+            HStack {
+              Button("Serve") { choose(true) }.accessibilityIdentifier("coinServe")
+              Button("Receive") { choose(false) }.accessibilityIdentifier("coinReceive")
+            }
+          } else { Text("Waiting for the toss winner to choose.").font(.headline) }
+        } else { Text("The coin is in the air.").font(.headline) }
+      } else {
+        Text(game.name(0) == "You" ? "Heads or tails?" : "Heads or tails, " + game.name(0) + "?").font(.headline)
+        if viewer == nil || viewer == 0 {
+          HStack {
+            Button("Heads") { call(.heads) }.accessibilityIdentifier("coinHeads")
+            Button("Tails") { call(.tails) }.accessibilityIdentifier("coinTails")
+          }
+        } else { Text("Waiting for the call.").font(.subheadline) }
+      }
+    }
+    .multilineTextAlignment(.center).buttonStyle(.borderedProminent).tint(TennisTheme.accent)
+    .foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
+    .background(.black.opacity(0.80), in: RoundedRectangle(cornerRadius: 15))
+    .padding(.horizontal).padding(.bottom, 6)
+    .task(id: toss.result) {
+      landed = false
+      guard toss.result != nil else { return }
+      if !reduceMotion { try? await Task.sleep(for: .milliseconds(950)) }
+      if !Task.isCancelled { landed = true }
+    }
   }
 }

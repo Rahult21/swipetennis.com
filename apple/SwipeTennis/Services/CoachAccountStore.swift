@@ -3,7 +3,7 @@ import Foundation
 import Security
 import SwiftUI
 
-struct CoachIdentity: Codable {
+struct CoachIdentity: Codable, Equatable {
   let token: String
   let userID: String
   let emailMask: String
@@ -11,7 +11,6 @@ struct CoachIdentity: Codable {
   var stRating: STRating?
 }
 struct AppleChallenge: Decodable { let id: String; let nonce: String }
-private struct PendingCoachPoint: Codable { let userID: String; let point: CoachPointRecord }
 
 @MainActor final class CoachAccountStore: ObservableObject {
   @Published private(set) var identity: CoachIdentity?
@@ -21,19 +20,16 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
   @Published private(set) var boards: [CoachMetric: CoachLeaderboard] = [:]
   @Published private(set) var boardError: String?
   @Published private(set) var pendingCount = 0
-  private var pending: [PendingCoachPoint] = []
-  private var syncing = false
-  private let queueURL: URL
+  private let pointQueue: CoachPointQueue
+  private var upload: Task<Void,Never>?
   private let keychainService = "com.swipetennis.coach-account"
   private var api: URL? { CupAPI.url }
   var isSignedIn: Bool { identity != nil }
 
   init() {
-    queueURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("SwipeTennis/coach-pending.json")
-    if let data = try? Data(contentsOf: queueURL), let stored = try? JSONDecoder().decode([PendingCoachPoint].self, from: data) {
-      pending = stored
-    }
+    pointQueue = CoachPointQueue(file: file)
     var result: CFTypeRef?
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: keychainService, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
@@ -41,10 +37,22 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
       identity = try? JSONDecoder().decode(CoachIdentity.self, from: data)
     }
     if let fixture = CupAPI.localTestIdentity { identity = fixture }
-    pendingCount = pending.filter { $0.userID == identity?.userID }.count
+    refreshPendingCount()
+  }
+
+  private func refreshPendingCount() {
+    guard let owner = identity?.userID else { pendingCount = 0; return }
+    Task {
+      do {
+        let count = try await pointQueue.count(for: owner)
+        if identity?.userID == owner { pendingCount = count }
+      } catch { self.error = "Could not open the saved Coachability results." }
+    }
   }
 
   private func saveIdentity(_ value: CoachIdentity?) throws {
+    guard value != identity else { return }
+    let previousOwner = identity?.userID
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService]
     if let value {
       let data = try JSONEncoder().encode(value)
@@ -58,7 +66,7 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
       } else if status != errSecSuccess { throw accountError("Could not securely update your sign-in.") }
     } else { SecItemDelete(query as CFDictionary) }
     identity = value
-    pendingCount = pending.filter { $0.userID == value?.userID }.count
+    if previousOwner != value?.userID { refreshPendingCount() }
   }
 
   private func accountError(_ message: String) -> NSError {
@@ -86,7 +94,7 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
       let message = (try? JSONSerialization.jsonObject(with: data) as? [String: String])?["error"]
       throw accountError(message ?? "Could not reach the leaderboard. Please retry.")
     }
-    return try JSONDecoder().decode(T.self, from: data)
+    return try await Task.detached(priority: .utility) { try JSONDecoder().decode(T.self, from: data) }.value
   }
 
   func prepareSignIn() async {
@@ -141,39 +149,50 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
 
   func enqueue(_ points: [CoachPointRecord], owner: String) {
     guard identity?.userID == owner else { return }
-    for point in points where !pending.contains(where: { $0.point.id == point.id }) {
-      pending.append(PendingCoachPoint(userID: owner, point: point))
+    Task {
+      do {
+        let count = try await pointQueue.append(points, for: owner)
+        guard identity?.userID == owner else { return }
+        pendingCount = count
+        await uploadPendingPoints()
+      } catch { self.error = "Could not save pending Coachability results. Keep the app open and retry." }
     }
-    persistQueue()
-    Task { await sync() }
-  }
-  private func persistQueue() {
-    pendingCount = pending.filter { $0.userID == identity?.userID }.count
-    do {
-      try FileManager.default.createDirectory(at: queueURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-      try JSONEncoder().encode(pending).write(to: queueURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    } catch { self.error = "Could not save pending Coachability results. Keep the app open and retry." }
   }
   func sync() async {
-    guard let owner = identity?.userID, !syncing else { return }
-    syncing = true
-    defer { syncing = false }
-    while identity?.userID == owner {
-      let batch = Array(pending.filter { $0.userID == owner }.prefix(50))
-      guard !batch.isEmpty else { break }
-      do {
-        struct Upload: Encodable { let points: [CoachPointRecord] }
-        struct Accepted: Decodable { let accepted: [UUID] }
-        let body = try JSONEncoder().encode(Upload(points: batch.map(\.point)))
-        let response: Accepted = try await request("/points", method: "POST", body: body, authenticated: true)
-        let accepted = Set(response.accepted)
-        guard !accepted.isEmpty else { break }
-        pending.removeAll { $0.userID == owner && accepted.contains($0.point.id) }
-        persistQueue()
-      } catch { self.error = "Results saved on this iPhone. \(error.localizedDescription)"; break }
-    }
+    guard let owner = identity?.userID else { return }
+    await uploadPendingPoints()
+    guard identity?.userID == owner else { return }
     await refreshRanking()
     for metric in CoachMetric.allCases { await loadBoard(metric) }
+  }
+  private func uploadPendingPoints() async {
+    while let previous = upload { await previous.value }
+    guard let owner = identity?.userID else { return }
+    let task = Task {
+      await sendPendingPoints(for:owner)
+      upload = nil
+    }
+    upload = task
+    await task.value
+  }
+  private func sendPendingPoints(for owner: String) async {
+    do {
+      while identity?.userID == owner {
+        let batch = try await pointQueue.nextBatch(for: owner)
+        guard !batch.isEmpty else { break }
+        struct Upload: Encodable { let points: [CoachPointRecord] }
+        struct Accepted: Decodable { let accepted: [UUID] }
+        let body = try await Task.detached(priority: .utility) {
+          try JSONEncoder().encode(Upload(points: batch))
+        }.value
+        guard identity?.userID == owner else { return }
+        let response: Accepted = try await request("/points", method: "POST", body: body, authenticated: true)
+        let accepted = Set(response.accepted).intersection(batch.map(\.id))
+        guard !accepted.isEmpty else { break }
+        let count = try await pointQueue.remove(for: owner, ids: accepted)
+        if identity?.userID == owner { pendingCount = count }
+      }
+    } catch { self.error = "Could not sync Coachability results. " + error.localizedDescription }
   }
   func refreshRanking() async {
     guard let identity else { return }
@@ -202,7 +221,9 @@ private struct PendingCoachPoint: Codable { let userID: String; let point: Coach
     do {
       struct Response: Decodable { let deleted: Bool }
       let _: Response = try await request("/me", method: "DELETE", authenticated: true)
-      pending.removeAll { $0.userID == owner }; persistQueue(); try saveIdentity(nil)
+      do { _ = try await pointQueue.remove(for: owner) }
+      catch { self.error = "Your account was deleted. This iPhone could not clear its saved Coachability results." }
+      if identity?.userID == owner { try saveIdentity(nil) }
       let profile = DemoProgressArchive.profile(for:owner)
       for key in ["academy.strength."+profile,"academy.style."+profile,"pressure.results."+owner,"tour.emblem."+owner] {
         UserDefaults.standard.removeObject(forKey:key)

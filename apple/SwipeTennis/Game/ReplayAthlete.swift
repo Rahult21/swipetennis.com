@@ -77,6 +77,9 @@ import UIKit
   private let kit: AthleteKit
   private let side: Int
   private var pupils: [Entity] = []
+  private let looseHair = Entity()
+  private var mouth: [ModelEntity] = []
+  private var skirt: ModelEntity?
   private var limbs: [ModelEntity] = []
   private var shoes: [Entity] = []
 
@@ -87,7 +90,9 @@ import UIKit
     garment = ReplayShorts(material:shorts)
     for part in [torso, hips, face, garment.model] { root.addChild(part) }
     if kit.skort {
-      hips.addChild(ModelEntity(mesh:Self.profile([[0.248,-0.235,0.168],[0.241,-0.20,0.162],[0.19,-0.02,0.134],[0.166,0.06,0.113]]),materials:[fabric]))
+      let drape = ModelEntity(mesh:Self.profile([[0.248,-0.235,0.168],[0.241,-0.20,0.162],[0.19,-0.02,0.134],[0.166,0.06,0.113]]),materials:[fabric])
+      skirt = drape
+      hips.addChild(drape)
     }
     // Cross sections give the shirt a waist, rib cage and sloping shoulder seams.
     let jersey = Self.profile([
@@ -114,10 +119,11 @@ import UIKit
       [0.061,0.119,0.071], [0.004,0.138,0.006]]), materials: [skin]))
     for x: Float in [-0.096, 0.096] { ellipsoid(face, [x, -0.013,0], [0.015,0.028,0.017], skin) }
     let hair = SimpleMaterial(color: UIColor(red: 0.12, green: 0.081, blue: 0.065, alpha: 1), roughness: 1, isMetallic: false)
-    ellipsoid(face, [0, 0.064, 0.012], [0.104, 0.091, 0.106], hair)
+    face.addChild(looseHair)
+    ellipsoid(looseHair, [0, 0.064, 0.012], [0.104, 0.091, 0.106], hair)
     if kit.model == .woman {
       ellipsoid(face, [0,0.032,0.096], [0.057,0.070,0.063], hair)
-      ellipsoid(face, [0,-0.05,0.125], [0.042,0.090,0.043], hair)
+      ellipsoid(looseHair, [0,-0.05,0.125], [0.042,0.090,0.043], hair)
     }
     if kit.prop == .visor { ellipsoid(face, [0,0.042,-0.089], [0.114,0.012,0.084], fabric) }
     if kit.prop != .plain { face.addChild(ModelEntity(mesh: Self.profile([[0.102,0.031,0.109], [0.104,0.050,0.111]]), materials: [white])) }
@@ -132,7 +138,13 @@ import UIKit
       ellipsoid(face,[x,0.019,-0.097],[0.020,0.003,0.005],hair)
     }
     let lips = SimpleMaterial(color: UIColor(red:0.43,green:0.22,blue:0.18,alpha:1),roughness:0.85,isMetallic:false)
-    ellipsoid(face,[0,-0.062,-0.091],[0.026,0.004,0.005],lips)
+    for x: Float in [-0.014,0.014] {
+      let corner = ModelEntity(mesh:sphere,materials:[lips])
+      corner.position = [x,-0.062,-0.091]
+      corner.scale = [0.015,0.0035,0.005]
+      face.addChild(corner)
+      mouth.append(corner)
+    }
     // Each limb mesh is one unit long, with its proximal end at -0.5.
     func limb(_ sections: [(Float, Float)]) -> MeshResource {
       Self.profile(sections.map { CourtPoint3D($0.1, $0.0, $0.1 * 0.92) })
@@ -252,9 +264,18 @@ import UIKit
     torso.position = (hip + shoulder) / 2; torso.orientation = basis(p[.rightShoulder] - p[.leftShoulder])
     face.position = p[.head]
     let forward = simd_quatf(angle: side == 0 ? 0 : .pi, axis: [0,1,0])
-    let gaze = handshake ? SIMD2<Float>.zero : p.gaze
+    let gaze = p.gaze
     face.orientation = simd_slerp(forward, torso.orientation, 0.18)
       * simd_quatf(angle:-gaze.x * 0.82, axis:[0,1,0]) * simd_quatf(angle:gaze.y * 0.8,axis:[1,0,0])
+    looseHair.orientation = simd_quatf(angle:p.hairSway.x*0.30,axis:[0,0,1])
+      * simd_quatf(angle:p.hairSway.y*0.24,axis:[1,0,0])
+    let localDrift = hips.orientation.inverse.act([p.hemDrift.x,0,p.hemDrift.y])
+    skirt?.orientation = simd_quatf(angle:localDrift.x*3.4,axis:[0,0,1])
+      * simd_quatf(angle:-localDrift.z*3.4,axis:[1,0,0])
+    for (index, corner) in mouth.enumerated() {
+      corner.position.y = -0.062+0.003*p.smile[index]-0.002*p.jawOpen
+      corner.orientation = simd_quatf(angle:(index == 0 ? -1 : 1)*0.36*p.smile[index],axis:[0,0,1])
+    }
     for (index, pupil) in pupils.enumerated() {
       pupil.position.x = (index == 0 ? -0.039 : 0.039) + gaze.x * 0.0035
       pupil.position.y = 0.008 + gaze.y * 0.003

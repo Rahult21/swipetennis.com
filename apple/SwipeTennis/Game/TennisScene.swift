@@ -11,7 +11,7 @@ import SwiftUI
   private var reactionKey: String?
   init(engine saved: PracticeEngine, interactiveRally: Bool = true) {
     var engine = saved
-    engine.restoreReceiveMark()
+    engine.restoreCourtFootwork()
     snapshot = engine
     scene = TennisScene(settings: engine.settings)
     scene.engine = engine
@@ -53,6 +53,7 @@ import SwiftUI
       next.momentum.gamesUntilReaction = scene.engine.momentum.gamesUntilReaction
     }
     guard next.phase == .ready || next.phase == .point else { return }
+    if next.phase == .ready && next.matchToss == nil { next.beginCoinToss() }
     next.start()
     try save(next)
     scene.engine = next
@@ -109,12 +110,9 @@ import SwiftUI
   var onCupInput: ((CupInput) -> Void)?
   var onCupFrame: ((PracticeEngine) -> Void)?
   private var networkPublishAt = 0.0
-  private var replicaFrom: [Vec] = []
-  private var replicaTo: [Vec] = []
-  private var replicaElapsed = 0.05
-  private var replicaFlightFrom: Double?
-  private var replicaFlightTo: Double?
-  private var replicaRunoff: ClosedRange<Double>?
+  private var replicaTransition: CupFrameTransition?
+  private var lastHostTime: Double?
+  private var freshSnapshot = false
   var publish: ((PracticeEngine) -> Void)?
   var publishCoachMiss: ((CoachMiss?) -> Void)?
   private var missPresentation = CoachMissPresentation()
@@ -159,7 +157,8 @@ import SwiftUI
   private var shotDirection: ShotDirection?
   private let trail = SKShapeNode()
   private var trails: [CourtPoint3D] = []
-  private var previousTime: TimeInterval = 0, accumulator = 0.0, publishAt = 0.0
+  private var frameClock = CourtFrameClock()
+  private var accumulator = 0.0, publishAt = 0.0
   private var touchGestures: [UITouch: PracticeGesture] = [:]
   private var keyboardMoving = [false, false]
   private var heldShotButtons = [Set<Int>(), Set<Int>()]
@@ -172,7 +171,7 @@ import SwiftUI
   }
   required init?(coder: NSCoder) { fatalError("Use init(settings:)") }
   func resetClock() {
-    previousTime = 0
+    frameClock.reset()
     accumulator = 0
     touchGestures.removeAll()
     serveTouches.removeAll()
@@ -434,11 +433,10 @@ import SwiftUI
   }
   override func update(_ currentTime: TimeInterval) {
     guard !suspended else {
-      previousTime = 0
+      frameClock.reset()
       return
     }
-    let dt = previousTime == 0 ? 0 : min(0.1, currentTime - previousTime)
-    previousTime = currentTime
+    let dt = frameClock.advance(to:currentTime)
     if engine.phase != .ready && entrance < Self.entranceDuration {
       entrance += dt
       // Give a new solo match its establishing shot before the first serve clock runs.
@@ -459,22 +457,13 @@ import SwiftUI
     let oldResultVisible = engine.showsPointResult
     let oldBounce = engine.bounceSerial
     if isReplica {
-      replicaElapsed += dt
-      let t = min(1, replicaElapsed / 0.05)
-      if replicaFrom.count == 2 && replicaTo.count == 2 {
-        for side in 0...1 {
-          engine.players[side].pos = Vec(x: replicaFrom[side].x + (replicaTo[side].x - replicaFrom[side].x) * t,
-            y: replicaFrom[side].y + (replicaTo[side].y - replicaFrom[side].y) * t)
-        }
-      }
-      if let from = replicaFlightFrom, let to = replicaFlightTo { engine.flight?.elapsed = from + (to - from) * t }
-      if let runoff = replicaRunoff {
-        engine.pointResolution?.elapsed = runoff.lowerBound+(runoff.upperBound-runoff.lowerBound)*t
-        engine.ball = engine.worldBall.courtPosition
-      }
-      if !engine.showsPointResult { accumulator += dt }
+      if engine.needsSimulation || freshSnapshot { accumulator += dt }
       while accumulator >= PointReplay.tick {
-        performance.update(game: engine, dt: PointReplay.tick, reduceMotion: reduceMotion)
+        let advanced = replicaTransition?.advance(PointReplay.tick,game:&engine) ?? false
+        if advanced || freshSnapshot {
+          performance.update(game: engine, dt: PointReplay.tick, reduceMotion: reduceMotion)
+          freshSnapshot = false
+        }
         accumulator -= PointReplay.tick
       }
     } else if engine.needsSimulation {
@@ -517,7 +506,8 @@ import SwiftUI
     }
     if oldPhase == .serveFault && engine.phase == .serving { configureMotion(); trails.removeAll() }
     render()
-    if !isReplica, currentTime - networkPublishAt >= 0.05 || oldPhase != engine.phase {
+    if !isReplica, (engine.needsSimulation && currentTime - networkPublishAt >= 0.05)
+      || oldPhase != engine.phase || oldResultVisible != engine.showsPointResult {
       networkPublishAt = currentTime
       onCupFrame?(engine)
     }
@@ -594,17 +584,14 @@ import SwiftUI
   func receiveCupSnapshot(_ value: PracticeEngine) {
     let old = engine
     engine = value
-    if old.phase == .point && value.phase != .point || old.phase == .ready && value.phase != .ready {
+    replicaTransition = CupFrameTransition(from:old,to:value,previousHostTime:lastHostTime)
+    lastHostTime = value.time
+    freshSnapshot = true
+    replicaTransition?.advance(0,game:&engine)
+    if old.phase == .point && value.phase != .point || old.phase == .ready && value.phase != .ready
+      || old.openingToss == nil && value.openingToss != nil {
       resetRallyPresentation()
     }
-    replicaFrom = old.players.map(\.pos)
-    replicaTo = value.players.map(\.pos)
-    replicaElapsed = 0
-    replicaFlightFrom = old.contactSerial == value.contactSerial ? old.flight?.elapsed : nil
-    replicaFlightTo = value.flight?.elapsed
-    if old.contactSerial == value.contactSerial, let end = value.pointResolution?.elapsed {
-      replicaRunoff = min(old.pointResolution?.elapsed ?? 0,end)...end
-    } else { replicaRunoff = nil }
     if old.phase.isPlaying && (value.phase == .point || value.phase == .finished) {
       Immersion.shared.applaudPoint()
     }
@@ -665,7 +652,10 @@ import SwiftUI
       swingLabel.isHidden = false
     }
     guard actors.count == 2 else { return }
+    dynamic.isHidden = engine.openingToss != nil && stadium != nil
     if let stadium, !stadium.isReviewing, let frame = performance.frame {
+      stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
+      if engine.openingToss != nil { return }
       let sharedScreen = engine.settings.local && controlledSide == nil
       let style: MatchViewpoint = sharedScreen || engine.demo != nil ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)

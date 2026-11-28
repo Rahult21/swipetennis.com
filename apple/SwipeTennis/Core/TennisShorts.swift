@@ -83,7 +83,9 @@ struct TennisShorts {
       let rotation = vertex.leg < 0 ? leftTurn : rightTurn
       let scale = vertex.leg < 0 ? leftScale : rightScale
       let alongThigh = rest - pivot + up * (v.y * (scale-1))
-      return rest + (pivot + rotation.act(alongThigh) - rest) * vertex.weight
+      let loose = min(1,max(0,(-v.y-0.05)/0.15))
+      let wind = CourtPoint3D(pose.hemDrift.x,0,pose.hemDrift.y)*loose
+      return rest + (pivot + rotation.act(alongThigh) - rest) * vertex.weight + wind
     }
   }
 }

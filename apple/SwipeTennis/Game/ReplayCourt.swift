@@ -96,12 +96,14 @@ enum ReplayAngle: String, CaseIterable {
       strike.power.map { _ in seconds - strike.time }
     }
     let ceremony = replay.ceremonyStart.flatMap { seconds >= $0 ? seconds-$0 : nil }
-    Immersion.shared.updateOvation(at:ceremony.map { $0 / PointReplay.speed },playing:playing)
+    Immersion.shared.updateOvation(at:ceremony,playing:playing)
     let handshake = ceremony != nil
     stage.fitCamera()
     let strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stage.strokeCamera : nil
     view.draw(frame, angle: angle, reduceMotion: reduceMotion, powerBeat: beat, handshake:handshake,
-      strokeCamera: strokeCamera, time: seconds, ceremony:ceremony)
+      strokeCamera: strokeCamera, time: seconds, ceremony:ceremony,
+      handshakeCamera: ceremony.flatMap { replay.handshake?.camera(at:$0,
+        aspect:Float(view.bounds.width/max(1,view.bounds.height)),reduceMotion:reduceMotion) })
     for (index, dot) in view.powerTrail.enumerated() {
       let lag = Double(index + 1) * PointReplay.tick * 1.5
       dot.isEnabled = !reduceMotion && (beat ?? -1) >= lag && (beat ?? 2) <= 0.48
@@ -134,6 +136,15 @@ enum ReplayAngle: String, CaseIterable {
   private static var ballMaterial: SimpleMaterial?
   private static var venueTemplate: (venue: TennisVenue, guides: Bool, scenery: Entity)?
   private let camera = PerspectiveCamera()
+  private var tossCoin: Entity?
+  private weak var standingOfficial: Entity?
+  private weak var seatedOfficial: Entity?
+  private weak var coinForearm: Entity?
+  private weak var coinPalm: Entity?
+  private let matchVenue: TennisVenue
+  private var flipStart: Double?
+  private var releasedCoin: CourtPoint3D?
+  private var restingCoin: CourtPoint3D?
   private let impression: ModelEntity
   private let ball: ModelEntity
   private let shadow: ModelEntity
@@ -148,6 +159,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false) {
+    matchVenue = venue ?? .standard(surface)
     let sphere = MeshResource.generateSphere(radius: 1)
     let markColor: UIColor = surface == .clay ? UIColor(red:0.49,green:0.245,blue:0.14,alpha:1)
       : surface == .grass ? UIColor(red:0.35,green:0.40,blue:0.22,alpha:1) : UIColor(white:0.69,alpha:1)
@@ -619,6 +631,84 @@ enum ReplayAngle: String, CaseIterable {
   private var previousDraw = 0.0
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
 
+  func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, reduceMotion: Bool) {
+    guard let toss else {
+      if tossCoin?.isEnabled == true {
+        tossCoin?.isEnabled = false
+        standingOfficial?.isEnabled = false
+        seatedOfficial?.isEnabled = true
+        flipStart = nil
+        releasedCoin = nil
+        restingCoin = nil
+      }
+      return
+    }
+    if tossCoin == nil {
+      let coin = Entity()
+      let disc = MeshResource.generateSphere(radius:1)
+      let rim = ModelEntity(mesh:disc,materials:[SimpleMaterial(color:.systemYellow,roughness:0.34,isMetallic:true)])
+      rim.scale = [0.025,0.0021,0.025]
+      coin.addChild(rim)
+      let tails = ModelEntity(mesh:disc,materials:[SimpleMaterial(color:.lightGray,roughness:0.28,isMetallic:true)])
+      tails.scale = [0.021,0.0008,0.021]
+      tails.position.y = -0.0017
+      coin.addChild(tails)
+      court.addChild(coin)
+      tossCoin = coin
+      standingOfficial = court.findEntity(named: "toss-official")
+      seatedOfficial = court.findEntity(named: "chair-official")
+      coinForearm = standingOfficial?.findEntity(named:"coin-forearm")
+      coinPalm = standingOfficial?.findEntity(named:"coin-palm")
+    }
+    courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
+    tossCoin?.isEnabled = true
+    standingOfficial?.isEnabled = true
+    seatedOfficial?.isEnabled = false
+    if toss.call == nil { flipStart = nil; releasedCoin = nil }
+    else if flipStart == nil { flipStart = time }
+    let elapsed = flipStart.map { time-$0 } ?? 0
+    let u = reduceMotion ? Float(1) : Float(clamp((elapsed-0.12)/0.80,0,1))
+    let lift = toss.call == nil ? 0 : 4*u*(1-u)
+    let reveal = reduceMotion ? Float(1) : Float(StrokeAnimation.ease((elapsed-0.88)/0.30))
+    let flick = reduceMotion ? 0 : Float(StrokeAnimation.ease(elapsed/0.14)*(1-StrokeAnimation.ease((elapsed-0.16)/0.37)))
+    coinForearm?.orientation = simd_quatf(angle:flick*0.72,axis:[1,0,0])
+    let hand = coinPalm?.position(relativeTo:court) ?? [4.69,1.16,12.22]
+    if restingCoin == nil || toss.call == nil { restingCoin = hand }
+    if elapsed >= 0.12 && releasedCoin == nil { releasedCoin = hand }
+    if let release = releasedCoin, let rest = restingCoin, u < 1 {
+      tossCoin?.position = release+(rest-release)*u+[0,0.80*lift,0]
+    } else { tossCoin?.position = hand }
+    tossCoin?.orientation = simd_quatf(angle: u * .pi * (toss.result == .tails ? 7 : 6), axis: [0.88,0,0.475])
+    for (side, base) in [frame.near,frame.far].enumerated() {
+      var player = base
+      let center = (base[.leftHip]+base[.rightHip])*0.5
+      let at = CourtPoint3D(center.x,0,center.z)
+      player.walkToHandshake(from:at,at:at,turn:0,side:side,depart:0,reach:0,meet:at)
+      player.gaze = [side == 0 ? 0.65 : -0.65,-0.12+0.40*lift]
+      player.focus = 0.16+0.47*lift
+      player.smile = SIMD2(repeating:0.08 + (toss.winner == side ? 0.48*reveal : 0))
+      if !reduceMotion {
+        let breath = Float(sin(time*2.1+Double(side)*1.5))*0.008
+        for joint: BodyJoint in [.leftShoulder,.rightShoulder,.head] { player[joint].y += breath }
+        let lid = (time+Double(side)*1.41).truncatingRemainder(dividingBy:3.95)
+        player.blink = Float(StrokeAnimation.ease((lid-2.71)/0.06)*(1-StrokeAnimation.ease((lid-2.8)/0.10)))*(1-lift)
+      }
+      player.applyBreeze(at:time,position:at.courtPosition,side:side,venue:matchVenue,reduceMotion:reduceMotion)
+      players[side].draw(player,handshake:true)
+    }
+    ball.isEnabled = false
+    shadow.isEnabled = false
+    impression.isEnabled = false
+    hideBaselineStand(nil)
+    let aspect = max(0.35,Float(bounds.width/max(1,bounds.height)))
+    let distance = max(4.0,2.08/(tan(Float.pi/8)*aspect))
+    let focus = CourtPoint3D(4.41,0.86,11.95)
+    let eye = focus + CourtPoint3D(-0.98*distance,0.95+0.085*distance,0.19*distance)
+    camera.camera.fieldOfViewInDegrees = 45
+    camera.look(at:focus,from:eye,relativeTo:nil)
+    audience?.face(camera:eye)
+  }
+
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
                   contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, fullOvation: Bool = false) {
     // The adaptive portrait camera can back through the gallery behind its baseline.
@@ -680,7 +770,9 @@ enum ReplayAngle: String, CaseIterable {
 
   func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool) {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
-    let frame = walk.sample(at:time)
+    courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
+    var frame = walk.sample(at:time,reduceMotion:reduceMotion)
+    frame.pose.applyBreeze(at:time,position:frame.position.courtPosition,side:walk.side,venue:matchVenue,reduceMotion:reduceMotion)
     let winner = players[walk.side]
     players[1-walk.side].root.isEnabled = false
     winner.root.position = frame.position
@@ -710,9 +802,17 @@ enum ReplayAngle: String, CaseIterable {
     }
   }
 
-  func draw(_ frame: RallyFrame, angle: ReplayAngle, reduceMotion: Bool, powerBeat: Double?, handshake: Bool = false, strokeCamera: PlayerCamera? = nil, time: Double = 0, live: Bool = false, ceremony: Double? = nil) {
+  func draw(_ frame: RallyFrame, angle: ReplayAngle, reduceMotion: Bool, powerBeat: Double?, handshake: Bool = false, strokeCamera: PlayerCamera? = nil, time: Double = 0, live: Bool = false, ceremony: Double? = nil, handshakeCamera: PlayerCamera? = nil) {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
-    players[0].draw(frame.near,handshake:handshake); players[1].draw(frame.far,handshake:handshake)
+    courtside?.moveFlags(at:frame.near.sampleTime ?? time, venue:matchVenue, reduceMotion:reduceMotion)
+    for (side, body) in [frame.near,frame.far].enumerated() {
+      if reduceMotion {
+        var still = body
+        still.hemDrift = .zero
+        still.hairSway = .zero
+        players[side].draw(still,handshake:handshake)
+      } else { players[side].draw(body,handshake:handshake) }
+    }
     ball.isEnabled = !handshake; shadow.isEnabled = !handshake
     impression.isEnabled = frame.bounce != nil && !handshake
     if let mark = frame.bounce, !handshake {
@@ -782,8 +882,7 @@ enum ReplayAngle: String, CaseIterable {
       replayCamera = replayCamera.including(angle == .you ? frame.near : frame.far,aspect:aspect)
     }
     camera.look(at:replayCamera.target,from:replayCamera.eye,relativeTo:nil)
-    if let ceremony {
-      let shot = MatchCeremony.camera(seconds:ceremony,aspect:Float(bounds.width/max(1,bounds.height)),reduceMotion:reduceMotion)
+    if let ceremony, let shot = handshakeCamera {
       camera.camera.fieldOfViewInDegrees = shot.verticalFOV
       camera.look(at:shot.target,from:shot.eye,relativeTo:nil)
       audience?.face(camera:shot.eye,ovation:ceremony,reduceMotion:reduceMotion)

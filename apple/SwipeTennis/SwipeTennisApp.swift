@@ -5,9 +5,26 @@ import SwiftUI
   @StateObject private var coachAccount = CoachAccountStore()
   @StateObject private var demos = ShotDemoStore()
   @StateObject private var career = SoloCareerStore()
-  @StateObject private var practiceSlot = PracticeMatchSlot()
+  @StateObject private var practiceSlot = makePracticeSlot()
   @StateObject private var cups = CupStore()
   init() { CourtVisualAids.register() }
+  @MainActor private static func makePracticeSlot() -> PracticeMatchSlot {
+    #if targetEnvironment(simulator)
+    if ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_MATCH_POINT"] == "1" {
+      // Exercise resuming a match on its last point without overwriting the
+      // simulator user's saved match or introducing a game-clock shortcut.
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      let slot = PracticeMatchSlot(file:file)
+      var game = PracticeEngine(settings:.init(scoring:.tiebreak,playerName:"Alex",opponentName:"Morgan"))
+      game.scoring = PracticeScore(format:.tiebreak,firstServer:0)
+      for _ in 0..<6 { game.scoring.award(1) }
+      game.start()
+      try? slot.save(game,owner:DemoProgressArchive.guest)
+      return slot
+    }
+    #endif
+    return PracticeMatchSlot()
+  }
   var body: some Scene {
     WindowGroup {
       RootView().environmentObject(store).environmentObject(coachAccount).environmentObject(demos)

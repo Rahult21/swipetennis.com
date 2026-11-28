@@ -120,6 +120,7 @@ struct QuickCup: Codable, Identifiable {
 // A small typed command preserves the same gesture epochs used by local play.
 // The room assigns the side; clients can never choose their opponent's side.
 struct CupInput: Codable {
+  static let tossCapability = "canChooseOpeningServe"
   var kind: String
   var point: Vec?
   var shot: ShotKind?
@@ -156,6 +157,10 @@ struct CupInput: Codable {
     if let point, !point.x.isFinite || !point.y.isFinite || abs(point.x) > 10000 || abs(point.y) > 10000 { return }
     var action: PracticeGestureAction?
     switch kind {
+    case "callHeads", "callTails":
+      engine.callCoin(kind == "callHeads" ? .heads : .tails, side: side)
+    case "openServe", "openReceive":
+      engine.chooseOpeningServe(kind == "openServe", side: side)
     case "position": if let point { action = .position(point) }
     case "move": if let point { action = .move(point) }
     case "aim": if let point { action = .aim(point) }
@@ -176,6 +181,50 @@ struct CupInput: Codable {
     if let displayedLanding, !displayedLanding.x.isFinite || !displayedLanding.y.isFinite ||
         displayedLanding != PracticeEngine.aim(side, displayedLanding) { return }
     if let action { engine.apply(action, side: side, shotEpoch: shotEpoch, movementEpoch: movementEpoch, runPace: runPace, shotDistance: shotDistance, displayedLanding: displayedLanding) }
+  }
+}
+
+/// A guest renders two authoritative samples on the court clock. Serve toss,
+/// landing, racket motion and ball flight advance together between packets.
+struct CupFrameTransition {
+  private let from: PracticeEngine
+  private let to: PracticeEngine
+  private let duration: Double
+  private var elapsed = 0.0
+
+  init?(from: PracticeEngine, to: PracticeEngine, previousHostTime: Double?) {
+    let gap = to.time-from.time
+    guard gap > 0, gap <= 0.25, from.coach.sessionID == to.coach.sessionID,
+          from.phase == to.phase, from.contactSerial == to.contactSerial,
+          from.servePreparation?.tossID == to.servePreparation?.tossID,
+          from.scoring.points == to.scoring.points else { return nil }
+    self.from = from
+    self.to = to
+    // After a late packet, recover the normal one-packet delay gently.
+    let interval = to.time-(previousHostTime ?? from.time)
+    duration = min(gap,max(gap/1.20,interval))
+  }
+
+  @discardableResult mutating func advance(_ dt: Double, game: inout PracticeEngine) -> Bool {
+    guard elapsed < duration else { return false }
+    elapsed = min(duration,elapsed+dt)
+    let u = elapsed/duration
+    func blend(_ a: Double, _ b: Double) -> Double { a+(b-a)*u }
+    game.time = blend(from.time,to.time)
+    for side in 0...1 {
+      let a = from.players[side], b = to.players[side]
+      game.players[side].pos = Vec(x:blend(a.pos.x,b.pos.x),y:blend(a.pos.y,b.pos.y))
+      game.players[side].velocity = Vec(x:blend(a.velocity.x,b.velocity.x),y:blend(a.velocity.y,b.velocity.y))
+    }
+    if let a = from.flight, let b = to.flight { game.flight?.elapsed = blend(a.elapsed,b.elapsed) }
+    if let a = from.servePreparation, let b = to.servePreparation {
+      game.servePreparation?.elapsed = blend(a.elapsed,b.elapsed)
+      if let x = a.tossElapsed, let y = b.tossElapsed { game.servePreparation?.tossElapsed = blend(x,y) }
+    }
+    if let a = from.serveLanding, let b = to.serveLanding { game.serveLanding?.elapsed = blend(a.elapsed,b.elapsed) }
+    if let a = from.pointResolution, let b = to.pointResolution { game.pointResolution?.elapsed = blend(a.elapsed,b.elapsed) }
+    game.ball = game.worldBall.courtPosition
+    return true
   }
 }
 

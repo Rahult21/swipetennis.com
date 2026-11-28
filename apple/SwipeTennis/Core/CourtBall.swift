@@ -49,12 +49,25 @@ extension BallFlight {
   /// Initial 3D displacement per unit of pre-bounce flight progress (metres).
   var initialPathDerivative: Double {
     let horizontal = launchPosition.distance(to: landing)
-    let vertical = (fault == "net" ? 0.45 : 0) - Double(launchPoint.y) + Double.pi * loft * 1.7
+    let rise = ballisticLob == true ? 4.905*pow(time(at:0.8),2) : Double.pi*loft*1.7
+    let vertical = (fault == "net" ? 0.45 : 0) - Double(launchPoint.y) + rise
     return hypot(horizontal, vertical)
   }
 
   mutating func setLaunchSpeed(kph: Double) {
     duration = 3.6 * initialPathDerivative / (0.8 * kph)
+  }
+
+  mutating func setLobArc(apex desiredApex: Double) {
+    // Choose hang time from the ball's height and gravity. The simulation
+    // keeps running at match speed while the defender recovers from the dive.
+    let release = Double(launchPoint.y)
+    let apex = max(release+0.12, desiredApex)
+    let ascent = sqrt(2 * (apex - release) / 9.81)
+    let descent = sqrt(2 * apex / 9.81)
+    duration = (ascent + descent) / 0.8
+    ballisticLob = true
+    loft = (apex - release / 2) / 1.7
   }
 
   var launchSpeedKPH: Int {
@@ -124,6 +137,9 @@ extension BallFlight {
   func altitude(at progress: Double) -> Double {
     if progress <= 0.8 {
       let t = clamp(progress/0.8,0,1), ground: Double = fault == "net" ? 0.45 : 0
+      if ballisticLob == true {
+        return Double(launchPoint.y)*(1-t) + 4.905*pow(time(at:0.8),2)*t*(1-t)
+      }
       return Double(launchPoint.y)*(1-t)+ground*t+sin(t * .pi)*loft*1.7
     }
     let t = clamp((progress-0.8)/0.2,0,1)

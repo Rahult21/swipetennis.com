@@ -178,10 +178,10 @@ struct ReplayStrokeCamera {
   }
 }
 
-/// Replay seconds run at half real time. Hold the hands in frame before lifting
-/// clear of the seat backs and completing an orbit over the spectators.
+/// Hold both players in frame through their exchange, then lift the camera
+/// above the seat backs for a view of the arena.
 enum MatchCeremony {
-  static let duration = 6.5
+  static let duration = 8.7
   static func distanceToNet(at seconds: Double) -> Double {
     0.54 + 1.18*(1-StrokeAnimation.ease(seconds/1.05))
   }
@@ -197,10 +197,11 @@ enum MatchCeremony {
                           target:center+[0,1.03,0],verticalFOV:46)
     }
     func ease(_ a: Double,_ b: Double) -> Float { Float(StrokeAnimation.ease((seconds-a)/(b-a))) }
-    let rise = ease(1.5,6.1), expand = ease(1.45,4.55), orbit = ease(1.35,6.35)
+    let release = MatchHandshake.Greeting.reply.end
+    let rise = ease(release,8.3), expand = ease(release,6.75), orbit = ease(release,8.55)
     let target = center+[0,1.04-0.68*rise,0]
     let angle = Float(1.12)-(2 * .pi+1.12)*orbit
-    let radius = (openingRadius+(23.5-openingRadius)*expand)*(1-0.985*ease(4.70,6.50))
+    let radius = (openingRadius+(23.5-openingRadius)*expand)*(1-0.985*ease(6.9,duration))
     let halfFOV = tan(Float(56) * .pi/360)
     let seatingWidth: Float = 22.0, seatingDepth: Float = 29.6, galleryHeight: Float = 8.5
     let overheadHeight = max(seatingDepth,seatingWidth/max(0.26,aspect))*1.07/halfFOV+galleryHeight
