@@ -1,9 +1,10 @@
 import RealityKit
 import UIKit
 
-/// Physical fixtures shared by the live court and its replay. Only the two
-/// score faces and radar faces need new materials during a match.
+/// Physical fixtures shared by the live court and its replay.
 @MainActor final class ArenaCourtside {
+  private let tickers: [ModelEntity]
+  private var tickerFrame: Int?
   private let scores: [ModelEntity]
   private let radars: [ModelEntity]
   private let umpireHead: Entity?
@@ -22,9 +23,26 @@ import UIKit
   }
 
   init(court: Entity) {
+    tickers = (0..<5).flatMap { ad in
+      (0...1).compactMap { end in court.findEntity(named: "ad-ticker-\(ad)-\(end)") as? ModelEntity }
+    }
     umpireHead = court.findEntity(named:"chair-umpire-head")
     scores = (0...1).compactMap { court.findEntity(named:"match-score-\($0)") as? ModelEntity }
     radars = (0...1).compactMap { court.findEntity(named:"ball-radar-\($0)") as? ModelEntity }
+  }
+
+  func scrollAds(time: Double, reduceMotion: Bool) {
+    let frame = reduceMotion ? -1 : Int(time * 24)
+    guard frame != tickerFrame else { return }
+    tickerFrame = frame
+    for face in tickers {
+      face.isEnabled = !reduceMotion
+      guard !reduceMotion, var material = face.model?.materials.first as? PhysicallyBasedMaterial else { continue }
+      // Advance at the same fraction of the visible panel width per second.
+      let u = Float(frame) / 24 * 0.17 * material.textureCoordinateTransform.scale.x
+      material.textureCoordinateTransform.offset.x = u.truncatingRemainder(dividingBy: 1)
+      face.model?.materials = [material]
+    }
   }
 
   func update(_ game: PracticeEngine, reduceMotion: Bool) {
@@ -140,12 +158,27 @@ import UIKit
       ("DriveHabits:","Best productivity app",UIColor(red:0.09,green:0.20,blue:0.34,alpha:1)),
       ("SantaAgents:","Worlds most helpful personalized agents!",UIColor(red:0.39,green:0.12,blue:0.12,alpha:1))
     ]
-    let posters = ads.map { brand,copy,tint in
-      ink(width:1080,height:300) { ctx in
-        fill(ctx,0,0,1080,300,tint)
-        type(brand,129,24,7,1032,167,.white,.center)
-        type(copy,60,24,171,1032,99,UIColor(white:0.94,alpha:1),.center)
+    // The stationary face remains fully readable with Reduce Motion. During
+    // play the emissive strip covers its lower row and scrolls the same copy.
+    let posters = ads.map { brand, copy, tint in
+      ink(width: 960, height: 256) { ctx in
+        fill(ctx, 0, 0, 960, 256, UIColor(white: 0.055, alpha: 1))
+        fill(ctx, 0, 8, 960, 5, tint.withAlphaComponent(0.95))
+        type(brand, 92, 20, 15, 920, 127, .white, .center)
+        type(copy, 55, 20, 143, 920, 98, .white, .center)
+        diodeGrid(ctx, width: 960, height: 256)
       }
+    }
+    let strips = ads.map { _, copy, tint in scrollingStrip(copy, tint: tint) }
+    func adPanel(_ parent: Entity, at point: CourtPoint3D, yaw: Float, width: Float, height: Float, ad: Int, end: Int) {
+      let mount = panel(parent, at: point, yaw: yaw, width: width, height: height, material: posters[ad])
+      let w = width * 0.96, h = height * 0.40
+      var (material, pixelWidth) = strips[ad]
+      material.textureCoordinateTransform.scale.x = (w / h) * 96 / pixelWidth
+      let strip = ModelEntity(mesh: .generatePlane(width: w, height: h), materials: [material])
+      strip.name = "ad-ticker-\(ad)-\(end)"
+      strip.position = [0, -height * 0.25, 0.079]
+      mount.addChild(strip)
     }
     let chair = crew(.umpire), judge = crew(.line), attendant = crew(.ball)
     func place(_ figure: Entity,_ atPoint: CourtPoint3D,_ yaw: Float,_ parent: Entity) {
@@ -162,10 +195,10 @@ import UIKit
       func pos(_ dx: Float,_ y: Float,_ dz: Float) -> CourtPoint3D { [4.115+sign*dx,y,base+sign*dz] }
       panel(stand,at:pos(0,1.42,-9.68),yaw:yaw,width:9.65,height:2.64,material:.init(color:board),name:"match-score-\(end)")
       for (ad,offset) in [(0,Float(-9.94)),(1,Float(9.94))] {
-        panel(stand,at:pos(offset,1.14,-9.68),yaw:yaw,width:9.42,height:2.09,material:posters[ad])
+        adPanel(stand,at:pos(offset,1.14,-9.68),yaw:yaw,width:9.42,height:2.09,ad:ad,end:end)
       }
       for (ad,offset) in [(2,Float(-8.3)),(3,Float(8.3))] {
-        panel(stand,at:pos(offset,0.74,-0.70),yaw:yaw-offset*0.045,width:4.7,height:1.39,material:posters[ad])
+        adPanel(stand,at:pos(offset,0.74,-0.70),yaw:yaw-offset*0.045,width:4.7,height:1.39,ad:ad,end:end)
       }
       panel(stand,at:pos(-10.75*sign,0.73,3.4),yaw:yaw+sign*0.34,width:2.68,height:1.36,material:.init(color:board),name:"ball-radar-\(end)")
       // The radar head sits on a short tripod beside its digital readout.
@@ -194,9 +227,41 @@ import UIKit
     scenery.addChild(sidelineChairs.model(color:board))
     for sign: Float in [-1,1] {
       let x = 4.115+sign*12.6
-      panel(scenery,at:[x,0.72,11.885-sign*5.1],yaw:-sign * .pi/2,width:5.85,height:1.36,material:posters[4])
+      adPanel(scenery,at:[x,0.72,11.885-sign*5.1],yaw:-sign * .pi/2,width:5.85,height:1.36,ad:4,end:sign < 0 ? 0 : 1)
       place(attendant,[4.115+sign*8.45,0,11.885+sign*0.55],sign * .pi/2,scenery)
     }
+  }
+
+  private static func diodeGrid(_ ctx: CGContext, width: Int, height: Int) {
+    ctx.setFillColor(UIColor.black.withAlphaComponent(0.32).cgColor)
+    for x in stride(from: 0, to: width, by: 4) { ctx.fill(CGRect(x: x, y: 0, width: 1, height: height)) }
+    for y in stride(from: 0, to: height, by: 4) { ctx.fill(CGRect(x: 0, y: y, width: width, height: 1)) }
+  }
+
+  private static func scrollingStrip(_ text: String, tint: UIColor) -> (PhysicallyBasedMaterial, Float) {
+    let font = UIFont.monospacedSystemFont(ofSize: 65, weight: .semibold)
+    let phrase = text as NSString
+    let width = Int(ceil((phrase.size(withAttributes: [.font: font]).width + 100) / 4)) * 4
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: 96), format: format).image { renderer in
+      let ctx = renderer.cgContext
+      fill(ctx, 0, 0, width, 96, .black)
+      fill(ctx, 0, 0, width, 96, tint.withAlphaComponent(0.34))
+      phrase.draw(at: CGPoint(x: 12, y: (96 - font.lineHeight) / 2),
+                  withAttributes: [.font: font, .foregroundColor: UIColor(white: 0.98, alpha: 1)])
+      diodeGrid(ctx, width: width, height: 96)
+    }
+    var material = PhysicallyBasedMaterial()
+    material.baseColor = .init(tint: .black)
+    if let cg = image.cgImage, let map = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
+      var sampler = MaterialParameters.Texture.Sampler()
+      sampler.modify { $0.sAddressMode = .repeat }
+      material.emissiveColor = .init(color: .white, texture: .init(map, sampler: sampler))
+      material.emissiveIntensity = 1
+    }
+    return (material, Float(width))
   }
 
   private enum Role { case umpire, line, ball }

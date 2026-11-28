@@ -100,7 +100,7 @@ enum ReplayAngle: String, CaseIterable {
     stage.fitCamera()
     let strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stage.strokeCamera : nil
     view.draw(frame, angle: angle, reduceMotion: reduceMotion, powerBeat: beat, handshake:handshake,
-      strokeCamera: strokeCamera, ceremony:ceremony)
+      strokeCamera: strokeCamera, time: seconds, ceremony:ceremony)
     for (index, dot) in view.powerTrail.enumerated() {
       let lag = Double(index + 1) * PointReplay.tick * 1.5
       dot.isEnabled = !reduceMotion && (beat ?? -1) >= lag && (beat ?? 2) <= 0.48
@@ -678,6 +678,7 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool) {
+    courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     let frame = walk.sample(at:time)
     let winner = players[walk.side]
     players[1-walk.side].root.isEnabled = false
@@ -709,6 +710,7 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func draw(_ frame: RallyFrame, angle: ReplayAngle, reduceMotion: Bool, powerBeat: Double?, handshake: Bool = false, strokeCamera: PlayerCamera? = nil, time: Double = 0, live: Bool = false, ceremony: Double? = nil) {
+    courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     players[0].draw(frame.near,handshake:handshake); players[1].draw(frame.far,handshake:handshake)
     ball.isEnabled = !handshake; shadow.isEnabled = !handshake
     impression.isEnabled = frame.bounce != nil && !handshake

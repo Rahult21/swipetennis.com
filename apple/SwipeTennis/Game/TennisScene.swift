@@ -670,16 +670,20 @@ import SwiftUI
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime)
-      stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,live:true)
+      stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }
     shadow.isHidden = stadium != nil; ballNode.isHidden = stadium != nil
     if courtReaction.parent == nil { dynamic.addChild(courtReaction) }
     let reaction = engine.isResolvingPoint ? engine.pointResolution?.reaction : nil
-    courtReaction.draw(reaction, courtCenter: project(Vec(x: PracticeEngine.width / 2, y: 18)),
-      width: size.width,
-      courtHeight: project(Vec(x: 0, y: PracticeEngine.net)).y - project(Vec(x: 0, y: PracticeEngine.length)).y - 20,
-      elapsed: engine.pointResolution?.elapsed ?? 0, reduceMotion: reduceMotion)
+    if let reaction, reaction.affirmation != nil {
+      let net = PracticeEngine.net, width = PracticeEngine.width
+      let baseline = perspectiveSide == 0 ? PracticeEngine.length : 0
+      let corners = [Vec(x: 0, y: net), Vec(x: width, y: net),
+                     Vec(x: width, y: baseline), Vec(x: 0, y: baseline)].map(project)
+      let area = CourtQuoteLayout.area(corners: corners, viewport: frame.insetBy(dx: 8, dy: 8))
+      courtReaction.draw(reaction, in: area, elapsed: engine.pointResolution?.elapsed ?? 0, reduceMotion: reduceMotion)
+    } else { courtReaction.isHidden = true }
     missedOpportunityRing.position = project(engine.players[0].pos)
     missedOpportunityRing.isHidden = missPresentation.ringProgress == nil
     if let progress = missPresentation.ringProgress {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 struct TennisAffirmation: Codable, Equatable {
@@ -48,17 +49,43 @@ struct PointReaction: Codable {
 
   var displayText: String {
     guard let affirmation else { return "" }
-    let message = affirmation.text.count <= 45
-      ? affirmation.text.replacingOccurrences(of: ", ", with: ",\n") : affirmation.text
-    return message + "\u{00a0}" + smile
+    return affirmation.text + "\u{00a0}" + smile
   }
 
-  /// Reveal complete characters (including emoji), leaving time to read within the existing cap.
-  func visibleCharacterCount(at elapsed: Double, reduceMotion: Bool = false) -> Int {
-    let count = displayText.count
-    guard !reduceMotion else { return count }
-    let streamingDuration = clamp(Double(count) / 38, 0.8, 2.8)
-    return Int(Double(count) * clamp((elapsed - 0.15) / streamingDuration, 0, 1))
+  func quoteOpacity(at elapsed: Double, reduceMotion: Bool = false) -> Double {
+    guard affirmation != nil, elapsed >= 0, elapsed < duration else { return 0 }
+    if reduceMotion { return 1 }
+    let fraction = clamp(min(elapsed / 0.55, (duration - elapsed) / 0.65), 0, 1)
+    return fraction * fraction * (3 - 2 * fraction)
+  }
+}
+
+/// A readable rectangle inside the projected sidelines, net, baseline and viewport.
+enum CourtQuoteLayout {
+  static func area(corners: [CGPoint], viewport: CGRect) -> CGRect {
+    guard corners.count == 4, corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite }),
+          let lowest = corners.map(\.y).min(), let highest = corners.map(\.y).max() else { return .zero }
+    let bottom = max(lowest, viewport.minY), top = min(highest, viewport.maxY)
+    guard top > bottom else { return .zero }
+    let low = bottom + (top - bottom) * 0.17, high = top - (top - bottom) * 0.17
+    var left = viewport.minX, right = viewport.maxX
+    // A convex court can narrow at either end of this band. Both cross
+    // sections must fit, including when the far player's side is mirrored.
+    for y in [low, high] {
+      var cuts: [CGFloat] = []
+      for i in corners.indices {
+        let a = corners[i], b = corners[(i + 1) % corners.count]
+        if a.y != b.y && y >= min(a.y, b.y) && y <= max(a.y, b.y) {
+          cuts.append(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+        }
+      }
+      guard let first = cuts.min(), let last = cuts.max() else { return .zero }
+      left = max(left, first)
+      right = min(right, last)
+    }
+    guard right > left else { return .zero }
+    let inset = (right - left) * 0.07
+    return CGRect(x: left + inset, y: low, width: right - left - 2 * inset, height: high - low)
   }
 }
 

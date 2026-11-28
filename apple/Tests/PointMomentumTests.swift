@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 @testable import TennisCore
 
@@ -110,27 +111,42 @@ final class PointMomentumTests: XCTestCase {
     XCTAssertEqual(selected, Set(PointReaction.smiles))
   }
 
-  func testStreamingRevealsEveryQuoteAndEmojiInOrderBeforeTimeout() {
-    for affirmation in TennisAffirmation.all {
-      let reaction = PointReaction(affirmation: affirmation, smile: "☺️")
-      XCTAssertEqual(reaction.visibleCharacterCount(at: 0), 0)
-      var previous = 0
-      for elapsed in stride(from: 0.0, through: reaction.duration, by: 1 / 60) {
-        let count = reaction.visibleCharacterCount(at: elapsed)
-        XCTAssertGreaterThanOrEqual(count, previous)
-        XCTAssertLessThanOrEqual(count, reaction.displayText.count)
-        let visible = String(reaction.displayText.prefix(count))
-        if count < reaction.displayText.count { XCTAssertFalse(visible.contains("☺️")) }
-        previous = count
-      }
-      XCTAssertGreaterThan(reaction.visibleCharacterCount(at: 0.5), 0)
-      XCTAssertLessThan(reaction.visibleCharacterCount(at: 0.5), reaction.displayText.count)
-      XCTAssertEqual(reaction.visibleCharacterCount(at: reaction.duration - 1), reaction.displayText.count)
-      XCTAssertEqual(reaction.visibleCharacterCount(at: 0, reduceMotion: true), reaction.displayText.count)
+  func testQuoteFitsInsideProjectedPlayerHalfWhenRotatedOrCropped() {
+    let corners = [CGPoint(x: 40, y: 140), CGPoint(x: 160, y: 140),
+                   CGPoint(x: 220, y: 20), CGPoint(x: -20, y: 20)]
+    let viewport = CGRect(x: 0, y: 0, width: 200, height: 160)
+    let rect = CourtQuoteLayout.area(corners: corners, viewport: viewport)
+    XCTAssertEqual(rect.midX, 100, accuracy: 0.001)
+    XCTAssertEqual(rect.midY, 80, accuracy: 0.001)
+    XCTAssertTrue(viewport.contains(rect))
+    XCTAssertLessThan(rect.maxX, 160 + (140 - rect.maxY) / 2)
+    let reversed = CourtQuoteLayout.area(corners: corners.reversed(), viewport: viewport)
+    XCTAssertEqual(reversed.midX, rect.midX, accuracy: 0.001)
+    XCTAssertEqual(reversed.width, rect.width, accuracy: 0.001)
+    XCTAssertEqual(reversed.midY, rect.midY, accuracy: 0.001)
+    XCTAssertEqual(reversed.height, rect.height, accuracy: 0.001)
+    let clipped = CGRect(x: 60, y: 35, width: 85, height: 50)
+    let crop = CourtQuoteLayout.area(corners: corners, viewport: clipped)
+    XCTAssertTrue(clipped.contains(crop))
+    XCTAssertEqual(crop.midX, clipped.midX, accuracy: 0.001)
+    XCTAssertEqual(crop.midY, clipped.midY, accuracy: 0.001)
+  }
+
+  func testWholeQuoteAndCreditFadeInHoldAndFadeOutTogether() {
+    for quote in TennisAffirmation.all {
+      let reaction = PointReaction(affirmation: quote, smile: "☺️")
+      XCTAssertEqual(reaction.displayText, quote.text + "\u{00a0}☺️")
+      XCTAssertEqual(reaction.quoteOpacity(at: 0), 0)
+      XCTAssertEqual(reaction.quoteOpacity(at: 0.275), 0.5, accuracy: 0.00001)
+      XCTAssertEqual(reaction.quoteOpacity(at: 0.55), 1)
+      XCTAssertEqual(reaction.quoteOpacity(at: reaction.duration - 0.7), 1)
+      XCTAssertEqual(reaction.quoteOpacity(at: reaction.duration - 0.325), 0.5, accuracy: 0.00001)
+      XCTAssertEqual(reaction.quoteOpacity(at: reaction.duration), 0)
+      XCTAssertEqual(reaction.quoteOpacity(at: 0, reduceMotion: true), 1)
     }
   }
 
-  func testTapDuringTypingOrReadingImmediatelyShowsResultWithoutStartingAnotherPoint() throws {
+  func testTapDuringFadeOrReadingImmediatelyShowsResultWithoutStartingAnotherPoint() throws {
     for elapsed in [0.2, 1.5, 4.0, 7.5] {
       var engine = PracticeEngine(settings: .init())
       engine.phase = .live
