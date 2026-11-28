@@ -27,6 +27,66 @@ final class StrokeFootworkTests: XCTestCase {
     return (poses,try XCTUnwrap(impact))
   }
 
+  func testSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd() throws {
+    let tick = PointReplay.tick
+    for (side, local) in [(0,false),(1,true),(1,false)] {
+      for backhand in [false,true] {
+        let facing: Float = side == 0 ? 1 : -1
+        func court(_ x: Double, _ y: Double) -> Vec {
+          side == 0 ? Vec(x:x,y:y) : Vec(x:PracticeEngine.width-x,y:PracticeEngine.length-y)
+        }
+        var game = PracticeEngine(settings:.init(local:local,surface:.hard,allCourtTraining:false))
+        game.phase = .live
+        game.players[side].pos = court(4.115,22.6)
+        game.players[1-side].pos = court(backhand ? 7.4 : 0.8,1)
+        for i in game.players.indices { game.players[i].destination = game.players[i].pos }
+        game.launch(1-side,aim:court(4.115,22.6-PracticeEngine.bounceSpacing),kind:.cross)
+        if side == 0 || local {
+          game.apply(.guidedMove(.receive),side:side)
+          game.selectShotSwipe(Vec(x:0,y:-75),side:side)
+        }
+        var performance = CourtPerformance(game:game)
+        var impact: AthletePose?
+        for _ in 0..<480 {
+          game.step(tick,interactiveRally:true,random:{0.75})
+          performance.update(game:game,dt:tick)
+          if game.flight?.hitter == side {
+            if impact == nil { impact = side == 0 ? performance.frame?.near : performance.frame?.far }
+            if (game.flight?.elapsed ?? 0) >= 0.28 { break }
+          }
+        }
+        let live = try XCTUnwrap(impact)
+        let clip = performance.replay.winningShot(for:side)
+        let hit = try XCTUnwrap(clip.strikes.last)
+        XCTAssertEqual(hit.hitter,side)
+        func pose(_ offset: Double) throws -> AthletePose {
+          let frame = try XCTUnwrap(clip.frame(at:hit.time+offset))
+          return side == 0 ? frame.near : frame.far
+        }
+        let lead: BodyJoint = backhand ? .rightShoe : .leftShoe
+        let rear: BodyJoint = backhand ? .leftShoe : .rightShoe
+        let ready = try pose(-0.40), loaded = try pose(-0.16), contact = try pose(0), finish = try pose(0.14)
+        func hipCentre(_ p: AthletePose) -> CourtPoint3D { (p[.leftHip]+p[.rightHip])/2 }
+        let advance = (ready[lead].z-contact[lead].z)*facing
+        let transfer = (hipCentre(loaded).z-hipCentre(finish).z)*facing
+        // One foot takes the step, the other supports the load. After landing
+        // the front sole stays put as the hips and racket travel through.
+        XCTAssertLessThan(hypot(ready[rear].x-loaded[rear].x,ready[rear].z-loaded[rear].z),0.035)
+        XCTAssertLessThan(hypot(contact[lead].x-finish[lead].x,contact[lead].z-finish[lead].z),0.035)
+        let swingLift: Float = try stride(from:-0.34,through:-0.12,by:tick).map { t in
+          let p = try pose(t)
+          return p[lead].y-p[rear].y
+        }.max() ?? 0
+        XCTAssertGreaterThan(swingLift,0.035)
+        XCTAssertGreaterThan(advance,0.20)
+        XCTAssertGreaterThan(transfer,0.10)
+        XCTAssertGreaterThan(hipCentre(contact).y-hipCentre(loaded).y,0.05)
+        XCTAssertEqual(live[lead].z,contact[lead].z,accuracy:0.001)
+        XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.001)
+      }
+    }
+  }
+
   func testWideBackhandCollectsTheTrailingShoeAndUsesAnOpenBase() throws {
     for side in 0...1 {
       let (poses,impact) = try frames(on:side,startX:6.7,aimX:2.6,short:false)

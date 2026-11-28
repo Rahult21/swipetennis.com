@@ -152,6 +152,8 @@ struct AthleteMotion {
   private var acceleration = CourtPoint3D.zero
   private var swing = StrokeAnimation()
   private var swingDrive: Float = 1
+  private var stepInSerial: Int?
+  private var stepInStrength: Float = 0
   private var backhandOpenness: Float = 0
   private var stanceSerial: Int?
   private var stanceOffset = CourtPoint3D.zero, plantedOffset = CourtPoint3D.zero
@@ -436,22 +438,44 @@ struct AthleteMotion {
     if receiver.finalFlight {
       returnLanding = (relative([receiver.left.x,0,receiver.left.z]), relative([receiver.right.x,0,receiver.right.z]))
     } else { returnLanding = nil }
-    // Step into a settled drive on the lead shoe, then load the outside leg.
-    // These are ground targets for individual steps, never translations of a planted sole.
+    // Read the available preparation before the forward swing. Keep that decision
+    // through impact, when the incoming flight becomes the outgoing shot.
+    let groundedStroke = swing.style != .serve && swing.style != .overhead && effort == nil && !blocked
+    if elapsed == nil {
+      if stepInSerial != game.contactSerial || arrival == nil {
+        stepInSerial = game.contactSerial
+        stepInStrength = 0
+      }
+      if groundedStroke, let arrival, arrival >= 0.24, let gap = incomingGap {
+        let balance = 1-ramp(speed,0.65,2.8)
+        let inPosition = 1-ramp(Float(gap),0.45,Float(PracticeEngine.contactRadius)+0.15)
+        stepInStrength = balance*inPosition
+      }
+    }
+    let open = backhand && swing.style == .groundstroke ? backhandOpenness : 0
+    let stepIn = groundedStroke && !reduceMotion ? stepInStrength*(1-open)*(1-ramp(speed,1.7,3.3)) : 0
     let driveSet: Float = swing.style == .groundstroke && !blocked
       ? ramp(time,-0.74,-0.34)*(1-ramp(time,0.21,0.50))*(1-ramp(speed,1.7,4.5)) : 0
-    let open = backhand ? backhandOpenness : 0
     let stanceDepth: Float = backhand ? 0.48-0.45*open : planted ? 0.245 : 0.19
     let stepAcross: Float = backhand ? 0.31-0.365*open : 0.056
-    let leadStep = forward*(stanceDepth + (advancingDrive ? 0.075 : 0)) + right*sideOfBall*stepAcross
+    let leadDepth = stanceDepth + (advancingDrive ? 0.075 : 0)
     let outsideWidth: Float = backhand ? 0.045+0.11*open : 0.085
     let outsideStep = forward*(-0.105+0.065*open+0.19*ramp(time,-0.02,0.19)) + right*sideOfBall*outsideWidth
-    let leftSet = (backhand ? outsideStep : leadStep)*driveSet
-    let rightSet = (backhand ? leadStep : outsideStep)*driveSet
+    // Give the shuffle a full landing target as the rear leg loads. It lifts
+    // one shoe at a time and keeps each landing fixed in court coordinates.
+    let leadRight = swing.stance == .backhand
+    let stepLength: Float = volley ? 0.26 : leadRight ? 0.41 : 0.30
+    let plantedStride = time >= (volley ? -0.29 : -0.36) ? stepIn*(1-ramp(time,0.22,0.51)) : 0
+    let front = forward*(leadDepth*driveSet*(1-stepIn) + stepLength*plantedStride)
+      + right*sideOfBall*stepAcross*driveSet
+    let collect = stepIn*ramp(time,0.025,0.12)*(1-ramp(time,0.25,0.52))
+    let rearSet = outsideStep*driveSet + forward*(0.13*collect)
+    let leftSet = leadRight ? rearSet : front
+    let rightSet = leadRight ? front : rearSet
     let lateralDriveTime: Float? = !reduceMotion && game.phase == .live && swing.style == .groundstroke
       && effort == nil && activePower == nil && (arrival != nil || elapsed != nil) ? time : nil
     feet.advance(centre: centre, velocity: velocity, destination: player.destination.world()+stanceOffset,
-      facing: sign, strideBias: step+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
+      facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
       rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime)
     let recoveryRun = game.phase == .live && game.flight?.hitter == side && !game.followingApproach[side] && abs(player.velocity.x) > 0.9
     let captured = capture.step(speed:speed,remaining:player.pos.distance(to:player.destination),recovering:recoveryRun,dt:Float(dt))
@@ -570,12 +594,13 @@ struct AthleteMotion {
     pose.footRoll = reduceMotion ? .zero : feet.footPitch
     pose.shoeYaw += SIMD2<Float>(repeating:moveTurn*0.73*(1-drive))
     let transfer = ramp(time,-0.115,0.10)*(1-ramp(time,0.27,0.54))
-    let rear = backhand ? 0 : 1, lead = 1-rear
+    let stepTransfer = ramp(time,-0.18,0.11)*(1-ramp(time,0.25,0.55))
+    let rear = leadRight ? 0 : 1, lead = 1-rear
     // The outside heel releases as the hips open. The lead heel takes the load.
     pose.shoeYaw[rear] += -sideOfBall*driveSet*(0.61-0.95*transfer)
     pose.shoeYaw[lead] += -sideOfBall*driveSet*(0.23-0.40*transfer)
     if !reduceMotion {
-      pose.footRoll[rear] += 0.34*transfer*driveSet
+      pose.footRoll[rear] += 0.34*transfer*driveSet + 0.14*stepIn*stepTransfer
       pose.footRoll[lead] -= 0.13*pushOff*driveSet
     }
     func axis(_ angle: Float) -> CourtPoint3D { right * cos(angle) + forward * sin(angle) }
@@ -583,11 +608,12 @@ struct AthleteMotion {
     let approaching = game.followingApproach[side]
     let forwardRun = min(1, max(0, simd_dot(player.velocity.world(), forward) / 5))
     let serviceRock = serviceWeight*(0.075*heelRelease-0.068*ramp(time,-0.80,-0.47)*(1-ramp(time,-0.32,-0.13)))
-    let weightForward = forward * ((0.08 + 0.14 * volleyStep) * drive + serviceRock)
+    let stepPressure = stepIn*(0.045*stepTransfer-0.095*kneeLoad)
+    let weightForward = forward * ((0.08 + 0.14 * volleyStep) * drive + serviceRock + stepPressure)
     let shoeMid = (pose[.leftShoe] + pose[.rightShoe]) / 2
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))
-    var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend + 0.022 * pushOff + hop + leap)
+    var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
     if feet.plantedSide != 0 {
       // Carry the belt over the outside knee as the shot loads, then send it
       // toward the stepping shoe while the shoulders finish their rotation.
