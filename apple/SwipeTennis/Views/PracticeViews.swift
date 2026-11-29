@@ -323,7 +323,8 @@ struct PracticeGameView: View {
       }
       .onChange(of: scenePhase) { _, phase in
         if phase != .active {
-          session.pause()
+          // The replay already pauses the live court and handles its own foreground return.
+          if replayReview == nil { session.pause() }
           checkpoint()
           UIApplication.shared.isIdleTimerDisabled = false
         } else {

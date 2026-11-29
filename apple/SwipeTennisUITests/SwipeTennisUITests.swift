@@ -75,6 +75,18 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:35))
   }
 
+  func testAutomaticHighlightFinishesAfterReturningToTheApp() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "finalNetRally"
+    app.launch()
+    app.buttons["matchdayResume"].tap()
+    XCTAssertTrue(app.staticTexts["playingHighlight"].waitForExistence(timeout:35))
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:35))
+    XCTAssertFalse(app.buttons["Skip"].exists)
+  }
+
   func testMatchPointAutomaticallyWalksToTheNetBeforeShowingTheResult() throws {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

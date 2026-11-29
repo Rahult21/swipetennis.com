@@ -65,7 +65,7 @@ private struct ReplayPlayback: View {
   @State private var playbackID = 0
   @State private var decision = false
   @State private var looping = false
-  @State private var ready = false
+  @State private var hasStarted = false
   @State private var highlight: Image?
 
   init(review: ReplayReview, clip: PointReplay, broadcast: PointBroadcast, isSmash: Bool, close: @escaping () -> Void) {
@@ -110,11 +110,7 @@ private struct ReplayPlayback: View {
       let time = review.automatic ? (closing ? (clip.ceremonyStart ?? broadcast.end) + elapsed - shotDuration
         : broadcast.sourceTime(at:elapsed)) : elapsed
       ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-        playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium) {
-          ready = true
-          if (review.automatic || !reduceMotion) && phase == .active { play() }
-        }
-        .overlay { if !ready { ProgressView().tint(.white).padding(14).background(.black.opacity(0.52),in:Circle()).accessibilityLabel("Preparing replay") } }
+        playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .overlay(alignment: .bottom) {
           if let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
             VStack(spacing: 3) {
@@ -129,7 +125,7 @@ private struct ReplayPlayback: View {
           }
         }
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
-        .onChange(of: elapsed >= length) { _, ended in if ended { pause(); if review.automatic { close() } } }
+        .onChange(of: elapsed >= length) { _, ended in if ended && !review.automatic { pause() } }
     }
   }
 
@@ -197,7 +193,7 @@ private struct ReplayPlayback: View {
           }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
       }
-    }.disabled(!ready).padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
+    }.padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
   }
 
   var body: some View {
@@ -240,14 +236,24 @@ private struct ReplayPlayback: View {
       if let graphic = renderer.uiImage { highlight = Image(uiImage:graphic) }
     }
     .onDisappear { pause() }
-    .onChange(of: phase) { _, phase in
-      if phase != .active { pause() }
-      else if review.automatic && ready { play() }
+    .onChange(of: phase, initial: true) { _, phase in
+      guard phase == .active else { pause(); return }
+      if review.automatic && length <= 0 { close(); return }
+      if review.automatic || (!hasStarted && !reduceMotion) { play() }
+      hasStarted = true
+    }
+    .task(id: anchor) {
+      // The automatic cut back to the match also runs when SwiftUI throttles frame updates.
+      guard review.automatic, let start = anchor else { return }
+      do { try await Task.sleep(for: .seconds(max(0, length - offset - (clock - start)))) }
+      catch { return }
+      guard !Task.isCancelled, anchor == start, phase == .active else { return }
+      close()
     }
   }
   private var header: some View {
     HStack(spacing:12) {
-      if review.automatic && ready {
+      if review.automatic {
         TimelineView(.animation(minimumInterval:0.1,paused:anchor == nil)) { _ in
           Text(clip.handshake != nil && cursor >= shotDuration ? "At the net" : cursor < broadcast.reactionDuration ? "Courtside" : "Shot replay")
             .font(.subheadline).accessibilityIdentifier("playingHighlight")

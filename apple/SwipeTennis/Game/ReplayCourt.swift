@@ -20,7 +20,6 @@ enum ReplayAngle: String, CaseIterable {
   var celebration: WinnerCelebration?
   var winner = 0
   var liveStadium: CourtReplayView?
-  let onReady: () -> Void
 
   final class Stage: UIView {
     let stadium: CourtReplayView
@@ -45,7 +44,7 @@ enum ReplayAngle: String, CaseIterable {
       super.init(frame: .zero)
       isOpaque = false
       backgroundColor = .clear
-      stadium.isReviewing = true
+      stadium.reviewStage = self
       stadium.playbackID = -1
       stadium.lastTime = -1
       if ownsSurface { addSubview(stadium) }
@@ -53,7 +52,7 @@ enum ReplayAngle: String, CaseIterable {
     required init?(coder: NSCoder) { fatalError() }
     override func layoutSubviews() {
       super.layoutSubviews()
-      guard stadium.isReviewing, !bounds.isEmpty else { return }
+      guard stadium.reviewStage === self, !bounds.isEmpty else { return }
       if ownsSurface { stadium.frame = bounds }
       else if let parent = stadium.superview, window != nil, parent.window === window {
         stadium.frame = convert(bounds,to:parent)
@@ -65,13 +64,11 @@ enum ReplayAngle: String, CaseIterable {
   func makeUIView(context: Context) -> Stage {
     let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide), ownsSurface:liveStadium == nil, replay:replay)
     if let celebration { stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration) }
-    if stage.ownsSurface { stage.stadium.whenRendering(onReady) }
-    else { DispatchQueue.main.async { if stage.stadium.isReviewing { onReady() } } }
     return stage
   }
 
   static func dismantleUIView(_ stage: Stage, coordinator: ()) {
-    if stage.stadium.isReviewing { stage.stadium.finishReview() }
+    if stage.stadium.reviewStage === stage { stage.stadium.finishReview() }
   }
 
   func updateUIView(_ stage: Stage, context: Context) {
@@ -81,7 +78,7 @@ enum ReplayAngle: String, CaseIterable {
 
   private func draw(_ stage: Stage) {
     let view = stage.stadium
-    guard view.isReviewing else { return }
+    guard view.reviewStage === stage else { return }
     if let walk = stage.winnerWalk {
       if let time = reactionTime {
         view.drawWinner(walk,at:time,reduceMotion:reduceMotion)
@@ -156,7 +153,8 @@ enum ReplayAngle: String, CaseIterable {
   private var firstFrame: Cancellable?
   private var checkingFrame = false
   private var readinessID = UUID()
-  var isReviewing = false
+  fileprivate weak var reviewStage: ReplayCourt.Stage?
+  var isReviewing: Bool { reviewStage != nil }
   var playbackID = -1
   var lastTime = -1.0
 
@@ -330,7 +328,7 @@ enum ReplayAngle: String, CaseIterable {
     readinessID = UUID()
     firstFrame?.cancel()
     firstFrame = nil
-    isReviewing = false
+    reviewStage = nil
     superview?.setNeedsLayout()
     superview?.layoutIfNeeded()
     Immersion.shared.updateOvation(at:nil,playing:false)
