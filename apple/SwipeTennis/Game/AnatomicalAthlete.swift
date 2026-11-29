@@ -48,7 +48,12 @@ import UIKit
 
   init?(kit: AthleteKit, side: Int) {
     self.side = side
-    let name = kit.model == .man ? "CourtMan" : "CourtWoman"
+    let name: String
+    switch kit.model {
+    case .man: name = "CourtMan"
+    case .woman: name = "CourtWoman"
+    case .iconPlayer: name = "CourtIconPlayer"
+    }
     if Self.models[name] == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
       Self.models[name] = model
@@ -168,7 +173,7 @@ import UIKit
       mat.faceCulling = .none
       mat.opacityThreshold = 0.32
     case "Hair":
-      image = body+"Hair.png"
+      image = kit.model == .iconPlayer ? "IconPlayerHair.png" : body+"Hair.png"
       mat.faceCulling = .none
       mat.opacityThreshold = 0.37
     case "Wristband":

@@ -384,6 +384,30 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertFalse(app.buttons["replayPracticePoint"].exists)
   }
 
+  func testIconPlayerCanBeSelectedAndTakenIntoStrokeStudio() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    app.launch()
+    app.buttons["playerOutfits"].tap()
+    let player = app.buttons["Icon player"]
+    XCTAssertTrue(player.waitForExistence(timeout:10))
+    player.tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@ AND label BEGINSWITH %@","Front view","Icon player"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:25),.completed)
+    let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    photo.name = "Icon player in locker room"
+    photo.lifetime = .keepAlways
+    add(photo)
+    app.navigationBars.buttons.element(boundBy:0).tap()
+    app.buttons["playerOutfits"].tap()
+    XCTAssertTrue(player.isSelected)
+    app.buttons["strokeStudio"].tap()
+    let court = app.descendants(matching:.any)["motionStudioCourt"].firstMatch
+    let fitted = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Ready"),object:court)
+    XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
+  }
+
   func testLockerRoomChangesKitAndKeepsItWhenReopened() {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1", "YES"]

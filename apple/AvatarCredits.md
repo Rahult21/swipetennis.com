@@ -17,6 +17,8 @@ python3 apple/generate_project.py
 
 The ball, court, camera, real-time retargeting and racket contact use the SwipeTennis engine. The licensed movement recordings and their derivatives have separate credits. [Motion credits](MotionCredits.md)
 
+The selectable **Icon player** uses the women's rig with a custom facial shape, side-swept fringe and shoulder-length waves. Regenerate its mesh and hair texture from the bundled women's model with `python3 apple/Tools/build_icon_player.py`.
+
 ## Venue light
 
 The three sky and lighting maps use CC0 photographs from Poly Haven. Daylight uses Kloppenheim 03 Pure Sky. Clay and night use separate grades of Kloppenheim 06 Pure Sky. [Daylight panorama](https://polyhaven.com/a/kloppenheim_03_puresky) · [Evening panorama](https://polyhaven.com/a/kloppenheim_06_puresky) · [License](https://polyhaven.com/license)

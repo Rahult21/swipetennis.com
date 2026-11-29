@@ -66,6 +66,9 @@ struct AthleteKit {
   }
 
   static func tour(_ model: AthleteModel) -> Self {
+    if model == .iconPlayer {
+      return Self(bottomColor:.white,skort:true,skinTone:.honey,model:model,shirt:.polo,color:.white,prop:.plain)
+    }
     let dress = model == .woman
     return Self(bottomColor:dress ? .match : .graphite,skort:dress,model:model,
                 shirt:dress ? .sleeveless : .polo,color:dress ? .tide : .navy,prop:.plain)
@@ -85,7 +88,7 @@ struct LockerRoom: View {
   @AppStorage("kitShirt") private var savedShirt: String?
   @AppStorage("kitColor") private var savedColor: String?
   @AppStorage("kitProp") private var prop = KitProp.plain.rawValue
-  @AppStorage("kitSkin") private var skin = SkinTone.bronze.rawValue
+  @AppStorage("kitSkin") private var savedSkin: String?
   @AppStorage("kitBottomColor") private var savedBottoms: String?
   @AppStorage("kitWrist") private var wristband = Wristband.chalk.rawValue
   @State private var angle = LockerAngle.front
@@ -95,6 +98,7 @@ struct LockerRoom: View {
   @State private var visible = true
   @State private var showingStudio = false
   private var tour: AthleteKit { .tour(AthleteModel(rawValue:model) ?? .woman) }
+  private var skin: String { savedSkin ?? tour.skinTone.rawValue }
   private var color: String { savedColor ?? tour.color.rawValue }
   private var skort: Bool { savedSkort ?? tour.skort }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
@@ -129,7 +133,7 @@ struct LockerRoom: View {
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
       Section("Outfit") {
-        Picker("Skin tone", selection: $skin) {
+        Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
           ForEach(SkinTone.allCases, id: \.self) { tone in
             Label { Text(tone.rawValue) } icon: { Circle().fill(Color(uiColor:tone.tint)) }.tag(tone.rawValue)
           }
