@@ -43,6 +43,23 @@ import UIKit
   private let arms, legs: [LimbGeometry]
   private let shoulderMid, hipMid: SIMD3<Float>
   private let side: Int
+  private struct Seam {
+    let index, parent, side: Int
+    let hem: Bool
+  }
+  private struct SkirtPanel {
+    let joint: Int
+    let point, outward: SIMD3<Float>
+    let rightShare: Float
+  }
+  private struct SkirtCourse {
+    let panels: [SkirtPanel]
+    let release: Float
+  }
+  private let courses: [SkirtCourse]
+  private let bobLocks: [Int]
+  private let seams: [Seam]
+  private let hairStyle: AthleteModel
   private let wearsSkort: Bool
   private static var models: [String:ModelEntity] = [:]
   private static var maps: [String:TextureResource] = [:]
@@ -50,6 +67,7 @@ import UIKit
   init?(kit: AthleteKit, side: Int) {
     self.side = side
     wearsSkort = kit.skort
+    hairStyle = kit.model
     let name = kit.model.meshName
     if Self.models[name] == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
@@ -75,7 +93,18 @@ import UIKit
     // Close the fingers toward this mesh's palm. The thumb opposes the
     // index and middle knuckles instead of bending about their shared axis.
     // Imported digit offsets are local to their parent, unlike the arm joints.
-    let names = Dictionary(uniqueKeysWithValues:copy.jointNames.enumerated().map { (String($0.element.split(separator:"/").last!),$0.offset) })
+    let paths = Dictionary(uniqueKeysWithValues:copy.jointNames.enumerated().map { ($0.element,$0.offset) })
+    let names = Dictionary(uniqueKeysWithValues:paths.compactMap { path,i -> (String,Int)? in
+      guard let name = path.split(separator:"/").last, name.hasPrefix("digit") else { return nil }
+      return (String(name),i)
+    })
+    bobLocks = ["L","R","N"].compactMap { suffix in paths["root/head/lock"+suffix] }
+    seams = paths.compactMap { path,i in
+      guard let slash = path.lastIndex(of:"/"), let parent = paths[String(path[..<slash])] else { return nil }
+      let name = path[path.index(after:slash)...]
+      guard name.hasPrefix("seam") else { return nil }
+      return Seam(index:i,parent:parent,side:name.hasSuffix("R") ? 1 : 0,hem:name.hasPrefix("seamHem"))
+    }
     guard (1...5).allSatisfy({ n in (1...3).allSatisfy { names["digit\(n)\($0)L"] != nil } }) else { return nil }
     let points = rest
     func digitOffset(_ finger: Int,_ segment: Int) -> SIMD3<Float> {
@@ -128,6 +157,22 @@ import UIKit
     }
     arms = [chain(.upperArmL,.forearmL,.handL), chain(.upperArmR,.forearmR,.handR)]
     legs = [chain(.thighL,.shinL,.footL), chain(.thighR,.shinR,.footR)]
+    let rings = Dictionary(grouping:paths.compactMap { path,i -> (String,Int)? in
+      guard let name = path.split(separator:"/").last, name.hasPrefix("drape"),
+            let row = name.split(separator:"_").first else { return nil }
+      return (String(row),i)
+    },by:{ $0.0 })
+    let pelvis = hipMid
+    let halfWidth = abs(joints[keys[.thighR]!].x-pelvis.x)
+    courses = rings.values.map { ring in
+      let centerZ = ring.reduce(Float(0)) { $0+joints[$1.1].z }/Float(ring.count)
+      let t = max(0,min(1,(pelvis.y+0.083-joints[ring[0].1].y)/0.16))
+      let panels = ring.map { _,i in
+        let at = joints[i], radial = simd_normalize(SIMD3<Float>(at.x-pelvis.x,0,at.z-centerZ))
+        return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth))
+      }
+      return SkirtCourse(panels:panels,release:t*t*(3-2*t))
+    }
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
@@ -175,6 +220,9 @@ import UIKit
       case .iconPlayer:
         image = "IconPlayerHair.png"
         color = UIColor(red:1,green:0.89,blue:0.77,alpha:1)
+      case .mara:
+        image = "WomanHair.png"
+        color = UIColor(red:0.48,green:0.34,blue:0.27,alpha:1)
       case .nico: image = "NicoHair.png"
       case .ilan: image = "IlanHair.png"
       default: image = body+"Hair.png"
@@ -184,6 +232,24 @@ import UIKit
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.faceCulling = .none
       mat.opacityThreshold = 0.37
+    case "Waves":
+      image = "IconWaves.png"
+      mat.roughness = .init(floatLiteral:0.69)
+      mat.specular = .init(floatLiteral:0.20)
+      mat.faceCulling = .none
+      mat.blending = .transparent(opacity:.init(floatLiteral:0.86))
+      mat.opacityThreshold = 0.12
+    case "Knot":
+      image = "MaraKnot.jpg"
+      mat.roughness = .init(floatLiteral:0.72)
+      mat.specular = .init(floatLiteral:0.19)
+    case "HairRoots":
+      color = kit.model == .nico ? UIColor(red:0.075,green:0.047,blue:0.039,alpha:1)
+                                 : UIColor(red:0.12,green:0.10,blue:0.094,alpha:1)
+      mat.roughness = .init(floatLiteral:0.89)
+    case "HairTie":
+      color = kit.model == .mara ? UIColor(red:0.24,green:0.12,blue:0.17,alpha:1) : UIColor(white:0.12,alpha:1)
+      mat.roughness = .init(floatLiteral:0.92)
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
       mat.roughness = .init(floatLiteral:0.95)
@@ -215,10 +281,10 @@ import UIKit
     case "Shirt","Sleeves":
       color = kit.color.tint; image = "CourtKit.jpg"
       hidden = kit.shirt == .sleeveless
-    case "Collar":
+    case "Collar","CollarEdge":
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
-    case "CollarEdge","SleeveEdge":
+    case "SleeveEdge":
       color = kit.color == .white ? UIColor(red:0.12,green:0.30,blue:0.25,alpha:1) : UIColor(white:0.92,alpha:1)
       hidden = kit.shirt != .polo
     case "Headband": hidden = kit.prop == .plain
@@ -276,6 +342,51 @@ import UIKit
       }
     }
     return rotation
+  }
+
+  /// Each course of pleats wraps around both thighs. The front panels can
+  /// ride up on a bent lead knee while the back stays down over the other leg.
+  private func poseSkirt(hip: SIMD3<Float>, hips: simd_quatf, up: SIMD3<Float>,
+                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float) {
+    func leg(_ thigh: Joint,_ shin: Joint) -> (at:SIMD3<Float>,line:SIMD3<Float>,inverseLengthSquared:Float,swing:simd_quatf,bind:SIMD3<Float>) {
+      let h = transforms[index[thigh]!].translation*modelScale
+      let k = transforms[index[shin]!].translation*modelScale
+      let bind = anchor(thigh)
+      let direction = simd_normalize(k-h)
+      let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-bind)),to:direction)*hips
+      return (h,k-h,1/max(0.000001,simd_length_squared(k-h)),swing,bind)
+    }
+    let left = leg(.thighL,.shinL), right = leg(.thighR,.shinR)
+    let thighs = [left,right]
+    for course in courses {
+      let q = course.release
+      let l = simd_slerp(hips,left.swing,q*0.94), r = simd_slerp(hips,right.swing,q*0.94)
+      let turn = simd_quatf(angle:twist*q,axis:up)
+      for panel in course.panels {
+        let out = hips.act(panel.outward)
+        let a = left.at+l.act(panel.point-left.bind), b = right.at+r.act(panel.point-right.bind)
+        let share = max(0,min(1,panel.rightShare+simd_dot(b-a,out)*q*4.4))
+        let w = share*share*(3-2*share)
+        let rotation = simd_slerp(l,r,w)
+        let normal = rotation.act(panel.outward)
+        let wave = ripple.x+(ripple.y-ripple.x)*w
+        var at = hip+turn.act(a+(b-a)*w-hip)
+        at += (wind*0.73+normal*(max(0,simd_dot(normal,wind))*0.45+0.12*abs(wave))+up*(wave*0.17))*q
+        for thigh in thighs {
+          let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
+          let delta = at-(thigh.at+thigh.line*along)
+          let radius = modelScale*(0.110-0.041*along)
+          let gap = radius*radius-simd_length_squared(delta)
+          if gap > 0 {
+            // Push along the cloth normal to keep neighbouring pleats ordered.
+            let offset = simd_dot(delta,normal)
+            at += normal*min(0.085,sqrt(offset*offset+gap)-offset)*q
+          }
+        }
+        transforms[panel.joint].translation = at/modelScale
+        transforms[panel.joint].rotation = turn*rotation
+      }
+    }
   }
 
   func pose(_ p: AthletePose, handshake: Bool) {
@@ -402,13 +513,48 @@ import UIKit
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
     }
     let base = headCenter+head.act(anchor(.tailBase)-anchor(.head))
-    let ruffle = head * simd_quatf(angle:p.hairSway.x*0.31,axis:[0,0,1])
-      * simd_quatf(angle:p.hairSway.y*0.24,axis:[1,0,0])
+    // Project the court gust onto the moving head. A free lock below its
+    // anchor and a crest above it need opposite rotations to travel downwind.
+    let localWind = head.inverse.act([p.hairWind.x,0,p.hairWind.y])
+    let localSway = SIMD2<Float>(localWind.x,-localWind.z)
+    let tipWind = head.inverse.act([p.hairTipWind.x,0,p.hairTipWind.y])
+    let tipSway = SIMD2<Float>(tipWind.x,-tipWind.z)
+    let crown, tied, tipBend: Float
+    switch hairStyle {
+    case .woman: (crown,tied,tipBend) = (0.12,0.64,0.45)
+    case .mara: (crown,tied,tipBend) = (0.11,0.15,0.085)
+    case .iconPlayer: (crown,tied,tipBend) = (0.17,0.34,0.31)
+    case .man: (crown,tied,tipBend) = (0.24,0,0)
+    case .ilan: (crown,tied,tipBend) = (0.32,0,0)
+    case .nico: (crown,tied,tipBend) = (0.17,0,0)
+    }
+    func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
+      simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])
+    }
+    let ruffle = head*bendHair(-(localSway+p.hairSway*0.55)*crown)
     set(.crown,at:headCenter+head.act(anchor(.crown)-anchor(.head)),rotation:ruffle)
-    let sway = head * simd_quatf(angle:p.hairSway.x,axis:[0,0,1]) * simd_quatf(angle:p.hairSway.y,axis:[1,0,0])
+    func limited(_ motion: SIMD2<Float>, to radians: Float) -> SIMD2<Float> {
+      motion*min(1,radians/max(0.0001,simd_length(motion)))
+    }
+    let tail = limited((p.hairSway*1.35+localSway)*tied,to:0.57)
+    // Gravity keeps a long pony hanging when the head bows over a pickup.
+    // The tie still turns with the head, and the free length can swing out.
+    let down = SIMD3<Float>(0,-1,0)
+    let gravity = simd_quatf(from:head.act(down),to:down)
+    let hang = hairStyle == .woman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,0.48)*head : head
+    let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
-    set(.tailTip,at:tip,rotation:sway*simd_quatf(angle:p.hairSway.x*0.55,axis:[0,0,1]))
+    let ripple = SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
+    let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.38)
+    set(.tailTip,at:tip,rotation:sway*bendHair(tipAngle))
+    for (i,lock) in bobLocks.enumerated() {
+      let sign: Float = i == 0 ? -1 : 1
+      // The windward lock rests against the cheek; the other lifts free.
+      let pressure: Float = i == 2 ? 1 : max(0.19,min(1,0.62+0.55*sign*localWind.x))
+      let motion = (tipSway+p.hairSway*0.82)*(i == 2 ? 0.38 : 0.32)
+      transforms[lock].rotation = bendHair([motion.x*pressure,motion.y*(i == 2 ? 1 : 0.74)])
+    }
     let eyes = head * simd_quatf(angle:-gaze.x*0.16,axis:[0,1,0]) * simd_quatf(angle:gaze.y*0.12,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
       set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
@@ -423,6 +569,12 @@ import UIKit
       return simd_quatf(simd_float3x3(columns:(x,y,simd_cross(x,y))))
     }
     let lateral = chest.act([1,0,0]), anterior = chest.act([0,0,-1])
+    func torsoRadii(at depth: Float) -> SIMD2<Float> {
+      let t = max(0,min(1,depth))
+      let waist = sin(.pi*t)
+      let beltWidth: Float = hairStyle.isWoman ? 0.071 : 0.045
+      return [0.203+0.014*t-beltWidth*waist*waist,0.182+0.015*t-0.049*waist*waist]
+    }
     func outsideTorso(_ target: SIMD3<Float>, right: Bool) -> SIMD3<Float> {
       let spineHeight = max(0.24,simd_dot(shoulder-hip,up))
       let level = simd_dot(shoulder-target,up)/spineHeight
@@ -433,10 +585,10 @@ import UIKit
       let x = simd_dot(relative,lateral), z = simd_dot(relative,anterior)
       // Leave room for the palm and wristband outside the fitted shirt.
       // Near the waist, a hand crossing the midline travels in front of the pelvis.
-      let waist = min(1,max(0,level))
-      let width: Float = 0.216-0.020*waist, thickness: Float = 0.190+0.025*waist
+      let radii = torsoRadii(at:level)
+      let width = radii.x, thickness = radii.y
       let side: Float = right ? 1 : -1
-      if abs(x) < width, z > -0.075 {
+      if side*x < 0.56*width, abs(x) < width, z > -0.065 {
         let front = thickness*sqrt(max(0,1-x*x/(width*width)))
         return target+anterior*(max(0,front-z)*fade)
       }
@@ -455,9 +607,10 @@ import UIKit
         let depth = simd_dot(shoulder-point,up)/max(0.20,simd_dot(shoulder-hip,up))
         guard depth > 0.01 && depth < 1.35 else { return 2 }
         let relative = point-(shoulder+(hip-shoulder)*depth)
-        let x = simd_dot(relative,lateral)/(0.213-0.012*depth)
+        let radius = torsoRadii(at:depth)
+        let x = simd_dot(relative,lateral)/radius.x
         let z = simd_dot(relative,anterior)
-        let front = z/(z >= 0 ? 0.194 : 0.164)
+        let front = z/(radius.y*(z >= 0 ? 1.02 : 0.9))
         return x*x+front*front
       }
       func pathMargin(_ e: SIMD3<Float>) -> Float {
@@ -675,6 +828,27 @@ import UIKit
            at:k,from:femur,to:tibia)
       set(foot,at:ankle,rotation:feet)
       soles[index] = SoleContact(toe: ankle+feet.act(target.toe), heel: ankle+feet.act(target.heel))
+    }
+    let drift = p.hemDrift+p.fabricLag
+    let wind = SIMD3<Float>(drift.x,0,drift.y)
+    for seam in seams {
+      let outward = (seam.side == 0 ? -lateral : lateral)
+      let lee = max(0,simd_dot(outward,wind))
+      let flutter = p.hemRipple[seam.side]
+      // Let the leeward panel open, with the waist and neckline attached.
+      // Convert the court offset into the rotating parent bone's local space.
+      let across = wind*(seam.hem ? (wearsSkort ? 0.75 : 0.43) : 0.23)
+      let billow = outward*(lee*0.72+abs(flutter)*0.12)
+      let lift = up*(simd_length(wind)*0.16+flutter*0.13)
+      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.53)
+      let parent = transforms[seam.parent]
+      let lever = parent.translation*modelScale-hip
+      let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 1 : 0.52) : 0.36),axis:up)
+      transforms[seam.index].translation = parent.rotation.inverse.act(twist.act(lever)-lever+offset)/modelScale
+      transforms[seam.index].rotation = parent.rotation.inverse*twist*parent.rotation
+    }
+    if wearsSkort {
+      poseSkirt(hip:hip,hips:hips,up:up,wind:wind,ripple:p.hemRipple,twist:p.hemTwist)
     }
     for finger in fingers {
       let curl = p.fingerCurl[finger.side]

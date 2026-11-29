@@ -286,6 +286,25 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testRereadingOrScrubbingAGustKeepsTheSameWindAndFabricMotion() {
+    let position = Vec(x:3,y:19)
+    var start = AthletePose(), end = AthletePose()
+    start.hairSway = [0.18,-0.09]
+    start.fabricLag = [-0.013,0.006]
+    start.hemTwist = 0.12
+    start.applyBreeze(at:4.2,position:position,side:0,venue:.mesa,reduceMotion:false)
+    let original = start
+    start.applyBreeze(at:4.2,position:position,side:0,venue:.mesa,reduceMotion:false)
+    XCTAssertEqual(start.hairWind,original.hairWind)
+    XCTAssertEqual(start.hairSway,original.hairSway)
+    end.applyBreeze(at:5,position:position,side:0,venue:.mesa,reduceMotion:false)
+    let halfway = start.blended(to:end,by:0.5)
+    XCTAssertEqual(halfway.fabricLag,start.fabricLag*0.5)
+    XCTAssertEqual(halfway.hemTwist,0.06,accuracy:0.0001)
+    XCTAssertLessThan(simd_length(halfway.hairWind-(start.hairWind+end.hairWind)*0.5),0.00001)
+    XCTAssertLessThan(simd_length(halfway.hemRipple-(start.hemRipple+end.hemRipple)*0.5),0.00001)
+  }
+
   func testGustsHaveQuietIntervalsAndReachBothPlayersAtDifferentTimes() {
     for venue in TennisVenue.allCases {
       let near = Vec(x:4,y:22), far = Vec(x:4,y:2)
@@ -307,11 +326,17 @@ final class MatchRealismTests: XCTestCase {
     next.applyBreeze(at:5.25,position:here,side:0,venue:.lawn,reduceMotion:false)
     still.applyBreeze(at:4,position:here,side:0,venue:.lawn,reduceMotion:true)
     XCTAssertEqual(near.hemDrift,far.hemDrift)
-    XCTAssertEqual(near.hairSway,-far.hairSway)
+    XCTAssertEqual(near.hairWind,far.hairWind)
+    XCTAssertEqual(near.hairTipWind,far.hairTipWind)
+    XCTAssertNotEqual(near.hairWind,near.hairTipWind)
+    XCTAssertGreaterThan(simd_length(near.hairWind),0.1)
+    XCTAssertNotEqual(near.hemRipple.x,near.hemRipple.y)
     XCTAssertGreaterThan(simd_length(near.hemDrift-next.hemDrift),0.001)
     XCTAssertLessThan(simd_length(near.hemDrift),0.04)
     XCTAssertEqual(still.hemDrift,.zero)
-    XCTAssertEqual(still.hairSway,.zero)
+    XCTAssertEqual(still.hairWind,.zero)
+    XCTAssertEqual(still.hairTipWind,.zero)
+    XCTAssertEqual(still.hemRipple,.zero)
   }
 
   func testBothPlayersExchangeGreetingsBeforeLeavingTheNet() throws {

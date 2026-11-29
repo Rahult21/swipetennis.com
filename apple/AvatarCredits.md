@@ -4,7 +4,7 @@ The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman 
 
 The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All six players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
 
-Asha and Theo use the original faces and hairstyles. Mara has a wider jaw and a higher ponytail. Ilan wears the swept `short04` cut, and Nico wears the textured `afro01` curls. The Icon player has a separately sculpted face and shoulder-length dark waves fitted from `bob01`.
+Asha wears a tied ponytail, and Theo wears a short crop with a swept fringe. Mara has a wider jaw and a wrapped bun. Ilan wears the side-swept `short04` cut, and Nico wears tapered `afro01` curls. The Icon player has a separately sculpted face and shoulder-length waves fitted from `bob01`. The bun, hair ties and individual wave overlays use original geometry. The converter generates the strand textures for the bun and wave overlays.
 
 The converter also uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `male_casualsuit06`, facial cards and masked skin textures. It builds the tank, binding, skort, visor, headband, wristbands and polo trim during conversion. Skin and garments share corrective joints at quarter intervals around the shoulders, elbows, hips and knees. The sleeves use the original clothing mask and a tapered underlap at the cuff. The waistband sits inside the moving shirt, and overlapping skin below the shorts and socks keeps the flexing legs covered. The brow and cheek joints carry facial expressions through live play and replay.
 
@@ -16,6 +16,7 @@ Use the MakeHuman asset revision `a8bc2d54ff0ac92e78ff71431b1023eda42bf482`. In 
 python3 apple/Tools/build_athletes.py /path/to/source /path/to/system-assets.zip apple/SwipeTennis/Players
 python3 apple/Tools/build_icon_player.py /path/to/source /path/to/system-assets.zip
 python3 apple/Tools/build_tour_players.py /path/to/source /path/to/system-assets.zip
+python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players
 python3 apple/generate_project.py

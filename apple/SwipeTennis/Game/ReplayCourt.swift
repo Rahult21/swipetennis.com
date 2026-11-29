@@ -833,6 +833,11 @@ enum ReplayAngle: String, CaseIterable {
         var still = body
         still.hemDrift = .zero
         still.hairSway = .zero
+        still.hairWind = .zero
+        still.hairTipWind = .zero
+        still.hemRipple = .zero
+        still.fabricLag = .zero
+        still.hemTwist = 0
         players[side].draw(still,handshake:handshake)
       } else { players[side].draw(body,handshake:handshake) }
     }

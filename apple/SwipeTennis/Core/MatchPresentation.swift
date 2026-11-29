@@ -18,7 +18,7 @@ enum CoinFace: String, Codable { case heads = "Heads", tails = "Tails" }
 
 extension TennisVenue {
   /// Horizontal breeze in court coordinates, shared by clothing and arena flags.
-  func breeze(at seconds: Double, position: Vec) -> SIMD2<Float> {
+  func wind(at seconds: Double, position: Vec) -> (bearing: Float, strength: Float) {
     let t = Float(seconds), x = Float(position.x), z = Float(position.y)
     let bearing: Float
     switch self {
@@ -34,17 +34,30 @@ extension TennisVenue {
     let gust = min(1, pulse*pulse) * (0.82 + 0.16*sin(phase*1.7))
     let ripple = 0.12*sin(t*4.7 + x*0.96 + z*0.42)
     let angle = bearing + 0.38*sin(phase*0.57)
-    return SIMD2<Float>(cos(angle),sin(angle)) * (gust*(1+ripple))
+    return (angle,gust*(1+ripple))
+  }
+
+  func breeze(at seconds: Double, position: Vec) -> SIMD2<Float> {
+    let wind = wind(at:seconds,position:position)
+    return SIMD2<Float>(cos(wind.bearing),sin(wind.bearing))*wind.strength
   }
 }
 
 extension AthletePose {
   mutating func applyBreeze(at seconds: Double, position: Vec, side: Int, venue: TennisVenue, reduceMotion: Bool) {
-    guard !reduceMotion else { hemDrift = .zero; return }
+    sampleTime = seconds
+    guard !reduceMotion else {
+      hemDrift = .zero; hairWind = .zero; hairTipWind = .zero; hemRipple = .zero
+      return
+    }
     hemDrift = venue.breeze(at:seconds,position:position)*0.035
-    let facing: Float = side == 0 ? 1 : -1
-    let delayed = venue.breeze(at:seconds-0.18,position:position)
-    hairSway += SIMD2<Float>(delayed.x,-delayed.y)*(facing*0.32)
+    hairWind = venue.breeze(at:seconds-0.17,position:position)
+    hairTipWind = venue.breeze(at:seconds-0.36,position:position)
+    let strength = simd_length(hemDrift)
+    // Carry the ripple with the recorded pose so pause, scrubbing and slow
+    // motion sample the same loose edge on both sides of the body.
+    let t = Float(seconds)*6.4-Float(position.x)*0.35-Float(position.y)*0.19
+    hemRipple = SIMD2<Float>(sin(t)+0.28*sin(t*1.67),sin(t-1.4)+0.28*sin(t*1.67-1.0))*strength
   }
 }
 
@@ -202,11 +215,13 @@ enum CourtWalk {
     let yaw = headingAt(distance)
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
-    let center = CourtPoint3D(-0.029*beat*effort,hipHeight-(0.008+0.031*support*support)*effort,0)
-    let hips = simd_quatf(angle:-0.095*support*effort,axis:[0,1,0])
-    let chest = simd_quatf(angle:0.105*support*effort,axis:[0,1,0])
+    // Over the middle of single support the belt shifts toward that foot,
+    // the free hip drops, and the chest counterbalances over the planted leg.
+    let center = CourtPoint3D(-0.037*beat*effort,hipHeight-(0.014+0.032*support*support)*effort,0.017*effort)
+    let hips = simd_quatf(angle:-0.125*support*effort,axis:[0,1,0])
+    let chest = simd_quatf(angle:0.145*support*effort,axis:[0,1,0])
     var p = AthletePose()
-    let shoulders = center + CourtPoint3D(-center.x*0.44,0.49,-0.018*effort)
+    let shoulders = center + CourtPoint3D(-center.x*0.48,0.49-0.004*effort,-0.057*effort)
     p[.head] = shoulders + [0,0.19,-0.015]
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     var soleHeading = SIMD2<Float>.zero
@@ -233,23 +248,33 @@ enum CourtWalk {
       let foot = back+(front-back)*blend
       let heading = headingAt(from)+(headingAt(to)-headingAt(from))*blend
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
-      p[hip] = center + hips.act([sign*0.10,sign*0.008*beat*effort,0])
-      p[ankle] = rotation.inverse.act(foot)+[0,0.060+0.111*lift,0]
+      p[hip] = center + hips.act([sign*0.10,-sign*0.014*beat*effort,0])
+      // The trailing heel rises on the rolling sole. The toe then passes
+      // close to the court under the hip before the heel leads the next step.
+      let early = 1-Float(StrokeAnimation.ease(Double((swing-0.20)/0.34)))
+      let late = Float(StrokeAnimation.ease(Double((swing-0.55)/0.25)))
+      let clearance = lift*(0.035+0.070*early+0.016*late)
+      p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let heelRise = Float(StrokeAnimation.ease(Double((phase-0.38)/0.22)))
       let heelStrike = 1-Float(StrokeAnimation.ease(Double(phase/0.13)))
-      p.footRoll[i] = effort*(0.48*heelRise*(1-swing)-0.18*(heelStrike+swing))
+      p.footRoll[i] = effort*(0.51*heelRise*(1-swing)-0.16*(heelStrike+late))
       p[knee] = leg.hinge(from:p[hip],to:p[ankle],guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
-      p[shoulder] = shoulders + chest.act([sign*0.18,-sign*0.008*beat*effort,0])
-      let armAngle = -simd_dot(foot,forward)*(right ? 1.13 : 0.82)
+      p[shoulder] = shoulders + chest.act([sign*0.18,sign*0.009*beat*effort,0])
+      let armAngle = -simd_dot(foot,forward)*(right ? 0.79 : 1.09)
       let upper = simd_quatf(angle:armAngle,axis:[1,0,0])
-      let lower = simd_quatf(angle:armAngle+0.30+0.12*max(0,armAngle),axis:[1,0,0])
+      let lower = simd_quatf(angle:armAngle+(right ? 0.43 : 0.28)+0.18*max(0,armAngle),axis:[1,0,0])
       p[elbow] = p[shoulder]+upper.act([sign*0.035,-0.276,0])
       p[hand] = p[elbow]+lower.act([sign*0.015,-0.247,0])
     }
-    let shaft = simd_normalize(CourtPoint3D(0.34,-0.88,0.28))
+    let wristTurn = simd_quatf(angle:(0.13*support+0.055*beat)*effort,axis:[1,0,0])
+    let shaft = wristTurn.act(simd_normalize(CourtPoint3D(0.34,-0.88,0.28)))
     p[.strings] = p[.grip]+shaft*0.49
     p[.racketEdge] = p[.strings]+simd_normalize(simd_cross(shaft,[0,0,-1]))*0.132
     for joint in BodyJoint.allCases { p[joint] = root+rotation.act(p[joint]) }
+    let nextHeading = headingAt(min(total,distance+0.28))
+    p.gaze.x = -0.55*atan2(sin(nextHeading-yaw),cos(nextHeading-yaw))*effort
+    p.fabricLag = SIMD2<Float>(forward.x,forward.z)*(-0.009*effort)
+    p.hemTwist = -0.055*beat*effort
     p.walkWeight = 1
     p.soleHeading = soleHeading
     return p

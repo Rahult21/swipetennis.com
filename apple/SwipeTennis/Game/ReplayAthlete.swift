@@ -274,8 +274,9 @@ import UIKit
     let gaze = p.gaze
     face.orientation = simd_slerp(p.walking ? hips.orientation : forward, torso.orientation, 0.18)
       * simd_quatf(angle:-gaze.x * 0.82, axis:[0,1,0]) * simd_quatf(angle:gaze.y * 0.8,axis:[1,0,0])
-    looseHair.orientation = simd_quatf(angle:p.hairSway.x*0.30,axis:[0,0,1])
-      * simd_quatf(angle:p.hairSway.y*0.24,axis:[1,0,0])
+    let wind = p.hairWind*(side == 0 ? Float(1) : -1)
+    looseHair.orientation = simd_quatf(angle:(p.hairSway.x+wind.x*0.32)*0.30,axis:[0,0,1])
+      * simd_quatf(angle:(p.hairSway.y-wind.y*0.32)*0.24,axis:[1,0,0])
     let localDrift = hips.orientation.inverse.act([p.hemDrift.x,0,p.hemDrift.y])
     skirt?.orientation = simd_quatf(angle:localDrift.x*3.4,axis:[0,0,1])
       * simd_quatf(angle:-localDrift.z*3.4,axis:[1,0,0])

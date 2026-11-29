@@ -57,9 +57,9 @@ import UIKit
     windFrame = frame
     let t = reduceMotion ? 0 : Double(frame)/20
     for (pole, panels) in flags {
-      let wind = venue.breeze(at:t,position:pole.position.courtPosition)
-      pole.orientation = simd_quatf(angle:-atan2(wind.y,wind.x),axis:[0,1,0])
-      let strength = simd_length(wind)
+      let wind = venue.wind(at:t,position:pole.position.courtPosition)
+      pole.orientation = simd_quatf(angle:-wind.bearing,axis:[0,1,0])
+      let strength = wind.strength
       for (i, panel) in panels.enumerated() {
         // A ripple travels away from the luff. Each joint carries the next
         // segment so the cloth stays connected to the pole in a lull.

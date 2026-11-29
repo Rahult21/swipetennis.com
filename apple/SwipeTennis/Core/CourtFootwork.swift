@@ -17,6 +17,7 @@ struct CourtFootwork {
   private var running = false
   private var retreatTurn: Float = 1
   private(set) var supportCompression: Float = 0
+  private var strideVelocity = CourtPoint3D.zero
   private var supportFeet = [CourtPoint3D?](repeating:nil,count:2)
   private var toeOffOffsets = [CourtPoint3D](repeating:.zero,count:2)
   private var previous: CourtPoint3D?
@@ -70,7 +71,7 @@ struct CourtFootwork {
     shuffleRight = right
     if restarted {
       runBlend = 0; runYaw = 0; footPitch = .zero; armStride = 0; running = false
-      supportCompression = 0; retreatTurn = 1
+      supportCompression = 0; retreatTurn = 1; strideVelocity = .zero
       supportFeet = [nil,nil]; toeOffOffsets = [.zero,.zero]
       return
     }
@@ -102,9 +103,11 @@ struct CourtFootwork {
       running = true
       if runBlend < 0.02 {
         gaitPhase = simd_dot(right-left,velocity) > 0 ? 0.50 : 0
+        strideVelocity = velocity
       }
     }
-    runBlend += ((running ? 1 : 0)-runBlend) * (1-exp(-dt*(running ? 11 : 14)))
+    let settleRate: Float = speed < 0.12 ? 10 : 14
+    runBlend += ((running ? 1 : 0)-runBlend)*(1-exp(-dt*(running ? 11 : settleRate)))
     let shuffleLoad: Float = stepping ? sin(.pi*progress) : 0
     supportCompression = shuffleLoad
     if runBlend < 0.002 {
@@ -112,7 +115,12 @@ struct CourtFootwork {
       runBlend = 0; footPitch += (shufflePitch-footPitch)*rollEase; armStride = 0
       return
     }
-    let direction = speed > 0.01 ? velocity / speed : CourtPoint3D(0,0,-facing)
+    // On contact the match can stop the runner in one tick. An airborne foot
+    // keeps its direction and stride length while the planted foot brakes.
+    let delta = velocity-strideVelocity
+    strideVelocity += delta*min(1,dt*14.5/max(0.0001,simd_length(delta)))
+    let strideSpeed = simd_length(strideVelocity)
+    let direction = strideSpeed > 0.01 ? strideVelocity/strideSpeed : CourtPoint3D(0,0,-facing)
     // On a deep retreat open one hip for a crossover; keep the shoulders
     // sufficiently side-on to see the ball over the lead shoulder.
     let desiredYaw = retreat ? retreatTurn*(1.78+0.42*abs(direction.z))
@@ -125,17 +133,19 @@ struct CourtFootwork {
     let across = CourtPoint3D(cos(runYaw)*facing,0,-sin(runYaw)*facing)
     // Cadence is bounded. Extra distance comes from stride length and a flight
     // phase between toe-off and the opposite foot's next ground contact.
-    let stepsPerSecond = min(5.15, 3.10+speed*0.19)
+    let stepsPerSecond = min(5.15, 3.10+strideSpeed*0.19)
     let period = 2/stepsPerSecond
     gaitPhase = (gaitPhase+dt/period).truncatingRemainder(dividingBy:1)
-    let support = max(0.21,0.43-speed*0.015)
-    let reach = speed*period*support*0.5
+    let support = max(0.21,0.43-strideSpeed*0.015)
+    let reach = strideSpeed*period*support*0.5
     let stepPhase = gaitPhase.truncatingRemainder(dividingBy:0.5)
     let compression = stepPhase < support ? sin(.pi*stepPhase/support) : 0
     supportCompression += (compression-shuffleLoad)*runBlend
     for index in 0...1 {
       let phase = (gaitPhase+Float(index)*0.5).truncatingRemainder(dividingBy:1)
-      let lane = across * (index == 0 ? -0.135 : 0.135)
+      // Once turned into a run the feet land on either side of the travel
+      // line. A side shuffle still uses its separate, wider support base.
+      let lane = across * (index == 0 ? -0.106 : 0.106)
       let travel, lift, pitch: Float
       if phase < support {
         let contact = phase/support
@@ -146,9 +156,11 @@ struct CourtFootwork {
         // Match ground speed at toe-off and touchdown to avoid a frozen shoe
         // at either end of the swing. The trailing heel recovers under the hip.
         let eased = flight*flight*(3-2*flight)
-        travel = reach*(2*eased-1) - speed*period*(1-support)*flight*(1-flight)*(1-2*flight)
+        travel = reach*(2*eased-1) - strideSpeed*period*(1-support)*flight*(1-flight)*(1-2*flight)
         let arc = sin(.pi*flight)
-        lift = min(0.38,0.16+0.024*speed)*arc*(1.22-0.44*flight)
+        // Recover the heel early, then lower the shoe as the knee swings
+        // forward. A long, high float made ordinary chases look like bounds.
+        lift = min(0.275,0.135+0.019*strideSpeed)*arc*(1.26-0.66*flight)
         pitch = 0.47*(1-eased)-0.13*eased+0.36*arc
       }
       var shoe = centre+lane+direction*travel+CourtPoint3D(0,lift,0)

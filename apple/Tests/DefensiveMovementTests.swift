@@ -74,7 +74,17 @@ final class DefensiveMovementTests: XCTestCase {
     XCTAssertNotNil(game.contactWindow(0))
     game.prepareJumpLob(0,incoming:game.flight!,dt:1/120)
     XCTAssertNil(game.players[0].netEffort)
-    for _ in 0..<120 where game.phase == .live { game.step(1/120,interactiveRally:true,random:{0.61}) }
+    var motion = AthleteMotion()
+    var last = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:false)
+    for _ in 0..<120 where game.phase == .live {
+      game.step(1/120,interactiveRally:true,random:{0.61})
+      let current = motion.sample(game:game,side:0,hit:false,dt:1/120,reduceMotion:false)
+      if game.isResolvingPoint {
+        XCTAssertLessThan(simd_distance(current[.grip],last[.grip]),0.09)
+        XCTAssertLessThan(simd_distance(current[.leftHip],last[.leftHip]),0.045)
+      }
+      last = current
+    }
     XCTAssertEqual(game.flight?.hitter,1)
     XCTAssertTrue(game.isResolvingPoint)
   }
@@ -103,6 +113,9 @@ final class DefensiveMovementTests: XCTestCase {
       let hit = try XCTUnwrap(hitPose)
       XCTAssertLessThan(simd_distance(hit[.strings],ball),0.003)
       XCTAssertLessThan(hit[.rightHip].y,1.0)
+      XCTAssertLessThan(min(hit[.leftShoe].y,hit[.rightShoe].y),0.079)
+      XCTAssertLessThan(max(hit[.leftShoe].y,hit[.rightShoe].y),0.15)
+      XCTAssertLessThan(hit[.leftElbow].y,hit[.leftShoulder].y-0.05)
     }
   }
 

@@ -27,6 +27,28 @@ final class StrokeFootworkTests: XCTestCase {
     return (poses,try XCTUnwrap(impact))
   }
 
+  func testStoppingAtContactCarriesTheAirborneFootThroughItsStride() {
+    let dt: Float = 1/120
+    for sign: Float in [-1,1] {
+      for stop in stride(from:48,through:113,by:3) {
+        var feet = CourtFootwork(), root = CourtPoint3D(4,0,20)
+        let velocity = CourtPoint3D(sign*3.4,0,-2.8)
+        for _ in 0..<stop {
+          root += velocity*dt
+          feet.advance(centre:root,velocity:velocity,destination:root+velocity*2,facing:1,
+                       strideBias:.zero,dt:dt,surface:.clay)
+        }
+        for _ in 0..<5 {
+          let last = [feet.left,feet.right]
+          feet.advance(centre:root,velocity:.zero,destination:root,facing:1,strideBias:.zero,dt:dt,surface:.clay)
+          for (before,after) in zip(last,[feet.left,feet.right]) {
+            XCTAssertLessThan(simd_distance(before,after),0.12,"Stop at tick \(stop)")
+          }
+        }
+      }
+    }
+  }
+
   func testSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd() throws {
     let tick = PointReplay.tick
     for (side, local) in [(0,false),(1,true),(1,false)] {
