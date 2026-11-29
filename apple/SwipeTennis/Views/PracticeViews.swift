@@ -145,7 +145,7 @@ struct PracticeGameView: View {
   @State private var shownHighlight: UUID?
   @State private var pendingHighlight: UUID?
   private var hasPresentation: Bool { game.phase == .finished || session.scene.performance.replay.canPlay }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var confirmingExit = false
@@ -161,7 +161,7 @@ struct PracticeGameView: View {
   var game: PracticeEngine { session.snapshot }
   private var movementControls: some View {
     LiveCourt(scene:session.scene,paused:session.paused || replayReview != nil,reviewing:replayReview != nil)
-      .accessibilityValue(session.scene.isIntroducingCourt ? "Court entrance" : game.promptsReturnSwipe ? "Swipe to hit" : "On court")
+      .accessibilityValue(game.presentsNetOvation && game.isResolvingPoint ? "Stadium celebration" : session.scene.isIntroducingCourt ? "Court entrance" : game.promptsReturnSwipe ? "Swipe to hit" : "On court")
       .accessibilityLabel("Practice court. \(game.isResolvingPoint ? game.pointResolution?.reaction?.affirmation?.text ?? game.feedback.title : game.feedback.title)")
       .accessibilityAction(named: "Show point result") { session.scene.dismissAffirmation() }
       .accessibilityAction(named: "Move to contact") {
@@ -281,7 +281,7 @@ struct PracticeGameView: View {
         }
       }
       .onChange(of: game.showsPointResult, initial:true) { _, visible in
-        if visible && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
+        if visible && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
           pendingHighlight = game.feedback.id
           replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,automatic:true,stadium:session.scene.stadium)
         }

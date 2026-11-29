@@ -17,11 +17,12 @@ struct ReplayReview: Identifiable {
     self.stadium = stadium
     names = [game.name(0), game.name(1)]
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
-    additionalSmash = clip.additionalSmash(for:winner)
-    var shot = clip.winningShot(for:winner)
+    let includeShot = !automatic || !game.presentsNetOvation
+    additionalSmash = includeShot ? clip.additionalSmash(for:winner) : nil
+    var shot = includeShot ? clip.winningShot(for:winner) : PointReplay()
     let hit = clip.strikes.last
-    let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
-    broadcast = PointBroadcast(shot, celebration: localWinner || (automatic && game.pointResolution?.celebration == .saluteCrowd) ? game.pointResolution?.celebration : nil)
+    let localWinner = includeShot && automatic && side == winner && hit?.hitter == winner && hit?.fault == false
+    broadcast = PointBroadcast(shot, celebration: localWinner ? game.pointResolution?.celebration : nil)
     if game.phase == .finished {
       shot.appendHandshake(from: game.players.map(\.pos), finalFrame: clip.frames.last, venue:game.settings.matchVenue, winner:winner)
     }

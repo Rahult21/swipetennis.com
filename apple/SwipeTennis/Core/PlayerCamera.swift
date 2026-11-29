@@ -181,6 +181,16 @@ struct ReplayStrokeCamera {
 /// Hold both players in frame through their exchange, then lift the camera
 /// above the seat backs for a view of the arena.
 enum MatchCeremony {
+  static func stadiumView(side: Int, aspect: Float) -> PlayerCamera {
+    let sign: Float = side == 0 ? 1 : -1
+    let center = CourtPoint3D(4.115,1.6,11.885)
+    var camera = PlayerCamera(eye:center+[3*sign,35,42*sign],target:center,verticalFOV:49)
+    for x: Float in [-21.3,21.3] { for z: Float in [-28,28] {
+      camera = camera.including(center+[x,4.8,z],aspect:aspect,margin:1.03)
+    } }
+    return camera
+  }
+
   static let duration = 8.7
   static func distanceToNet(at seconds: Double) -> Double {
     0.54 + 1.18*(1-StrokeAnimation.ease(seconds/1.05))

@@ -3,7 +3,7 @@ import Foundation
 enum WinnerCelebration: String, Codable {
   case fistPump, risingFist, saluteCrowd
 
-  static let netOvationDuration = 5.0
+  static let netOvationDuration = 3.0
 
   static func select(winner: Int, flight: BallFlight?, random: () -> Double) -> Self? {
     if (flight?.netExchange?.attacks ?? 0) >= 2 { return .saluteCrowd }
@@ -12,6 +12,31 @@ enum WinnerCelebration: String, Codable {
     if roll < 1.0/6 { return .fistPump }
     if roll < 1.0/3 { return .risingFist }
     return nil
+  }
+}
+
+struct BaselineWalk: Codable {
+  let side: Int
+  let origin: Vec
+
+  private var target: Vec { Vec(x:PracticeEngine.width/2,y:side == 0 ? PracticeEngine.length : 0) }
+  private func progress(_ time: Double) -> Double {
+    CourtWalk.travel(at:time-1.02,duration:CourtWalk.duration(origin.distance(to:target)))
+  }
+  func position(at time: Double) -> Vec {
+    let u = progress(time)
+    return Vec(x:origin.x+(target.x-origin.x)*u,y:origin.y+(target.y-origin.y)*u)
+  }
+  func pose(at time: Double, reduceMotion: Bool) -> AthletePose {
+    let startYaw: Float = side == 0 ? 0 : .pi
+    let distance = origin.distance(to:target), u = progress(time)
+    let direction = distance > 0.01 ? Float(atan2(origin.x-target.x,origin.y-target.y)) : startYaw
+    let turn = atan2(sin(direction-startYaw),cos(direction-startYaw))
+    let yaw = startYaw+turn*Float(StrokeAnimation.ease((time-0.79)/0.79))
+    let effort = Float(min(1,distance*min(u,1-u)/0.34))
+    var pose = CourtWalk.pose(distance:Float(distance*u),effort:effort,yaw:yaw,side:side,at:position(at:time).world())
+    pose.saluteCrowd(at:time,reduceMotion:reduceMotion)
+    return pose
   }
 }
 
@@ -24,6 +49,7 @@ struct PointResolution: Codable {
   let reaction: PointReaction?
 
   let celebration: WinnerCelebration?
+  var baselineWalk: BaselineWalk?
 
   init(impact: FaultImpact?, reaction: PointReaction? = nil, celebration: WinnerCelebration? = nil) {
     self.celebration = celebration
@@ -31,7 +57,7 @@ struct PointResolution: Codable {
     self.reaction = reaction
   }
   var duration: Double {
-    max(reaction?.duration ?? Self.resultDelay, celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : 0)
+    celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : (reaction?.duration ?? Self.resultDelay)
   }
 
   var isWaiting: Bool { elapsed < duration - 0.000001 }
@@ -82,17 +108,20 @@ extension PracticeEngine {
     return time
   }
 
+  var presentsNetOvation: Bool { pointResolution?.celebration == .saluteCrowd }
+  var needsAutomaticHighlight: Bool { !presentsNetOvation || phase == .finished }
+
   var isResolvingPoint: Bool { pointResolution?.isWaiting == true }
   var needsSimulation: Bool { phase.isPlaying || isResolvingPoint }
   var showsPointResult: Bool { demo == nil && (phase == .point || phase == .finished) && !isResolvingPoint }
   var showsAffirmation: Bool {
-    isResolvingPoint && pointResolution?.reaction?.affirmation != nil
+    isResolvingPoint && !presentsNetOvation && pointResolution?.reaction?.affirmation != nil
   }
 
   /// A dead ball can still be chased while its out bounce is being shown.
   /// Scoring and shot selection stay closed; an affirmation keeps its tap-to-dismiss behavior.
   var acceptsCourtMovement: Bool {
-    guard flight?.isFirstServeFault != true else { return false }
+    guard !presentsNetOvation, flight?.isFirstServeFault != true else { return false }
     return phase.isPlaying || (isResolvingPoint && !showsAffirmation
       && ["wide", "long"].contains(flight?.fault ?? ""))
   }
@@ -118,6 +147,9 @@ extension PracticeEngine {
 
   mutating func stepPointResolution(_ dt: Double) {
     guard var resolution = pointResolution, resolution.isWaiting else { return }
+    if resolution.celebration == .saluteCrowd, resolution.baselineWalk == nil, let winner = coach.records.last?.winner {
+      resolution.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos)
+    }
     resolution.elapsed = min(resolution.duration, resolution.elapsed + dt)
     pointResolution = resolution
     if flight != nil { ball = worldBall.courtPosition }
@@ -126,7 +158,13 @@ extension PracticeEngine {
       let chase = impact.ball(after: min(PointResolution.resultDelay, resolution.elapsed + 0.14))
       players[1].destination = Self.own(1, chase.position)
     }
-    updateFootwork(dt)
+    updateFootwork(min(dt,0.04))
+    if let walk = resolution.baselineWalk {
+      let position = walk.position(at:resolution.elapsed)
+      players[walk.side].pos = position
+      players[walk.side].destination = position
+      players[walk.side].velocity = .zero
+    }
     if phase == .serveFault && !resolution.isWaiting { prepareSecondServe() }
   }
 }

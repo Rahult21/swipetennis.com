@@ -265,7 +265,7 @@ import UIKit
     face.position = p[.head]
     let forward = simd_quatf(angle: side == 0 ? 0 : .pi, axis: [0,1,0])
     let gaze = p.gaze
-    face.orientation = simd_slerp(forward, torso.orientation, 0.18)
+    face.orientation = simd_slerp(p.walking ? hips.orientation : forward, torso.orientation, 0.18)
       * simd_quatf(angle:-gaze.x * 0.82, axis:[0,1,0]) * simd_quatf(angle:gaze.y * 0.8,axis:[1,0,0])
     looseHair.orientation = simd_quatf(angle:p.hairSway.x*0.30,axis:[0,0,1])
       * simd_quatf(angle:p.hairSway.y*0.24,axis:[1,0,0])
@@ -298,7 +298,8 @@ import UIKit
       let facing = simd_quatf(angle: side == 0 ? 0 : .pi, axis: [0,1,0])
       let hipAxis = p[.rightHip] - p[.leftHip]
       let yaw = simd_quatf(angle: atan2(-hipAxis.z, hipAxis.x), axis: [0,1,0])
-      shoes[i].orientation = simd_slerp(facing, yaw, 0.32) * simd_quatf(angle: -p.heelPitch, axis: [1,0,0])
+      let heading = p.walking ? facing*simd_quatf(angle:p.soleHeading?[i] ?? 0,axis:[0,1,0]) : simd_slerp(facing,yaw,0.32)
+      shoes[i].orientation = heading * simd_quatf(angle:-p.heelPitch-(p.walking ? p.footRoll[i] : 0),axis:[1,0,0])
     }
   }
 }

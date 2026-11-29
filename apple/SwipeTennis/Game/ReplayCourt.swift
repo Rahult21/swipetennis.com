@@ -84,7 +84,6 @@ enum ReplayAngle: String, CaseIterable {
     guard view.isReviewing else { return }
     if let walk = stage.winnerWalk {
       if let time = reactionTime {
-        if walk.celebration == .saluteCrowd { Immersion.shared.updateOvation(at:time,playing:playing) }
         view.drawWinner(walk,at:time,reduceMotion:reduceMotion)
         return
       }
@@ -681,9 +680,7 @@ enum ReplayAngle: String, CaseIterable {
     tossCoin?.orientation = simd_quatf(angle: u * .pi * (toss.result == .tails ? 7 : 6), axis: [0.88,0,0.475])
     for (side, base) in [frame.near,frame.far].enumerated() {
       var player = base
-      let center = (base[.leftHip]+base[.rightHip])*0.5
-      let at = CourtPoint3D(center.x,0,center.z)
-      player.walkToHandshake(from:at,at:at,turn:0,side:side,depart:0,reach:0,meet:at)
+      player.holdRacketForCoinToss()
       player.gaze = [side == 0 ? 0.65 : -0.65,-0.12+0.40*lift]
       player.focus = 0.16+0.47*lift
       player.smile = SIMD2(repeating:0.08 + (toss.winner == side ? 0.48*reveal : 0))
@@ -693,7 +690,7 @@ enum ReplayAngle: String, CaseIterable {
         let lid = (time+Double(side)*1.41).truncatingRemainder(dividingBy:3.95)
         player.blink = Float(StrokeAnimation.ease((lid-2.71)/0.06)*(1-StrokeAnimation.ease((lid-2.8)/0.10)))*(1-lift)
       }
-      player.applyBreeze(at:time,position:at.courtPosition,side:side,venue:matchVenue,reduceMotion:reduceMotion)
+      player.applyBreeze(at:time,position:((base[.leftHip]+base[.rightHip])*0.5).courtPosition,side:side,venue:matchVenue,reduceMotion:reduceMotion)
       players[side].draw(player,handshake:true)
     }
     ball.isEnabled = false
@@ -711,6 +708,14 @@ enum ReplayAngle: String, CaseIterable {
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
                   contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, fullOvation: Bool = false) {
+    if fullOvation {
+      let frame = MatchCeremony.stadiumView(side:side,aspect:Float(bounds.width/max(1,bounds.height)))
+      hideBaselineStand(nil)
+      camera.camera.fieldOfViewInDegrees = frame.verticalFOV
+      camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
+      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion,fullOvation:true)
+      return
+    }
     // The adaptive portrait camera can back through the gallery behind its baseline.
     hideBaselineStand(side == 0 ? 1 : 0)
     let aspect = max(0.32,Float(bounds.width/max(bounds.height,1)))
@@ -791,7 +796,7 @@ enum ReplayAngle: String, CaseIterable {
     let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.70,-cos(azimuth)*sign*distance)
     camera.camera.fieldOfViewInDegrees = 39
     camera.look(at:target,from:eye,relativeTo:nil)
-    audience?.face(camera:eye,ovation:walk.celebration == .saluteCrowd ? time : nil,reduceMotion:reduceMotion,fullOvation:walk.celebration == .saluteCrowd)
+    audience?.face(camera:eye)
   }
 
   func finishWinnerWalk() {

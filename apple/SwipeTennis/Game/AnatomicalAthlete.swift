@@ -276,7 +276,7 @@ import UIKit
       let toe = anchor(right ? .toeR : .toeL)-foot
       let heel = anchor(right ? .heelR : .heelL)-foot
       let heading: simd_quatf
-      if !handshake, let recorded = p.soleHeading {
+      if let recorded = p.soleHeading, !handshake || p.walking {
         heading = facing*simd_quatf(angle:recorded[i],axis:[0,1,0])
       } else { heading = footFacing*simd_quatf(angle:p.shoeYaw[i],axis:[0,1,0]) }
       let toeAtPlant = heading*simd_quatf(angle:p.toePivotYaw[i],axis:[0,1,0])
@@ -294,6 +294,13 @@ import UIKit
       return (rotation,ankle,toe,heel)
     }
     let feetTargets = (left:footTarget(0),right:footTarget(1))
+    // Shorter legs need a lower resting hip to keep a full walking stride
+    // within reach. Otherwise the pelvis drops sharply at every heel strike.
+    if p.walking {
+      let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
+      let legLength = legs[0].upper+legs[0].lower
+      hip.y += min(0,ankleHeight+0.87*legLength-CourtWalk.hipHeight)
+    }
     var settle: Float = 0
     for i in 0...1 {
       let right = i == 1
@@ -305,7 +312,8 @@ import UIKit
       let socket = hip+hipAxis*(anchor(right ? .thighR : .thighL).x-hipMid.x)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
-      let reach = min(span,(legs[i].upper+legs[i].lower)*0.995)
+      let limit = (legs[i].upper+legs[i].lower)*0.995
+      let reach = p.walking ? limit : min(span,limit)
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       settle = max(settle,d.y-height)
     }
@@ -337,7 +345,7 @@ import UIKit
     }
     let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
     let gaze = p.gaze
-    let head = simd_slerp(handshake ? hips : facing,chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
+    let head = simd_slerp((handshake || p.walking) ? hips : facing,chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
       * simd_quatf(angle:gaze.y*0.8,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
     let middle = simd_slerp(hips,chest,0.52)

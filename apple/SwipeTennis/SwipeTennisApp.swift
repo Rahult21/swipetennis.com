@@ -10,15 +10,37 @@ import SwiftUI
   init() { CourtVisualAids.register() }
   @MainActor private static func makePracticeSlot() -> PracticeMatchSlot {
     #if targetEnvironment(simulator)
-    if ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_MATCH_POINT"] == "1" {
+    let fixture = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_MATCH_POINT"]
+    if fixture == "1" || fixture == "netRally" || fixture == "finalNetRally" {
       // Exercise resuming a match on its last point without overwriting the
       // simulator user's saved match or introducing a game-clock shortcut.
       let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       let slot = PracticeMatchSlot(file:file)
       var game = PracticeEngine(settings:.init(scoring:.tiebreak,playerName:"Alex",opponentName:"Morgan"))
       game.scoring = PracticeScore(format:.tiebreak,firstServer:0)
-      for _ in 0..<6 { game.scoring.award(1) }
-      game.start()
+      if fixture == "netRally" || fixture == "finalNetRally" {
+        game.phase = .live
+        if fixture == "finalNetRally" {
+          for _ in 0..<6 { game.scoring.award(1) }
+          game.players[1].pos = Vec(x:4,y:PracticeEngine.net-2)
+          game.players[0].pos = Vec(x:0.3,y:PracticeEngine.length-1)
+          for side in 0...1 { game.players[side].destination = game.players[side].pos }
+          game.launch(1,aim:Vec(x:7.9,y:PracticeEngine.length-1),kind:.line,stroke:.overhead)
+        } else {
+          game.launch(1,aim:Vec(x:3.9,y:15.8),kind:.lob)
+        }
+        var exchange = NetExchange(random:{0.3})
+        exchange.attacks = 2
+        exchange.lobsReturned = exchange.lobQuota
+        game.flight?.netExchange = exchange
+        if fixture == "netRally", let flight = game.flight, let contact = BallContactWindow.overheadTarget(flight:flight,side:0) {
+          game.players[0].pos = contact.point
+          game.players[0].destination = contact.point
+        }
+      } else {
+        for _ in 0..<6 { game.scoring.award(1) }
+        game.start()
+      }
       try? slot.save(game,owner:DemoProgressArchive.guest)
       return slot
     }

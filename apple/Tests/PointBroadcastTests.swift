@@ -18,17 +18,41 @@ final class PointBroadcastTests: XCTestCase {
     }
     return clip
   }
-  func testCrowdSaluteRaisesAnOpenHandAndNodsDuringTheLongOvation() {
-    let hold = AthletePose.winnerReaction(at:1,celebration:.saluteCrowd)
-    let nod = AthletePose.winnerReaction(at:1.42,celebration:.saluteCrowd)
-    let second = AthletePose.winnerReaction(at:2.45,celebration:.saluteCrowd)
-    let finish = AthletePose.winnerReaction(at:5,celebration:.saluteCrowd)
-    XCTAssertGreaterThan(hold[.leftHand].y,hold[.head].y)
-    XCTAssertLessThan(hold.fingerCurl.x,0.1)
-    XCTAssertLessThan(nod.gaze.y,hold.gaze.y-0.3)
-    XCTAssertLessThan(second.gaze.y,hold.gaze.y-0.3)
-    XCTAssertLessThan(finish[.leftHand].y,finish[.leftShoulder].y)
-    XCTAssertEqual(PointResolution(impact:nil,celebration:.saluteCrowd).duration,5)
+  func testNetPointSaluteAndBaselineWalkShareOneThreeSecondStadiumView() {
+    for side in 0...1 {
+      let origin = Vec(x:3.6,y:side == 0 ? 14.4 : 9.3)
+      let walk = BaselineWalk(side:side,origin:origin)
+      let hold = walk.pose(at:0.55,reduceMotion:false), nod = walk.pose(at:0.74,reduceMotion:false)
+      XCTAssertGreaterThan(hold[.leftHand].y,hold[.head].y)
+      XCTAssertLessThan(nod.gaze.y,hold.gaze.y-0.3)
+      XCTAssertEqual(walk.position(at:0.95),origin)
+      let finish = walk.pose(at:3,reduceMotion:false)
+      XCTAssertLessThan(finish[.leftHand].y,finish[.leftShoulder].y)
+      let goal = Vec(x:PracticeEngine.width/2,y:side == 0 ? PracticeEngine.length : 0)
+      XCTAssertLessThan(walk.position(at:3).distance(to:goal),origin.distance(to:goal)-2)
+      XCTAssertEqual(walk.position(at:20),goal)
+      for ratio: Float in [0.46,2.16] {
+        let camera = MatchCeremony.stadiumView(side:side,aspect:ratio)
+        for x: Float in [-17,25.2] { for z: Float in [-16,39.8] {
+          let seat = camera.projected([x,6.2,z],aspect:ratio)
+          XCTAssertLessThan(max(abs(seat.x),abs(seat.y)),1)
+        } }
+      }
+      var game = PracticeEngine(settings:.init())
+      var result = PointResolution(impact:nil,reaction:PointReaction(affirmation:TennisAffirmation.all[0]),celebration:.saluteCrowd)
+      result.baselineWalk = walk
+      game.pointResolution = result
+      game.phase = .point
+      XCTAssertFalse(game.needsAutomaticHighlight)
+      XCTAssertFalse(game.dismissAffirmation())
+      game.stepPointResolution(2.99)
+      XCTAssertFalse(game.showsPointResult)
+      game.stepPointResolution(0.01)
+      XCTAssertEqual(game.players[side].pos,walk.position(at:3))
+      XCTAssertTrue(game.showsPointResult)
+      game.phase = .finished
+      XCTAssertTrue(game.needsAutomaticHighlight)
+    }
   }
 
   func testWinnerDriveEndsBeforeOpponentsErrorAndDoubleFaultStillHasAFilm() throws {

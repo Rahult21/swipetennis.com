@@ -8,6 +8,7 @@ enum BodyJoint: Int, CaseIterable {
 
 struct AthletePose {
   private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
+  var walking = false
   var sampleTime: Double?
   var hairSway = SIMD2<Float>.zero
   /// Horizontal displacement of the loose hem in court coordinates, in metres.
@@ -43,6 +44,7 @@ struct AthletePose {
     if fraction <= 0 { return self }
     if fraction >= 1 { return other }
     var result = self
+    result.walking = fraction < 0.5 ? walking : other.walking
     if let a = sampleTime, let b = other.sampleTime { result.sampleTime = a+(b-a)*Double(fraction) }
     result.serviceArmWeight += (other.serviceArmWeight-serviceArmWeight)*fraction
     if serviceToe.y > 0 && other.serviceToe.y > 0 {
@@ -1393,12 +1395,16 @@ struct AthleteMotion {
     carryingAxis = shaft
     freePalm = pose[.leftHand]-pose[.leftShoulder]
     previousStrings = strings
+    if let resolution = game.pointResolution, let walk = resolution.baselineWalk, walk.side == side {
+      var walking = walk.pose(at:resolution.elapsed,reduceMotion:reduceMotion)
+      walking.sampleTime = pose.sampleTime
+      walking.hemDrift = pose.hemDrift
+      walking.hairSway = pose.hairSway
+      return pose.blended(to:walking,by:ramp(Float(resolution.elapsed),0,0.32))
+    }
     if game.isResolvingPoint, let resolution = game.pointResolution,
        game.coach.records.last?.winner == side && speed < 0.9 {
       pose.settleForApplause(at:resolution.elapsed,side:side)
-      if resolution.celebration == .saluteCrowd {
-        pose.saluteCrowd(at:resolution.elapsed, reduceMotion:reduceMotion)
-      }
     }
     return pose
   }
@@ -1448,35 +1454,24 @@ extension AthletePose {
     return unit(-across*0.34+forward*0.16+arm*0.20+[0,-0.88,0],fallback:[0,-1,0])
   }
 
-  mutating func walkToHandshake(from center: CourtPoint3D, at location: CourtPoint3D,
-                                turn: Float, side: Int, depart: Float,
-                                reach: Float, meet: CourtPoint3D) {
-    let sign: Float = side == 0 ? 1 : -1
-    let yaw = simd_quatf(angle:-sign*turn*(.pi/2),axis:[0,1,0])
-    let across = unit(yaw.act(self[.rightHip]-self[.leftHip]),fallback:[sign,0,0])
+  mutating func holdRacketForCoinToss() {
+    let across = unit(self[.rightHip]-self[.leftHip],fallback:[1,0,0])
     let forward = simd_cross(CourtPoint3D(0,1,0),across)
-    // Turn over the outside foot and let the other step around it. Using the
-    // hip as the pivot makes both shoes skate as the pair turn to leave.
-    let outside = CourtPoint3D(0.175,0,0.025)
-    let offset = (outside-yaw.act(outside))*(1-depart)
-    for joint in BodyJoint.allCases { self[joint] = location+offset+yaw.act(self[joint]-center) }
-    let movingShoe: BodyJoint = side == 0 ? .leftShoe : .rightShoe
-    self[movingShoe].y += 0.09*sin(turn * .pi)
     let stride = simd_dot(self[.leftShoe]-self[.rightShoe],forward)
     let rightPalm = self[.rightHip]+across*0.14+[0,-0.10,0]+forward*(0.12+0.38*stride)
-    self[.grip] = rightPalm+(meet-rightPalm)*reach
+    self[.grip] = rightPalm
     self[.leftHand] = self[.leftHip]-across*0.15+[0,-0.09,0]+forward*(0.10-0.28*stride)
     self[.rightElbow] = hinge(self[.rightShoulder],self[.grip],length:0.34,bend:across*0.43-forward)
     self[.leftElbow] = hinge(self[.leftShoulder],self[.leftHand],length:0.34,bend:-across*0.43-forward)
-    fingerCurl = [0.92,0.25+0.35*reach]
+    fingerCurl = [0.92,0.25]
   }
 }
 
 extension AthletePose {
-  /// Lift one open hand toward the stands and nod twice before lowering it.
+  /// Acknowledge the crowd once, lowering the free hand as the walk begins.
   mutating func saluteCrowd(at seconds: Double, reduceMotion: Bool = false) {
     let t = Float(seconds)
-    let lift = ramp(t,0.15,0.85)*(1-ramp(t,3.8,4.8))
+    let lift = ramp(t,0.08,0.57)*(1-ramp(t,0.96,1.48))
     guard lift > 0 else { return }
     let across = unit(self[.rightShoulder]-self[.leftShoulder],fallback:[1,0,0])
     let up = CourtPoint3D(0,1,0), forward = simd_cross(up,across)
@@ -1487,8 +1482,7 @@ extension AthletePose {
     fingerCurl.x *= 1-lift
     reactionFist *= 1-lift
     smile += (SIMD2<Float>(repeating:0.92)-smile)*lift
-    let nod = reduceMotion ? 0 : ramp(t,1.1,1.42)*(1-ramp(t,1.42,1.85))
-      + ramp(t,2.1,2.45)*(1-ramp(t,2.45,2.92))
+    let nod = reduceMotion ? 0 : ramp(t,0.55,0.74)*(1-ramp(t,0.74,1.00))
     gaze += (SIMD2<Float>(-0.72,0.12-0.54*nod)-gaze)*lift
     self[.head] += (forward*0.027-up*0.025)*nod
   }
@@ -1565,7 +1559,7 @@ struct WinnerWalk {
 
   init?(shot: PointReplay, winner: Int, celebration: WinnerCelebration) {
     guard let ending = shot.frames.last, let strike = shot.strikes.last,
-          celebration == .saluteCrowd || (strike.hitter == winner && !strike.fault) else { return nil }
+          celebration != .saluteCrowd, strike.hitter == winner, !strike.fault else { return nil }
     let pose = winner == 0 ? ending.near : ending.far
     let hip = (pose[.leftHip]+pose[.rightHip])*0.5
     origin = [hip.x,0,hip.z]

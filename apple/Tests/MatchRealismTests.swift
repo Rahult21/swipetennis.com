@@ -207,6 +207,34 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testWalkingPlantsAlternateFeetAndSwingsTheOppositeArmOnBothSides() {
+    let starts = [Vec(x:4.0,y:24.0),Vec(x:4.3,y:0)]
+    let walk = MatchHandshake(starts:starts,ball:.zero)
+    for side in 0...1 {
+      var previous: AthletePose?
+      var lifts = [Float](repeating:0,count:2)
+      var plants = [Int](repeating:0,count:2)
+      for tick in 120...480 {
+        let frame = walk.frame(at:Double(tick)/120)
+        let p = side == 0 ? frame.near : frame.far
+        let forward = simd_normalize(simd_cross([0,1,0],p[.rightHip]-p[.leftHip]))
+        for (i,shoe) in [BodyJoint.leftShoe,.rightShoe].enumerated() {
+          lifts[i] = max(lifts[i],p[shoe].y)
+          if let previous, p[shoe].y < 0.061 && simd_distance(p[shoe],previous[shoe]) < 0.001 { plants[i] += 1 }
+        }
+        let legLead = simd_dot(p[.leftShoe]-p[.rightShoe],forward)
+        let armLead = simd_dot((p[.grip]-p[.rightShoulder])-(p[.leftHand]-p[.leftShoulder]),forward)
+        if abs(legLead) > 0.3 { XCTAssertGreaterThan(legLead*armLead,0) }
+        previous = p
+      }
+      for i in 0...1 {
+        XCTAssertGreaterThan(plants[i],140)
+        XCTAssertGreaterThan(lifts[i],0.13)
+      }
+      XCTAssertEqual(lifts[0],lifts[1],accuracy:0.003)
+    }
+  }
+
   func testWindMovesFreeFabricInTheSameCourtDirectionAndRespectsReduceMotion() {
     let here = Vec(x:4,y:12)
     var near = AthletePose(), far = AthletePose(), next = AthletePose(), still = AthletePose()
@@ -264,7 +292,7 @@ final class MatchRealismTests: XCTestCase {
           let support = (pose[.leftShoe]+pose[.rightShoe])/2
           let hips = (pose[.leftHip]+pose[.rightHip])/2
           XCTAssertLessThan(hypot(support.x-hips.x,support.z-hips.z),0.10)
-          XCTAssertGreaterThan(pose[.leftHand].y,pose[.head].y)
+          if t <= 1.05 { XCTAssertGreaterThan(pose[.leftHand].y,pose[.head].y) }
         }
       }
     }

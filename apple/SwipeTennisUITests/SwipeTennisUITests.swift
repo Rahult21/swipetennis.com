@@ -44,6 +44,37 @@ final class SwipeTennisUITests: XCTestCase {
     serve.name = "Server at the baseline"; serve.lifetime = .keepAlways; add(serve)
   }
 
+  func testLongNetPointGoesFromStadiumCelebrationDirectlyToScore() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "netRally"
+    app.launch()
+    app.buttons["matchdayResume"].tap()
+    // A three-second live scene can finish while XCTest waits for the tap to
+    // settle. Watch for the first result or replay UI to become accessible.
+    let score = app.buttons["nextPracticePoint"]
+    let replay = app.staticTexts["playingHighlight"]
+    let first = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in score.exists || replay.exists },object:nil)
+    XCTAssertEqual(XCTWaiter.wait(for:[first],timeout:35),.completed)
+    XCTAssertTrue(score.exists)
+    XCTAssertFalse(replay.exists)
+    let manual = app.buttons["replayPracticePoint"]
+    XCTAssertTrue(manual.exists)
+    manual.tap()
+    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout:12))
+  }
+
+  func testMatchWinningNetRallyGoesStraightToTheHandshake() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "finalNetRally"
+    app.launch()
+    app.buttons["matchdayResume"].tap()
+    let stage = app.staticTexts["playingHighlight"]
+    XCTAssertTrue(stage.waitForExistence(timeout:35))
+    XCTAssertEqual(stage.label,"At the net")
+    XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:35))
+  }
+
   func testMatchPointAutomaticallyWalksToTheNetBeforeShowingTheResult() throws {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

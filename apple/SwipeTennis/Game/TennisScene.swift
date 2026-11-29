@@ -158,6 +158,7 @@ import SwiftUI
   private let trail = SKShapeNode()
   private var trails: [CourtPoint3D] = []
   private var frameClock = CourtFrameClock()
+  private var ovationStartedAt: TimeInterval?
   private var accumulator = 0.0, publishAt = 0.0
   private var touchGestures: [UITouch: PracticeGesture] = [:]
   private var keyboardMoving = [false, false]
@@ -172,6 +173,7 @@ import SwiftUI
   required init?(coder: NSCoder) { fatalError("Use init(settings:)") }
   func resetClock() {
     frameClock.reset()
+    ovationStartedAt = nil
     accumulator = 0
     touchGestures.removeAll()
     serveTouches.removeAll()
@@ -433,6 +435,7 @@ import SwiftUI
   }
   override func update(_ currentTime: TimeInterval) {
     guard !suspended else {
+      ovationStartedAt = nil
       frameClock.reset()
       return
     }
@@ -466,7 +469,19 @@ import SwiftUI
         }
         accumulator -= PointReplay.tick
       }
+    } else if engine.presentsNetOvation, engine.isResolvingPoint, let resolution = engine.pointResolution {
+      // The point is already scored. Sample the stadium shot on its own clock
+      // so a dropped render frame never prolongs the celebration.
+      let start = ovationStartedAt ?? (currentTime-resolution.elapsed)
+      ovationStartedAt = start
+      let elapsed = min(resolution.duration,max(resolution.elapsed,currentTime-start))
+      let advance = elapsed-resolution.elapsed
+      engine.time += advance
+      engine.stepPointResolution(advance)
+      performance.update(game:engine,dt:advance,reduceMotion:reduceMotion)
+      accumulator = 0
     } else if engine.needsSimulation {
+      ovationStartedAt = nil
       accumulator += dt
       while accumulator >= 1 / 120 {
         if controlledSide == nil && engine.acceptsCourtMovement && engine.demo?.demonstration != true { applyInputs() }
@@ -482,6 +497,9 @@ import SwiftUI
         }
         accumulator -= 1 / 120
       }
+    }
+    if !isReplica, ovationStartedAt == nil, engine.presentsNetOvation, let resolution = engine.pointResolution {
+      ovationStartedAt = currentTime-resolution.elapsed
     }
     cameraPlayerX += (Float(engine.players[perspectiveSide].pos.x)-cameraPlayerX)*Float(1-exp(-dt*2.5))
     animationTime += dt
@@ -652,7 +670,7 @@ import SwiftUI
       swingLabel.isHidden = false
     }
     guard actors.count == 2 else { return }
-    dynamic.isHidden = engine.openingToss != nil && stadium != nil
+    dynamic.isHidden = (engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
     if let stadium, !stadium.isReviewing, let frame = performance.frame {
       stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
       if engine.openingToss != nil { return }
@@ -663,7 +681,7 @@ import SwiftUI
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime,
-        fullOvation:engine.pointResolution?.celebration == .saluteCrowd)
+        fullOvation:engine.presentsNetOvation && engine.isResolvingPoint)
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }

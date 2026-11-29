@@ -269,7 +269,7 @@ struct CupMatchView: View {
     if session.result != nil { return game.phase == .finished }
     return game.phase == .finished || session.scene.performance.replay.canPlay
   }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight }
   let title: String
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
     title = match.title
@@ -369,8 +369,8 @@ struct CupMatchView: View {
     .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
     .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
     .accessibilityHidden(review != nil)
-    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil), initial:true) { _, visible in
-      if visible && shownHighlight != game.feedback.id && review == nil && hasPresentation {
+    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil && !game.presentsNetOvation), initial:true) { _, visible in
+      if visible && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && review == nil && hasPresentation {
         pendingHighlight = game.feedback.id
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
       }
