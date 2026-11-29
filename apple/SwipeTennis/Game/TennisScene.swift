@@ -262,8 +262,8 @@ import SwiftUI
       world.addChild(marks)
       world.addChild(dynamic)
       setupActors()
-      Immersion.shared.prepareAudio()
     }
+    Immersion.shared.prepareCourtFeedback(in:view)
     drawCourt()
     performance.update(game: engine, dt: 0, reduceMotion: reduceMotion)
     render()
@@ -524,6 +524,7 @@ import SwiftUI
     let showedGauges = engine.displayedServeGauges != nil
     let oldResultVisible = engine.showsPointResult
     let oldBounce = engine.bounceSerial
+    var racketContact = false
     if isReplica {
       if engine.needsSimulation || freshSnapshot { accumulator += dt }
       while accumulator >= PointReplay.tick {
@@ -550,11 +551,11 @@ import SwiftUI
       accumulator += dt
       while accumulator >= 1 / 120 {
         if controlledSide == nil && engine.acceptsCourtMovement && engine.demo?.demonstration != true { applyInputs() }
-        let oldContact = engine.contactSerial, previousBounce = engine.bounceSerial
+        let previousBounce = engine.bounceSerial
         engine.step(PointReplay.tick, interactiveRally: interactiveRally)
-        performance.update(game: engine, dt: PointReplay.tick, reduceMotion: reduceMotion)
-        if engine.contactSerial != oldContact {
-          Immersion.shared.hit(x: Double(engine.worldBall.x), gain: engine.flight?.power?.contactGain ?? 1, blocked:engine.flight?.contactQuality == .stretched || engine.flight?.contactQuality == .diving)
+        if performance.update(game: engine, dt: PointReplay.tick, reduceMotion: reduceMotion) {
+          racketContact = true
+          Immersion.shared.hit(x: Double(engine.worldBall.x), gain: engine.flight?.power?.contactGain ?? 1, blocked:engine.flight?.contactQuality == .stretched || engine.flight?.contactQuality == .diving, in:view)
           trails.removeAll(keepingCapacity:true)
           if let strike = engine.flight?.launchPoint { trails.append(strike) }
         } else if !reduceMotion && previousBounce != engine.bounceSerial, let flight = engine.flight {
@@ -577,7 +578,7 @@ import SwiftUI
     visualAids = CourtVisualAids()
     let hint = controlledSide == nil ? engine.movementGuide(0) : nil
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
-    if engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x) }
+    if !racketContact && engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x, in:view) }
     if !isReplica { soundLineCall(from:oldPhase,to:engine) }
     if oldPhase == .live && (engine.phase == .point || engine.phase == .finished) && engine.demo == nil {
       Immersion.shared.applaudPoint()
@@ -687,8 +688,12 @@ import SwiftUI
       Immersion.shared.applaudPoint()
     }
     if old.contactSerial != value.contactSerial || !value.phase.isPlaying && !value.isResolvingPoint { trails.removeAll() }
-    if old.contactSerial != value.contactSerial { Immersion.shared.hit(x: perspectiveSide == 0 ? value.ball.x : PracticeEngine.width-value.ball.x, gain:value.flight?.power?.contactGain ?? 1, blocked:value.flight?.contactQuality == .stretched || value.flight?.contactQuality == .diving) }
-    if old.bounceSerial != value.bounceSerial { Immersion.shared.hit(bounce: true, x: value.ball.x) }
+    if old.contactSerial != value.contactSerial, let flight = value.flight {
+      Immersion.shared.hit(x:CupPerspective.court(flight.launchPosition,side:perspectiveSide).x,
+        gain:flight.power?.contactGain ?? 1, blocked:flight.contactQuality == .stretched || flight.contactQuality == .diving, in:view)
+    } else if old.bounceSerial != value.bounceSerial {
+      Immersion.shared.hit(bounce:true,x:value.ball.x,in:view)
+    }
     publish?(value)
   }
 

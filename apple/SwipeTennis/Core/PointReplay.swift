@@ -239,7 +239,8 @@ struct CourtPerformance {
     previousFlight = game.flight
   }
 
-  mutating func update(game: PracticeEngine, dt: Double, reduceMotion: Bool = false) {
+  @discardableResult
+  mutating func update(game: PracticeEngine, dt: Double, reduceMotion: Bool = false) -> Bool {
     let hit = serial != game.contactSerial && game.flight != nil
     serial = game.contactSerial
     let near = athletes[0].sample(game: game, side: 0, hit: hit && game.flight?.hitter == 0, dt: dt, reduceMotion: reduceMotion)
@@ -281,6 +282,7 @@ struct CourtPerformance {
     }
     frame = next
     if dt > 0 { replay.record(next, game: game, hit: hit) }
+    return hit
   }
 }
 

@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreHaptics
 import CoreMotion
 import GameController
 import OSLog
@@ -8,6 +7,7 @@ import UIKit
 @MainActor final class Immersion {
   static let shared = Immersion()
   private let playback = CourtFeedbackPlayback()
+  private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var speech: AVSpeechSynthesizer?
   private var lastOvation: (time: Double, playing: Bool)?
   private let motion = CMMotionManager()
@@ -34,20 +34,49 @@ import UIKit
     playback.queue.async { [playback] in playback.setLobbyGain(level) }
   }
 
-  func prepareAudio() {
+  private func impactGenerators(in view: UIView?) -> (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator) {
+    let host = view?.window ?? view
+    if let impacts {
+      if #available(iOS 17.5, *), let host, impacts.racket.view !== host {
+        host.addInteraction(impacts.racket)
+        host.addInteraction(impacts.bounce)
+      }
+      return impacts
+    }
+    let pair: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)
+    if #available(iOS 17.5, *), let host {
+      pair = (.init(style:.heavy,view:host), .init(style:.light,view:host))
+    } else {
+      pair = (.init(style:.heavy), .init(style:.light))
+    }
+    impacts = pair
+    return pair
+  }
+
+  func prepareCourtFeedback(in view: UIView) {
+    if hapticsEnabled {
+      let impacts = impactGenerators(in:view)
+      impacts.racket.prepare()
+      impacts.bounce.prepare()
+    }
     guard soundEnabled else { return }
     playback.queue.async { [playback] in playback.prepareAudio() }
   }
 
-  func playHit(x: Double, gain: Double, blocked: Bool = false) {
+  private func playHit(x: Double, gain: Double, blocked: Bool) {
     guard soundEnabled else { return }
     let level = volume
     playback.queue.async { [playback] in playback.playHit(x:x,gain:gain,volume:level,blocked:blocked) }
   }
 
-  func hit(bounce: Bool = false, x: Double = 4.115, gain: Double = 1, blocked: Bool = false) {
+  func hit(bounce: Bool = false, x: Double = 4.115, gain: Double = 1, blocked: Bool = false, in view: UIView? = nil) {
+    if hapticsEnabled {
+      let impacts = impactGenerators(in:view)
+      let generator = bounce ? impacts.bounce : impacts.racket
+      generator.impactOccurred()
+      generator.prepare()
+    }
     if !bounce { playHit(x:x,gain:gain,blocked:blocked) }
-    if hapticsEnabled { playback.queue.async { [playback] in playback.haptic(bounce:bounce) } }
   }
 
   func callOut() {
@@ -123,12 +152,10 @@ import UIKit
   }
 }
 
-/// The audio session, sample players and Core Haptics transport are owned by
+/// The audio session and sample players are owned by
 /// one serial queue. Starting hardware or opening a clip never holds a court tick.
 private final class CourtFeedbackPlayback: @unchecked Sendable {
   let queue = DispatchQueue(label:"com.swipetennis.court-feedback",qos:.userInitiated)
-  private lazy var supportsHaptics = CHHapticEngine.capabilitiesForHardware().supportsHaptics
-  private var haptics: CHHapticEngine?
   private var audio: [AVAudioPlayer] = []
   private var textures: [String:[AVAudioPlayer]] = [:]
   private var audioActive = false
@@ -213,30 +240,6 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     player.play()
   }
 
-  func haptic(bounce: Bool) {
-    if supportsHaptics {
-      do {
-        if haptics == nil {
-          let engine = try CHHapticEngine()
-          engine.isAutoShutdownEnabled = true
-          engine.resetHandler = { [weak self, weak engine] in
-            guard let self, let engine else { return }
-            queue.async { if self.haptics === engine { self.haptics = nil } }
-          }
-          haptics = engine
-        }
-        try haptics?.start()
-        let event = CHHapticEvent(eventType:.hapticTransient, parameters:[
-          .init(parameterID:.hapticIntensity,value:bounce ? 0.25 : 0.75),
-          .init(parameterID:.hapticSharpness,value:bounce ? 0.15 : 0.8)
-        ],relativeTime:0)
-        try haptics?.makePlayer(with:CHHapticPattern(events:[event],parameters:[])).start(atTime:0)
-        return
-      } catch { /* Fall back to a UIKit impact if the engine is interrupted. */ }
-    }
-    Task { @MainActor in UIImpactFeedbackGenerator(style:.light).impactOccurred() }
-  }
-
   private var audiencePlayer: AVAudioPlayer?
   private var ovationPlayer: AVAudioPlayer?
 
@@ -286,6 +289,5 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       audioActive = false
     }
-    haptics?.stop()
   }
 }

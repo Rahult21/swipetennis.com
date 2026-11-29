@@ -5,6 +5,23 @@ import simd
 final class PointReplayTests: XCTestCase {
   private let tick = PointReplay.tick
 
+  func testEachNewContactSignalsOnceIncludingAHitBetweenTicks() {
+    var game = PracticeEngine(settings:.init())
+    game.phase = .live
+    var performance = CourtPerformance(game:game)
+    let aim = Vec(x:3,y:8)
+    XCTAssertFalse(performance.update(game:game,dt:PointReplay.tick))
+    for (side, stroke) in [(0,TennisStrokeStyle.serve),(1,.groundstroke),(0,.volley),(1,.overhead)] {
+      game.launch(side,aim:aim,kind:.line,serve:stroke == .serve,stroke:stroke)
+      XCTAssertTrue(performance.update(game:game,dt:PointReplay.tick))
+      game.bounceSerial += 1
+      XCTAssertFalse(performance.update(game:game,dt:PointReplay.tick))
+    }
+    var restored = CourtPerformance(game:game)
+    XCTAssertFalse(restored.update(game:game,dt:PointReplay.tick))
+    XCTAssertEqual(performance.replay.strikes.count,4)
+  }
+
   func testReplayBlendsBentLimbsWithoutShorteningBonesOrMovingTheGrip() {
     var before = AthletePose(), after = AthletePose()
     for (root, middle, end) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe),

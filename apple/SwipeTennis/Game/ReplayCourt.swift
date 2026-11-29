@@ -15,6 +15,7 @@ enum ReplayAngle: String, CaseIterable {
   let seconds: Double
   let playing: Bool
   let playbackID: Int
+  let playbackStart: Double
   let reduceMotion: Bool
   var reactionTime: Double?
   var celebration: WinnerCelebration?
@@ -105,10 +106,11 @@ enum ReplayAngle: String, CaseIterable {
       dot.isEnabled = !reduceMotion && (beat ?? -1) >= lag && (beat ?? 2) <= 0.48
       if dot.isEnabled, let past = replay.ball(at: seconds - lag) { dot.position = past }
     }
-    if playing, playbackID == view.playbackID, seconds > view.lastTime {
-      for hit in replay.strikes where hit.time > view.lastTime && hit.time <= seconds {
+    let after = playbackID == view.playbackID ? view.lastTime : playbackStart.nextDown
+    if playing, seconds > after {
+      for hit in replay.strikes where hit.time > after && hit.time <= seconds {
         let x = angle == .opponent ? PracticeEngine.width - Double(hit.point.x) : Double(hit.point.x)
-        Immersion.shared.playHit(x: x, gain: hit.gain, blocked:hit.blocked)
+        Immersion.shared.hit(x: x, gain: hit.gain, blocked:hit.blocked, in:view)
       }
     }
     view.playbackID = playbackID; view.lastTime = seconds

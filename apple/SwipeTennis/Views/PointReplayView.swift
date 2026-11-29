@@ -104,15 +104,19 @@ private struct ReplayPlayback: View {
     String(format: "%d:%04.1f", Int(time) / 60, time.truncatingRemainder(dividingBy: 60))
   }
 
+  private func sourceTime(_ elapsed: Double) -> Double {
+    guard review.automatic else { return elapsed }
+    if elapsed >= shotDuration { return (clip.ceremonyStart ?? broadcast.end) + elapsed - shotDuration }
+    return broadcast.sourceTime(at:elapsed)
+  }
+
   private var viewport: some View {
     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: anchor == nil)) { _ in
       let elapsed = cursor
       let reacting = review.automatic && elapsed < broadcast.reactionDuration
-      let closing = review.automatic && elapsed >= shotDuration
-      let time = review.automatic ? (closing ? (clip.ceremonyStart ?? broadcast.end) + elapsed - shotDuration
-        : broadcast.sourceTime(at:elapsed)) : elapsed
+      let time = sourceTime(elapsed)
       ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-        playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
+        playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .overlay(alignment: .top) {
           PointScoreboard(score:review.score, names:review.names).padding(8)
