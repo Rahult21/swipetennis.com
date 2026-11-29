@@ -341,7 +341,7 @@ import UIKit
                              (0.19,0.096,0.102,0),(0.248,0.083,0.087,0.006),(0.27,0.047,0.051,0.01)])
     face.oval([0,0.151,-0.10],radii:[0.021,0.028,0.023])
     hair.oval([0,0.228,0.014],radii:[0.104,0.078,0.105])
-    if !seated { hair.oval([0,0.222,-0.067],radii:[0.11,0.018,0.127]) }
+    if role == .ball || role == .line { hair.oval([0,0.222,-0.067],radii:[0.11,0.018,0.127]) }
     trim.line(neck+[-0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
     trim.line(neck+[0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
     for side: Float in [-1,1] {
@@ -385,6 +385,25 @@ import UIKit
     head.name = seated ? "chair-umpire-head" : "crew-head"
     head.position = neck
     head.addChild(face.model(color:tone)); head.addChild(hair.model(color:board))
+    if seated || role == .toss {
+      let whites = ReplayMeshLines(), pupils = ReplayMeshLines(), brows = ReplayMeshLines()
+      for side: Float in [-1,1] {
+        whites.oval([side*0.038,0.177,-0.094],radii:[0.022,0.010,0.009])
+        pupils.oval([side*0.037,0.177,-0.102],radii:[0.008,0.008,0.004])
+        brows.line([side*0.018,0.195,-0.101],[side*0.059,0.198,-0.085],radius:0.005)
+      }
+      head.addChild(whites.model(color:.init(white:0.91,alpha:1)))
+      head.addChild(pupils.model(color:.init(white:0.08,alpha:1)))
+      let eyebrows = brows.model(color:.brown)
+      eyebrows.name = "official-brows"
+      head.addChild(eyebrows)
+      let lips = ReplayMeshLines()
+      lips.oval(.zero,radii:[0.032,0.004,0.008])
+      let mouth = lips.model(color:.init(red:0.27,green:0.09,blue:0.075,alpha:1))
+      mouth.name = "official-mouth"
+      mouth.position = [0,0.113,-0.101]
+      head.addChild(mouth)
+    }
     root.addChild(head)
     root.addChild(trim.model(color:.init(white:0.91,alpha:1)))
     return root

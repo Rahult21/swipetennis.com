@@ -681,7 +681,7 @@ import SwiftUI
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime,
-        fullOvation:engine.presentsNetOvation && engine.isResolvingPoint)
+        salutingWinner:engine.isResolvingPoint ? engine.pointResolution?.baselineWalk : nil)
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }

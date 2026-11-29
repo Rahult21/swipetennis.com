@@ -294,12 +294,11 @@ import UIKit
       return (rotation,ankle,toe,heel)
     }
     let feetTargets = (left:footTarget(0),right:footTarget(1))
-    // Shorter legs need a lower resting hip to keep a full walking stride
-    // within reach. Otherwise the pelvis drops sharply at every heel strike.
+    // Start the walk at this model's standing height. The reach solve below
+    // lowers the pelvis just enough for the planted heel at each step.
     if p.walking {
       let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
-      let legLength = legs[0].upper+legs[0].lower
-      hip.y += min(0,ankleHeight+0.87*legLength-CourtWalk.hipHeight)
+      hip.y = ankleHeight+(legs[0].upper+legs[0].lower)*0.998
     }
     var settle: Float = 0
     for i in 0...1 {
@@ -312,7 +311,7 @@ import UIKit
       let socket = hip+hipAxis*(anchor(right ? .thighR : .thighL).x-hipMid.x)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
-      let limit = (legs[i].upper+legs[i].lower)*0.995
+      let limit = (legs[i].upper+legs[i].lower)*(p.walking ? 0.998 : 0.995)
       let reach = p.walking ? limit : min(span,limit)
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       settle = max(settle,d.y-height)
@@ -326,7 +325,7 @@ import UIKit
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*(anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)
         let leg = socket-ankle
-        let limit = (legs[i].upper+legs[i].lower)*0.993
+        let limit = (legs[i].upper+legs[i].lower)*(p.walking ? 0.998 : 0.993)
         let distance = simd_length(leg)
         if distance > limit { hip -= leg*(1-limit/distance) }
       }

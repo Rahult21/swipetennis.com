@@ -150,10 +150,11 @@ struct PointBroadcast {
   }
 }
 
-/// A full left-right stride is 1.46 m. During stance the ankle moves back
+/// A full left-right stride is 1.28 m. During stance the ankle moves back
 /// at ground speed, so the planted foot stays in place as the hips pass it.
 enum CourtWalk {
-  static let hipHeight: Float = 0.904
+  static let hipHeight: Float = 0.966
+  static let strideLength: Float = 1.28
   static func duration(_ distance: Double) -> Double {
     distance < 0.001 ? 0 : max(0.88, distance / 1.40 + 0.44)
   }
@@ -167,10 +168,10 @@ enum CourtWalk {
   }
 
   static func pose(distance: Float, effort: Float, yaw: Float, side: Int, at root: CourtPoint3D) -> AthletePose {
-    let cycle = distance/1.46
+    let cycle = distance/strideLength
     let angle = 2 * Float.pi * (cycle-0.04)
     let beat = sin(angle), support = cos(angle)
-    let pelvis = CourtPoint3D(-0.024*beat,hipHeight+0.018*beat*beat*effort,0)
+    let pelvis = CourtPoint3D(-0.024*beat,hipHeight-0.076*support*support*effort,0)
     let hips = simd_quatf(angle:0.075*support*effort,axis:[0,1,0])
     let chest = simd_quatf(angle:-0.10*support*effort,axis:[0,1,0])
     var p = AthletePose()
@@ -187,7 +188,7 @@ enum CourtWalk {
       let phase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
       let swing = max(0,(phase-0.60)/0.40)
       let advance = swing*swing*(3-2*swing)
-      let footLead = (0.30-phase+advance)*1.46
+      let footLead = (0.30-phase+advance)*strideLength
       p[hip] = center + hips.act([sign*0.10,sign*0.009*beat*effort,0])
       p[ankle] = [sign*0.108,0.060+0.084*sin(.pi*swing)*effort,-footLead*effort]
       p.footRoll[i] = effort * (0.34*Float(StrokeAnimation.ease(Double((phase-0.35)/0.25)))*(1-swing)

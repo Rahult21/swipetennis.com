@@ -18,25 +18,30 @@ final class PointBroadcastTests: XCTestCase {
     }
     return clip
   }
-  func testNetPointSaluteAndBaselineWalkShareOneThreeSecondStadiumView() {
+  func testNetPointFramesTheRaisedHandBeforeTheWalkBack() {
     for side in 0...1 {
       let origin = Vec(x:3.6,y:side == 0 ? 14.4 : 9.3)
       let walk = BaselineWalk(side:side,origin:origin)
       let hold = walk.pose(at:0.55,reduceMotion:false), nod = walk.pose(at:0.74,reduceMotion:false)
       XCTAssertGreaterThan(hold[.leftHand].y,hold[.head].y)
       XCTAssertLessThan(nod.gaze.y,hold.gaze.y-0.3)
-      XCTAssertEqual(walk.position(at:0.95),origin)
+      XCTAssertEqual(walk.position(at:1.8),origin)
+      let salute = walk.pose(at:1.8,reduceMotion:true)
+      XCTAssertGreaterThan(salute[.leftHand].y,salute[.head].y)
       let finish = walk.pose(at:3,reduceMotion:false)
       XCTAssertLessThan(finish[.leftHand].y,finish[.leftShoulder].y)
       let goal = Vec(x:PracticeEngine.width/2,y:side == 0 ? PracticeEngine.length : 0)
-      XCTAssertLessThan(walk.position(at:3).distance(to:goal),origin.distance(to:goal)-2)
+      XCTAssertLessThan(walk.position(at:3).distance(to:goal),origin.distance(to:goal)-0.8)
       XCTAssertEqual(walk.position(at:20),goal)
       for ratio: Float in [0.46,2.16] {
-        let camera = MatchCeremony.stadiumView(side:side,aspect:ratio)
-        for x: Float in [-17,25.2] { for z: Float in [-16,39.8] {
-          let seat = camera.projected([x,6.2,z],aspect:ratio)
-          XCTAssertLessThan(max(abs(seat.x),abs(seat.y)),1)
-        } }
+        let camera = MatchCeremony.saluteView(winner:origin,side:side,aspect:ratio)
+        XCTAssertLessThan(camera.eye.y,2)
+        for point in [hold[.head],hold[.leftHand],hold[.leftHip],hold[.rightShoulder]] {
+          let screen = camera.projected(point,aspect:ratio)
+          XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),0.96)
+        }
+        XCTAssertGreaterThan(camera.projected(hold[.leftHand],aspect:ratio).y
+          - camera.projected(hold[.leftHip],aspect:ratio).y,0.75)
       }
       var game = PracticeEngine(settings:.init())
       var result = PointResolution(impact:nil,reaction:PointReaction(affirmation:TennisAffirmation.all[0]),celebration:.saluteCrowd)

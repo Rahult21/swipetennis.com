@@ -187,6 +187,14 @@ final class MatchRealismTests: XCTestCase {
     let walk = MatchHandshake(starts:positions,ball:.zero)
     let first = walk.frame(at:0), clasp = walk.frame(at:walk.arrival+1.04)
     XCTAssertGreaterThan(walk.arrival,7)
+    for body in [clasp.near,clasp.far] {
+      for (hip,knee,foot) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe),
+                              (.rightHip,.rightKnee,.rightShoe)] {
+        let thigh = simd_normalize(body[knee]-body[hip])
+        let shin = simd_normalize(body[foot]-body[knee])
+        XCTAssertGreaterThan(simd_dot(thigh,shin),cos(Float(15) * .pi/180))
+      }
+    }
     XCTAssertLessThan(simd_distance(clasp.near[.grip],clasp.far[.grip]),0.002)
     XCTAssertEqual(clasp.near[.grip].z,Float(PracticeEngine.net),accuracy:0.001)
     for (i,body) in [first.near,first.far].enumerated() {

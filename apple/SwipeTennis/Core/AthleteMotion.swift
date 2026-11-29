@@ -1471,7 +1471,7 @@ extension AthletePose {
   /// Acknowledge the crowd once, lowering the free hand as the walk begins.
   mutating func saluteCrowd(at seconds: Double, reduceMotion: Bool = false) {
     let t = Float(seconds)
-    let lift = ramp(t,0.08,0.57)*(1-ramp(t,0.96,1.48))
+    let lift = ramp(t,0.08,0.57)*(1-ramp(t,1.85,2.42))
     guard lift > 0 else { return }
     let across = unit(self[.rightShoulder]-self[.leftShoulder],fallback:[1,0,0])
     let up = CourtPoint3D(0,1,0), forward = simd_cross(up,across)

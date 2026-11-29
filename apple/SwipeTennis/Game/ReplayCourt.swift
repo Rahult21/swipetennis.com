@@ -141,6 +141,9 @@ enum ReplayAngle: String, CaseIterable {
   private weak var coinForearm: Entity?
   private weak var coinPalm: Entity?
   private let matchVenue: TennisVenue
+  private weak var officialMouth: Entity?
+  private weak var officialBrows: Entity?
+  private var questionStart: Double?
   private var flipStart: Double?
   private var releasedCoin: CourtPoint3D?
   private var restingCoin: CourtPoint3D?
@@ -636,6 +639,7 @@ enum ReplayAngle: String, CaseIterable {
         tossCoin?.isEnabled = false
         standingOfficial?.isEnabled = false
         seatedOfficial?.isEnabled = true
+        questionStart = nil
         flipStart = nil
         releasedCoin = nil
         restingCoin = nil
@@ -657,6 +661,8 @@ enum ReplayAngle: String, CaseIterable {
       standingOfficial = court.findEntity(named: "toss-official")
       seatedOfficial = court.findEntity(named: "chair-official")
       coinForearm = standingOfficial?.findEntity(named:"coin-forearm")
+      officialMouth = standingOfficial?.findEntity(named:"official-mouth")
+      officialBrows = standingOfficial?.findEntity(named:"official-brows")
       coinPalm = standingOfficial?.findEntity(named:"coin-palm")
     }
     courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
@@ -665,7 +671,18 @@ enum ReplayAngle: String, CaseIterable {
     seatedOfficial?.isEnabled = false
     if toss.call == nil { flipStart = nil; releasedCoin = nil }
     else if flipStart == nil { flipStart = time }
+    if questionStart == nil { questionStart = time }
     let elapsed = flipStart.map { time-$0 } ?? 0
+    // Mouth the question once, pause for the call, then announce the result
+    // when the coin lands and the serve/receive caption appears.
+    let asking = toss.call == nil
+    let lineTime = asking ? time-(questionStart ?? time) : elapsed-(reduceMotion ? 0 : 0.95)
+    let duration = asking ? 1.45 : 2.75
+    let emphasis = Float(StrokeAnimation.ease(lineTime/0.12)
+      * (1-StrokeAnimation.ease((lineTime-duration+0.2)/0.2)))
+    let syllable = Float(abs(sin(lineTime*11.5)*cos(lineTime*2.3)))
+    officialMouth?.scale.y = 1+emphasis*(reduceMotion ? 0.8 : 3.3*syllable)
+    officialBrows?.position.y = emphasis*(asking ? 0.009 : 0.005)
     let u = reduceMotion ? Float(1) : Float(clamp((elapsed-0.12)/0.80,0,1))
     let lift = toss.call == nil ? 0 : 4*u*(1-u)
     let reveal = reduceMotion ? Float(1) : Float(StrokeAnimation.ease((elapsed-0.88)/0.30))
@@ -698,18 +715,19 @@ enum ReplayAngle: String, CaseIterable {
     impression.isEnabled = false
     hideBaselineStand(nil)
     let aspect = max(0.35,Float(bounds.width/max(1,bounds.height)))
-    let distance = max(4.0,2.08/(tan(Float.pi/8)*aspect))
-    let focus = CourtPoint3D(4.41,0.86,11.95)
-    let eye = focus + CourtPoint3D(-0.98*distance,0.95+0.085*distance,0.19*distance)
-    camera.camera.fieldOfViewInDegrees = 45
+    let focus = CourtPoint3D(4.98,1.40,12.32)
+    let distance = max(1.85,0.54/(tan(Float.pi/9)*aspect))
+    let eye = focus + CourtPoint3D(-0.97*distance,0.17,0.24*distance)
+    camera.camera.fieldOfViewInDegrees = 40
     camera.look(at:focus,from:eye,relativeTo:nil)
     audience?.face(camera:eye)
   }
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
-                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, fullOvation: Bool = false) {
-    if fullOvation {
-      let frame = MatchCeremony.stadiumView(side:side,aspect:Float(bounds.width/max(1,bounds.height)))
+                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, salutingWinner: BaselineWalk? = nil) {
+    if let walk = salutingWinner, let ovation {
+      let frame = MatchCeremony.saluteView(winner:walk.position(at:ovation),side:walk.side,
+        aspect:Float(bounds.width/max(1,bounds.height)))
       hideBaselineStand(nil)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV
       camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
@@ -740,7 +758,7 @@ enum ReplayAngle: String, CaseIterable {
       let frame = freeze || reduceMotion ? trackedFrame : trackedFrame.including(ball,aspect:aspect)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV
       camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
-      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion,fullOvation:fullOvation)
+      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion)
     }
   }
   func portraitCamera(azimuth: Float) {

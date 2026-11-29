@@ -181,13 +181,18 @@ struct ReplayStrokeCamera {
 /// Hold both players in frame through their exchange, then lift the camera
 /// above the seat backs for a view of the arena.
 enum MatchCeremony {
-  static func stadiumView(side: Int, aspect: Float) -> PlayerCamera {
+  static func saluteView(winner: Vec, side: Int, aspect: Float) -> PlayerCamera {
     let sign: Float = side == 0 ? 1 : -1
-    let center = CourtPoint3D(4.115,1.6,11.885)
-    var camera = PlayerCamera(eye:center+[3*sign,35,42*sign],target:center,verticalFOV:49)
-    for x: Float in [-21.3,21.3] { for z: Float in [-28,28] {
-      camera = camera.including(center+[x,4.8,z],aspect:aspect,margin:1.03)
-    } }
+    let focus = winner.world(height:1.39)
+    // Shoot across the free shoulder with the applauding gallery behind it.
+    // Limit the forward offset so the net never comes between face and lens.
+    let depth = min(1.6,max(0,abs(focus.z-Float(PracticeEngine.net))-0.22))
+    let eye = focus+CourtPoint3D(-1.75*sign,0.12,-depth*sign)
+    var camera = PlayerCamera(eye:eye,target:focus,verticalFOV:42)
+    for x: Float in [-0.53,0.53] {
+      camera = camera.including(focus+[x,0.69,0],aspect:aspect,margin:1.12)
+      camera = camera.including(focus+[x,-0.59,0],aspect:aspect,margin:1.12)
+    }
     return camera
   }
 
