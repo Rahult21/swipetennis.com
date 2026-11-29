@@ -204,7 +204,7 @@ final class ShotRiskAndServeTests: XCTestCase {
     }
   }
 
-  func testServeRiskExtremesOnBothEndsAndActualPointExplanation() throws {
+  func testOneInTenServeFaultChanceAtBothEndsAndPlacementExtremes() throws {
     for side in 0...1 {
       for safe in [true, false] {
         var setup = PracticeEngine(settings: .init(local: true))
@@ -239,10 +239,10 @@ final class ShotRiskAndServeTests: XCTestCase {
           if bin == 29 {
             game.launch(1-side, aim: setup.players[side].pos, kind: .cross)
             game.end(side, reason: "Won the rally.", tip: "")
-            XCTAssertTrue(game.feedback.reason.contains(safe ? "9 in 10 land in" : "2 in 3 fault risk"))
+            XCTAssertTrue(game.feedback.reason.contains("9 in 10 land in"))
           }
         }
-        XCTAssertEqual(faults, safe ? 3 : 20)
+        XCTAssertEqual(faults, 3)
         func flight(_ length: Double) throws -> BallFlight {
           var game = setup
           game.swingAtTestToss(side, length: length)
@@ -487,11 +487,11 @@ final class ShotRiskAndServeTests: XCTestCase {
     }
   }
 
-  func testServePhysicsAndFaultOddsFollowBothMeters() {
+  func testServePhysicsFollowsBothMeters() {
     var game = serving()
     let blue = game.servePreparation!.target
     for speed in ServeLevel.allCases {
-      var speeds: [Int] = [], kicks: [Double] = [], risks: [Double] = []
+      var speeds: [Int] = [], kicks: [Double] = []
       for spin in ServeLevel.allCases {
         let profile = ServeProfile(speed: speed, spin: spin)
         game.launch(0, aim: blue, kind: .cross, serve: true, serveProfile: profile)
@@ -499,17 +499,33 @@ final class ShotRiskAndServeTests: XCTestCase {
         flight.elapsed = flight.duration * 0.94
         speeds.append(flight.launchSpeedKPH)
         kicks.append(flight.height)
-        risks.append(ServeDepth.moderate.faultChance(profile: profile))
       }
       XCTAssertEqual(speeds, Array(repeating: Int(ServeProfile(speed: speed, spin: .low).launchSpeedKPH), count: 3))
       XCTAssertTrue(kicks[0] < kicks[1] && kicks[1] < kicks[2])
-      XCTAssertTrue(risks[0] > risks[1] && risks[1] > risks[2])
     }
     for spin in ServeLevel.allCases {
       let profiles = ServeLevel.allCases.map { ServeProfile(speed: $0, spin: spin) }
       XCTAssertGreaterThan(profiles[2].launchSpeedKPH, profiles[1].launchSpeedKPH)
       XCTAssertGreaterThan(profiles[1].launchSpeedKPH, profiles[0].launchSpeedKPH)
-      XCTAssertGreaterThan(ServeDepth.moderate.faultChance(profile: profiles[2]), ServeDepth.moderate.faultChance(profile: profiles[1]))
+    }
+  }
+
+  func testBotServeFaultThresholdOnFirstAndSecondAttempts() throws {
+    var setup = PracticeEngine(settings: .init(local: false))
+    setup.scoring = PracticeScore(format: .tennis, firstServer: 1)
+    setup.start()
+    for number in 1...2 {
+      if number == 2 { setup.prepareSecondServe() }
+      for roll in [0.0999, 0.10, 0.99] {
+        var game = setup
+        for _ in 0..<720 where game.phase == .serving {
+          game.step(1/120, random: { roll })
+        }
+        let serve = try XCTUnwrap(game.flight)
+        XCTAssertEqual(serve.hitter, 1)
+        XCTAssertEqual(serve.serveNumber, number)
+        XCTAssertEqual(serve.fault != nil, roll < 0.10)
+      }
     }
   }
 
@@ -521,7 +537,7 @@ final class ShotRiskAndServeTests: XCTestCase {
       game.adjustServe(speed: .high, spin: .low, side: 0)
       game.setUpTestServe(0)
       for _ in 0..<1000 {
-        game.step(1 / 120, random: { 0.1 })
+        game.step(1 / 120, random: { 0.09 })
         if number == 1 && game.servePreparation?.number == 2 || game.phase == .point { break }
       }
       XCTAssertEqual(game.scoring.points, [0, number == 1 ? 0 : 1])

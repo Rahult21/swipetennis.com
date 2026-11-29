@@ -30,17 +30,10 @@ enum ServeDepth: String, Codable {
     let metres = abs(target.y - PracticeEngine.net)
     self = metres < 2.8 ? .short : metres >= 5 ? .deep : .moderate
   }
-
-  func faultChance(profile: ServeProfile) -> Double {
-    if self == .deep && profile.speed == .high { return 2.0 / 3 }
-    let speed = Double(profile.speed.rawValue) / 2
-    let flatness = 1 - Double(profile.spin.rawValue) / 2
-    let depthRisk = self == .deep ? 0.22 : self == .short ? 0.07 : 0
-    return 0.10 + speed * 0.22 + flatness * 0.10 + depthRisk
-  }
 }
 
 struct ServePreparation: Codable {
+  static let faultChance = 0.10
   static let tossDuration = 0.95
   static let opponentAimDuration = 3.0
   let server: Int
@@ -341,12 +334,9 @@ extension PracticeEngine {
       phase = .live
       servePreparation = nil
       let depth = ServeDepth(target: serve.intendedLanding)
-      let chance = depth.faultChance(profile: serve.profile)
-      let miss = demo == nil && queuedPower != .ace && random() < chance
-      let odds = abs(chance - 2.0/3) < 0.000001 ? "2 in 3 fault risk"
-        : abs(chance - 0.10) < 0.000001 ? "9 in 10 land in" : "\(Int((100 * (1 - chance)).rounded()))% land in"
+      let miss = demo == nil && queuedPower != .ace && random() < ServePreparation.faultChance
       serveExplanation = queuedPower == .ace ? "The on-demand ace guaranteed this serve."
-        : "\(name(serve.server)) served \(depth.rawValue) with \(serve.profile.speed.label.lowercased()) speed and \(serve.profile.spin.label.lowercased()) spin (\(odds))."
+        : "\(name(serve.server)) served \(depth.rawValue) with \(serve.profile.speed.label.lowercased()) speed and \(serve.profile.spin.label.lowercased()) spin (9 in 10 land in)."
       let fault = miss ? ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] : nil
       launch(serve.server, aim: serve.intendedLanding, kind: .cross, fault: fault, serve: true,
         serveNumber: serve.number, serveProfile: serve.profile)
