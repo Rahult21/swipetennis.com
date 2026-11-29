@@ -399,7 +399,8 @@ struct AthleteMotion {
     let windup = effort.map { Float(min(-0.001, $0.startTime - $0.impactTime)) } ?? -0.21
     let actionScale: Float = reduceMotion ? 0.72 : 1
     let dive = effort?.stroke == .dive ? ramp(effortTime, windup, 0) * (1 - ramp(effortTime, 0.18, Float(NetStroke.dive.recovery)-0.04)) * actionScale : 0
-    let landingBrace = effort?.stroke == .dive
+    let reboundLunge = effort?.afterBounce == true ? dive : 0
+    let landingBrace = effort?.stroke == .dive && effort?.afterBounce != true
       ? ramp(effortTime,-0.015,0.16)*(1-ramp(effortTime,0.33,0.78))*actionScale : 0
     let reachDirection = effort.map { unit(CourtPoint3D($0.target.x - Float($0.from.x), 0, $0.target.z - Float($0.from.y)), fallback: right) } ?? right
     let highOverhead = swing.style == .overhead && strike.y > 2.15 && (arrival != nil || elapsed != nil)
@@ -523,6 +524,17 @@ struct AthleteMotion {
     pose[.rightShoe] += right * splitWidth
     pose[.leftShoe] += (up * 0.18 - reachDirection * 0.45) * dive + forward * (0.19 * jump)
     pose[.rightShoe] += (up * 0.29 - reachDirection * 0.51) * dive + (up * 0.17 - forward * 0.24) * jump
+    if reboundLunge > 0 {
+      let rightLeads = simd_dot(reachDirection,right) >= 0
+      for i in 0...1 {
+        let lead = (i == 1) == rightLeads
+        let shoe: BodyJoint = i == 1 ? .rightShoe : .leftShoe
+        let base = centre + right*(i == 1 ? 0.14 : -0.14)
+        let step = reachDirection*(lead ? 0.24 : -0.31) + forward*(lead ? 0.13 : -0.09)
+        let planted = base + step + up*(lead ? 0.06 : 0.12)
+        pose[shoe] += (planted-pose[shoe])*reboundLunge
+      }
+    }
     if saving {
       let towardRight = simd_dot(reachDirection,right) >= 0
       let trailer: BodyJoint = towardRight ? .leftShoe : .rightShoe
@@ -663,6 +675,7 @@ struct AthleteMotion {
     pelvis += relative(receiver.hips) + forward*0.065*transfer*driveSet*swingDrive
     pelvis.y += (runner?.trunk.z ?? 0)*runWeight
     pelvis += (reachDirection * 0.16 - up * 0.47) * dive
+    pelvis.y += 0.30*reboundLunge
     // Lead the drive with the hips. On the serve, hold the tossing shoulder up until release.
     let powerCoil: Float = activePower == .rally ? (backhand ? 0.18 : -0.24) : activePower == .ace ? -0.35 : 0
     var hips = axis(hipTurn + runningHips + powerCoil * (1 - 1.6 * ramp(time,-0.20,0)) * coil + moveTurn * (1 - drive))
@@ -769,6 +782,16 @@ struct AthleteMotion {
     chest += (reachDirection * 0.39 - up * 0.22) * dive + wrongStep
     chest += (reachDirection*0.19-up*0.11)*lowSave
     chest.y -= 0.045*landingBrace
+    // A scrambling defender leans from the hips. Preserve the length of
+    // the trunk and keep the shoulders above the belt through the scoop.
+    let defensiveReach = max(dive, lowSave)
+    if defensiveReach > 0 {
+      let spine = chest - pelvis
+      let horizontal = CourtPoint3D(spine.x, 0, spine.z)
+      let lean = unit(horizontal, fallback: forward) * min(0.31, simd_length(horizontal))
+      let supported = pelvis + lean + up * sqrt(0.49*0.49 - simd_length_squared(lean))
+      chest += (supported-chest)*defensiveReach
+    }
     pose[.leftHip] = pelvis - hips * 0.14; pose[.rightHip] = pelvis + hips * 0.14
     let overheadLoad = swing.style == .serve || swing.style == .overhead
     let tiltAmount: Float = activePower == .ace || activePower == .overhead ? 0.13 : 0.095
@@ -1273,7 +1296,7 @@ struct AthleteMotion {
       let release = ramp(effortTime,-0.32,-0.14)*(1-ramp(effortTime,0.16,0.36))
       offHand += (balance-offHand)*release
     }
-    if dive > 0 { offHand += (chest - up * 0.32 - reachDirection * 0.20 - offHand) * dive }
+    if dive > 0 { offHand += (pose[.leftShoulder] - shoulders*0.18 + chestFront*0.20 - up*0.26 - offHand)*dive }
     if landingBrace > 0 {
       var brace = pose[.leftShoulder] + reachDirection*0.13
       brace.y = 0.046
@@ -1386,6 +1409,12 @@ struct AthleteMotion {
       let leftElbow = CourtPoint3D(-0.075,-0.26,min(-0.055,runner.freeElbow.z*0.60))
       rightPole += (unit(inHeading(rightElbow),fallback:rightPole)-rightPole)*weight
       leftPole += (unit(inHeading(leftElbow),fallback:leftPole)-leftPole)*weight
+    }
+    if defensiveReach > 0 || saving {
+      let weight = max(defensiveReach, saveLift)
+      let outside = unit(shoulders*0.75 + chestFront*0.32 - up*0.60, fallback:right)
+      rightPole += (outside-rightPole)*weight
+      leftPole += (unit(-shoulders*0.80 - up*0.55, fallback:-right)-leftPole)*weight
     }
     if let reaction, !reduceMotion, side == 0 && reaction.affirmation != nil && game.flight?.acknowledge != true {
       let t = ramp(Float(game.pointResolution?.elapsed ?? 0), 0.12, 0.4)

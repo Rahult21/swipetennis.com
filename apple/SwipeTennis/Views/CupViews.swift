@@ -256,6 +256,7 @@ struct CupHubView: View {
 }
 
 struct CupMatchView: View {
+  @AppStorage("showPointResults") private var showPointResults = true
   @StateObject private var session: CupMatchSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
@@ -269,7 +270,7 @@ struct CupMatchView: View {
     if session.result != nil { return game.phase == .finished }
     return game.phase == .finished || session.scene.performance.replay.canPlay
   }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight || (!showPointResults && game.phase == .point) }
   let title: String
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
     title = match.title
@@ -320,13 +321,25 @@ struct CupMatchView: View {
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))
           }.frame(maxHeight: .infinity, alignment: .bottom)
+        } else if game.showsPointResult && game.phase == .point && !showPointResults {
+          BetweenPointScore(game:game)
+            .task(id: !showCourtMenu && scenePhase == .active && !session.waitingForNext) {
+              guard !showCourtMenu, scenePhase == .active, !session.waitingForNext else { return }
+              session.scene.beginPointWalk()
+              try? await Task.sleep(for: .seconds(2.5))
+              guard !Task.isCancelled, session.scene.engine.phase == .point else { return }
+              session.next()
+            }
         } else if game.phase == .ready || (game.showsPointResult && highlightFinished) {
           courtCard {
             Text(game.phase == .ready ? "Ready for the \(title.lowercased())?" : game.feedback.title).font(.title3.bold())
             if game.phase != .ready { Text(game.feedback.reason).font(.subheadline) }
             Text(game.phase == .ready ? "Swipe toward yellow to receive and white to recover. A short swipe starts the run; use a fresh swipe from your moving player to choose a shot." : game.scoreSummary)
               .font(.subheadline).foregroundStyle(.secondary)
-            if game.phase == .point && game.showsPointResult { replayButton }
+            if game.phase == .point && game.showsPointResult {
+              Toggle("Show point results", isOn:$showPointResults)
+              replayButton
+            }
             Button(session.waitingForNext ? "Waiting for opponent…" : game.phase == .ready ? "I'm ready to play" : "Next point") { session.next() }
               .buttonStyle(.borderedProminent).disabled(session.waitingForNext || game.phase == .finished)
           }
@@ -370,7 +383,7 @@ struct CupMatchView: View {
     .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
     .accessibilityHidden(review != nil)
     .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil && !game.presentsNetOvation), initial:true) { _, visible in
-      if visible && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && review == nil && hasPresentation {
+      if visible && (showPointResults || game.phase == .finished) && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && review == nil && hasPresentation {
         pendingHighlight = game.feedback.id
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
       }

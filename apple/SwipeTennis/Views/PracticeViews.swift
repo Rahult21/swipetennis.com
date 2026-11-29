@@ -134,6 +134,7 @@ struct PracticeSetupView: View {
   }
 }
 struct PracticeGameView: View {
+  @AppStorage("showPointResults") private var showPointResults = true
   @EnvironmentObject var account: CoachAccountStore
   @Environment(\.dismiss) var dismiss
   @Environment(\.scenePhase) var scenePhase
@@ -145,7 +146,7 @@ struct PracticeGameView: View {
   @State private var shownHighlight: UUID?
   @State private var pendingHighlight: UUID?
   private var hasPresentation: Bool { game.phase == .finished || session.scene.performance.replay.canPlay }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight }
+  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight || (!showPointResults && game.phase == .point) }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var confirmingExit = false
@@ -272,16 +273,27 @@ struct PracticeGameView: View {
       }
       .overlay {
         if replayReview == nil && game.showsPointResult && !session.paused && highlightFinished {
-          PointResultOverlay(game: game, onContinue: advance, onDetails: { showPointDetails = true },
-            onRetry: retrySeed == nil || game.coach.records.last?.winner != 1 || game.settings.local ? nil : { training = .retry },
-            contact: session.scene.performance.replay.heights[0]?.label,
-            onReplay: hasPresentation ? {
-              replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,stadium:session.scene.stadium)
-            } : nil)
+          if !showPointResults && game.phase == .point {
+            BetweenPointScore(game:game)
+              .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                session.scene.beginPointWalk()
+                try? await Task.sleep(for: .seconds(2.5))
+                guard !Task.isCancelled, session.scene.engine.feedback.id == game.feedback.id else { return }
+                advance()
+              }
+          } else {
+            PointResultOverlay(game: game, onContinue: advance, onDetails: { showPointDetails = true },
+              onRetry: retrySeed == nil || game.coach.records.last?.winner != 1 || game.settings.local ? nil : { training = .retry },
+              contact: session.scene.performance.replay.heights[0]?.label,
+              onReplay: hasPresentation ? {
+                replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,stadium:session.scene.stadium)
+              } : nil)
+          }
         }
       }
       .onChange(of: game.showsPointResult, initial:true) { _, visible in
-        if visible && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
+        if visible && (showPointResults || game.phase == .finished) && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
           pendingHighlight = game.feedback.id
           replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,automatic:true,stadium:session.scene.stadium)
         }
@@ -628,6 +640,21 @@ private struct LiveCoachAward: View {
   }
 }
 
+struct BetweenPointScore: View {
+  let game: PracticeEngine
+  var body: some View {
+    VStack(spacing: 3) {
+      Text(game.scoreSummary)
+      if game.scoring.format == .tennis {
+        Text("\(game.name(0)) \(game.scoring.pointLabel(0)) · \(game.name(1)) \(game.scoring.pointLabel(1))")
+      }
+    }.accessibilityIdentifier("betweenPointScore").font(.headline.monospacedDigit()).padding(10)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius:12))
+      .padding().frame(maxHeight:.infinity, alignment:.top)
+      .allowsHitTesting(false)
+  }
+}
+
 struct PointResultOverlay: View {
   let game: PracticeEngine
   let onContinue: () -> Void
@@ -657,6 +684,7 @@ struct PointResultOverlay: View {
 
 /// A single-screen recap, with a bounded row per rule rather than a scrolling event log.
 struct PointResultCard: View {
+  @AppStorage("showPointResults") private var showPointResults = true
   let game: PracticeEngine
   var compact = false
   var landscape = false
@@ -690,6 +718,7 @@ struct PointResultCard: View {
         Button(action: onContinue) { Image(systemName: "xmark").frame(width: 44, height: 44) }
           .buttonStyle(.plain).accessibilityLabel(nextTitle).accessibilityIdentifier("closePointResult")
       }
+      Toggle("Show point results", isOn: $showPointResults).font(.subheadline)
       if let note = game.changeoverNote { Label(note,systemImage:"binoculars.fill").font(.caption) }
       if let contact { Text("Last contact · " + contact).font(.caption.monospacedDigit()) }
       if let onRetry { Button("Retry this ball",systemImage:"arrow.uturn.backward",action:onRetry).font(.subheadline).buttonStyle(.bordered) }

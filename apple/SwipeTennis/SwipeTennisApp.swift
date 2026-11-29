@@ -92,6 +92,7 @@ struct RootView: View {
   }
 }
 struct SettingsView: View {
+  @AppStorage("showPointResults") private var showPointResults = true
   @AppStorage("haptics") var haptics = true
   @AppStorage("sound") var sound = true
   @AppStorage("courtVolume") var courtVolume = 0.3
@@ -115,6 +116,7 @@ struct SettingsView: View {
       }
       Section {
         Toggle("Tilt to move", isOn: $tilt).disabled(!Immersion.shared.motionAvailable)
+        Toggle("Show point results", isOn: $showPointResults)
         Toggle("Yellow hitting zone", isOn: $showHittingZone)
         Toggle("White recovery position", isOn: $showRecovery)
         Toggle("Blue serve position", isOn: $showServePosition)

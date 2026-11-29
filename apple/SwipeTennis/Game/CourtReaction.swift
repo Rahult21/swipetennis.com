@@ -52,7 +52,6 @@ import UIKit
         ]))
       }
       if let author = quote.author { append("— " + author, scale: 0.73, opacity: 0.95) }
-      append("Tap anywhere for result", scale: 0.61, opacity: 0.76)
       label.attributedText = ink
       measured = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
       fontSize -= 0.5

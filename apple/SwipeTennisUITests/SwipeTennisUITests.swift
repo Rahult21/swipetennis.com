@@ -44,6 +44,20 @@ final class SwipeTennisUITests: XCTestCase {
     serve.name = "Server at the baseline"; serve.lifetime = .keepAlways; add(serve)
   }
 
+  func testScoreOnlyResumesNextPointAutomatically() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-showPointResults","NO","-watchedQuickStartV1","YES"]
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "netRally"
+    app.launch()
+    app.buttons["matchdayResume"].tap()
+    let score = app.descendants(matching:.any)["betweenPointScore"].firstMatch
+    XCTAssertTrue(score.waitForExistence(timeout:35))
+    XCTAssertFalse(app.buttons["nextPracticePoint"].exists)
+    let gone = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:score)
+    XCTAssertEqual(XCTWaiter.wait(for:[gone],timeout:8),.completed)
+    XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:8))
+  }
+
   func testLongNetPointGoesFromStadiumCelebrationDirectlyToScore() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

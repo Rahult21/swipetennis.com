@@ -231,6 +231,34 @@ final class DefensiveMovementTests: XCTestCase {
     }
   }
 
+  func testOverheadDefenseKeepsBothArmsConnectedInSlowMotion() throws {
+    var game = PracticeEngine(settings:.init(difficulty:.medium,allCourtTraining:false))
+    game.phase = .live
+    game.players[0].pos = Vec(x:4,y:15.8)
+    game.players[1].pos = Vec(x:2,y:0.6)
+    game.launch(1,aim:game.players[0].pos,kind:.lob)
+    game.ball = game.players[0].pos
+    game.flight!.elapsed = game.flight!.time(at:0.75)
+    game.returnBall(0,volley:true,overhead:true,random:{0.35})
+    var performance = CourtPerformance(game:game)
+    var samples = 0
+    for _ in 0..<1200 where game.flight?.hitter == 0 {
+      game.step(PointReplay.tick,interactiveRally:true,random:{0.35})
+      performance.update(game:game,dt:PointReplay.tick)
+      guard game.players[1].netEffort?.stroke == .dive else { continue }
+      let replay = performance.replay
+      let pose = try XCTUnwrap(replay.frame(at:max(0,replay.duration-PointReplay.tick/2))).far
+      for (shoulder,elbow,hand) in [(BodyJoint.rightShoulder,BodyJoint.rightElbow,BodyJoint.grip),
+                                    (.leftShoulder,.leftElbow,.leftHand)] {
+        XCTAssertEqual(simd_distance(pose[shoulder],pose[elbow]),0.34,accuracy:0.035)
+        XCTAssertEqual(simd_distance(pose[elbow],pose[hand]),0.34,accuracy:0.035)
+      }
+      samples += 1
+    }
+    XCTAssertGreaterThan(samples,5)
+    XCTAssertEqual(game.flight?.kind,.lob)
+  }
+
   func testDefenderRunsAndReturnsTheSelectedNumberOfAttackLobs() throws {
     for firstVolley in [false,true] {
       for (roll,quota) in [(0.35,2),(0.58,3),(0.85,0)] {

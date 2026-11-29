@@ -84,12 +84,8 @@ final class PointMomentumTests: XCTestCase {
     }
   }
 
-  func testReadingTimeIsLongerForLongQuotesAndNeverExceedsEightSeconds() {
-    XCTAssertEqual(TennisAffirmation.all[0].readingDuration, 4)
-    XCTAssertEqual(TennisAffirmation.all[21].readingDuration, 8)
-    XCTAssertTrue(TennisAffirmation.all.allSatisfy { (4...8).contains($0.readingDuration) })
-    let enormous = TennisAffirmation(text: String(repeating: "Keep going. ", count: 100))
-    XCTAssertEqual(enormous.readingDuration, 8)
+  func testAllQuotesExpireAfterThreeSeconds() {
+    XCTAssertTrue(TennisAffirmation.all.allSatisfy { $0.readingDuration == 3 })
     XCTAssertEqual(PointReaction(frustration: 2).duration, 2)
     XCTAssertEqual(PointResolution(impact: nil).duration, 0.75)
   }
@@ -147,14 +143,14 @@ final class PointMomentumTests: XCTestCase {
   }
 
   func testTapDuringFadeOrReadingImmediatelyShowsResultWithoutStartingAnotherPoint() throws {
-    for elapsed in [0.2, 1.5, 4.0, 7.5] {
+    for elapsed in [0.2, 1.5, 2.95] {
       var engine = PracticeEngine(settings: .init())
       engine.phase = .live
       engine.end(1, reason: "Miss", tip: "", random: { 0.8 })
       engine.start()
       engine.phase = .live
       engine.end(1, reason: "Miss", tip: "", random: { 0.82 })
-      XCTAssertEqual(engine.pointResolution?.duration, 8)
+      XCTAssertEqual(engine.pointResolution?.duration, 3)
       engine.pointResolution?.elapsed = elapsed
       let points = engine.scoring.points
       let records = engine.coach.records.map(\.id)

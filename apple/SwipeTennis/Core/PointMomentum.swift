@@ -4,11 +4,7 @@ import Foundation
 struct TennisAffirmation: Codable, Equatable {
   let text: String
   var author: String? = nil
-  /// A short reset still gets a calm pause; longer quotes get up to eight seconds.
-  var readingDuration: Double {
-    let wordCount = (text + " " + (author ?? "")).split(whereSeparator: \.isWhitespace).count
-    return clamp(1.4 + Double(wordCount) / 3, 4, 8)
-  }
+  var readingDuration: Double { 3 }
   // The player's requested collection; supplied attributions are retained.
   static let all: [TennisAffirmation] = [
     .init(text: "Next point, fresh start."),
