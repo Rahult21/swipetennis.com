@@ -43,6 +43,7 @@ struct BaselineWalk: Codable {
 
 /// A completed point keeps its ball visible before the result card covers the court.
 struct PointResolution: Codable {
+  static let readyDuration = 3.0
   static let markerDuration = 0.3
   static let resultDelay = 0.75
   var elapsed = 0.0
@@ -51,6 +52,7 @@ struct PointResolution: Codable {
 
   let celebration: WinnerCelebration?
   var baselineWalk: BaselineWalk?
+  var wasMatchPoint: Bool?
 
   init(impact: FaultImpact?, reaction: PointReaction? = nil, celebration: WinnerCelebration? = nil) {
     self.celebration = celebration
@@ -110,7 +112,16 @@ extension PracticeEngine {
   }
 
   var presentsNetOvation: Bool { pointResolution?.celebration == .saluteCrowd }
-  var needsAutomaticHighlight: Bool { !presentsNetOvation || phase == .finished }
+  func qualifiesForReplay(viewer: Int) -> Bool {
+    guard phase == .point || phase == .finished else { return false }
+    if phase == .finished || pointResolution?.wasMatchPoint == true { return true }
+    if (flight?.rallyReturns ?? max(0, rally - 1)) > 6 { return true }
+    guard let flight, !flight.serve, flight.fault == nil, flight.hitter == viewer,
+          coach.records.last?.winner == viewer else { return false }
+    let stance = flight.from
+    let baseline = viewer == 0 ? Self.length : 0
+    return (0...Self.width).contains(stance.x) && (stance.y - Self.net) * (baseline - stance.y) > 0
+  }
 
   var isResolvingPoint: Bool { pointResolution?.isWaiting == true }
   var needsSimulation: Bool { phase.isPlaying || isResolvingPoint }

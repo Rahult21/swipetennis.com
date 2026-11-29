@@ -41,6 +41,15 @@ struct PracticeScore: Codable {
     return ["0", "15", "30", "40"][min(3, points[side])]
   }
 
+  var isMatchPoint: Bool {
+    guard winner == nil else { return false }
+    return (0...1).contains { side in
+      var next = self
+      next.award(side)
+      return next.winner != nil
+    }
+  }
+
   var deuce: Bool { format == .tennis && points[0] == points[1] && points[0] >= 3 }
   var advantage: Int? {
     guard format == .tennis, points.min()! >= 3, points[0] != points[1] else { return nil }

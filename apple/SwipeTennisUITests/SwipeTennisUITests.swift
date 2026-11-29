@@ -47,45 +47,50 @@ final class SwipeTennisUITests: XCTestCase {
   func testScoreOnlyResumesNextPointAutomatically() {
     let app = XCUIApplication()
     app.launchArguments = ["-showPointResults","NO","-watchedQuickStartV1","YES"]
-    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "netRally"
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "ordinaryPoint"
     app.launch()
     app.buttons["matchdayResume"].tap()
     let score = app.descendants(matching:.any)["betweenPointScore"].firstMatch
     XCTAssertTrue(score.waitForExistence(timeout:35))
+    let board = app.descendants(matching:.any)["pointScoreboard"].firstMatch
+    XCTAssertTrue(board.exists)
+    for row in ["Alex, 3 games, 15 points","Morgan, 2 games, 40 points"] {
+      XCTAssertTrue(board.descendants(matching:.any).matching(NSPredicate(format:"label == %@",row)).firstMatch.exists)
+    }
+    let quote = app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "Next point, fresh start.")).firstMatch
+    XCTAssertTrue(quote.exists)
+    XCTAssertLessThan(board.frame.maxY,quote.frame.minY)
+    XCTAssertFalse(app.buttons["Skip"].exists)
     XCTAssertFalse(app.buttons["nextPracticePoint"].exists)
+    let capture = XCTAttachment(screenshot:app.screenshot())
+    capture.name = "Full score above quote between points"; capture.lifetime = .keepAlways; add(capture)
     let gone = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:score)
     XCTAssertEqual(XCTWaiter.wait(for:[gone],timeout:8),.completed)
     XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:8))
   }
 
-  func testLongNetPointGoesFromStadiumCelebrationDirectlyToScore() {
-    XCUIDevice.shared.orientation = .portrait
+  func testOrdinaryPointShowsScoreThenResultWithoutReplayControl() {
     let app = XCUIApplication()
-    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "netRally"
+    app.launchArguments = ["-showPointResults","YES"]
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "ordinaryPoint"
     app.launch()
     app.buttons["matchdayResume"].tap()
-    // A three-second live scene can finish while XCTest waits for the tap to
-    // settle. Watch for the first result or replay UI to become accessible.
-    let score = app.buttons["nextPracticePoint"]
-    let replay = app.staticTexts["playingHighlight"]
-    let first = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in score.exists || replay.exists },object:nil)
-    XCTAssertEqual(XCTWaiter.wait(for:[first],timeout:35),.completed)
-    XCTAssertTrue(score.exists)
-    XCTAssertFalse(replay.exists)
-    let manual = app.buttons["replayPracticePoint"]
-    XCTAssertTrue(manual.exists)
-    manual.tap()
-    XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout:12))
+    XCTAssertTrue(app.descendants(matching:.any)["betweenPointScore"].firstMatch.waitForExistence(timeout:10))
+    XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:10))
+    XCTAssertFalse(app.buttons["replayPracticePoint"].exists)
   }
 
-  func testMatchWinningNetRallyGoesStraightToTheHandshake() {
+  func testMatchWinningNetRallyReplaysWithScoreBeforeHandshake() {
     let app = XCUIApplication()
+    app.launchArguments = ["-showPointResults","NO"]
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "finalNetRally"
     app.launch()
     app.buttons["matchdayResume"].tap()
     let stage = app.staticTexts["playingHighlight"]
     XCTAssertTrue(stage.waitForExistence(timeout:35))
-    XCTAssertEqual(stage.label,"At the net")
+    XCTAssertTrue(app.descendants(matching:.any)["pointScoreboard"].firstMatch.exists)
+    let handshake = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@", "At the net"),object:stage)
+    XCTAssertEqual(XCTWaiter.wait(for:[handshake],timeout:12),.completed)
     XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:35))
   }
 
@@ -341,18 +346,24 @@ final class SwipeTennisUITests: XCTestCase {
       start.tap()
       chooseOpeningService(app)
       playUntilHighlight(app)
+      let result = app.buttons["nextPracticePoint"]
+      XCTAssertTrue(result.waitForExistence(timeout:30))
       let replay = app.buttons["replayPracticePoint"]
-      XCTAssertTrue(replay.waitForExistence(timeout:75))
-      replay.tap()
-      let contact = app.buttons["freezeContact"]
-      XCTAssertTrue(contact.waitForExistence(timeout:20))
-      contact.tap()
-      let camera = app.buttons["replayCameraOpponent"]
-      camera.tap()
-      let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-      photo.name = venue + " at contact"; photo.lifetime = .keepAlways; add(photo)
-      XCTAssertTrue(app.buttons["Play replay"].exists)
-      app.buttons["Done"].tap()
+      if replay.exists {
+        replay.tap()
+        let contact = app.buttons["freezeContact"]
+        XCTAssertTrue(contact.waitForExistence(timeout:20))
+        contact.tap()
+        let camera = app.buttons["replayCameraOpponent"]
+        camera.tap()
+        let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        photo.name = venue + " at contact"; photo.lifetime = .keepAlways; add(photo)
+        XCTAssertTrue(app.buttons["Play replay"].exists)
+        app.buttons["Done"].tap()
+      } else {
+        XCTAssertFalse(app.staticTexts["playingHighlight"].exists)
+        XCTAssertTrue(app.staticTexts["resultScore"].exists)
+      }
       app.buttons["nextPracticePoint"].tap()
       app.buttons["Pause practice"].tap()
       app.buttons["Leave practice"].tap()
@@ -361,21 +372,16 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
-  func testPracticeFinishesWinnerWalkAndPlayerReplayAutomatically() throws {
+  func testInsideCourtWinnerPlaysAndAllowsManualReview() throws {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    app.launchArguments = ["-showPointResults","YES"]
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "insideWinner"
     app.launch()
-    app.buttons["playPractice"].tap()
-    let quick = app.buttons["quickGuestPlay"]
-    if quick.exists { quick.tap() } else { app.buttons["takeCourt"].tap() }
-    let start = app.buttons["startPractice"]
-    XCTAssertTrue(start.waitForExistence(timeout:20))
-    start.tap()
-    chooseOpeningService(app)
-    playUntilHighlight(app)
+    app.buttons["matchdayResume"].tap()
     let panel = app.staticTexts["playingHighlight"]
-    XCTAssertTrue(panel.waitForExistence(timeout:70))
+    XCTAssertTrue(panel.waitForExistence(timeout:35))
+    XCTAssertTrue(app.descendants(matching:.any)["pointScoreboard"].firstMatch.exists)
     let result = app.buttons["nextPracticePoint"]
     XCTAssertTrue(result.waitForExistence(timeout:15))
     XCTAssertFalse(app.buttons["Skip"].exists)
@@ -707,6 +713,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testQuickStartRotationAndWinningShotReplay() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1", "NO"]
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "empty"
     XCUIDevice.shared.orientation = .portrait
     defer { XCUIDevice.shared.orientation = .portrait }
     app.launch()
@@ -742,6 +749,14 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[playing],timeout:10),.completed)
     capture("Landscape-rally")
     playUntilHighlight(app)
+    // Exercise the same completed seven-return point on every run. Opening
+    // rallies may now correctly go straight to the score.
+    app.terminate()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchArguments = ["-watchedQuickStartV1","YES","-showPointResults","YES"]
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "savedLongRally"
+    app.launch()
+    app.buttons["matchdayResume"].tap()
     let skip = app.buttons["Skip"]
     XCTAssertTrue(skip.waitForExistence(timeout: 35))
     XCTAssertTrue(app.staticTexts["playingHighlight"].waitForExistence(timeout: 10))
@@ -812,8 +827,14 @@ final class SwipeTennisUITests: XCTestCase {
       receive.tap()
     } else { chooseOpeningService(app) }
     let automatic = app.buttons["Skip"]
-    XCTAssertTrue(automatic.waitForExistence(timeout:50))
+    let next = app.buttons["Next point"]
+    let first = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in automatic.exists || next.exists },object:nil)
+    XCTAssertEqual(XCTWaiter.wait(for:[first],timeout:50),.completed)
     let replay = app.buttons["replayCupPoint"]
+    if !automatic.exists && !replay.exists {
+      XCTAssertTrue(next.isEnabled)
+      return
+    }
     let accessible = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND hittable == true"),object:replay)
     XCTAssertEqual(XCTWaiter.wait(for:[accessible],timeout:30),.completed)
     replay.tap()

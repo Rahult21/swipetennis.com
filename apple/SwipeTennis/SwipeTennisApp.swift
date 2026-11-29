@@ -11,14 +11,36 @@ import SwiftUI
   @MainActor private static func makePracticeSlot() -> PracticeMatchSlot {
     #if targetEnvironment(simulator)
     let fixture = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_MATCH_POINT"]
-    if fixture == "1" || fixture == "netRally" || fixture == "finalNetRally" {
-      // Exercise resuming a match on its last point without overwriting the
-      // simulator user's saved match or introducing a game-clock shortcut.
+    if ["1","netRally","finalNetRally","ordinaryPoint","savedLongRally","insideWinner","empty"].contains(fixture ?? "") {
+      // Each UI fixture has a private match slot and uses the normal presentation clocks.
       let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       let slot = PracticeMatchSlot(file:file)
-      var game = PracticeEngine(settings:.init(scoring:.tiebreak,playerName:"Alex",opponentName:"Morgan"))
-      game.scoring = PracticeScore(format:.tiebreak,firstServer:0)
-      if fixture == "netRally" || fixture == "finalNetRally" {
+      if fixture == "empty" { return slot }
+      let format: PracticeScoring = fixture == "ordinaryPoint" ? .tennis : .tiebreak
+      var game = PracticeEngine(settings:.init(scoring:format,playerName:"Alex",opponentName:"Morgan"))
+      game.scoring = PracticeScore(format:format,firstServer:0)
+      if fixture == "ordinaryPoint" {
+        for side in [0,0,0,1,1] { for _ in 0..<4 { game.scoring.award(side) } }
+        for side in [0,1,1] { game.scoring.award(side) }
+        game.phase = .live
+        game.launch(1,aim:Vec(x:4,y:22),kind:.line)
+        game.end(1,reason:"Unreturned ball.",tip:"")
+        game.pointResolution = PointResolution(impact:nil,reaction:PointReaction(affirmation:TennisAffirmation.all[0]))
+      } else if fixture == "insideWinner" {
+        game.phase = .live
+        game.players[0].pos = Vec(x:3.9,y:PracticeEngine.net+1.8)
+        game.launch(0,aim:Vec(x:7.3,y:3.6),kind:.line,stroke:.overhead)
+        game.end(0,reason:"Overhead winner.",tip:"")
+      } else if fixture == "savedLongRally" {
+        game.phase = .live
+        game.launch(0,aim:Vec(x:3,y:4),kind:.line,serve:true)
+        for i in 0..<7 {
+          let arrival = game.flight?.time(at:0.92) ?? 0
+          game.flight?.elapsed = arrival
+          game.launch(1-i%2,aim:Vec(x:4,y:i%2 == 0 ? 22 : 2),kind:.cross)
+        }
+        game.end(1,reason:"Unreturned ball.",tip:"")
+      } else if fixture == "netRally" || fixture == "finalNetRally" {
         game.phase = .live
         if fixture == "finalNetRally" {
           for _ in 0..<6 { game.scoring.award(1) }

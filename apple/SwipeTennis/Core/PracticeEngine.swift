@@ -242,6 +242,7 @@ struct BallFlight: Codable {
   var stroke: TennisStrokeStyle = .groundstroke
   var trainingApproach = false
   var trainingReply = false
+  var rallyReturns: Int?
   var returnedShortBall: Bool?
   var opponentReplyPrepared = false
   var opponentError: OpponentError?
@@ -653,13 +654,14 @@ struct PracticeEngine: Codable {
       && (followingApproach[receiver] || ((flight?.progress ?? 1) < 0.8 && advancingToNet(receiver)))
     let returnedShort = !serve && fault == nil && stroke != .volley && stroke != .overhead
       && flight.map { Self.isShortBall($0, receiving: side) } == true
+    let returns = serve ? 0 : (flight?.rallyReturns ?? max(0, rally - 1)) + 1
     pointResolution = nil
     flight = BallFlight(
       from: from, landing: landing, contact: contact, strikeOrigin: impact, reboundDepth: serve ? nil : 1.83, duration: duration, hitter: side,
       fault: fault, explanation: explanation, loft: loft, serve: serve, serveNumber: serveNumber,
       serveProfile: profile, receiverWrongFooted: wrongFooted, kind: kind,
       stroke: serve ? .serve : stroke == .groundstroke ? kind.strokeStyle : stroke, trainingApproach: trainingApproach,
-      trainingReply: trainingReply, returnedShortBall: returnedShort)
+      trainingReply: trainingReply, rallyReturns: returns, returnedShortBall: returnedShort)
     if serve, fault == nil, players[receiver].swipeDepth != nil {
       flight?.swipeFinishedAt = 0
     }
@@ -852,6 +854,7 @@ struct PracticeEngine: Codable {
     if winner == 0 { awardPowerIfDue(random: random) }
     pointResolution = PointResolution(impact: flight.flatMap(FaultImpact.init), reaction: reaction,
       celebration: WinnerCelebration.select(winner:winner,flight:flight,random:random))
+    pointResolution?.wasMatchPoint = scoring.isMatchPoint
     if presentsNetOvation { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
     for side in 0...1 {
       players[side].destination = players[side].pos

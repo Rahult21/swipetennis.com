@@ -268,9 +268,14 @@ struct CupMatchView: View {
   @State private var pendingHighlight: UUID?
   private var hasPresentation: Bool {
     if session.result != nil { return game.phase == .finished }
-    return game.phase == .finished || session.scene.performance.replay.canPlay
+    return game.phase == .finished || game.flight != nil || session.scene.performance.replay.canPlay
   }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight || (!showPointResults && game.phase == .point) }
+  @State private var finishedBreak: UUID?
+  private var offersReplay: Bool { hasPresentation && game.qualifiesForReplay(viewer:session.side) }
+  private var showsBreak: Bool {
+    game.phase == .point && !offersReplay && (finishedBreak != game.feedback.id || !game.showsPointResult)
+  }
+  private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
   let title: String
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
     title = match.title
@@ -321,12 +326,14 @@ struct CupMatchView: View {
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))
           }.frame(maxHeight: .infinity, alignment: .bottom)
-        } else if game.showsPointResult && game.phase == .point && !showPointResults {
-          BetweenPointScore(game:game)
+        } else if showsBreak {
+          BetweenPointScore(game:game, active:!showCourtMenu && scenePhase == .active, scene:session.scene) {
+            finishedBreak = game.feedback.id
+          }
+        } else if game.showsPointResult && game.phase == .point && !showPointResults && highlightFinished {
+          PointScoreboard(score:game.scoring,names:PointScoreboard.names(for:game,viewer:session.side))
             .task(id: !showCourtMenu && scenePhase == .active && !session.waitingForNext) {
               guard !showCourtMenu, scenePhase == .active, !session.waitingForNext else { return }
-              session.scene.beginPointWalk()
-              try? await Task.sleep(for: .seconds(2.5))
               guard !Task.isCancelled, session.scene.engine.phase == .point else { return }
               session.next()
             }
@@ -382,8 +389,8 @@ struct CupMatchView: View {
     .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
     .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
     .accessibilityHidden(review != nil)
-    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil && !game.presentsNetOvation), initial:true) { _, visible in
-      if visible && (showPointResults || game.phase == .finished) && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && review == nil && hasPresentation {
+    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil), initial:true) { _, visible in
+      if visible && offersReplay && shownHighlight != game.feedback.id && review == nil {
         pendingHighlight = game.feedback.id
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
       }
@@ -411,7 +418,7 @@ struct CupMatchView: View {
     } message: { Text("Forfeiting gives your opponent the win. If you leave the court, you have 60 seconds to reconnect.") }
   }
   @ViewBuilder private var replayButton: some View {
-    if !session.waitingForNext && hasPresentation {
+    if !session.waitingForNext && offersReplay {
       Button("Replay point") {
         review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,stadium:session.scene.stadium)
       }.accessibilityIdentifier("replayCupPoint")

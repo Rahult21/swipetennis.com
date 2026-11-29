@@ -122,29 +122,41 @@ import SwiftUI
   private let world = SKNode(), marks = SKNode(), dynamic = SKNode()
   private var actors: [PlayerFigure] = []
   private(set) var performance: CourtPerformance
-  private var pointWalk: (id: UUID, start: Double, targets: [Vec])?
+  private var pointWalk: (id: UUID, start: Double, origins: [Vec], formation: PracticeEngine)?
+  private var readyMotions = [AthleteMotion(), AthleteMotion()]
+  private var lastReadySample = 0.0
+  private var preparingNextPoint: Bool { engine.phase == .point && pointWalk?.id == engine.feedback.id }
   func beginPointWalk() {
     guard engine.phase == .point, pointWalk?.id != engine.feedback.id else { return }
     var next = engine
     next.start(random: { 0.5 })
-    pointWalk = (engine.feedback.id, animationTime, next.players.map(\.pos))
+    // Sample a neutral receiving stance at the new footprints without running the next serve.
+    next.servePreparation = nil
+    next.phase = .live
+    pointWalk = (engine.feedback.id, animationTime, engine.players.map(\.pos), next)
+    readyMotions = [AthleteMotion(), AthleteMotion()]
+    lastReadySample = animationTime
   }
 
   private func betweenPoints(_ frame: RallyFrame) -> RallyFrame {
     guard let walk = pointWalk, engine.phase == .point, walk.id == engine.feedback.id else { return frame }
-    let t = animationTime-walk.start
+    let t = min(PointResolution.readyDuration,animationTime-walk.start)
+    let dt = min(0.1,max(0,animationTime-lastReadySample))
+    lastReadySample = animationTime
+    var formation = walk.formation
+    formation.time += t
     let score = engine.scoring
     let exchange = score.format == .tiebreak ? score.points.reduce(0,+).isMultiple(of:6)
       : score.lastAward == .game && !score.games.reduce(0,+).isMultiple(of:2)
     func player(_ side: Int, _ initial: AthletePose) -> AthletePose {
-      var from = engine.players[side].pos
-      let to = walk.targets[side]
+      var from = walk.origins[side]
+      let to = formation.players[side].pos
       var destination = to
       let longWalk = exchange || from.distance(to:to) > 3.2
       if longWalk {
         // Show departure around the net post, then cut to the new end
         // with the player walking into the next service formation.
-        if t < 1.15 {
+        if t < 0.85 {
           if exchange { destination = Vec(x:side == 0 ? -1.4 : 9.6,y:PracticeEngine.net) }
         } else {
           let arrival = exchange ? Vec(x:to.x+(side == 0 ? -1.35 : 1.35),y:to.y) : from
@@ -153,15 +165,24 @@ import SwiftUI
         }
       }
       let distance = from.distance(to:destination)
-      guard distance > 0.001 else { return initial }
-      let duration = longWalk && t < 1.15 ? max(1,distance/1.5) : 2.4
-      let elapsed = longWalk && t >= 1.15 ? (t-1.15)*2 : t
+      let duration = longWalk && t < 0.85 ? max(1,distance/1.5) : 1.8
+      let elapsed = longWalk && t >= 0.85 ? (t-0.85)*2 : t
       let fraction = CourtWalk.travel(at:elapsed,duration:duration)
       let root = from.world()+(destination.world()-from.world())*Float(fraction)
       let yaw = Float(atan2(from.x-destination.x,from.y-destination.y))
       var pose = CourtWalk.pose(distance:Float(distance*fraction),total:Float(distance),
         travelYaw:yaw,side:side,at:root) { _ in yaw }
       pose.applyBreeze(at:engine.time+t,position:root.courtPosition,side:side,venue:engine.settings.matchVenue,reduceMotion:reduceMotion)
+      let arrival = distance < 0.01 ? 0.0 : 1.80
+      let standing = t - arrival
+      if standing >= 0 {
+        let beat = max(0,standing-0.20-Double(side)*0.09)
+        if standing >= 0.20+Double(side)*0.09 {
+          formation.splitStarted[side] = formation.time-beat.truncatingRemainder(dividingBy:0.58)
+        }
+        let ready = readyMotions[side].sample(game:formation,side:side,hit:false,dt:dt,reduceMotion:reduceMotion)
+        pose = pose.blended(to:ready,by:Float(min(1,standing/0.20)))
+      }
       return initial.blended(to:pose,by:Float(min(1,t/0.22)))
     }
     return RallyFrame(near:player(0,frame.near),far:player(1,frame.far),ball:frame.ball)
@@ -723,24 +744,25 @@ import SwiftUI
     }
     guard actors.count == 2 else { return }
     dynamic.isHidden = (engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
-    if let stadium, !stadium.isReviewing, let frame = performance.frame {
+    let courtFrame = performance.frame.map(betweenPoints)
+    if let stadium, !stadium.isReviewing, let frame = courtFrame {
       stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
       if engine.openingToss != nil { return }
       let sharedScreen = engine.settings.local && controlledSide == nil
-      let style: MatchViewpoint = sharedScreen || engine.demo != nil ? .wide : matchCamera
+      let style: MatchViewpoint = sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
-        style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:engine.arenaOvationTime,
-        salutingWinner:engine.isResolvingPoint ? engine.pointResolution?.baselineWalk : nil)
-      stadium.draw(betweenPoints(frame),angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
+        style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
+        salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil)
+      stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }
     shadow.isHidden = stadium != nil; ballNode.isHidden = stadium != nil
     if courtReaction.parent == nil { dynamic.addChild(courtReaction) }
     let reaction = engine.isResolvingPoint ? engine.pointResolution?.reaction : nil
-    if let reaction, reaction.affirmation != nil {
+    if let reaction, reaction.affirmation != nil, !preparingNextPoint {
       let net = PracticeEngine.net, width = PracticeEngine.width
       let baseline = perspectiveSide == 0 ? PracticeEngine.length : 0
       let corners = [Vec(x: 0, y: net), Vec(x: width, y: net),
@@ -755,7 +777,7 @@ import SwiftUI
       missedOpportunityRing.setScale(reduceMotion ? 1 : 1 + progress * 0.12)
     }
     for i in 0...1 {
-      if stadium == nil, let frame = performance.frame {
+      if stadium == nil, let frame = courtFrame {
         actors[i].draw(pose: i == 0 ? frame.near : frame.far, project: projectWorld, in: self,
           frustration: i == 1 ? reaction?.frustration ?? 0 : 0,
           surprise: i == 1 && engine.flight?.power == .ace,

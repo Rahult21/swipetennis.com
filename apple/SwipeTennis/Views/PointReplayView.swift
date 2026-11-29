@@ -9,22 +9,24 @@ struct ReplayReview: Identifiable {
   let venue: TennisVenue?
   let winner: Int
   let names: [String]
+  let score: PracticeScore
   let broadcast: PointBroadcast
   let automatic: Bool
   let stadium: CourtReplayView?
   init(clip: PointReplay, game: PracticeEngine, side: Int = 0,
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
-    names = [game.name(0), game.name(1)]
+    score = game.scoring
+    names = PointScoreboard.names(for:game,viewer:side)
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
-    let includeShot = !automatic || !game.presentsNetOvation
-    additionalSmash = includeShot ? clip.additionalSmash(for:winner) : nil
-    var shot = includeShot ? clip.winningShot(for:winner) : PointReplay()
-    let hit = clip.strikes.last
-    let localWinner = includeShot && automatic && side == winner && hit?.hitter == winner && hit?.fault == false
+    let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)
+    additionalSmash = recording.additionalSmash(for:winner)
+    var shot = recording.winningShot(for:winner)
+    let hit = recording.strikes.last
+    let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
     broadcast = PointBroadcast(shot, celebration: localWinner ? game.pointResolution?.celebration : nil)
     if game.phase == .finished {
-      shot.appendHandshake(from: game.players.map(\.pos), finalFrame: clip.frames.last, venue:game.settings.matchVenue, winner:winner)
+      shot.appendHandshake(from: game.players.map(\.pos), finalFrame: recording.frames.last, venue:game.settings.matchVenue, winner:winner)
     }
     self.clip = shot
     surface = game.settings.surface
@@ -111,6 +113,10 @@ private struct ReplayPlayback: View {
         : broadcast.sourceTime(at:elapsed)) : elapsed
       ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
         playing: anchor != nil, playbackID: playbackID, reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
+        .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
+        .overlay(alignment: .top) {
+          PointScoreboard(score:review.score, names:review.names).padding(8)
+        }
         .overlay(alignment: .bottom) {
           if let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
             VStack(spacing: 3) {
@@ -124,7 +130,6 @@ private struct ReplayPlayback: View {
               .accessibilityIdentifier(greeting.line == .thanks ? "netGreetingFirst" : "netGreetingReply")
           }
         }
-        .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .onChange(of: elapsed >= length) { _, ended in if ended && !review.automatic { pause() } }
     }
   }
@@ -217,6 +222,7 @@ private struct ReplayPlayback: View {
     }
     .frame(maxWidth:.infinity,maxHeight:.infinity)
     .contentShape(Rectangle())
+    .accessibilityElement(children:.contain)
     .accessibilityAddTraits(.isModal)
     .sheet(isPresented:$decision) {
       if let moment = clip.decisions[review.side] {

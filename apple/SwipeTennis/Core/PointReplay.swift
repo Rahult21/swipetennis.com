@@ -138,6 +138,34 @@ struct PointReplay {
     return strokeClip(at:index)
   }
 
+  /// A saved match or reconnect can arrive after contact, without the original
+  /// camera frames. Rebuild the last flight from its saved strike and trajectory.
+  static func restoredFlight(from game: PracticeEngine) -> Self {
+    guard var flight = game.flight else { return Self() }
+    var sample = game
+    sample.phase = .live
+    sample.pointResolution = nil
+    sample.servePreparation = nil
+    sample.players[flight.hitter].pos = flight.from
+    let bounce = flight.time(at:0.8)
+    let end = min(flight.time(at:1), max(bounce+0.13, flight.elapsed))
+    let samples = Int(ceil(end / tick))
+    let start = game.time - flight.elapsed
+    flight.elapsed = 0
+    sample.flight = flight
+    var performance = CourtPerformance(game:sample)
+    sample.contactSerial += 1
+    for i in 0...max(1,samples) {
+      let elapsed = Double(i)*tick
+      if elapsed >= bounce && elapsed-tick < bounce { sample.bounceSerial += 1 }
+      sample.time = start+elapsed
+      sample.flight?.elapsed = elapsed
+      sample.ball = sample.worldBall.courtPosition
+      performance.update(game:sample,dt:tick)
+    }
+    return performance.replay
+  }
+
   /// An earlier jumping smash can be replayed as well as the point-winning stroke.
   func additionalSmash(for winner: Int) -> Self? {
     let since = Double(cuts.max() ?? 0)*Self.tick

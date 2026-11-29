@@ -145,8 +145,13 @@ struct PracticeGameView: View {
   @State private var replayReview: ReplayReview?
   @State private var shownHighlight: UUID?
   @State private var pendingHighlight: UUID?
-  private var hasPresentation: Bool { game.phase == .finished || session.scene.performance.replay.canPlay }
-  private var highlightFinished: Bool { shownHighlight == game.feedback.id || !hasPresentation || !game.needsAutomaticHighlight || (!showPointResults && game.phase == .point) }
+  private var hasPresentation: Bool { game.phase == .finished || game.flight != nil || session.scene.performance.replay.canPlay }
+  @State private var finishedBreak: UUID?
+  private var offersReplay: Bool { hasPresentation && game.qualifiesForReplay(viewer:0) }
+  private var showsBreak: Bool {
+    game.phase == .point && !offersReplay && (finishedBreak != game.feedback.id || !game.showsPointResult)
+  }
+  private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var confirmingExit = false
@@ -272,28 +277,28 @@ struct PracticeGameView: View {
         }
       }
       .overlay {
-        if replayReview == nil && game.showsPointResult && !session.paused && highlightFinished {
+        if replayReview == nil && !session.paused && showsBreak {
+          BetweenPointScore(game:game, active:scenePhase == .active, scene:session.scene) {
+            finishedBreak = game.feedback.id
+          }
+        } else if replayReview == nil && game.showsPointResult && !session.paused && highlightFinished {
           if !showPointResults && game.phase == .point {
-            BetweenPointScore(game:game)
-              .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                session.scene.beginPointWalk()
-                try? await Task.sleep(for: .seconds(2.5))
-                guard !Task.isCancelled, session.scene.engine.feedback.id == game.feedback.id else { return }
-                advance()
-              }
+            Color.clear.task(id:scenePhase) {
+              guard scenePhase == .active else { return }
+              advance()
+            }
           } else {
             PointResultOverlay(game: game, onContinue: advance, onDetails: { showPointDetails = true },
               onRetry: retrySeed == nil || game.coach.records.last?.winner != 1 || game.settings.local ? nil : { training = .retry },
               contact: session.scene.performance.replay.heights[0]?.label,
-              onReplay: hasPresentation ? {
+              onReplay: offersReplay ? {
                 replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,stadium:session.scene.stadium)
               } : nil)
           }
         }
       }
       .onChange(of: game.showsPointResult, initial:true) { _, visible in
-        if visible && (showPointResults || game.phase == .finished) && game.needsAutomaticHighlight && shownHighlight != game.feedback.id && replayReview == nil && hasPresentation {
+        if visible && offersReplay && shownHighlight != game.feedback.id && replayReview == nil {
           pendingHighlight = game.feedback.id
           replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,automatic:true,stadium:session.scene.stadium)
         }
@@ -324,7 +329,9 @@ struct PracticeGameView: View {
         session.restoreInventory(owner: owner)
         if startImmediately && game.phase == .ready { advance() }
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }
-        session.scene.engine.settings.playerName = ApplePlayerName.display(account.identity?.emailMask)
+        if account.identity != nil || session.scene.engine.settings.playerName.isEmpty {
+          session.scene.engine.settings.playerName = ApplePlayerName.display(account.identity?.emailMask)
+        }
         session.snapshot = session.scene.engine
         session.scene.reduceMotion = reduceMotion
         UIApplication.shared.isIdleTimerDisabled = true
@@ -640,18 +647,72 @@ private struct LiveCoachAward: View {
   }
 }
 
+struct PointScoreboard: View {
+  let score: PracticeScore
+  let names: [String]
+
+  static func names(for game: PracticeEngine, viewer: Int) -> [String] {
+    (0...1).map { side in
+      let name = game.name(side)
+      if name == "You" || name == "Opponent" {
+        return AthleteKit.current(side:side,localSide:viewer).model.displayName
+      }
+      return name
+    }
+  }
+
+  var body: some View {
+    Grid(alignment:.trailing, horizontalSpacing:16, verticalSpacing:3) {
+      GridRow {
+        Color.clear.gridCellUnsizedAxes([.horizontal,.vertical])
+        if score.format == .tennis { Text("Games") }
+        Text(score.format == .tennis ? "Points" : "Tiebreak")
+      }.font(.subheadline.bold()).foregroundStyle(.white.opacity(0.85))
+      ForEach(0..<2) { side in
+        GridRow {
+          Text(names[side]).gridColumnAlignment(.leading).lineLimit(1).minimumScaleFactor(0.65)
+          if score.format == .tennis { Text(String(score.games[side])) }
+          Text(score.pointLabel(side))
+        }
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(score.format == .tennis
+          ? "\(names[side]), \(score.games[side]) games, \(score.pointLabel(side)) points"
+          : "\(names[side]), \(score.points[side]) tiebreak points")
+      }
+    }.font(.title2.bold().monospacedDigit()).foregroundStyle(.white)
+      .padding(.horizontal,16).padding(.vertical,8)
+      .background(.black.opacity(0.82),in:RoundedRectangle(cornerRadius:14))
+      .accessibilityElement(children:.contain).accessibilityIdentifier("pointScoreboard")
+      .allowsHitTesting(false)
+  }
+}
+
 struct BetweenPointScore: View {
   let game: PracticeEngine
+  let active: Bool
+  let scene: TennisScene
+  let finished: () -> Void
+
   var body: some View {
-    VStack(spacing: 3) {
-      Text(game.scoreSummary)
-      if game.scoring.format == .tennis {
-        Text("\(game.name(0)) \(game.scoring.pointLabel(0)) · \(game.name(1)) \(game.scoring.pointLabel(1))")
+    VStack(spacing:8) {
+      PointScoreboard(score:game.scoring,names:PointScoreboard.names(for:game,viewer:scene.perspectiveSide))
+      if game.showsAffirmation, let reaction = game.pointResolution?.reaction, let quote = reaction.affirmation {
+        VStack(spacing:3) {
+          Text(reaction.displayText).font(.title3.italic())
+          if let author = quote.author { Text(author).font(.subheadline) }
+        }.multilineTextAlignment(.center).foregroundStyle(.white)
+          .padding(10).background(.black.opacity(0.78),in:RoundedRectangle(cornerRadius:12))
       }
-    }.accessibilityIdentifier("betweenPointScore").font(.headline.monospacedDigit()).padding(10)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius:12))
-      .padding().frame(maxHeight:.infinity, alignment:.top)
+    }.padding(.horizontal,12).frame(maxWidth:440)
+      .accessibilityElement(children:.contain).accessibilityIdentifier("betweenPointScore")
       .allowsHitTesting(false)
+      .task(id:active) {
+        guard active else { return }
+        scene.beginPointWalk()
+        do { try await Task.sleep(for:.seconds(PointResolution.readyDuration)) } catch { return }
+        finished()
+      }
+      .id(game.feedback.id)
   }
 }
 

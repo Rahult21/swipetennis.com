@@ -18,6 +18,57 @@ final class PointBroadcastTests: XCTestCase {
     }
     return clip
   }
+  func testOnlyInsideWinnersBelongToTheLocalViewer() {
+    for side in 0...1 {
+      func scored(_ y: Double, x: Double = 4, serve: Bool = false, fault: String? = nil) -> PracticeEngine {
+        var game = PracticeEngine(settings:.init())
+        game.phase = .live
+        game.players[side].pos = Vec(x:x,y:y)
+        game.launch(side,aim:Vec(x:4,y:PracticeEngine.net),kind:.cross,fault:fault,serve:serve)
+        game.players[side].pos = Vec(x:4,y:PracticeEngine.net)
+        game.end(fault == nil ? side : 1-side,reason:"",tip:"")
+        return game
+      }
+      let inside = side == 0 ? 20.0 : 4.0
+      XCTAssertTrue(scored(inside).qualifiesForReplay(viewer:side))
+      XCTAssertFalse(scored(inside).qualifiesForReplay(viewer:1-side))
+      XCTAssertFalse(scored(side == 0 ? PracticeEngine.length : 0).qualifiesForReplay(viewer:side))
+      XCTAssertFalse(scored(inside,x:-0.2).qualifiesForReplay(viewer:side))
+      XCTAssertFalse(scored(inside,serve:true).qualifiesForReplay(viewer:side))
+      XCTAssertFalse(scored(inside,fault:"long").qualifiesForReplay(viewer:1-side))
+    }
+  }
+
+  func testLongRallyStartsAtSevenReturnsAndExcludesBothServeAttempts() throws {
+    for returns in [6,7] {
+      var game = PracticeEngine(settings:.init())
+      game.phase = .live
+      let aim = Vec(x:4,y:4)
+      game.launch(0,aim:aim,kind:.line,fault:"wide",serve:true)
+      game.launch(0,aim:aim,kind:.line,serve:true,serveNumber:2)
+      for i in 0..<returns { game.launch(1-i%2,aim:aim,kind:.cross) }
+      game.end(0,reason:"",tip:"")
+      let restored = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+      for viewer in 0...1 { XCTAssertEqual(restored.qualifiesForReplay(viewer:viewer),returns == 7) }
+      XCTAssertTrue(PointReplay.restoredFlight(from:restored).canPlay)
+    }
+  }
+
+  func testSavedAndConvertedMatchPointsQualifyForBothViewers() {
+    for format in PracticeScoring.allCases {
+      var game = PracticeEngine(settings:.init(scoring:format))
+      game.scoring = PracticeScore(format:format,oneGame:true)
+      for _ in 0..<(format == .tennis ? 3 : 6) { game.scoring.award(1) }
+      for winner in [0,1] {
+        var point = game
+        point.phase = .live
+        point.launch(1-winner,aim:Vec(x:3,y:12),kind:.line,fault:"long")
+        point.end(winner,reason:"",tip:"")
+        for viewer in 0...1 { XCTAssertTrue(point.qualifiesForReplay(viewer:viewer)) }
+      }
+    }
+  }
+
   func testNetPointFramesTheRaisedHandBeforeTheWalkBack() {
     for side in 0...1 {
       let origin = Vec(x:3.6,y:side == 0 ? 14.4 : 9.3)
@@ -48,7 +99,7 @@ final class PointBroadcastTests: XCTestCase {
       result.baselineWalk = walk
       game.pointResolution = result
       game.phase = .point
-      XCTAssertFalse(game.needsAutomaticHighlight)
+      XCTAssertFalse(game.qualifiesForReplay(viewer:side))
       XCTAssertFalse(game.dismissAffirmation())
       game.stepPointResolution(2.99)
       XCTAssertFalse(game.showsPointResult)
@@ -56,7 +107,7 @@ final class PointBroadcastTests: XCTestCase {
       XCTAssertEqual(game.players[side].pos,walk.position(at:3))
       XCTAssertTrue(game.showsPointResult)
       game.phase = .finished
-      XCTAssertTrue(game.needsAutomaticHighlight)
+      XCTAssertTrue(game.qualifiesForReplay(viewer:side))
     }
   }
 
