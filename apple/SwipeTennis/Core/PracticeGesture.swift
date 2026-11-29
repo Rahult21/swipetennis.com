@@ -114,7 +114,10 @@ struct PracticeGesture {
       return .position(target)
     }
     if ended, screenTravelled < 6 { return elapsed < Self.flickDuration ? .courtTap(point) : nil }
-    if elapsed < Self.flickDuration, distance >= 8, speed >= 160, distance >= pathLength * 0.9,
+    // A compact cue sends the feet to yellow. A full, straight stroke on a
+    // short ball also queues the racket while the player is still running.
+    let approachSwing = incomingShortBall && shotEpoch != nil && distance >= 40 && distance >= pathLength*0.94
+    if !approachSwing, elapsed < Self.flickDuration, distance >= 8, speed >= 160, distance >= pathLength * 0.9,
        let guide = targetGuide, guide.kind == .receive {
       let dx = point.x - start.x, dy = point.y - start.y
       let tx = guide.to.x - guide.from.x, ty = guide.to.y - guide.from.y
@@ -373,9 +376,11 @@ extension PracticeEngine {
     guard canChooseShot(side) else { return }
     if delta.length < 12 { beginSplit(side); return }
     guard let selection = ShotSwipe.read(delta) else { return }
-    if phase == .live, let yellow = contactGuide(side),
-       players[side].pos.distance(to: yellow) <= Self.contactRadius,
-       players[side].destination.distance(to: yellow) > Self.contactRadius {
+    if showsGoldenContact(side) {
+      receiveAtGuide(side)
+    } else if phase == .live, let yellow = contactGuide(side),
+              players[side].pos.distance(to: yellow) <= Self.contactRadius,
+              players[side].destination.distance(to: yellow) > Self.contactRadius {
       receiveAtGuide(side)
     }
     choose(side, selection.kind)

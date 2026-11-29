@@ -78,7 +78,7 @@ struct FaultImpact: Codable {
     let distance = max(0.001, flight.launchPosition.distance(to: flight.landing))
     direction = Vec(x: (flight.landing.x - flight.launchPosition.x) / distance,
       y: (flight.landing.y - flight.launchPosition.y) / distance)
-    speed = distance / max(0.001, flight.duration * 0.8)
+    speed = distance / max(0.001, flight.time(at:0.8))
   }
 
   /// A net contact drops back on the hitter's side; an out bounce keeps travelling and slows.

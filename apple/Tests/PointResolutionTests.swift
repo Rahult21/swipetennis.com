@@ -63,7 +63,7 @@ final class PointResolutionTests: XCTestCase {
       for kind in ["net", "wide", "long"] {
         var engine = fault(kind, hitter: side)
         let original = try XCTUnwrap(engine.flight)
-        engine.flight!.elapsed = original.duration * 0.8 - 0.02
+        engine.flight!.elapsed = original.time(at:0.8) - 0.02
         engine.step(0.01)
         XCTAssertEqual(engine.phase, .live)
         XCTAssertEqual(engine.scoring.points, [0, 0])
@@ -172,6 +172,23 @@ final class PointResolutionTests: XCTestCase {
       XCTAssertLessThan(falling.height, impact.height)
       XCTAssertGreaterThan((falling.position.y - PracticeEngine.net) * (side == 0 ? 1 : -1), 0)
       XCTAssertEqual(impact.ball(after: 0.4).height, 0)
+    }
+  }
+
+  func testOnlyWideAndLongFlightsReachTheCallInEightyPercentOfUsualTime() throws {
+    for serve in [false,true] {
+      for fault: String? in [nil,"net","wide","long"] {
+        var game = PracticeEngine(settings:.init())
+        game.launch(0,aim:Vec(x:2,y:6),kind:.cross,fault:fault,serve:serve)
+        var flight = try XCTUnwrap(game.flight)
+        let rate = fault == "wide" || fault == "long" ? 1.25 : 1.0
+        for progress in [0.1,0.4,0.8] {
+          flight.elapsed = flight.duration*progress/rate
+          XCTAssertEqual(flight.time(at:progress),flight.elapsed,accuracy:0.000001)
+          XCTAssertEqual(flight.progress,progress,accuracy:0.000001)
+        }
+        XCTAssertLessThan(flight.position.distance(to:flight.landing),0.00001)
+      }
     }
   }
 

@@ -70,6 +70,32 @@ final class ShortBallFootworkTests: XCTestCase {
     }
   }
 
+  func testFullForwardSwipeWhileChasingShortBallMakesContactInLivePlay() throws {
+    for side in 0...1 {
+      for dt in [1.0/30, 1.0/120] {
+        var game = incoming(side:side,local:side == 1,depth:7)
+        game.step(dt,interactiveRally:true,random:{0.99})
+        let feet = game.players[side].pos
+        let guide = try XCTUnwrap(game.swipeMovementGuide(side))
+        let forward = side == 0 ? -1.0 : 1.0
+        var gesture = PracticeGesture(side:side,intent:.rally,movementEpoch:game.contactSerial,
+          shotEpoch:game.shotGestureEpoch(side),targetGuide:guide,movementOrigin:feet,incomingShortBall:true)
+        _ = gesture.update(at:feet,screenPoint:.zero,timestamp:0)
+        let release = Vec(x:feet.x,y:feet.y+forward)
+        let action = try XCTUnwrap(gesture.update(at:release,screenPoint:Vec(x:0,y:90*forward),
+          ended:true,timestamp:0.12,playerPosition:feet))
+        game.apply(action,side:side,shotEpoch:gesture.shotEpoch,movementEpoch:gesture.movementEpoch)
+        for _ in 0..<300 where game.phase == .live && game.flight?.hitter != side {
+          game.step(dt,interactiveRally:true,random:{0.99})
+        }
+        XCTAssertEqual(game.flight?.hitter,side)
+        XCTAssertNil(game.flight?.fault)
+        XCTAssertEqual(game.flight?.returnedShortBall,true)
+        XCTAssertEqual(game.players[side].lastReturn?.swipeTiming,.clean)
+      }
+    }
+  }
+
   private func incoming(side: Int = 0, local: Bool = false, depth: Double = 6) -> PracticeEngine {
     var engine = PracticeEngine(settings: .init(local: local))
     engine.phase = .live

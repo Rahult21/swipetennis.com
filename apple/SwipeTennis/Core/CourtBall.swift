@@ -123,7 +123,7 @@ extension BallFlight {
   }
 
   func time(at progress: Double) -> Double {
-    progress <= 0.8 ? progress*duration : 0.8*duration+(progress-0.8)/0.2*reboundDuration
+    progress <= 0.8 ? progress*travelDuration : 0.8*travelDuration+(progress-0.8)/0.2*reboundDuration
   }
 
   func courtPosition(at progress: Double) -> Vec {

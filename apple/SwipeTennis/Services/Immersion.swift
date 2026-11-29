@@ -50,6 +50,12 @@ import UIKit
     if hapticsEnabled { playback.queue.async { [playback] in playback.haptic(bounce:bounce) } }
   }
 
+  func callOut() {
+    guard soundEnabled else { return }
+    let level = volume
+    playback.queue.async { [playback] in playback.callOut(volume:level) }
+  }
+
   func applaudPoint() {
     guard soundEnabled else { return }
     let level = volume
@@ -187,12 +193,22 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     }
   }
 
+  private static let normalHitGain: Float = 0.5
+
+  func callOut(volume: Float) {
+    activateAudio()
+    guard let call = texture("out-call") else { return }
+    call.volume = volume * Self.normalHitGain * 0.5
+    call.currentTime = 0
+    call.play()
+  }
+
   func playHit(x: Double, gain: Double, volume: Float, blocked: Bool) {
     activateAudio()
     prepareAudio()
     guard let player = blocked ? texture("block") : audio.first(where: { !$0.isPlaying }) ?? audio.first else { return }
     player.pan = Float(clamp(x / 4.115 - 1, -0.85, 0.85))
-    player.volume = volume * 0.5 * Float(gain)
+    player.volume = volume * Self.normalHitGain * Float(gain)
     player.currentTime = 0
     player.play()
   }

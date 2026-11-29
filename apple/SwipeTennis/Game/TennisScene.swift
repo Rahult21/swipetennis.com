@@ -513,6 +513,7 @@ import SwiftUI
     let hint = controlledSide == nil ? engine.movementGuide(0) : nil
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
     if engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x) }
+    if !isReplica { soundLineCall(from:oldPhase,to:engine) }
     if oldPhase == .live && (engine.phase == .point || engine.phase == .finished) && engine.demo == nil {
       Immersion.shared.applaudPoint()
     }
@@ -599,6 +600,12 @@ import SwiftUI
     missPresentation.restore(from: engine.coach)
   }
 
+  private func soundLineCall(from phase: PracticePhase, to game: PracticeEngine) {
+    guard phase.isPlaying, !game.phase.isPlaying, game.demo == nil,
+          game.pointResolution?.impact?.isNet == false else { return }
+    Immersion.shared.callOut()
+  }
+
   func receiveCupSnapshot(_ value: PracticeEngine) {
     let old = engine
     engine = value
@@ -610,6 +617,7 @@ import SwiftUI
       || old.openingToss == nil && value.openingToss != nil {
       resetRallyPresentation()
     }
+    soundLineCall(from:old.phase,to:value)
     if old.phase.isPlaying && (value.phase == .point || value.phase == .finished) {
       Immersion.shared.applaudPoint()
     }

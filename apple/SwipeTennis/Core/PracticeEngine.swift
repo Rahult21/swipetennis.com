@@ -245,9 +245,12 @@ struct BallFlight: Codable {
   var missedChaseTarget: Vec?
   var dropReachable: Bool?
   var approachReply: ApproachReply?
+  var travelDuration: Double { fault == "wide" || fault == "long" ? duration/1.25 : duration }
+
   var progress: Double {
-    if elapsed <= 0.8*duration { return elapsed/duration }
-    return min(1,0.8+0.2*(elapsed-0.8*duration)/reboundDuration)
+    let bounce = 0.8*travelDuration
+    if elapsed <= bounce { return elapsed/travelDuration }
+    return min(1,0.8+0.2*(elapsed-bounce)/reboundDuration)
   }
   var position: Vec { courtPosition(at: progress) }
   var height: Double { altitude(at: progress) }

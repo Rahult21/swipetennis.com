@@ -41,7 +41,9 @@ extension PracticeEngine {
     let chasing = bot && flight?.hitter == 0 && phase == .live
     let effort = bot ? (chasing ? 1+0.5*clamp((distance-2)/5,0,1) : 1) : p.runPace ?? 1
     let gait: Double
-    if !bot && p.receiveFlight == contactSerial { gait = 1 }
+    if !bot && p.receiveFlight == contactSerial {
+      gait = p.swingStrength != nil && showsGoldenContact(side) ? 1.5 : 1
+    }
     else if bot { gait = min(1,0.90*effort) }
     else if quickNetFeet(side) { gait = 2*min(1,effort) }
     else { gait = (showsGoldenContact(side) ? 1.5 : 1)*clamp(effort,0.6,1.5) }
