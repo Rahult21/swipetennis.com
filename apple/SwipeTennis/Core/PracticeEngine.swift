@@ -111,7 +111,7 @@ struct PracticeSettings: Codable {
   var botSpeed: Double { botST.map { 0.85 + clamp($0,1,10)*0.026 } ?? difficulty.speed }
   static let opponentMovementMultiplier = 1.2
   func opponentRunSpeed(chasingDrop: Bool = false) -> Double {
-    Self.opponentMovementMultiplier * botSpeed * (chasingDrop ? 7 : style.speed)
+    clamp((chasingDrop ? 4.45 : style.speed*0.69)*botSpeed, MatchPace.run.lowerBound, MatchPace.run.upperBound)
   }
   var botReaction: Double { botST.map { 0.60 - clamp($0,1,10)*0.044 } ?? difficulty.reaction }
   var difficulty: Difficulty = .easy
@@ -201,6 +201,8 @@ struct BallFlight: Codable {
   var reboundDepth: Double?
   var extendedReboundDuration: Double?
   var ballisticLob: Bool?
+  /// Drag coefficient times flight distance. Absent on legacy and demonstration flights.
+  var airDrag: Double?
   var elapsed = 0.0
   var duration: Double
   var hitter: Int
@@ -250,7 +252,12 @@ struct BallFlight: Codable {
 
   var progress: Double {
     let bounce = 0.8*travelDuration
-    if elapsed <= bounce { return elapsed/travelDuration }
+    if elapsed <= bounce {
+      if let drag = airDrag, drag > 0.0001 {
+        return 0.8*log1p(expm1(drag)*max(0,elapsed)/max(0.0001,bounce))/drag
+      }
+      return elapsed/travelDuration
+    }
     return min(1,0.8+0.2*(elapsed-bounce)/reboundDuration)
   }
   var position: Vec { courtPosition(at: progress) }
@@ -633,7 +640,7 @@ struct PracticeEngine: Codable {
     }
     let wrongFooted = !serve && fault == nil && demo == nil && (side == 0 || settings.local)
       && CourtTactics.hitsBehind(players[1 - side], target: contact)
-    if trainingApproach {
+    if trainingApproach && demo != nil {
       // Give the practice partner enough flight time to reach the approach with ordinary footwork.
       let speed = settings.opponentRunSpeed() * (wrongFooted ? 0.6 : 1)
       let travel = CourtTactics.travelTime(
@@ -657,6 +664,10 @@ struct PracticeEngine: Codable {
       flight?.swipeFinishedAt = 0
     }
     if let profile { flight?.setLaunchSpeed(kph: profile.launchSpeedKPH) }
+    if !serve && demo == nil {
+      let baseline: Double = stroke == .overhead ? 50 : kind == .drop ? 40 : kind == .slice ? 41 : 45
+      flight?.setRallySpeed(mph:baseline + 8*(pace-1))
+    }
     ball = origin
     players[1 - side].settled = 0
     reactAt = time + (trainingApproach ? 0.08 : settings.botReaction)
@@ -738,6 +749,19 @@ struct PracticeEngine: Codable {
     if !f.serve && (attacking[side] || BallContactWindow.inServiceBox(p, side: side)) {
       let origin = f.worldBall(at: 0)
       let dy = f.landing.y - Double(origin.z)
+      if attacking[side], f.trainingReply, f.kind != .lob, abs(dy) > 0.001 {
+        let sign = side == 0 ? 1.0 : -1.0
+        let depth = Self.net+sign*min(abs(p.y-Self.net),Self.net-ServeGeometry.serviceLine-0.40)
+        let at = 0.8*(depth-Double(origin.z))/dy
+        if at >= f.progress, at < 0.77 {
+          let pickup = f.worldBall(at:at)
+          let remaining = f.time(at:at)-f.elapsed
+          if pickup.y >= 0.14, pickup.y <= 2.5,
+             p.distance(to:pickup.courtPosition) <= Self.contactRadius+runningReach(side,toward:pickup.courtPosition,in:remaining) {
+            return CourtIntercept(point:pickup.courtPosition,progress:at)
+          }
+        }
+      }
       let t = abs(dy) > 0.001 ? (p.y - Double(origin.z)) / dy : -1
       // A receiver behind the first bounce is setting up for a groundstroke,
       // even when that stance happens to be inside the service box.
@@ -805,7 +829,7 @@ struct PracticeEngine: Codable {
     }
     let target = f.worldBall(at: air.entry), from = players[side].pos
     let dx = Double(target.x) - from.x, dz = Double(target.z) - from.y
-    let travel = min(stroke == .dive ? 0.94 : 0.34, hypot(dx, dz) * 0.55, (remaining + 0.1) * 3.75)
+    let travel = min(stroke == .dive ? 0.94 : 0.34, hypot(dx, dz) * 0.55, (remaining + 0.1) * MatchPace.run.upperBound / 1.5)
     let scale = travel / max(0.01, hypot(dx, dz))
     let landing = Self.own(side, Vec(x: from.x + dx * scale, y: from.y + dz * scale))
     let timeNeeded = stroke == .jump ? max(0, Double(target.y)-2.66)/3.2 : max(0, hypot(dx,dz)-0.94)/5.5
@@ -1088,17 +1112,13 @@ struct PracticeEngine: Codable {
     if jumpLob {
       flight?.jumpLob = true
       flight!.loft = 3.3
-      flight!.duration *= 1.12
     }
     if effort?.stroke == .dive && !miss {
-      flight!.duration *= 1.18
       flight!.loft = max(flight!.loft, 2.65)
     }
     if quality != .diving && netReply == .volley && !volley {
-      flight!.duration = max(flight!.duration, settings.difficulty == .easy ? 2.5 : 2.15)
       flight!.loft = 0.9
     } else if quality != .diving && netReply == .passing {
-      flight!.duration *= settings.difficulty == .tough ? 0.82 : 0.93
       flight!.loft = 0.85
     }
     if side == 1 && demo == nil {
@@ -1108,22 +1128,7 @@ struct PracticeEngine: Codable {
       scoutedReplies = Array(((scoutedReplies ?? []) + [reply]).suffix(12))
     }
     flight!.contactQuality = quality
-    if demo == nil && !lineApproach {
-      let forward = kind == .line ? 1.5 : 1
-      flight!.duration /= forward * quality.pace
-    }
-    if smash {
-      flight?.setLaunchSpeed(kph: 145)
-    } else if !bot, !jumpLob, quality != .diving, f.expectedContactTime != nil, let strength = p.swingStrength {
-      let pace: Double
-      switch kind {
-      case .drop: pace = 28 + 20 * strength
-      case .lob, .slice: pace = 44 + 32 * strength
-      default: pace = 55 + 55 * strength
-      }
-      flight?.setLaunchSpeed(kph: pace)
-      flight?.swingStrength = strength
-    }
+    if !bot, let strength = p.swingStrength { flight?.swingStrength = strength }
     if !settings.local, queuedPower == nil, demo == nil {
       if defense {
         exchange?.lobsReturned += 1
@@ -1144,6 +1149,16 @@ struct PracticeEngine: Codable {
       let apex = defense ? max(4.8,release+2.8) : max(3.6,release*0.5+1.7*lob.loft)
       lob.setLobArc(apex:apex)
       flight = lob
+    }
+    if demo == nil {
+      let effort = p.swingStrength ?? clamp((quality.pace-0.8)/0.4,0,1)
+      let pace: Double
+      switch kind {
+      case .lob, .drop: pace = 40 + 2*effort
+      case .slice: pace = 41 + 4*effort
+      default: pace = smash ? 50 : 42 + 8*effort
+      }
+      flight?.setRallySpeed(mph:pace + (smash ? 0 : 5*(settings.surface.pace-1)))
     }
     if !bot {
       if volley && !overhead && !miss && abs(p.pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine {
@@ -1194,6 +1209,7 @@ struct PracticeEngine: Codable {
         if time < effort.impactTime + effort.stroke.recovery {
           var next = Self.own(i, effort.position(at: time))
           if i == humanReceiver { next.y = receivingDepth(next.y, side: i) }
+          next = MatchPace.step(from:p.pos,toward:next,during:dt)
           players[i].velocity = Vec(x: (next.x-p.pos.x)/max(0.00001,dt), y: (next.y-p.pos.y)/max(0.00001,dt))
           players[i].pos = next
           players[i].settled = 0

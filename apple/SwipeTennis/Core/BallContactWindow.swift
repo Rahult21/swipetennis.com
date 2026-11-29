@@ -47,16 +47,27 @@ struct NetEffort: Codable {
     if stroke == .jumpLob {
       // Run through the takeoff, then carry the same momentum to landing.
       let duration = max(0.001,impactTime-startTime)
-      let t = clamp((time-startTime)/duration,0,1)
-      // Accelerate early, brake over the last stride, then complete the
-      // landing with the same velocity on both sides of ball contact.
-      let elapsed = clamp((time-impactTime)/0.20,0,1)
-      let carry = 0.45/duration*0.20*elapsed*(1-0.5*elapsed)
-      let u = t*t*(3-2*t)+0.45*t*t*(t-1)+carry
-      let initial = entryVelocity ?? .zero
-      let tangent = duration*t*(1-t)*(1-t)
-      return Vec(x: from.x+(landing.x-from.x)*u+initial.x*tangent,
-                 y: from.y+(landing.y-from.y)*u+initial.y*tangent)
+      let distance = from.distance(to:landing)
+      guard distance > 0.0001 else { return landing }
+      let direction = Vec(x:(landing.x-from.x)/distance,y:(landing.y-from.y)/distance)
+      let entry = entryVelocity ?? .zero
+      let initial = clamp(entry.x*direction.x+entry.y*direction.y,0,MatchPace.run.upperBound)
+      let average = min(MatchPace.run.upperBound,distance/duration)
+      // Spend the available time accelerating, then carry the same horizontal
+      // speed through contact. A Hermite curve can demand an impossible burst
+      // halfway through a long reach and leave the feet behind the racket.
+      let slack = max(0,MatchPace.run.upperBound-average)*duration
+      let ramp = min(0.24,duration*0.5,2*slack/max(0.001,MatchPace.run.upperBound-initial))
+      let cruise = (distance-initial*ramp*0.5)/max(0.001,duration-ramp*0.5)
+      let t = clamp(time-startTime,0,duration)
+      let rising = min(t,ramp)
+      let travel = initial*rising+0.5*(cruise-initial)*rising*rising/max(0.0001,ramp)+cruise*(t-rising)
+      let braking = clamp(time-impactTime,0,0.10)
+      let carry = cruise*braking*(1-braking/0.20)
+      // Fade out the incoming cross-step as the runner turns onto the line.
+      let cross = ramp > 0 ? rising*pow(1-rising/ramp,2) : 0
+      return Vec(x:from.x+direction.x*(travel+carry)+(entry.x-direction.x*initial)*cross,
+                 y:from.y+direction.y*(travel+carry)+(entry.y-direction.y*initial)*cross)
     }
     let duration = impactTime - startTime + 0.10
     let u = StrokeAnimation.ease((time - startTime) / max(0.10, duration))
@@ -220,7 +231,7 @@ struct BallContactWindow {
     return BallContactWindow(entry: entry, exit: exit, volley: true, overhead: true)
   }
 
-  private static func groundstroke(flight: BallFlight, player: Vec) -> BallContactWindow? {
+  static func groundstroke(flight: BallFlight, player: Vec) -> BallContactWindow? {
     // A moving player may pass close to the ball before reaching the guide. Let that player
     // finish positioning instead of forcing an early, off-balance return outside yellow.
     if flight.serve, flight.power == nil {

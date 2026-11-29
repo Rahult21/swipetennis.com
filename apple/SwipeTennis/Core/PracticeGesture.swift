@@ -21,13 +21,11 @@ struct PracticeGesture {
   var movementEpoch: Int?
   var shotEpoch: Int?
   var allowsDrop = false
-  var movementGain = 1.0
   var targetGuide: MovementGuide?
   var movementOrigin: Vec?
   var allowsApproach = false
   var incomingShortBall = false
-  private var guidedHeading: Vec?
-  private var guideSample: Vec?
+  private var guidedRunStarted = false
   private var lastTarget: Vec?
   private var lastSent: Double?
   private var start: Vec?
@@ -84,8 +82,8 @@ struct PracticeGesture {
     let forwardApproach = incomingShortBall && targetGuide?.kind == .receive &&
       targetGuide.map { ($0.to.y-$0.from.y)*sign > PracticeEngine.contactRadius } == true &&
       forward > 0 && abs(courtDelta.x) <= forward*0.75
-    // A quick forward cue after contact commits the run all the way to net coverage.
-    if allowsApproach && !positioning && elapsed < Self.flickDuration && distance >= 6 &&
+    // Following a short ball or an intentional approach is a separate forward flick.
+    if allowsApproach && !positioning && elapsed < Self.flickDuration && distance >= 22 &&
        forward > 0 && abs(courtDelta.x) <= forward*0.75 && distance >= pathLength*0.9 {
       return ended ? .guidedMove(.approach) : nil
     }
@@ -94,17 +92,17 @@ struct PracticeGesture {
        distance >= pathLength*0.9, targetGuide?.kind == .receive {
       return .guidedMove(.receive)
     }
+    if ended, !positioning, shotEpoch == nil, distance >= 6, let guide = targetGuide {
+      return .guidedMove(guide.kind)
+    }
     if positioning {
       previewDelta = nil
-      let gain = 1.5 * movementGain * 0.8
+      let gain = 0.70
       let target = PracticeEngine.own(side, Vec(x: movementOrigin.x + gain * (point.x - start.x),
                                                y: movementOrigin.y + gain * (point.y - start.y)))
-      if let guide = targetGuide, guide.kind == .receive,
-         (forwardApproach && distance >= 8) ||
-         (target.distance(to:guide.to) < movementOrigin.distance(to:guide.to) &&
-          target.distance(to:guide.to) <= PracticeEngine.contactRadius) {
+      if let guide = targetGuide {
         lockedOnYellow = true
-        return .guidedMove(.receive)
+        return .guidedMove(guide.kind)
       }
       if let lastTarget, lastTarget.distance(to: target) < (ended ? 0.001 : 0.04) { return nil }
       if !ended, let lastSent, time - lastSent < 1 / 30.0 { return nil }
@@ -160,46 +158,31 @@ struct PracticeGesture {
       let speed = screenStart.distance(to: screen) / max(1.0 / 120, timestamp - startedAt)
       runPace = clamp(1 + (speed - 340) / 1050, 0.75, 1.5)
     }
-    var delta = Vec(x: (point.x - start.x) * movementGain, y: (point.y - start.y) * movementGain)
+    let delta = Vec(x:point.x-start.x,y:point.y-start.y)
     let enough = screenPoint == nil ? delta.length >= 0.2 : screen.distance(to:screenStart!) >= 8
-    if let heading = guidedHeading, let previous = guideSample {
-      let segment = Vec(x:point.x-previous.x,y:point.y-previous.y)
-      guard movementOrigin != nil, segment.length >= 0.18 else { return nil }
-      guideSample = point
-      if segment.x*heading.x + segment.y*heading.y >= 0.55*segment.length { return nil }
-      // A deliberate turn takes over from the automatic run on the same touch.
-      if let playerPosition {
-        movementOrigin = playerPosition
-        self.start = previous
-        delta = Vec(x: segment.x * movementGain, y: segment.y * movementGain)
-      }
-      guidedHeading = nil
-      targetGuide = nil
-      allowsApproach = false
-      intent = .movement
-    } else if lastTarget == nil, enough, intent != .slice {
-      var command: MovementGuideKind?
+    // A movement gesture owns one route until lift. A small reversal of
+    // the finger should never send a player back across their own footprints.
+    if guidedRunStarted { return nil }
+    if lastTarget == nil, enough, intent != .slice {
+      let forward = delta.y*(side == 0 ? -1 : 1)
+      let approach = intent == .movement && allowsApproach && forward >= 0.9 && abs(delta.x) <= forward*0.55
       if let guide = targetGuide {
         let direction = Vec(x:guide.to.x-guide.from.x,y:guide.to.y-guide.from.y)
-        if delta.x*direction.x+delta.y*direction.y >= 0.65*delta.length*direction.length {
-          command = guide.kind
+        if intent == .movement || delta.x*direction.x+delta.y*direction.y >= 0.65*delta.length*direction.length {
+          guidedRunStarted = true
+          previewDelta = nil
+          return .guidedMove(approach ? .approach : guide.kind)
         }
       }
-      if command == nil && intent == .movement && allowsApproach {
-        let forward = delta.y*(side == 0 ? -1 : 1)
-        if forward >= 0.55 && abs(delta.x) <= forward*0.75 { command = .approach }
-      }
-      if let command, delta.length > 0 {
-        guidedHeading = Vec(x:delta.x/delta.length,y:delta.y/delta.length)
-        guideSample = point
-        previewDelta = nil
-        return .guidedMove(command)
+      if approach {
+        guidedRunStarted = true
+        return .guidedMove(.approach)
       }
     }
     if let origin = movementOrigin, intent == .movement, lastTarget != nil || enough {
       // Use an absolute destination anchored at touch-down. Repeated samples
       // or network packets must never add the same displacement twice.
-      let target = PracticeEngine.own(side,Vec(x:origin.x+1.5*delta.x,y:origin.y+1.5*delta.y))
+      let target = PracticeEngine.own(side,Vec(x:origin.x+0.70*delta.x,y:origin.y+0.70*delta.y))
       if let lastTarget, target.distance(to:lastTarget) < (ended ? 0.001 : 0.08) { return nil }
       if !ended, let timestamp, let lastSent, timestamp-lastSent < 1.0/30 { return nil }
       lastTarget = target
@@ -227,7 +210,7 @@ struct PracticeGesture {
       return delta.length >= 16 ? .shotSwipe(delta) : nil
     }
     guard ended else { return nil }
-    if travelled * movementGain < 0.55 { return .courtTap(point) }
+    if travelled < 0.55 { return .courtTap(point) }
     return delta.length >= 0.55 ? .run(delta) : nil
   }
 }
@@ -487,51 +470,16 @@ extension PracticeEngine {
     return MovementGuide(kind: kind, from: player.pos, to: target)
   }
 
-  mutating func swipeCourt(_ side: Int, delta: Vec) {
+  mutating func swipeCourt(_ side: Int, delta: Vec, pace: Double = 1) {
     // A deliberate forward court swipe keeps the existing approach command.
     // Short swipes captured against white use guidedMove(.recover) directly.
     let forward = delta.y * (side == 0 ? -1 : 1)
-    if phase.isPlaying, flight?.hitter == side, flight?.fault == nil,
-      forward >= 0.55, abs(delta.x) <= forward * 0.75 {
+    if offersSwipeApproach(side), forward >= 0.55, abs(delta.x) <= forward * 0.75 {
       followShot(side)
       return
     }
-    if let guide = swipeMovementGuide(side), delta.length >= 0.2 {
-      let path = Vec(x: guide.to.x - guide.from.x, y: guide.to.y - guide.from.y)
-      let alignment = (delta.x * path.x + delta.y * path.y) / max(0.000001, delta.length * path.length)
-      if alignment >= 0.65 {
-        if guide.kind == .receive { receiveAtGuide(side) } else { recover(side) }
-        return
-      }
-    }
-    // You can still deliberately chase an out ball away from the net.
-    if let target = outBallChaseTarget(side), delta.length >= 0.55,
-      (target.y - players[side].pos.y) * (side == 0 ? 1 : -1) >= 0,
-      delta.x * (target.x - players[side].pos.x) + delta.y * (target.y - players[side].pos.y) >= 0.65 * delta.length * target.distance(to: players[side].pos) {
-      move(side, to: target)
-      return
-    }
-    guard phase.isPlaying, flight?.fault == nil, delta.length >= 0.55,
-      phase != .serving || servePreparation?.server != side else { return }
-    if flight?.hitter == side && forward >= 0.55 && abs(delta.x) <= forward * 0.75 {
-      followShot(side)
-      return
-    }
-    let receiveTarget = outBallChaseTarget(side) ?? movementGuide(side).flatMap { $0.kind == .receive ? $0.to : nil }
-    if let target = receiveTarget {
-      let guide = MovementGuide(kind: .receive, from: players[side].pos, to: target)
-      let path = Vec(x: guide.to.x - guide.from.x, y: guide.to.y - guide.from.y)
-      let alignment = (delta.x * path.x + delta.y * path.y) / max(0.001, delta.length * path.length)
-      if alignment >= 0.65 { receiveAtGuide(side); return }
-    }
-    // Off-player swipes can run to an incoming yellow target. Open-court forward
-    // movement is reserved for the separate outgoing approach window.
-    let receiving = canChooseShot(side) && outBallChaseTarget(side) == nil
-    if receiving && forward > 0 && abs(delta.x) <= forward * 0.75 { return }
-    let depth = receiving && forward > 0 ? 0 : delta.y
-    let scale = min(1.5, 8 / delta.length)
-    steer(side, to: Vec(x: players[side].pos.x + delta.x * scale,
-      y: players[side].pos.y + depth * scale))
+    guard delta.length >= 0.2, acceptsCourtMovement else { return }
+    runToGuide(side,pace:pace)
   }
 
   func recoveryGuide(_ side: Int) -> Vec? {

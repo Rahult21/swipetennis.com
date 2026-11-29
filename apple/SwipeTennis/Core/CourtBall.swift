@@ -44,6 +44,19 @@ enum CourtRunoff {
   }
 }
 
+enum MatchPace {
+  static let metresPerSecondPerMPH = 0.44704
+  static let run = (6 * metresPerSecondPerMPH)...(10 * metresPerSecondPerMPH)
+  static let rally = 40.0...50.0
+
+  static func step(from: Vec, toward target: Vec, during dt: Double) -> Vec {
+    let distance = from.distance(to:target)
+    guard distance > 0 else { return from }
+    let fraction = min(1,run.upperBound*max(0,dt)/distance)
+    return Vec(x:from.x+(target.x-from.x)*fraction,y:from.y+(target.y-from.y)*fraction)
+  }
+}
+
 extension BallFlight {
   var launchPoint: CourtPoint3D { strikeOrigin ?? from.world(height: serve ? 2.73 : 0.93) }
   /// Initial 3D displacement per unit of pre-bounce flight progress (metres).
@@ -51,11 +64,41 @@ extension BallFlight {
     let horizontal = launchPosition.distance(to: landing)
     let rise = ballisticLob == true ? 4.905*pow(time(at:0.8),2) : Double.pi*loft*1.7
     let vertical = (fault == "net" ? 0.45 : 0) - Double(launchPoint.y) + rise
-    return hypot(horizontal, vertical)
+    let factor = initialDragFactor
+    return hypot(horizontal*factor,vertical*(ballisticLob == true ? 1 : factor))
+  }
+
+  private var initialDragFactor: Double {
+    guard let drag = airDrag, drag > 0.0001 else { return 1 }
+    return expm1(drag)/drag
   }
 
   mutating func setLaunchSpeed(kph: Double) {
     duration = 3.6 * initialPathDerivative / (0.8 * kph)
+  }
+
+  mutating func setRallySpeed(mph: Double) {
+    let speed = clamp(mph, MatchPace.rally.lowerBound, MatchPace.rally.upperBound) * MatchPace.metresPerSecondPerMPH
+    let range = launchPosition.distance(to:landing)
+    airDrag = min(0.60,range*(kind == .slice || kind == .drop ? 0.025 : 0.014))
+    if ballisticLob == true {
+      // The upper launch angle reaches the chosen landing point with a
+      // descending lob. Solve the flight time before recomputing its apex.
+      let g = 9.81, h = Double(launchPoint.y)
+      // Long defensive lobs need a flatter launch. Relax drag if the target
+      // is beyond the range of the chosen speed with this much air resistance.
+      let maximumRange = speed/g*sqrt(speed*speed+2*g*h)
+      if range*initialDragFactor > maximumRange { airDrag = nil }
+      let effectiveRange = range*initialDragFactor
+      let energy = speed*speed + g*h
+      let discriminant = energy*energy - g*g*(effectiveRange*effectiveRange + h*h)
+      let time = sqrt(2*(energy+sqrt(max(0,discriminant))))/g
+      duration = time/0.8
+      let riseSpeed = 0.5*g*time-h/time
+      loft = (h*0.5+riseSpeed*riseSpeed/(2*g))/1.7
+    } else {
+      duration = initialPathDerivative / (0.8*speed) * (isOutFlight ? 1.25 : 1)
+    }
   }
 
   mutating func setLobArc(apex desiredApex: Double) {
@@ -119,11 +162,21 @@ extension BallFlight {
       let exitSpeed = min(25,max(3,incidentSpeed*(power == .overhead ? 0.88 : 0.78)))
       return max(ordinary,landing.distance(to:reboundEnd)/exitSpeed)
     }
+    if airDrag != nil {
+      // A low drop completes its second bounce in just under half a second.
+      // A drive rises through the playable window, a slice skids below it.
+      return max(ordinary,kind == .drop ? 0.475 : kind == .slice ? 0.32 : 0.43)
+    }
     return ordinary
   }
 
   func time(at progress: Double) -> Double {
-    progress <= 0.8 ? progress*travelDuration : 0.8*travelDuration+(progress-0.8)/0.2*reboundDuration
+    let bounce = 0.8*travelDuration
+    if progress > 0.8 { return bounce+(progress-0.8)/0.2*reboundDuration }
+    if let drag = airDrag, drag > 0.0001 {
+      return bounce*expm1(drag*progress/0.8)/expm1(drag)
+    }
+    return progress*travelDuration
   }
 
   func courtPosition(at progress: Double) -> Vec {
@@ -138,7 +191,8 @@ extension BallFlight {
     if progress <= 0.8 {
       let t = clamp(progress/0.8,0,1), ground: Double = fault == "net" ? 0.45 : 0
       if ballisticLob == true {
-        return Double(launchPoint.y)*(1-t) + 4.905*pow(time(at:0.8),2)*t*(1-t)
+        let elapsed = time(at:progress), hang = time(at:0.8)
+        return Double(launchPoint.y)*(1-elapsed/hang) + 4.905*elapsed*(hang-elapsed)
       }
       return Double(launchPoint.y)*(1-t)+ground*t+sin(t * .pi)*loft*1.7
     }

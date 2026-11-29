@@ -257,6 +257,48 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testEveryRallyLaunchUsesTheMeasuredSpeedBandOnBothCourtEnds() throws {
+    // Different surfaces and styles change the pace within the band. Measure
+    // displacement on the drawn 3D flight, including its height and drag.
+    for surface in CourtSurface.allCases {
+      for side in 0...1 {
+        for kind in ShotKind.allCases {
+          for fault in [nil,"wide","net"] as [String?] {
+            var game = PracticeEngine(settings:.init(difficulty:.tough,surface:surface))
+            game.phase = .live
+            game.players[side].pos = Vec(x:1.4,y:side == 0 ? 22.3 : 1.47)
+            game.launch(side,aim:Vec(x:6.1,y:side == 0 ? 3.2 : 20.57),kind:kind,fault:fault)
+            let flight = try XCTUnwrap(game.flight)
+            let sample = 0.0002
+            let distance = simd_distance(flight.worldBall(at:sample),flight.worldBall(at:0))
+            let mph = Double(distance)/flight.time(at:sample)/0.44704
+            XCTAssertGreaterThanOrEqual(mph,39.94)
+            XCTAssertLessThanOrEqual(mph,50.06)
+            XCTAssertEqual(flight.worldBall(at:0.8).courtPosition.x,flight.landing.x,accuracy:0.00001)
+            var restored = try JSONDecoder().decode(BallFlight.self,from:JSONEncoder().encode(flight))
+            for fraction in [0.10,0.52,0.84,0.98] {
+              restored.elapsed = restored.time(at:fraction)
+              XCTAssertEqual(restored.progress,fraction,accuracy:0.00001)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testGustsHaveQuietIntervalsAndReachBothPlayersAtDifferentTimes() {
+    for venue in TennisVenue.allCases {
+      let near = Vec(x:4,y:22), far = Vec(x:4,y:2)
+      let samples = (0...480).map { t -> (Float,Float) in
+        let time = Double(t)/12
+        return (simd_length(venue.breeze(at:time,position:near)),simd_length(venue.breeze(at:time,position:far)))
+      }
+      XCTAssertTrue(samples.contains { $0.0 == 0 && $0.1 == 0 })
+      XCTAssertTrue(samples.contains { $0.0 > 0.6 })
+      XCTAssertTrue(samples.contains { abs($0.0-$0.1) > 0.35 })
+    }
+  }
+
   func testWindMovesFreeFabricInTheSameCourtDirectionAndRespectsReduceMotion() {
     let here = Vec(x:4,y:12)
     var near = AthletePose(), far = AthletePose(), next = AthletePose(), still = AthletePose()

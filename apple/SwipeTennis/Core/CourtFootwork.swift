@@ -97,8 +97,8 @@ struct CourtFootwork {
     let retreat = !lateral && forward < -0.4
     if !running && abs(velocity.x) > 0.5 { retreatTurn = velocity.x*facing > 0 ? -1 : 1 }
     if running {
-      running = speed > (retreat ? 3.7 : 2.9) && remaining > 0.48
-    } else if speed > (retreat ? 4.25 : lateral ? 5.2 : 4.1) && remaining > 1.7 {
+      running = speed > (retreat ? 2.9 : 2.45) && remaining > 0.48
+    } else if speed > (retreat ? 3.4 : lateral ? 3.55 : 3.1) && remaining > 1.7 {
       running = true
       if runBlend < 0.02 {
         gaitPhase = simd_dot(right-left,velocity) > 0 ? 0.50 : 0
@@ -177,10 +177,10 @@ struct CourtFootwork {
                                     facing: Float, dt: Float) -> Bool {
     let toTarget = destination-centre
     if plantedSide == 0 {
-      guard approachSide != 0, time > -0.43, time < -0.035, runBlend < 0.04,
-            simd_length(toTarget) < 0.28 else { return false }
+      guard approachSide != 0, time > -0.43, time < -0.035, runBlend < 0.10,
+            simd_length(toTarget) < 0.39 else { return false }
       let shoe = approachSide > 0 ? right : left
-      guard shoe.y < 0.018, (shoe.x-centre.x)*facing*approachSide > 0.21 else { return false }
+      guard shoe.y < 0.025, (shoe.x-centre.x)*facing*approachSide > 0.19 else { return false }
       plantedSide = approachSide
       if plantedSide > 0 { right.y = 0 } else { left.y = 0 }
       insideStart = plantedSide > 0 ? left : right

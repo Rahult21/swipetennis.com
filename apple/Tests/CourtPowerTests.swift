@@ -56,7 +56,8 @@ final class CourtPowerTests: XCTestCase {
     XCTAssertEqual(winner.power?.contactGain, 1.5)
     var plain = game
     plain.launch(0, aim: winner.landing, kind: .cross)
-    XCTAssertEqual(winner.duration * 1.5, plain.flight!.duration, accuracy: 0.00001)
+    XCTAssertEqual(winner.launchSpeedKPH,80)
+    XCTAssertGreaterThan(winner.launchSpeedKPH,plain.flight!.launchSpeedKPH)
     XCTAssertNil(game.inventory.held)
     let contacts = game.contactSerial
     nextFrames(&game) { $0.phase == .point }

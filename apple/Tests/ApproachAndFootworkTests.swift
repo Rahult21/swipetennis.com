@@ -13,6 +13,7 @@ final class ApproachAndFootworkTests: XCTestCase {
       game.apply(.shotSwipe(Vec(x: 0,y: -35)), side: side, shotEpoch: receiving)
       XCTAssertEqual(game.players[side].kind, .line)
       game.launch(side, aim: Vec(x: 4,y: side == 0 ? 2 : 22), kind: .line)
+      game.flight?.returnedShortBall = true
       let outgoing = game.contactSerial
       game.apply(.run(forward), side: side, movementEpoch: receiving)
       game.apply(.shotSwipe(Vec(x: 25,y: 0)), side: side, shotEpoch: receiving)
@@ -23,15 +24,15 @@ final class ApproachAndFootworkTests: XCTestCase {
       game.flight!.elapsed = game.flight!.duration * 0.8 - 0.003
       game.step(1.0/120, random: { 0.99 })
       XCTAssertFalse(game.followingApproach[side])
-      let stopped = game.players[side].pos
+      let recovery = try XCTUnwrap(game.recoveryGuide(side))
       game.apply(.run(forward), side: side, movementEpoch: outgoing)
       game.followShot(side)
-      XCTAssertEqual(game.players[side].destination, stopped)
+      XCTAssertEqual(game.players[side].destination, recovery)
       XCTAssertNotEqual(game.movementGuide(side)?.kind, .approach)
       XCTAssertEqual(game.tactics[side].approaches, 1)
       game.launch(1-side, aim: Vec(x: 5,y: side == 0 ? 18 : 5), kind: .cross)
       game.apply(.run(forward), side: side, movementEpoch: outgoing)
-      XCTAssertEqual(game.players[side].destination, stopped)
+      XCTAssertEqual(game.players[side].destination, recovery)
       let target = try XCTUnwrap(game.contactGuide(side))
       game.apply(.guidedMove(.receive), side: side)
       XCTAssertEqual(game.players[side].destination, PracticeEngine.own(side,target))
@@ -45,7 +46,7 @@ final class ApproachAndFootworkTests: XCTestCase {
     game.players[0].destination = game.players[0].pos
     game.launch(1, aim: Vec(x: 7,y: 21), kind: .cross)
     game.swipeCourt(0, delta: Vec(x: 0,y: -3))
-    XCTAssertEqual(game.players[0].destination,game.players[0].pos)
+    XCTAssertEqual(game.players[0].destination,game.contactGuide(0))
     game.players[0].pos = game.flight!.contact
     game.selectShotSwipe(Vec(x: 0,y: -40),side: 0)
     game.returnBall(0,volley: false,random: { 0.99 })
@@ -95,7 +96,7 @@ final class ApproachAndFootworkTests: XCTestCase {
       for sign: Float in [-1,1] {
         var feet = CourtFootwork()
         var center = CourtPoint3D(4,0,12)
-        let speed = CourtPoint3D(sign*5,0,0)
+        let speed = CourtPoint3D(sign*2.9,0,0)
         feet.advance(centre: center, velocity: .zero, destination: center, facing: facing, strideBias: .zero, dt: 0)
         let left = feet.left, right = feet.right
         for tick in 0..<120 {
@@ -131,7 +132,7 @@ final class ApproachAndFootworkTests: XCTestCase {
         XCTAssertTrue(game.followingApproach[side])
         game.launch(1-side, aim: Vec(x: 1,y: y), kind: .cross, fault: "long")
         game.swipeCourt(side,delta: Vec(x: 0,y: -sign*2))
-        XCTAssertEqual(game.players[side].destination, game.players[side].pos)
+        XCTAssertEqual(game.players[side].destination,game.outBallChaseTarget(side))
         XCTAssertFalse(game.followingApproach[side])
         XCTAssertNil(game.movementGuide(side))
         game.launch(side, aim: .zero, kind: .cross, serve: true)
@@ -140,7 +141,7 @@ final class ApproachAndFootworkTests: XCTestCase {
     }
   }
 
-  func testFirstCleanNetVolleyUnlocksDoubleSpeedAndShortMovementSwipes() throws {
+  func testFirstCleanNetVolleyQuickensTheFeetWithinTheRunningLimit() throws {
     var game = PracticeEngine(settings: .init(local: true))
     game.phase = .live
     game.players[0].pos = Vec(x: 1, y: PracticeEngine.net+2)
@@ -152,18 +153,11 @@ final class ApproachAndFootworkTests: XCTestCase {
     game.returnBall(0, volley: true, random: { 0.5 })
     XCTAssertTrue(game.quickNetFeet(0))
     XCTAssertFalse(game.quickNetFeet(1))
-    var gesture = PracticeGesture(side: 0, movementGain: 1.8)
-    _ = gesture.update(at: .zero)
-    guard case .run(let delta)? = gesture.update(at: Vec(x: 0.35,y: 0), ended: true) else {
-      return XCTFail("A short lateral movement must register after a volley")
-    }
-    XCTAssertEqual(delta.x, 0.63, accuracy: 0.001)
     game = try JSONDecoder().decode(PracticeEngine.self, from: JSONEncoder().encode(game))
     game.move(0,to: Vec(x: 9.8,y: game.players[0].pos.y))
     var peak = 0.0
     for _ in 0..<100 { game.updateFootwork(1/120); peak = max(peak,game.players[0].velocity.length) }
-    XCTAssertGreaterThan(peak, 11.9)
-    XCTAssertLessThanOrEqual(peak, 12.0001)
+    XCTAssertEqual(peak,10*0.44704,accuracy:0.001)
     game.end(0,reason: "",tip: "")
     XCTAssertFalse(game.quickNetFeet(0))
     game.start()

@@ -2,9 +2,11 @@
 
 The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman Community base mesh, anatomical targets, rig weights and system assets. The source identifies Data Collection AB, Joel Palmius and Jonas Hauquier among its contributors. MakeHuman releases its bundled graphical assets under CC0 1.0. [Asset license](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md) · [System asset pack](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
 
-The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. The locker room allows either athlete to use any of the kit pieces.
+The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All six players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
 
-The converter uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `male_casualsuit06`, facial cards and masked skin textures. It builds the tank, binding, skort, visor, headband, wristbands and polo trim during conversion. Skin and garments share corrective joints at quarter intervals around the shoulders, elbows, hips and knees. Overlapping skin under the armholes, shorts and socks keeps the body covered as those joints flex. The brow and cheek joints carry facial expressions through live play and replay.
+Asha and Theo use the original faces and hairstyles. Mara has a wider jaw and a higher ponytail. Ilan wears the swept `short04` cut, and Nico wears the textured `afro01` curls. The Icon player has a separately sculpted face and shoulder-length dark waves fitted from `bob01`.
+
+The converter also uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `male_casualsuit06`, facial cards and masked skin textures. It builds the tank, binding, skort, visor, headband, wristbands and polo trim during conversion. Skin and garments share corrective joints at quarter intervals around the shoulders, elbows, hips and knees. The sleeves use the original clothing mask and a tapered underlap at the cuff. The waistband sits inside the moving shirt, and overlapping skin below the shorts and socks keeps the flexing legs covered. The brow and cheek joints carry facial expressions through live play and replay.
 
 ## Rebuilding
 
@@ -12,12 +14,14 @@ Use the MakeHuman asset revision `a8bc2d54ff0ac92e78ff71431b1023eda42bf482`. In 
 
 ```sh
 python3 apple/Tools/build_athletes.py /path/to/source /path/to/system-assets.zip apple/SwipeTennis/Players
+python3 apple/Tools/build_icon_player.py /path/to/source /path/to/system-assets.zip
+python3 apple/Tools/build_tour_players.py /path/to/source /path/to/system-assets.zip
+swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
+swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players
 python3 apple/generate_project.py
 ```
 
 The ball, court, camera, real-time retargeting and racket contact use the SwipeTennis engine. The licensed movement recordings and their derivatives have separate credits. [Motion credits](MotionCredits.md)
-
-The selectable **Icon player** uses the women's rig with a custom facial shape, side-swept fringe and shoulder-length waves. Regenerate its mesh and hair texture from the bundled women's model with `python3 apple/Tools/build_icon_player.py`.
 
 ## Venue light
 

@@ -84,7 +84,7 @@ final class OpponentTacticsTests: XCTestCase {
       engine.returnBall(1, volley: false, random: { 0.5 })
       XCTAssertNil(engine.flight?.fault)
       XCTAssertEqual(engine.flight?.hitter, 1)
-      if reply == .volley { XCTAssertGreaterThanOrEqual(engine.flight!.duration, 2.5); XCTAssertLessThan(engine.flight!.loft, 1) }
+      if reply == .volley { XCTAssertTrue((64...81).contains(engine.flight!.launchSpeedKPH)); XCTAssertLessThan(engine.flight!.loft, 1) }
       if reply == .lob { XCTAssertEqual(engine.flight?.kind, .lob); XCTAssertGreaterThan(engine.flight!.landing.y, 22.5) }
       if reply == .passing { XCTAssertGreaterThan(engine.flight!.landing.x, 7); XCTAssertLessThan(engine.flight!.loft, 1) }
     }

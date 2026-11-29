@@ -28,10 +28,13 @@ extension TennisVenue {
     case .night: bearing = 2.72
     }
     let phase = t*0.84 - x*0.12 - z*0.075
-    let gust = 0.48 + 0.27*sin(phase) + 0.16*sin(phase*0.52+1.4)
+    // A gust crosses the court, swells, then dies. Local eddies vary
+    // with position so two players feel the same front at different times.
+    let pulse = max(0,sin(phase*0.50+0.7)+0.23*sin(phase*0.31))
+    let gust = min(1, pulse*pulse) * (0.82 + 0.16*sin(phase*1.7))
     let ripple = 0.12*sin(t*4.7 + x*0.96 + z*0.42)
     let angle = bearing + 0.38*sin(phase*0.57)
-    return SIMD2<Float>(cos(angle),sin(angle)) * (gust+ripple)
+    return SIMD2<Float>(cos(angle),sin(angle)) * (gust*(1+ripple))
   }
 }
 
@@ -40,7 +43,8 @@ extension AthletePose {
     guard !reduceMotion else { hemDrift = .zero; return }
     hemDrift = venue.breeze(at:seconds,position:position)*0.035
     let facing: Float = side == 0 ? 1 : -1
-    hairSway += SIMD2<Float>(hemDrift.x,-hemDrift.y) * (facing*6.4)
+    let delayed = venue.breeze(at:seconds-0.18,position:position)
+    hairSway += SIMD2<Float>(delayed.x,-delayed.y)*(facing*0.32)
   }
 }
 
@@ -100,7 +104,29 @@ enum TennisVenue: String, Codable, CaseIterable {
   }
 }
 
-enum AthleteModel: String, CaseIterable { case man = "Man", woman = "Woman", iconPlayer = "Icon player" }
+enum AthleteModel: String, CaseIterable {
+  case woman = "Woman", mara = "Mara", iconPlayer = "Icon player"
+  case man = "Man", ilan = "Ilan", nico = "Nico"
+
+  var displayName: String {
+    switch self {
+    case .woman: return "Asha"
+    case .man: return "Theo"
+    default: return rawValue
+    }
+  }
+  var isWoman: Bool { self == .woman || self == .mara || self == .iconPlayer }
+  var meshName: String {
+    switch self {
+    case .woman: return "CourtWoman"
+    case .mara: return "CourtMara"
+    case .iconPlayer: return "CourtIconPlayer"
+    case .man: return "CourtMan"
+    case .ilan: return "CourtIlan"
+    case .nico: return "CourtNico"
+    }
+  }
+}
 enum TennisKit: String, CaseIterable { case crew = "Crew neck", polo = "Polo", sleeveless = "Sleeveless" }
 enum KitColor: String, CaseIterable { case tide = "Lagoon", navy = "Midnight", ember = "Ember", violet = "Iris", white = "Chalk" }
 enum KitProp: String, CaseIterable { case band = "Headband", visor = "Visor", plain = "None" }
@@ -224,7 +250,7 @@ enum CourtWalk {
     p[.strings] = p[.grip]+shaft*0.49
     p[.racketEdge] = p[.strings]+simd_normalize(simd_cross(shaft,[0,0,-1]))*0.132
     for joint in BodyJoint.allCases { p[joint] = root+rotation.act(p[joint]) }
-    p.walking = true
+    p.walkWeight = 1
     p.soleHeading = soleHeading
     return p
   }

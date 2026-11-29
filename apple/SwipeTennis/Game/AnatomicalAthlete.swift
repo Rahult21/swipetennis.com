@@ -43,17 +43,14 @@ import UIKit
   private let arms, legs: [LimbGeometry]
   private let shoulderMid, hipMid: SIMD3<Float>
   private let side: Int
+  private let wearsSkort: Bool
   private static var models: [String:ModelEntity] = [:]
   private static var maps: [String:TextureResource] = [:]
 
   init?(kit: AthleteKit, side: Int) {
     self.side = side
-    let name: String
-    switch kit.model {
-    case .man: name = "CourtMan"
-    case .woman: name = "CourtWoman"
-    case .iconPlayer: name = "CourtIconPlayer"
-    }
+    wearsSkort = kit.skort
+    let name = kit.model.meshName
     if Self.models[name] == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
       Self.models[name] = model
@@ -151,7 +148,7 @@ import UIKit
   }
 
   private static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
-    let body = kit.model == .man ? "Man" : "Woman"
+    let body = kit.model.isWoman ? "Woman" : "Man"
     var mat = PhysicallyBasedMaterial()
     mat.roughness = .init(floatLiteral:0.8)
     var color = UIColor.white
@@ -167,13 +164,24 @@ import UIKit
         .umber:UIColor(red:0.64,green:0.47,blue:0.38,alpha:1),
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
       color = tones[kit.skinTone] ?? .white; image = body+"Skin.jpg"
-      mat.roughness = .init(floatLiteral:0.63)
+      mat.roughness = .init(floatLiteral:0.62)
+      mat.specular = .init(floatLiteral:0.35)
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none
       mat.opacityThreshold = 0.32
     case "Hair":
-      image = kit.model == .iconPlayer ? "IconPlayerHair.png" : body+"Hair.png"
+      switch kit.model {
+      case .iconPlayer:
+        image = "IconPlayerHair.png"
+        color = UIColor(red:1,green:0.89,blue:0.77,alpha:1)
+      case .nico: image = "NicoHair.png"
+      case .ilan: image = "IlanHair.png"
+      default: image = body+"Hair.png"
+      }
+      mat.roughness = .init(floatLiteral:kit.model == .nico ? 0.84 : 0.64)
+      mat.specular = .init(floatLiteral:kit.model == .nico ? 0.12 : 0.25)
+      mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.faceCulling = .none
       mat.opacityThreshold = 0.37
     case "Wristband":
@@ -181,8 +189,11 @@ import UIKit
       mat.roughness = .init(floatLiteral:0.95)
     case "Teeth": image = "CourtTeeth.jpg"; mat.roughness = .init(floatLiteral:0.46)
     case "Eyes":
-      image = "AthleteEyes.jpg"; mat.roughness = .init(floatLiteral:0.27)
-    case "Shoe": image = "CourtShoes.jpg"
+      image = "AthleteEyes.jpg"
+      mat.roughness = .init(floatLiteral:0.20)
+      mat.clearcoat = .init(floatLiteral:0.6)
+      mat.clearcoatRoughness = .init(floatLiteral:0.16)
+    case "Shoe": image = kit.shoe.texture
     case "Sock":
       color = UIColor(white:0.90,alpha:1)
     case "Shorts","Liner","Skort":
@@ -214,6 +225,7 @@ import UIKit
     case "Visor": color = kit.color.tint; hidden = kit.prop != .visor
     default: break
     }
+    if let outfit = kit.outfit, ["Tank","Shirt","Skort"].contains(name) { image = "Knit-"+outfit.rawValue+".jpg" }
     mat.baseColor = .init(tint:color,texture:image.flatMap(texture))
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge"].contains(name) { mat.faceCulling = .none }
     if ["Shirt","SidePanel","Sleeves","Shorts","Liner"].contains(name), let normal = texture("CourtKitNormal.jpg") {
@@ -222,6 +234,7 @@ import UIKit
     if hidden {
       mat.blending = .transparent(opacity:.init(floatLiteral:0))
       mat.opacityThreshold = 0.99
+      if #available(iOS 18.0, *) { mat.writesDepth = false }
     }
     return mat
   }
@@ -301,10 +314,10 @@ import UIKit
     let feetTargets = (left:footTarget(0),right:footTarget(1))
     // Start the walk at this model's standing height. The reach solve below
     // lowers the pelvis just enough for the planted heel at each step.
-    if p.walking {
+    if p.walkWeight > 0 {
       let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
       let weightShift = hip.y-CourtWalk.hipHeight
-      hip.y = ankleHeight+(legs[0].upper+legs[0].lower)*0.998+weightShift
+      hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*0.992+weightShift-hip.y)*p.walkWeight
     }
     var settle: Float = 0
     for i in 0...1 {
@@ -317,8 +330,8 @@ import UIKit
       let socket = hip+hipAxis*(anchor(right ? .thighR : .thighL).x-hipMid.x)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
-      let limit = (legs[i].upper+legs[i].lower)*(p.walking ? 0.998 : 0.995)
-      let reach = p.walking ? limit : min(span,limit)
+      let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight)
+      let reach = min(span,limit)+max(0,limit-span)*p.walkWeight
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       settle = max(settle,d.y-height)
     }
@@ -331,7 +344,7 @@ import UIKit
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*(anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)
         let leg = socket-ankle
-        let limit = (legs[i].upper+legs[i].lower)*(p.walking ? 0.998 : 0.993)
+        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight)
         let distance = simd_length(leg)
         if distance > limit { hip -= leg*(1-limit/distance) }
       }
@@ -350,7 +363,7 @@ import UIKit
     }
     let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
     let gaze = p.gaze
-    let head = simd_slerp((handshake || p.walking) ? hips : facing,chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
+    let head = simd_slerp(handshake ? hips : simd_slerp(facing,hips,p.walkWeight),chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
       * simd_quatf(angle:gaze.y*0.8,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
     let middle = simd_slerp(hips,chest,0.52)
@@ -368,8 +381,12 @@ import UIKit
     let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,p.jawOpen*0.002+(p.smile.x+p.smile.y)*0.0008,-p.lipRound*0.005)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
+      // The upper lid normally covers the top of the iris. Let the lid
+      // follow the eye slightly as the player tracks a dropping ball.
+      let rest = max(0.05,min(0.23,0.13+gaze.y*0.16+0.035*p.focus))
+      let closure = rest+(1-rest)*p.blink
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
-          rotation:head*simd_quatf(angle:Float(angle)*p.blink,axis:[1,0,0]))
+          rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))
     }
     for right in [false,true] {
       let sign: Float = right ? 1 : -1
@@ -407,19 +424,26 @@ import UIKit
     }
     let lateral = chest.act([1,0,0]), anterior = chest.act([0,0,-1])
     func outsideTorso(_ target: SIMD3<Float>, right: Bool) -> SIMD3<Float> {
-      let depth = (shoulder.y-target.y)/max(0.18,shoulder.y-hip.y)
-      let fade = min(1,max(0,(depth+0.07)*12))*min(1,max(0,(1.22-depth)*10))
+      let spineHeight = max(0.24,simd_dot(shoulder-hip,up))
+      let level = simd_dot(shoulder-target,up)/spineHeight
+      let fade = min(1,max(0,(level+0.12)*9))*min(1,max(0,(1.48-level)*6))
       guard fade > 0 else { return target }
-      let center = shoulder+(hip-shoulder)*min(1,max(0,depth))
+      let center = shoulder+(hip-shoulder)*level
       let relative = target-center
       let x = simd_dot(relative,lateral), z = simd_dot(relative,anterior)
-      let width: Float = 0.175 - 0.018*min(1,max(0,depth)), thickness: Float = 0.128
+      // Leave room for the palm and wristband outside the fitted shirt.
+      // Near the waist, a hand crossing the midline travels in front of the pelvis.
+      let waist = min(1,max(0,level))
+      let width: Float = 0.216-0.020*waist, thickness: Float = 0.190+0.025*waist
+      let side: Float = right ? 1 : -1
+      if abs(x) < width, z > -0.075 {
+        let front = thickness*sqrt(max(0,1-x*x/(width*width)))
+        return target+anterior*(max(0,front-z)*fade)
+      }
       let radius = hypot(x/width,z/thickness)
       guard radius < 1 else { return target }
-      let bias: Float = max(0,0.35-radius)
-      let outward = SIMD2<Float>(x/width+(right ? bias : -bias),z/thickness+bias)
-      let direction = outward/max(0.001,simd_length(outward))
-      return target+(lateral*(direction.x*width-x)+anterior*(direction.y*thickness-z))*fade
+      let lane = width*sqrt(max(0,1-z*z/(thickness*thickness)))
+      return target+lateral*(side*max(0,lane-side*x)*fade)
     }
     // The elbow can sit outside the shirt while the upper arm still cuts
     // across the chest. Test the links as well as the hinge, then rotate the
@@ -428,12 +452,12 @@ import UIKit
       let sign: Float = right ? 1 : -1
       if min(simd_dot(elbow-shoulder,lateral)*sign,simd_dot(wrist-shoulder,lateral)*sign) > 0.20 { return elbow }
       func clearance(_ point: SIMD3<Float>) -> Float {
-        let depth = (shoulder.y-point.y)/max(0.20,shoulder.y-hip.y)
-        guard depth > 0.01 && depth < 1.07 else { return 2 }
+        let depth = simd_dot(shoulder-point,up)/max(0.20,simd_dot(shoulder-hip,up))
+        guard depth > 0.01 && depth < 1.35 else { return 2 }
         let relative = point-(shoulder+(hip-shoulder)*depth)
-        let x = simd_dot(relative,lateral)/(0.192-0.018*depth)
+        let x = simd_dot(relative,lateral)/(0.213-0.012*depth)
         let z = simd_dot(relative,anterior)
-        let front = z/(z >= 0 ? 0.181 : 0.150)
+        let front = z/(z >= 0 ? 0.194 : 0.164)
         return x*x+front*front
       }
       func pathMargin(_ e: SIMD3<Float>) -> Float {
@@ -487,7 +511,8 @@ import UIKit
       let palmJoint: Joint = right ? .palmR : .palmL
       let across: Joint = right ? .gripAxisR : .gripAxisL
       let index = right ? 1 : 0
-      let elbowGuide = outsideTorso(p[right ? .rightElbow : .leftElbow],right:right)
+      let capturedElbow = p[right ? .rightElbow : .leftElbow]
+      var elbowGuide = outsideTorso(capturedElbow,right:right)
       let clav: Joint = right ? .clavR : .clavL
       let pivot = shoulder+chest.act(anchor(clav)-shoulderMid)
       let socket = shoulder+chest.act(anchor(upper)-shoulderMid)
@@ -503,7 +528,18 @@ import UIKit
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
-      let targetPalm = p[right ? .grip : .leftHand] + (right ? .zero : gripCorrection*p.supportGrip)
+      var targetPalm = p[right ? .grip : .leftHand] + (right ? .zero : gripCorrection*p.supportGrip)
+      if p.walkWeight > 0 && !handshake {
+        // Retarget the directions of a relaxed arm to this player's lengths.
+        // A short marker chain forces a longer fitted arm to fold at the elbow.
+        let capturedSocket = p[right ? .rightShoulder : .leftShoulder]
+        let upperDirection = simd_normalize(capturedElbow-capturedSocket)
+        let lowerDirection = simd_normalize(targetPalm-capturedElbow)
+        let walkElbow = s+upperDirection*arms[index].upper
+        let walkPalm = walkElbow+lowerDirection*(arms[index].lower+simd_distance(anchor(hand),anchor(palmJoint)))
+        elbowGuide += (walkElbow-elbowGuide)*p.walkWeight
+        targetPalm += (walkPalm-targetPalm)*p.walkWeight
+      }
       let clearPalm = outsideTorso(targetPalm,right:right)
       let palm = clearPalm+(targetPalm-clearPalm)*(right ? p.airborneReach : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
@@ -561,8 +597,9 @@ import UIKit
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
         let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
-        let stable = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime)
-        let e = clearElbow(stable,socket:s,wrist:wristPoint,right:right)
+        // Carry the cleared bend plane forward. A second collision solve
+        // after this filter can switch sides of the shirt within one frame.
+        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)
@@ -615,15 +652,22 @@ import UIKit
       let target = right ? feetTargets.right : feetTargets.left
       let feet = target.rotation
       let ankle = legs[index].reachable(from:h,toward:target.ankle)
-      let k = legs[index].hinge(from: h, to: ankle, guide: p[right ? .rightKnee : .leftKnee],
-                                fallback: feet.act([right ? 0.12 : -0.12,0,-1]))
+      // On a turning step a nearly straight leg has an ambiguous bend plane.
+      // The kneecap tracks the heading of the planted shoe as weight transfers.
+      let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
+      let kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.32*p.walkWeight)
+      let k = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
       let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
       set(thigh,at:h,rotation:femur)
       let downLeg = simd_normalize(k-h)
-      let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04)
+      let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * (wearsSkort ? 1 : 0.16)
       let flutter = simd_quatf(from:downLeg,to:simd_normalize(downLeg+drift/0.22))
-      set(right ? .hemR : .hemL, at:h,rotation:flutter*femur)
+      // The skirt opens around a lifted thigh without twisting with the
+      // patella. Close-fitting shorts follow the whole thigh rotation.
+      let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-anchor(thigh))),to:downLeg)*hips
+      let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : femur
+      set(right ? .hemR : .hemL,at:h,rotation:flutter*fabric)
       set(shin,at:k,rotation:tibia)
       setBendArc(right ? (.hipCapInnerR,.hipCapR,.hipCapOuterR) : (.hipCapInnerL,.hipCapL,.hipCapOuterL),
            at:h,from:hips,to:femur)

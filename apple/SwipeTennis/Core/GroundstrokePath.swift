@@ -60,7 +60,7 @@ struct GroundstrokePath {
     let carry = finish+CourtPoint3D(-s*0.025,-0.035,-0.10)
     let setVelocity = backhand ? CourtPoint3D(-0.26,-0.38,-0.56) : CourtPoint3D(0.64,-0.64,-0.60)
     let dropVelocity = CourtPoint3D(-s*0.14,-0.10,1.45)
-    let contactVelocity = backhand ? CourtPoint3D(1.65,1.65,4.55) : CourtPoint3D(-2.1,2.35,power ? 8.5 : 7.2)
+    let contactVelocity = backhand ? CourtPoint3D(1.65,1.65,4.55) : CourtPoint3D(-2.1,2.35,power ? 12.0 : 11.0)
     let extensionVelocity = CourtPoint3D(-s*1.45,2.28,0.63)
     let finishVelocity = CourtPoint3D(-s*0.48,0.36,-1.05)
     let carryVelocity = CourtPoint3D(s*0.32,-0.76,0.22)

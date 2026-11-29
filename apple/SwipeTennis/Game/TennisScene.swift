@@ -159,8 +159,9 @@ import SwiftUI
       let fraction = CourtWalk.travel(at:elapsed,duration:duration)
       let root = from.world()+(destination.world()-from.world())*Float(fraction)
       let yaw = Float(atan2(from.x-destination.x,from.y-destination.y))
-      let pose = CourtWalk.pose(distance:Float(distance*fraction),total:Float(distance),
+      var pose = CourtWalk.pose(distance:Float(distance*fraction),total:Float(distance),
         travelYaw:yaw,side:side,at:root) { _ in yaw }
+      pose.applyBreeze(at:engine.time+t,position:root.courtPosition,side:side,venue:engine.settings.matchVenue,reduceMotion:reduceMotion)
       return initial.blended(to:pose,by:Float(min(1,t/0.22)))
     }
     return RallyFrame(near:player(0,frame.near),far:player(1,frame.far),ball:frame.ball)
@@ -1246,9 +1247,8 @@ import SwiftUI
       }
       touchGestures[touch] = PracticeGesture(side: side, intent: intent, movementEpoch: engine.contactSerial,
         shotEpoch: engine.shotGestureEpoch(side), allowsDrop: engine.canDrawDrop(side),
-        movementGain: engine.quickNetFeet(side) ? 1.8 : 1,
         targetGuide: engine.swipeMovementGuide(side, onPlayer: intent == .shot),
-        movementOrigin: engine.players[side].pos, allowsApproach: engine.canFollowShot(side),
+        movementOrigin: engine.players[side].pos, allowsApproach: engine.offersSwipeApproach(side),
         incomingShortBall: engine.showsGoldenContact(side))
       applyTouch(touch)
     }

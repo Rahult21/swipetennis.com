@@ -25,12 +25,12 @@ final class PracticeGestureTests: XCTestCase {
         var drag = touch(receiving: receiving)
         XCTAssertNil(drag.update(at: court, screenPoint: screen, timestamp: 1.06))
         XCTAssertTrue(drag.needsHoldSample(at: 1.30))
-        let target = Vec(x: 4, y: origin.y + direction * 2.4)
+        let target = Vec(x: 4, y: origin.y + direction * 1.4)
         XCTAssertEqual(drag.update(at: court, screenPoint: screen, timestamp: 1.30), .position(target))
         XCTAssertNil(drag.previewDelta)
         XCTAssertEqual(drag.runPace, 0.8 * (1 + (40 / 0.30 - 340) / 1050), accuracy: 0.001)
         let turn = drag.update(at: Vec(x: -1, y: court.y), screenPoint: Vec(x: -25, y: screen.y), timestamp: 1.45)
-        XCTAssertEqual(turn, .position(Vec(x: 2.8, y: target.y)))
+        XCTAssertEqual(turn, .position(Vec(x: 3.3, y: target.y)))
         XCTAssertNil(drag.update(at: Vec(x: -1, y: court.y), screenPoint: Vec(x: -25, y: screen.y), ended: true, timestamp: 1.48))
       }
       var fastOutgoing = touch(receiving: false)
@@ -53,22 +53,22 @@ final class PracticeGestureTests: XCTestCase {
       let command = CupInput(.position(to), shotEpoch: nil, movementEpoch: epoch, runPace: 0.7)
       let encoded = try JSONEncoder().encode(command)
       try JSONDecoder().decode(CupInput.self, from: encoded).apply(to: &game, side: side)
-      XCTAssertEqual(game.players[side].destination, to)
-      XCTAssertTrue(game.followingApproach[side])
-      XCTAssertEqual(game.players[side].runPace, 0.7)
+      XCTAssertEqual(game.players[side].destination,game.recoveryGuide(side))
+      XCTAssertFalse(game.followingApproach[side])
+      XCTAssertEqual(game.players[side].runPace,0.75)
       game.launch(1-side, aim: game.players[side].pos, kind: .line)
       let adjust = Vec(x: 3, y: game.players[side].pos.y)
       game.apply(.position(adjust), side: side, movementEpoch: epoch)
       XCTAssertNotEqual(game.players[side].destination, adjust)
       game.apply(.position(adjust), side: side, movementEpoch: game.contactSerial)
-      XCTAssertEqual(game.players[side].destination, adjust)
+      XCTAssertEqual(game.players[side].destination,game.contactGuide(side))
       XCTAssertFalse(game.followingApproach[side])
       XCTAssertNil(game.players[side].swingStrength)
       let f = try XCTUnwrap(game.flight)
       let entry = game.contactWindow(side)?.entry ?? 1
       game.flight?.elapsed = f.time(at: entry) - 0.1
       game.apply(.position(to), side: side, movementEpoch: game.contactSerial)
-      XCTAssertEqual(game.players[side].destination, adjust)
+      XCTAssertEqual(game.players[side].destination,game.contactGuide(side))
       game.apply(.shotSwipe(Vec(x: 0, y: -90)), side: side, shotEpoch: game.shotGestureEpoch(side))
       XCTAssertNotNil(game.players[side].swingStrength)
     }
@@ -102,7 +102,7 @@ final class PracticeGestureTests: XCTestCase {
     }
   }
 
-  func testGuideTapAndOppositeSwipeDoNotStartAGuidedRun() {
+  func testSmallTapStaysATapAndOppositeMovementSwipeStillGoesToYellow() {
     let guide = MovementGuide(kind: .receive, from: .zero, to: Vec(x: 4, y: 0))
     var tap = PracticeGesture(side: 0, targetGuide: guide)
     _ = tap.update(at: .zero, screenPoint: .zero)
@@ -110,7 +110,7 @@ final class PracticeGestureTests: XCTestCase {
     XCTAssertEqual(tap.update(at: .zero, screenPoint: .zero, ended: true), .courtTap(.zero))
     var wrong = PracticeGesture(side: 0, targetGuide: guide)
     _ = wrong.update(at: .zero, screenPoint: .zero)
-    XCTAssertNil(wrong.update(at: Vec(x: -0.2, y: 0), screenPoint: Vec(x: -12, y: 0)))
+    XCTAssertEqual(wrong.update(at: Vec(x: -0.2, y: 0), screenPoint: Vec(x: -12, y: 0)),.guidedMove(.receive))
   }
 
   func testSlowDragNearYellowStaysLockedThroughFingerLift() {
@@ -192,23 +192,22 @@ final class PracticeGestureTests: XCTestCase {
       let left = Vec(x: -facing, y: -facing)
       let first = try XCTUnwrap(drag.update(at: up, timestamp: 0.10))
       CupInput(first, shotEpoch: nil, movementEpoch: epoch).apply(to: &game, side: side)
-      XCTAssertEqual(game.players[side].destination, Vec(x: origin.x, y: origin.y - 1.5 * facing))
+      XCTAssertEqual(game.players[side].destination, Vec(x: origin.x, y: origin.y - 0.70 * facing))
       let turn = try XCTUnwrap(drag.update(at: left, timestamp: 0.18))
       CupInput(turn, shotEpoch: nil, movementEpoch: epoch).apply(to: &game, side: side)
-      XCTAssertEqual(game.players[side].destination, Vec(x: origin.x - 1.5 * facing, y: origin.y - 1.5 * facing))
+      XCTAssertEqual(game.players[side].destination, Vec(x: origin.x - 0.70 * facing, y: origin.y - 0.70 * facing))
       XCTAssertNil(drag.update(at: left, ended: true, timestamp: 0.19))
     }
   }
 
-  func testHeldGuidedRunCanTurnIntoFreeMovement() {
+  func testHeldGuidedRunIgnoresFingerReversal() {
     let origin = Vec(x: 4, y: 22)
     let guide = MovementGuide(kind: .receive, from: origin, to: Vec(x: 4, y: 18))
     var drag = PracticeGesture(side: 0, targetGuide: guide, movementOrigin: origin)
     _ = drag.update(at: .zero)
     XCTAssertEqual(drag.update(at: Vec(x: 0, y: -0.4)), .guidedMove(.receive))
     XCTAssertNil(drag.update(at: Vec(x: 0, y: -0.8)))
-    XCTAssertEqual(drag.update(at: Vec(x: -1, y: -0.8), playerPosition: Vec(x: 4, y: 19)),
-      .move(Vec(x: 2.5, y: 19)))
+    XCTAssertNil(drag.update(at: Vec(x: -1, y: -0.8), playerPosition: Vec(x: 4, y: 19)))
   }
 
   func testShotDirectionTracksSelectedAimAndFadesOnOpponentContactOrTimeout() throws {
@@ -433,7 +432,7 @@ final class PracticeGestureTests: XCTestCase {
       XCTAssertEqual(game.flight?.hitter,side)
       XCTAssertNil(game.flight?.fault)
       let from = game.players[side].pos
-      var approach = PracticeGesture(side:side,intent:.rally,movementOrigin:from,allowsApproach:game.canFollowShot(side))
+      var approach = PracticeGesture(side:side,intent:.rally,movementOrigin:from,allowsApproach:game.offersSwipeApproach(side))
       _ = approach.update(at:from,screenPoint:.zero,timestamp:0)
       let forward = try XCTUnwrap(approach.update(at:Vec(x:from.x,y:from.y+sign),screenPoint:Vec(x:0,y:sign*24),ended:true,timestamp:0.08))
       game.apply(forward,side:side,movementEpoch:game.contactSerial)
@@ -442,14 +441,14 @@ final class PracticeGestureTests: XCTestCase {
     }
   }
 
-  func testForwardCourtSwipeApproachesAfterAnyShotWithoutSelectingLine() {
+  func testMisdirectedForwardSwipeAfterABaselineShotStillRecoversToWhite() {
     var engine = PracticeEngine(settings: .init(allCourtTraining: false))
     engine.phase = .live
     engine.launch(0, aim: Vec(x: 1.5, y: 2), kind: .cross)
     engine.swipeCourt(0, delta: Vec(x: 0, y: -3))
-    XCTAssertTrue(engine.followingApproach[0])
-    XCTAssertTrue(engine.attacking[0])
-    XCTAssertLessThan(engine.players[0].destination.y, 18)
+    XCTAssertFalse(engine.followingApproach[0])
+    XCTAssertFalse(engine.attacking[0])
+    XCTAssertEqual(engine.players[0].destination,engine.recoveryGuide(0))
     XCTAssertEqual(engine.flight?.kind, .cross)
     XCTAssertFalse(engine.flight!.trainingApproach)
   }

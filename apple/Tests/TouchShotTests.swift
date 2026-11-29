@@ -110,9 +110,9 @@ final class TouchShotTests: XCTestCase {
       var drop = try XCTUnwrap(engine.flight)
       XCTAssertEqual(abs(drop.landing.y - PracticeEngine.net), 1.6, accuracy: 0.00001)
       XCTAssertNil(BallContactWindow.overheadTarget(flight: drop, side: 1 - side))
-      drop.elapsed = drop.duration * 0.9
+      drop.elapsed = drop.time(at:0.9)
       XCTAssertEqual(drop.height, 0.28, accuracy: 0.00001)
-      drop.elapsed = drop.duration
+      drop.elapsed = drop.time(at:1)
       XCTAssertEqual(drop.height, 0, accuracy: 0.00001)
       let aim = PracticeEngine.preset(side, .cross, position)
       engine.launch(side, aim: aim, kind: .cross)
@@ -134,7 +134,8 @@ final class TouchShotTests: XCTestCase {
           engine.phase = .live
           engine.pointResolution = nil
           engine.players[0].pos = Vec(x: 2, y: 22)
-          engine.players[1].pos = Vec(x: 2, y: -1)
+          engine.flight = nil
+          engine.players[1].pos = Vec(x:2,y:6.5)
           engine.players[1].destination = engine.players[1].pos
           engine.players[1].velocity = .zero
           let start = engine.players[1].pos
@@ -164,7 +165,7 @@ final class TouchShotTests: XCTestCase {
       for style in BotStyle.allCases {
         var engine = PracticeEngine(settings: .init(difficulty: difficulty, style: style))
         engine.phase = .live
-        engine.players[1].pos = Vec(x: -0.8, y: 8)
+        engine.players[1].pos = Vec(x:4.5,y:1.0)
         engine.players[1].destination = engine.players[1].pos
         engine.launch(0, aim: Vec(x: 6.83, y: 1.8), kind: .slice)
         for _ in 0..<1200 where engine.phase == .live && engine.flight?.hitter == 0 {

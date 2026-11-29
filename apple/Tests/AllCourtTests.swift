@@ -8,7 +8,7 @@ final class AllCourtTests: XCTestCase {
     engine.phase = .live
     engine.players[0].pos = Vec(x: x, y: bounceY + 1.1)
     engine.players[0].destination = engine.players[0].pos
-    engine.players[1].pos = Vec(x: PracticeEngine.width - x, y: style == .volley ? 8 : -0.8)
+    engine.players[1].pos = Vec(x: PracticeEngine.width / 2, y: style == .volley ? 1.4 : -0.8)
     engine.players[1].destination = engine.players[1].pos
     engine.flight = BallFlight(
       from: engine.players[1].pos,
@@ -23,13 +23,15 @@ final class AllCourtTests: XCTestCase {
   func testCleanLineApproachProducesReachableEasyVolleyAcrossStyles() {
     for style in BotStyle.allCases {
       for x in [1.5, 6.7] {
-        var engine = approach(style: style, x: x)
+        // The attacker steps in from a short ball. Both athletes can cover
+        // the route at match pace before the feed arrives.
+        var engine = approach(style: style, x: x, bounceY: 18.5)
         XCTAssertTrue(engine.flight!.trainingApproach)
         XCTAssertNil(engine.flight!.fault)
         XCTAssertEqual(engine.flight!.landing.x, x, accuracy: 0.000001)
         XCTAssertFalse(engine.attacking[0])
         XCTAssertFalse(engine.followingApproach[0])
-        XCTAssertFalse(engine.approachAvailable[0])
+        XCTAssertTrue(engine.approachAvailable[0])
         engine.swipeCourt(0, delta: Vec(x: 0, y: -2))
         XCTAssertTrue(engine.attacking[0] && engine.followingApproach[0])
         XCTAssertLessThan(engine.players[0].destination.y, 18.285)

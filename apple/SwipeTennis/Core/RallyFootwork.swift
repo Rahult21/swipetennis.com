@@ -42,19 +42,20 @@ extension PracticeEngine {
     let effort = bot ? (chasing ? 1+0.5*clamp((distance-2)/5,0,1) : 1) : p.runPace ?? 1
     let gait: Double
     if !bot && p.receiveFlight == contactSerial {
-      gait = p.swingStrength != nil && showsGoldenContact(side) ? 1.5 : 1
+      gait = clamp(effort,0.80,1.25)*(p.swingStrength != nil && showsGoldenContact(side) ? 1.25 : 1)
     }
     else if bot { gait = min(1,0.90*effort) }
     else if quickNetFeet(side) { gait = 2*min(1,effort) }
     else { gait = (showsGoldenContact(side) ? 1.5 : 1)*clamp(effort,0.6,1.5) }
     let fatigue = 0.70+0.30*min(1,p.energyLevel/0.9)
     let turning = flight?.receiverWrongFooted == true && flight?.hitter == 1-side && phase == .live
-    let base = bot ? settings.opponentRunSpeed(chasingDrop:flight?.hitter == 0 && flight?.kind == .drop) : 6
+    let base = bot ? settings.opponentRunSpeed(chasingDrop:flight?.hitter == 0 && flight?.kind == .drop) : 3.65
     let forwardVelocity = p.velocity.x*(target.x-p.pos.x)+p.velocity.y*(target.y-p.pos.y)
     let braking = p.velocity.length > 1 && (forwardVelocity < 0 || distance < p.velocity.length*p.velocity.length/18)
     let traction = settings.surface == .clay ? (braking ? 0.71 : 0.96) : settings.surface == .hard ? 1.07 : (braking ? 0.89 : 1)
     let acceleration = 11*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
-    return (base*gait*fatigue*(turning ? 0.6 : 1),acceleration,effort)
+    let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),MatchPace.run.lowerBound,MatchPace.run.upperBound)
+    return (pace,acceleration,effort)
   }
 
   /// Horizontal distance a runner can cover before a specific ball arrives.
@@ -94,7 +95,7 @@ extension PracticeEngine {
     if side == 0 || settings.local { landing.y = receivingDepth(landing.y,side:side) }
     let travel = p.pos.distance(to:landing)
     guard landing.distance(to:target) <= 0.91,
-          remaining <= max(0.34,0.16+travel/5.2), travel <= 7.1*remaining else { return }
+          remaining <= max(0.34,0.16+travel/MatchPace.run.upperBound), travel <= MatchPace.run.upperBound*remaining else { return }
     players[side].netEffort = NetEffort(stroke:.jumpLob,serial:contactSerial,startTime:time-dt,
       impactTime:time-dt+remaining,progress:impact,from:p.pos,landing:landing,target:ball,
       reachable:true,afterBounce:true,entryVelocity:p.velocity)
@@ -124,8 +125,9 @@ extension PracticeEngine {
     let ahead = (p.pos.y - to.y) * (side == 0 ? 1.0 : -1.0)
     guard guided || ahead >= -0.15 || abs(to.x - p.pos.x) >= abs(ahead) else { return }
     players[side].diveDecision = contactSerial
-    let landing = Self.own(side, Vec(x: to.x - (to.x - p.pos.x) * 0.62 / gap,
-                                    y: to.y - (to.y - p.pos.y) * 0.62 / gap))
+    let landing = Self.own(side, Vec(x: to.x - (to.x - p.pos.x) * 0.76 / gap,
+                                    y: to.y - (to.y - p.pos.y) * 0.76 / gap))
+    guard gap-MatchPace.run.upperBound*remaining <= 1.25 else { return }
     players[side].netEffort = NetEffort(stroke: .dive, serial: contactSerial, startTime: time,
       impactTime: time + remaining, progress: 1, from: p.pos, landing: landing,
       target: impact, reachable: true, afterBounce: true)

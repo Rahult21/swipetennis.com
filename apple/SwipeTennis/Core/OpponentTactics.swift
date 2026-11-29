@@ -45,7 +45,9 @@ extension PracticeEngine {
     let ball = shot.reboundEnd
     let feet = players[1].pos
     let gap = feet.distance(to: ball)
-    let stride = min(1.12, max(0, gap - 0.85))
+    // Preserve room for the last reaching step. Running the feet all the way
+    // into the bounce leaves the racket trapped against the hip on a low lob.
+    let stride = min(gap,1.24)
     let run = Self.own(1, Vec(x: ball.x + (feet.x-ball.x)*stride/max(0.001,gap),
                               y: ball.y + (feet.y-ball.y)*stride/max(0.001,gap)))
     shot.contact = ball

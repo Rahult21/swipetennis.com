@@ -133,7 +133,7 @@ final class PointReplayTests: XCTestCase {
       var feet = CourtFootwork()
       var centre = CourtPoint3D(2, 0, 2)
       var liftedLeft = false, liftedRight = false
-      let velocity = CourtPoint3D(2 * facing, 0, 3.5 * facing)
+      let velocity = CourtPoint3D(1.35 * facing,0,2.4 * facing)
       feet.advance(centre: centre, velocity: .zero, destination: centre,
         facing: facing, strideBias: .zero, dt: 0)
       for frame in 0..<300 {
@@ -250,6 +250,17 @@ final class PointReplayTests: XCTestCase {
     XCTAssertGreaterThan(loaded[.strings].x, loaded[.rightShoulder].x)
     XCTAssertLessThan(finish[.strings].x, finish[.leftShoulder].x)
     XCTAssertGreaterThan(finish[.strings].y, hit.point.y)
+  }
+
+  func testForehandWrapCarriesTheHandContinuouslyPastTheShoulder() throws {
+    let clip = try XCTUnwrap(StrokeStudioClip(.forehand))
+    var previous: CourtPoint3D?
+    for tick in 4...38 {
+      let pose = try XCTUnwrap(clip.frame(clip.contactTime+Double(tick)*PointReplay.tick)).near
+      let wrist = pose[.grip]-pose[.rightShoulder]
+      if let previous { XCTAssertLessThan(simd_distance(wrist,previous),0.105,"Follow-through frame \(tick)") }
+      previous = wrist
+    }
   }
 
   func testBothForehandsSetTheElbowHighDropTheHeadAndWrapAfterExtension() throws {

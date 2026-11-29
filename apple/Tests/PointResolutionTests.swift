@@ -198,8 +198,8 @@ final class PointResolutionTests: XCTestCase {
         var flight = try XCTUnwrap(game.flight)
         let rate = fault == "wide" || fault == "long" ? 1.25 : 1.0
         for progress in [0.1,0.4,0.8] {
-          flight.elapsed = flight.duration*progress/rate
-          XCTAssertEqual(flight.time(at:progress),flight.elapsed,accuracy:0.000001)
+          flight.elapsed = flight.time(at:progress)
+          XCTAssertEqual(flight.time(at:0.8),flight.duration*0.8/rate,accuracy:0.000001)
           XCTAssertEqual(flight.progress,progress,accuracy:0.000001)
         }
         XCTAssertLessThan(flight.position.distance(to:flight.landing),0.00001)

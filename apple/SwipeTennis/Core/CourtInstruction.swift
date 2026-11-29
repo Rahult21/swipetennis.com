@@ -54,7 +54,7 @@ extension PracticeEngine {
     if settings.local {
       return CourtInstruction(
         title: "Yellow: receive. White: recover.",
-        detail: "Flick in one direction to aim. Hold and drag slowly to position your player.", symbol: "person.2.fill")
+        detail: "Flick to aim your shot. Hold and drag to run toward yellow or recover to white.", symbol: "person.2.fill")
     }
     guard let flight else {
       return CourtInstruction(

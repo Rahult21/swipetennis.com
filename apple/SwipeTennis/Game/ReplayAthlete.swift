@@ -20,7 +20,7 @@ import UIKit
     self.side = side
     stamp = shadow
     footShadows = [shadow.clone(recursive:true),shadow.clone(recursive:true)]
-    racket = CourtRacket.make(color:kit.color)
+    racket = CourtRacket.make(finish:kit.racket)
     if let athlete { root.addChild(athlete.entity) }
     if let fallback { root.addChild(fallback.root) }
     root.addChild(racket); root.addChild(stamp)
@@ -100,7 +100,7 @@ import UIKit
       [0.19,0.045,0.122], [0.218,0.146,0.136], [0.216,0.195,0.12],
       [0.173,0.226,0.109], [0.087,0.259,0.074]])
     torso.addChild(ModelEntity(mesh: jersey, materials: [Self.jerseyMaterial(color: kit.color.tint, base: fabric)]))
-    if kit.model != .man { torso.scale = [0.92,1,0.98]; face.scale = [0.96,0.97,0.96] }
+    if kit.model.isWoman { torso.scale = [0.92,1,0.98]; face.scale = [0.96,0.97,0.96] }
     if kit.shirt == .polo {
       for sign: Float in [-1,1] {
         let collar = ModelEntity(mesh: .generateBox(size:[0.066,0.068,0.012],cornerRadius:0.009), materials:[white])
@@ -127,7 +127,7 @@ import UIKit
       }
       let fringe = ellipsoid(looseHair,[-0.020,0.065,-0.077],[0.078,0.020,0.035],hair)
       fringe.orientation = simd_quatf(angle:0.30,axis:[0,0,1])
-    } else if kit.model == .woman {
+    } else if kit.model.isWoman {
       ellipsoid(face, [0,0.032,0.096], [0.057,0.070,0.063], hair)
       ellipsoid(looseHair, [0,-0.05,0.125], [0.042,0.090,0.043], hair)
     }
@@ -296,7 +296,7 @@ import UIKit
       segment(limbs[j+1], foot + (k-foot)*0.33, foot + (k-foot)*0.37, 0.062)
       segment(limbs[j+2], k, foot, 0.066)
       segment(limbs[j+3], foot, foot + (k-foot) * 0.36, 0.060)
-      segment(limbs[j+4], s + (e-s) * 0.36, e, kit.model != .man ? 0.054 : 0.062)
+      segment(limbs[j+4], s + (e-s) * 0.36, e, kit.model.isWoman ? 0.054 : 0.062)
       segment(limbs[j+5], s, s + (e-s) * 0.46, 0.076)
       segment(limbs[j+6], e, hand, 0.048)
       segment(limbs[j+7], hand + (e-hand)*0.12, hand + (e-hand)*0.26, 0.045)

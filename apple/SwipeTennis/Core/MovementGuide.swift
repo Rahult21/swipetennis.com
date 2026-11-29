@@ -87,6 +87,12 @@ extension PracticeEngine {
     return !(splitTimed[side] && splitStarted[side] >= time - flight.elapsed && attacking[side])
   }
 
+  func offersSwipeApproach(_ side: Int) -> Bool {
+    guard canFollowShot(side), let flight else { return false }
+    return flight.returnedShortBall == true || flight.trainingApproach || demo != nil
+      || (side == 0 && !coach.approaches.isEmpty)
+  }
+
   mutating func followShot(_ side: Int) {
     guard canFollowShot(side), let flight else { return }
     if side == 0 { demo?.approached = true }
@@ -120,36 +126,40 @@ extension PracticeEngine {
     return side == 0 ? max(proposed, min(feet, ring)) : min(proposed, max(feet, ring))
   }
 
-  private mutating func positionDuringRally(_ side: Int, target: Vec, epoch: Int?, pace: Double?) {
-    guard phase == .live, epoch == contactSerial, let flight, flight.fault == nil, flight.power == nil,
-          committedRun(side) == nil else { return }
+  /// Resolve against the current exchange on the host, including a misdirected
+  /// swipe from a remote player. Once chosen, the route follows the moving ring.
+  @discardableResult
+  mutating func runToGuide(_ side: Int, pace: Double? = nil) -> Bool {
+    if contactGuide(side) != nil { receiveAtGuide(side) }
+    else if recoveryGuide(side) != nil { recover(side) }
+    else { return false }
+    if let pace { players[side].runPace = clamp(pace,0.75,1.25) }
+    return true
+  }
+
+  private mutating func positionDuringRally(_ side: Int, epoch: Int?, pace: Double?) {
+    guard phase == .live, epoch == contactSerial, let flight, flight.power == nil,
+          flight.fault == nil || outBallChaseTarget(side) != nil, committedRun(side) == nil else { return }
     let receiver = 1 - flight.hitter
     let contact = contactWindow(receiver)?.entry ?? 1
     guard flight.time(at: contact) - flight.elapsed > 0.16 else { return }
-    let to = Self.own(side, Vec(x: target.x, y: receivingDepth(target.y, side: side)))
-    let forward = (to.y - players[side].pos.y) * (side == 0 ? -1 : 1)
-    if canFollowShot(side) && forward >= 0.55 && abs(to.x - players[side].pos.x) <= forward {
-      if !followingApproach[side] { followShot(side) }
-      players[side].destination = to
-    } else {
-      move(side, to: to)
-    }
-    players[side].runPace = clamp(pace ?? 0.8, 0.6, 1.2)
+    runToGuide(side,pace:pace ?? 0.8)
   }
 
   mutating func apply(_ action: PracticeGestureAction, side: Int, shotEpoch: Int? = nil, movementEpoch: Int? = nil, runPace: Double? = nil, shotDistance: Double? = nil, displayedLanding: Vec? = nil) {
     guard !phase.isPlaying || side != 0 || (queuedPower == nil && flight?.power == nil) else { return }
     if case .shotSwipe = action, shotEpoch != shotGestureEpoch(side) { return }
     switch action {
-    case .position(let point): positionDuringRally(side, target: point, epoch: movementEpoch, pace: runPace)
+    case .position: positionDuringRally(side, epoch: movementEpoch, pace: runPace)
     case .move(let point):
       guard committedRun(side) == nil else { return }
       if let movementEpoch {
         guard movementEpoch == contactSerial, acceptsCourtMovement,
               flight?.fault == nil || outBallChaseTarget(side) != nil else { return }
-        players[side].runPace = clamp(runPace ?? 1,0.75,1.5)
-        move(side,to:point)
-      } else { steer(side,to:point) }
+      }
+      if !runToGuide(side,pace:runPace ?? 1) && flight?.fault == nil {
+        if movementEpoch != nil { move(side,to:point) } else { steer(side,to:point) }
+      }
     case .aim(let point): if canChooseShot(side) { players[side].aim = point }
     case .shot(let kind):
       if kind == .drop || kind == .slice { selectTouchShot(kind, side: side, epoch: shotEpoch, distance: shotDistance, displayedLanding: displayedLanding) }
@@ -160,18 +170,18 @@ extension PracticeEngine {
     case .run(let delta):
       guard committedRun(side) == nil else { return }
       guard movementEpoch == nil || movementEpoch == contactSerial else { return }
-      players[side].runPace = clamp(runPace ?? 1, 0.75, 1.5)
-      swipeCourt(side, delta: delta)
+      swipeCourt(side,delta:delta,pace:runPace ?? 1)
     case .shotSwipe(let delta): selectShotSwipe(delta, side: side, displayedLanding: displayedLanding)
     case .guidedMove(let kind):
       // Resolve against the live target: the ball may have moved since the swipe began.
       guard movementEpoch == nil || movementEpoch == contactSerial else { return }
-      players[side].runPace = clamp(runPace ?? 1, 0.75, 1.5)
       switch kind {
       case .receive: receiveAtGuide(side)
       case .approach: followShot(side)
       case .recover: if recoveryGuide(side) != nil { recover(side) }
       }
+      // A tap and a flick toward the same circle use the same running gait.
+      players[side].runPace = 1
     }
   }
 }

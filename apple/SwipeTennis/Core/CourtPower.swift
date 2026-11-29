@@ -67,16 +67,6 @@ extension PracticeEngine {
     flight?.opponentError = nil
     flight?.dropReachable = true
     flight?.missedChaseTarget = nil
-    // Give the receiver enough time to lift the feed for the overhead.
-    let chase = CourtTactics.travelTime(distance: players[1].pos.distance(to: intercept(1)),
-      speed: settings.opponentRunSpeed())
-    if var outgoing = flight {
-      let remaining = max(0.000001, 1 - outgoing.progress)
-      let fraction = outgoing.progress
-      outgoing.duration = max(outgoing.duration, (chase + 0.2) / remaining)
-      outgoing.elapsed = outgoing.time(at:fraction)
-      flight = outgoing
-    }
     reactAt = time
     players[0].destination = CourtTactics.netCoverage(side: 0, opponentContact: players[1].pos)
   }
@@ -104,7 +94,7 @@ extension PracticeEngine {
     let offset = smashAt != nil ? 0.31 : backhand ? -0.62 : 0.62
     let feet = Self.own(0, Vec(x: Double(ball.x) - offset, y: Double(ball.z) + 0.26))
     let timeToBall = flight.time(at:impact)-flight.elapsed
-    let travel = max(0.30, players[0].pos.distance(to: feet) / 8, timeToBall)
+    let travel = max(0.001,timeToBall)
     assist = AssistedContact(power: power, from: players[0].pos, feet: feet,
       impactProgress: impact, startProgress: flight.progress, travelTime: travel, backhand: backhand, setup: setup)
     players[0].destination = feet
@@ -114,22 +104,26 @@ extension PracticeEngine {
     guard var alignment = assist, var incoming = flight else { return }
     alignment.elapsed += dt
     let t = min(1, alignment.elapsed / alignment.travelTime)
-    let eased = StrokeAnimation.ease(t)
     let previous = players[0].pos
-    // Loop around the ball on the forehand, then step through the inside-out drive.
-    let loop = alignment.power == .rally && alignment.backhand != true
-      ? min(0.55, alignment.travelTime * 0.75) * pow(sin(.pi * t), 2) : 0
-    players[0].pos = Self.own(0, Vec(x: alignment.from.x + (alignment.feet.x - alignment.from.x) * eased - loop,
-      y: alignment.from.y + (alignment.feet.y - alignment.from.y) * eased + 0.65 * loop))
+    // Take an ordinary running step on the ball's clock. A distant pickup
+    // can still be missed when the power was armed too late.
+    let next = MatchPace.step(from:previous,toward:alignment.feet,during:dt)
+    players[0].pos = Self.own(0,next)
     players[0].velocity = Vec(x: (players[0].pos.x - previous.x) / max(0.00001, dt),
       y: (players[0].pos.y - previous.y) / max(0.00001, dt))
-    let progress = alignment.startProgress + (alignment.impactProgress - alignment.startProgress) * t
-    if incoming.progress < 0.8 && progress >= 0.8 { bounceSerial += 1 }
-    incoming.elapsed = incoming.time(at:progress)
+    let before = incoming.progress
+    incoming.elapsed = min(incoming.time(at:alignment.impactProgress),incoming.elapsed+dt)
+    if before < 0.8 && incoming.progress >= 0.8 { bounceSerial += 1 }
     flight = incoming
     ball = incoming.position
     assist = alignment
     guard t >= 1 else { return }
+    if players[0].pos.distance(to:incoming.position) > 1.12 {
+      assist = nil
+      queuedPower = nil
+      end(1,reason:"The return was out of reach.",tip:"Start toward yellow earlier.",random:random)
+      return
+    }
     players[0].velocity = .zero
     if alignment.setup == true {
       launch(0, aim: Vec(x: Self.width/2, y: 2.5), kind: .cross)
@@ -153,7 +147,7 @@ extension PracticeEngine {
   mutating func commitPowerFlight(_ power: CourtPower, random: () -> Double) {
     guard var shot = flight else { return }
     shot.power = power
-    if power != .ace { shot.duration /= 1.5 }
+    if power != .ace { shot.setRallySpeed(mph:50) }
     if power == .overhead {
       // The rebound clears the receiver before continuing behind the baseline.
       shot.contact = shot.landing.projected(from:shot.launchPosition,toDepth:-3)

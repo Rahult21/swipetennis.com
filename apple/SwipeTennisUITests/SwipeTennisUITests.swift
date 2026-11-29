@@ -422,6 +422,39 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
   }
 
+  func testTourRosterAndEquipmentPersistIntoTheLockerPreview() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    app.launch()
+    app.buttons["playerOutfits"].tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    for (key,name) in [("Woman","Asha"),("Mara","Mara"),("Icon player","Icon player"),("Man","Theo"),("Ilan","Ilan"),("Nico","Nico")] {
+      let button = app.buttons[key]
+      XCTAssertTrue(button.waitForExistence(timeout:8))
+      button.tap()
+      XCTAssertTrue(button.isSelected)
+      let fitted = XCTNSPredicateExpectation(
+        predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@",name,"Front view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:20),.completed)
+    }
+    let choices = [
+      ("kitOutfit",["Saltline Club","Cay Current","Clay Finch","Iris Relay","Vesper Court"]),
+      ("kitRacket",["Nightjar 98","Cayline 100","Redwing Tour","Iris Orbit","Glacier Six"]),
+      ("kitShoes",["Chalkstep One","Emberstride","Tidecourt","Lilac Sprint","Midnight Rally"])
+    ]
+    for (identifier,names) in choices {
+      let picker = app.buttons[identifier]
+      for _ in 0..<3 where !picker.isHittable { app.swipeUp() }
+      picker.tap()
+      for name in names { XCTAssertTrue(app.buttons[name].exists,name) }
+      app.buttons[names.last!].tap()
+    }
+    app.navigationBars.buttons.element(boundBy:0).tap()
+    app.buttons["playerOutfits"].tap()
+    XCTAssertTrue(app.buttons["Nico"].isSelected)
+    for (_,names) in choices { XCTAssertTrue(preview.label.contains(names.last!)) }
+  }
+
   func testLockerRoomChangesKitAndKeepsItWhenReopened() {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1", "YES"]

@@ -38,7 +38,53 @@ enum KitBottomColor: String, CaseIterable { case graphite = "Graphite", white = 
 
 enum Wristband: String, CaseIterable { case chalk = "White", match = "Match shirt", none = "None" }
 
+enum MatchOutfit: String, CaseIterable {
+  case saltline = "Saltline Club", cay = "Cay Current", ember = "Clay Finch"
+  case iris = "Iris Relay", navy = "Vesper Court"
+
+  var cut: TennisKit {
+    switch self {
+    case .saltline, .navy: return .polo
+    case .cay, .iris: return .sleeveless
+    case .ember: return .crew
+    }
+  }
+  var color: KitColor {
+    switch self {
+    case .saltline: return .white
+    case .cay: return .tide
+    case .ember: return .ember
+    case .iris: return .violet
+    case .navy: return .navy
+    }
+  }
+  var bottom: KitBottomColor { self == .navy || self == .ember ? .white : .match }
+}
+
+enum CourtShoe: String, CaseIterable {
+  case chalk = "Chalkstep One", coral = "Emberstride", tide = "Tidecourt"
+  case lilac = "Lilac Sprint", midnight = "Midnight Rally"
+  var texture: String { self == .chalk ? "CourtShoes.jpg" : "Shoe-"+rawValue+".jpg" }
+}
+
+enum RacketFinish: String, CaseIterable {
+  case classic = "Nightjar 98", cay = "Cayline 100", ember = "Redwing Tour"
+  case iris = "Iris Orbit", frost = "Glacier Six"
+  var color: KitColor {
+    switch self {
+    case .classic: return .navy
+    case .cay: return .tide
+    case .ember: return .ember
+    case .iris: return .violet
+    case .frost: return .white
+    }
+  }
+}
+
 struct AthleteKit {
+  var shoe = CourtShoe.chalk
+  var racket = RacketFinish.classic
+  var outfit: MatchOutfit?
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
   var skort = false
@@ -48,7 +94,7 @@ struct AthleteKit {
     let d = UserDefaults.standard
     let selfModel = AthleteModel(rawValue: d.string(forKey:"athleteModel") ?? "") ?? .woman
     let local = side == localSide
-    let model: AthleteModel = local ? selfModel : (selfModel == .man ? .woman : .man)
+    let model: AthleteModel = local ? selfModel : (selfModel.isWoman ? .man : .woman)
     let kit = Self.tour(model)
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
@@ -56,7 +102,10 @@ struct AthleteKit {
       return Self(bottomColor:kit.bottomColor,skort:kit.skort,skinTone:.umber,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
-    return Self(bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
+    return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,
+                racket:RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic,
+                outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? ""),
+                bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
                 wristband:Wristband(rawValue:d.string(forKey:"kitWrist") ?? "") ?? kit.wristband,
                 skort:d.object(forKey:"kitSkort") == nil ? kit.skort : d.bool(forKey:"kitSkort"),
                 skinTone:SkinTone(rawValue:d.string(forKey:"kitSkin") ?? "") ?? kit.skinTone,model:model,
@@ -69,8 +118,15 @@ struct AthleteKit {
     if model == .iconPlayer {
       return Self(bottomColor:.white,skort:true,skinTone:.honey,model:model,shirt:.polo,color:.white,prop:.plain)
     }
-    let dress = model == .woman
-    return Self(bottomColor:dress ? .match : .graphite,skort:dress,model:model,
+    let dress = model.isWoman
+    let tone: SkinTone
+    switch model {
+    case .mara: tone = .espresso
+    case .ilan: tone = .honey
+    case .nico: tone = .umber
+    default: tone = .bronze
+    }
+    return Self(bottomColor:dress ? .match : .graphite,skort:dress,skinTone:tone,model:model,
                 shirt:dress ? .sleeveless : .polo,color:dress ? .tide : .navy,prop:.plain)
   }
 }
@@ -91,6 +147,9 @@ struct LockerRoom: View {
   @AppStorage("kitSkin") private var savedSkin: String?
   @AppStorage("kitBottomColor") private var savedBottoms: String?
   @AppStorage("kitWrist") private var wristband = Wristband.chalk.rawValue
+  @AppStorage("kitRacket") private var racket = RacketFinish.classic.rawValue
+  @AppStorage("kitShoes") private var shoe = CourtShoe.chalk.rawValue
+  @AppStorage("tourOutfit") private var outfit: String?
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
@@ -103,11 +162,22 @@ struct LockerRoom: View {
   private var skort: Bool { savedSkort ?? tour.skort }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
-  private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort)] }
+  private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
   var body: some View {
     Form {
       Section("Your player") {
-        Picker("Athlete", selection:$model) { ForEach(AthleteModel.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }.pickerStyle(.segmented)
+        ForEach([true,false],id:\.self) { women in
+          HStack {
+            Text(women ? "Women" : "Men").font(.subheadline)
+            Spacer()
+            ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { athlete in
+              Button(athlete.displayName) { model = athlete.rawValue }
+                .accessibilityIdentifier(athlete.rawValue)
+                .buttonStyle(.bordered).tint(model == athlete.rawValue ? .accentColor : .secondary)
+                .accessibilityAddTraits(model == athlete.rawValue ? .isSelected : [])
+            }
+          }
+        }
       }
       Section {
         Group {
@@ -123,7 +193,7 @@ struct LockerRoom: View {
                 .onEnded { orbit += Float($0.translation.width) * 0.012 })
           }
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel("\(model), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop)")
+          .accessibilityLabel("\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfit ?? "individual pieces"), \(racket), \(shoe)")
           .accessibilityValue(previewReady ? angle.rawValue + " view" : "Loading")
           .accessibilityIdentifier("kitPreview")
           .onChange(of:appearance) { _,_ in previewReady = false }
@@ -132,6 +202,23 @@ struct LockerRoom: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
+      Section("Match kit") {
+        Picker("Dress & outfit", selection:Binding(
+          get: { outfit ?? "" },
+          set: { value in
+            outfit = value
+            guard let look = MatchOutfit(rawValue:value) else { return }
+            savedShirt = look.cut.rawValue
+            savedSkort = tour.model.isWoman
+            savedColor = look.color.rawValue
+            savedBottoms = look.bottom.rawValue
+          })) {
+          Text("Individual pieces").tag("")
+          ForEach(MatchOutfit.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
+        }.accessibilityIdentifier("kitOutfit")
+        Picker("Racquet",selection:$racket) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitRacket")
+        Picker("Shoes",selection:$shoe) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
+      }
       Section("Outfit") {
         Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
           ForEach(SkinTone.allCases, id: \.self) { tone in

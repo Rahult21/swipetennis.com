@@ -5,10 +5,12 @@ SOURCE_DIR holds base.obj, default.mhskel, default_weights.mhw and the targets
 listed in athlete_targets(). The converter only reads the supplied assets.
 """
 import argparse
+import ast
 from collections import defaultdict
 from dataclasses import dataclass
 import json
 import math
+import re
 from pathlib import Path
 import subprocess
 import shutil
@@ -39,6 +41,38 @@ def vector(point):
 
 def array(items):
     return "[" + ", ".join(items) + "]"
+
+
+def sculpt_mesh(mesh, shape):
+    """Move points and transform their authored smooth normals with the same sculpt."""
+    row = re.search(r"point3f\[\] points = (\[.*?\])", mesh)
+    normals_row = re.search(r"normal3f\[\] normals = (\[.*?\])", mesh)
+    points = ast.literal_eval(row[1])
+    normals = ast.literal_eval(normals_row[1])
+    posed = [shape(p) for p in points]
+
+    def cross(a, b):
+        return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
+
+    result = []
+    for p, q, n in zip(points, posed, normals):
+        if p == q:
+            result.append(n)
+            continue
+        # The columns of the cofactor matrix transform a surface normal while
+        # preserving its smoothing across duplicated material and UV boundaries.
+        columns = []
+        for axis in range(3):
+            sample = list(p)
+            sample[axis] += 0.00002
+            moved = shape(sample)
+            columns.append([(after-before)/0.00002 for after,before in zip(moved,q)])
+        columns = [cross(columns[1],columns[2]), cross(columns[2],columns[0]), cross(columns[0],columns[1])]
+        direction = [sum(columns[i][j]*n[i] for i in range(3)) for j in range(3)]
+        length = math.sqrt(sum(v*v for v in direction))
+        result.append([v/length for v in direction] if length > 0.00001 else n)
+    mesh = mesh.replace(row[0], "point3f[] points = "+array(map(vector,posed)), 1)
+    return mesh.replace(normals_row[0], "normal3f[] normals = "+array(map(vector,result)), 1)
 
 
 class Obj:
@@ -370,6 +404,32 @@ class Athlete:
                     args.append(str(mask))
                 subprocess.run(args,check=True)
 
+    def fitted_hair(self, style, bones, output_texture):
+        """Fit a licensed hair mesh and keep the strand texture's alpha channel."""
+        self.proxy("hair", style, "Hair")
+        folder = f"hair/{style}/"
+        material = self.archive.read(f"{folder}{style}.mhmat").decode()
+        diffuse = re.search(r"^diffuseTexture\s+(\S+)", material, re.M)[1]
+        with TemporaryDirectory() as tmp:
+            raw = Path(tmp)/"strands.png"
+            raw.write_bytes(self.archive.read(folder+diffuse))
+            subprocess.run(["sips","-Z","768",raw,"--out",output_texture],
+                           stdout=subprocess.DEVNULL,check=True)
+        mesh = self.parts["Hair"].usd(bones)
+        if style == "afro01":
+            # Separated curl cards share the lighting of the whole mass.
+            # Independent face normals would light the edges as a square grid.
+            head = self.anchors["head"]
+            normals = []
+            for v in self.parts["Hair"].vertices:
+                x,y,z = world(v.position)
+                radial = (x/.095,(y-head[1]-.072)/.105,(z-head[2])/.115)
+                length = math.sqrt(sum(a*a for a in radial)) or 1
+                normals.append(vector(a/length for a in radial))
+            mesh = re.sub(r"(normal3f\[\] normals = )\[.*?\]",
+                          lambda match:match[1]+array(normals),mesh,count=1)
+        return mesh
+
     def emit(self, name, vertices):
         if name in ("Shorts", "Skort"):
             cloth = []
@@ -430,6 +490,36 @@ class Athlete:
                 mapped[i] = (point[0],point[1],point[2]-clearance*10)
                 skinning.append({"head":1-hangs,"tailBase":hangs*(1-tip),
                                  "tailTip":hangs*tip*.55,"chest":hangs*tip*.45})
+                if name == "bob01":
+                    # Long cheek and nape layers move independently of the
+                    # scalp. Ease the waves in below the part so it stays fitted.
+                    loose = min(1,max(0,(head[1]+.108-y)/.164))
+                    end = loose*loose*(3-2*loose)
+                    angle = math.atan2(x,head[2]-z)
+                    wave = (.017*math.sin(54*(y-head[1])+angle*2.5)
+                            + .003*math.sin(88*(y-head[1])-angle*3))*end
+                    x += math.sin(angle)*wave
+                    z -= math.cos(angle)*wave
+                    # Sweep the fringe out toward the temple before it drops
+                    # below the brow. Longer layers frame the cheek and collar.
+                    front = min(1,max(0,(head[2]-z-.038)/.064))
+                    middle = max(0,1-(abs(x)/.084)**2)
+                    fringe = front*middle
+                    y += max(0,head[1]+.111-y)*.79*fringe
+                    x += .016*fringe*min(1,max(0,(head[1]+.11-y)/.07))
+                    y -= (.119+.014*math.sin(7*angle)+.009*math.cos(11*angle))*end*(1-fringe)
+                    brow = self.anchors["lidTopR"][1]+.023-.12*x+.004*math.sin(86*x+.6)
+                    face = max(0,min(1,(-z-.076)/.042))
+                    temple = max(0,min(1,(.076-abs(x))/.029))
+                    clear = face*temple*temple*(3-2*temple)
+                    if y < brow:
+                        # Let the low end sweep around the temple as the
+                        # front layers tuck up above the eyes.
+                        x += min(.025,brow-y)*clear
+                        y += (brow-y)*.94*clear
+                    mapped[i] = (-10*x,10*(y-.88),-10*z)
+                    skinning[-1] = {"head":.86*(1-end),"crown":.14*(1-end),
+                                    "tailBase":.76*end,"tailTip":.24*end}
                 if self.model == "male":
                     loose = min(.85,max(0.,(y-head[1]-.068)/.075))
                     skinning[-1] = {"head":1-loose,"crown":loose}
@@ -477,9 +567,14 @@ class Athlete:
                               for weights in skinning]
             self.fit_kit_weights(mesh, mapped, skinning, groups)
             for i, (x,y,z) in enumerate(mapped):
-                if groups.get(i) != "top":
-                    continue
                 height = world(mapped[i])[1]
+                if groups.get(i) != "top":
+                    # The waistband sits under the shirt. Allow for the twist
+                    # between the trunk and a lifted leg without narrowing the legs.
+                    tuck = max(0,min(1,(height-hip+.028)/.075))
+                    tuck = tuck*tuck*(3-2*tuck)
+                    mapped[i] = (x*(1-.12*tuck),y,z*(1-.17*tuck))
+                    continue
                 taper = math.exp(-((height-waist)/.115)**2)
                 fit = .095 if self.model == "female" else .060
                 hem_lift = max(0, min(1, (waist-height)/(waist-hip)))
@@ -703,6 +798,12 @@ class Athlete:
                 lip = -.003 if depth == 0 else .003
                 x = (x+lip*math.sin(t))*(1-drape) + (width+flare)*math.sin(t)*drape
                 z = (z-lip*math.cos(t))*(1-drape) + (cz-(rz+flare)*math.cos(t))*drape
+                # Tuck the hidden waistband inside the moving top. Release
+                # the fabric below the shirt hem so the outer pleats can flare.
+                tuck = max(0,min(1,(.174-depth)/.072))
+                tuck = tuck*tuck*(3-2*tuck)
+                x *= 1-.14*tuck
+                z = center_z+(z-center_z)*(1-.17*tuck)
                 weights = combined([(1-drape,seam.weights),(drape,leg)])
                 row.append(vertex((x,waist-depth,z),(i/64,depth),weights))
             rows.append(row)
@@ -769,12 +870,25 @@ class Athlete:
         self.proxy("eyebrows",self.brow,"Brows")
         self.proxy("eyelashes","eyelashes03","Lashes")
         self.proxy("teeth","teeth_base","Teeth")
-        arm_axes = {}
+        arms = {}
         for side in "LR":
-            shoulder, elbow = (self.anchors[joint+side] for joint in ("upperArm", "forearm"))
-            direction = [b-a for a,b in zip(shoulder,elbow)]
-            length = math.sqrt(sum(d*d for d in direction))
-            arm_axes[side] = [d/length for d in direction]
+            a, b = self.anchors["upperArm"+side], self.anchors["forearm"+side]
+            length = math.dist(a,b)
+            arms[side] = (a,tuple((q-p)/length for p,q in zip(a,b)),length)
+
+        def sleeve_position(point, side):
+            socket, axis, length = arms[side]
+            along = sum((p-s)*d for p,s,d in zip(point,socket,axis))
+            return along/length, tuple(s+along*d for s,d in zip(socket,axis))
+
+        def under_cuff(v, side):
+            point = world(v.position)
+            along, center = sleeve_position(point,side)
+            inset = max(0,min(1,(.68-along)/.18))
+            inset = .32*inset*inset*(3-2*inset)
+            x,y,z = (a+(b-a)*inset for a,b in zip(point,center))
+            return Vertex((-10*x,10*(y-.88),-10*z),v.uv,v.weights)
+
         for group, face in self.base.faces:
             if group != "body":
                 continue
@@ -795,12 +909,20 @@ class Athlete:
             if hip-self.shorts_length+.065 < y < shoulder-.163 and abs(x)<.205:
                 continue
             side = "L" if x < 0 else "R"
-            socket = self.anchors["upperArm"+side]
-            along = sum((p-s)*d for p,s,d in zip(position,socket,arm_axes[side]))
             covered = all(i in self.under_kit for i in ids)
             name = "CrewSkin" if upper_kit else "Skin"
-            if y > shoulder-.18 and y < self.anchors["neck"][1]+.025 and along < .080 and covered:
+            # Sleeved kit uses the clothing author's body-face mask all the
+            # way to the cuff. Extra upper-arm faces can push through the
+            # underarm when a raised shoulder twists. The tank has its own skin.
+            if upper_kit and covered and y < self.anchors["neck"][1]+.025:
                 continue
+            if upper_kit:
+                along, center = sleeve_position(position,side)
+                inside_sleeve = math.dist(position,center) < .105
+                if inside_sleeve and -.10 < along < .46:
+                    continue
+                if inside_sleeve and .39 < along < .73:
+                    vs = [under_cuff(v,side) for v in vs]
             # Taper hidden thigh skin into the leg opening to give the cloth
             # room on a planted bend without shortening the exposed thigh.
             if y < hip and abs(x) < .28:

@@ -63,7 +63,7 @@ final class ShotRiskAndServeTests: XCTestCase {
       XCTAssertEqual(game.flight?.receiverWrongFooted, true)
       game.players[1].destination = Vec(x: 4 - 5 * direction, y: 0)
       for _ in 0..<90 { game.updateFootwork(1 / 120) }
-      XCTAssertEqual(game.players[1].velocity.length, 0.6 * game.settings.opponentRunSpeed(), accuracy: 0.05)
+      XCTAssertEqual(game.players[1].velocity.length, max(6*0.44704,0.6*game.settings.opponentRunSpeed()),accuracy:0.05)
       game.launch(0, aim: behind, kind: .cross)
       XCTAssertEqual(game.flight?.receiverWrongFooted, false)
       game.players[1].velocity = .zero
@@ -266,7 +266,7 @@ final class ShotRiskAndServeTests: XCTestCase {
 
   func testInteractiveRallyHitsOnceWithTimedSwipeDepthAndPace() throws {
     for side in 0...1 {
-      var game = PracticeEngine(settings: .init(local: true, allCourtTraining: false))
+      var game = PracticeEngine(settings: .init(local: true, surface: .hard, allCourtTraining: false))
       game.phase = .live
       game.players[side].pos = Vec(x: 1, y: side == 0 ? 22 : 2)
       game.players[side].destination = game.players[side].pos
@@ -277,7 +277,7 @@ final class ShotRiskAndServeTests: XCTestCase {
         game.step(1/120, interactiveRally: true, random: { 0.99 })
       }
       XCTAssertTrue(game.promptsReturnSwipe)
-      XCTAssertGreaterThan(game.players[side].pos.distance(to: initial), 3)
+      XCTAssertGreaterThan(game.players[side].pos.distance(to:initial),2)
       let saved = try JSONEncoder().encode(game)
       var strikes: [BallFlight] = []
       for length in [16.0, 82, 148] {
@@ -299,7 +299,7 @@ final class ShotRiskAndServeTests: XCTestCase {
         XCTAssertEqual(resumed.contactSerial, 2)
         XCTAssertEqual(resumed.phase, .point)
       }
-      for (flight, expected) in zip(strikes, [55.0, 82.5, 110]) {
+      for (flight, expected) in zip(strikes,[42.0,46.0,50.0].map { $0*1.609344 }) {
         XCTAssertEqual(Double(flight.launchSpeedKPH), expected, accuracy: 0.5)
       }
       let depths = strikes.map { abs($0.landing.y - PracticeEngine.net) }

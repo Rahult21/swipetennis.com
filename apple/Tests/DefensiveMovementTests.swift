@@ -13,7 +13,7 @@ final class DefensiveMovementTests: XCTestCase {
     let impact = f.worldBall(at: 0.99).courtPosition
     game.players[receiver].pos = Vec(x: impact.x-gap,y: impact.y)
     game.players[receiver].destination = game.players[receiver].pos
-    game.flight?.elapsed = f.time(at: 0.99)-0.69
+    game.flight?.elapsed = f.time(at: 0.99)-0.78
     return game
   }
 
@@ -29,7 +29,7 @@ final class DefensiveMovementTests: XCTestCase {
         for _ in 0..<160 where game.flight?.hitter != receiver && game.phase == .live {
           game.step(dt,interactiveRally:true,random:{0.6})
           let here = game.players[receiver].pos
-          XCTAssertLessThan(here.distance(to:last),dt*11)
+          XCTAssertLessThanOrEqual(here.distance(to:last),dt*10*0.44704+0.00001)
           last = here
           if game.players[receiver].netEffort?.stroke == .jumpLob { jumped = true }
         }
@@ -87,7 +87,7 @@ final class DefensiveMovementTests: XCTestCase {
       let start = Vec(x:Double(ball.x)-3.7,y:Double(ball.z))
       game.players[side].pos = start
       game.players[side].destination = start
-      game.flight?.elapsed = incoming.time(at:0.91)-0.56
+      game.flight?.elapsed = incoming.time(at:0.91)-0.75
       var motion = AthleteMotion(), hitPose: AthletePose?
       let serial = game.contactSerial
       for _ in 0..<160 where game.contactSerial == serial {
@@ -175,7 +175,7 @@ final class DefensiveMovementTests: XCTestCase {
     game.step(1/120,interactiveRally:true,random:{0.6})
     XCTAssertGreaterThan(game.players[1].pos.x,feet.x)
     XCTAssertGreaterThan(game.reactAt,game.time)
-    XCTAssertEqual(game.settings.opponentRunSpeed(),1.2*game.settings.style.speed*game.settings.botSpeed,accuracy:1e-8)
+    XCTAssertEqual(game.settings.opponentRunSpeed(),clamp(0.69*game.settings.style.speed*game.settings.botSpeed,6*0.44704,10*0.44704),accuracy:1e-8)
   }
 
   func testFourOfFivePlayableLobSmashesLandAndTheMissIsARealFault() throws {
@@ -199,7 +199,7 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertEqual(game.flight?.stroke,.overhead)
           let shot = try XCTUnwrap(game.flight)
           XCTAssertGreaterThan(shot.launchPoint.y,2)
-          XCTAssertEqual(shot.launchSpeedKPH,145)
+          XCTAssertEqual(shot.launchSpeedKPH,80)
           if shot.fault == nil { made += 1 } else { XCTAssertTrue(["net","wide","long"].contains(shot.fault!)) }
         }
         XCTAssertEqual(made,4)
@@ -222,7 +222,7 @@ final class DefensiveMovementTests: XCTestCase {
         game.returnBall(side,volley:true,overhead:true,random:{0.8})
         let smash = try XCTUnwrap(game.flight)
         XCTAssertEqual(smash.stroke,.overhead)
-        XCTAssertEqual(smash.launchSpeedKPH,145)
+        XCTAssertEqual(smash.launchSpeedKPH,80)
         XCTAssertNil(smash.fault)
         XCTAssertEqual(smash.landing.y,target.y,accuracy:0.001)
         depths.append(side == 0 ? smash.landing.y : PracticeEngine.length-smash.landing.y)
@@ -257,6 +257,20 @@ final class DefensiveMovementTests: XCTestCase {
     }
     XCTAssertGreaterThan(samples,5)
     XCTAssertEqual(game.flight?.kind,.lob)
+    let contact = performance.replay.duration
+    for _ in 0..<24 {
+      game.step(PointReplay.tick,interactiveRally:true,random:{0.35})
+      performance.update(game:game,dt:PointReplay.tick)
+    }
+    // At and around contact the racket hand stays in front of the defender's
+    // shirt, including the half-tick poses used in slow-motion playback.
+    for halfTick in -18...38 {
+      let pose = try XCTUnwrap(performance.replay.frame(at:contact+Double(halfTick)*PointReplay.tick/2)).far
+      let shoulder = (pose[.leftShoulder]+pose[.rightShoulder])*0.5
+      let pelvis = (pose[.leftHip]+pose[.rightHip])*0.5
+      let front = simd_normalize(simd_cross(shoulder-pelvis,pose[.rightShoulder]-pose[.leftShoulder]))
+      XCTAssertGreaterThan(simd_dot(pose[.grip]-shoulder,front),0.10)
+    }
   }
 
   func testDefenderRunsAndReturnsTheSelectedNumberOfAttackLobs() throws {
@@ -275,7 +289,7 @@ final class DefensiveMovementTests: XCTestCase {
         for count in 0..<quota {
           game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
           XCTAssertNil(game.flight?.extendedReboundDuration)
-          if game.flight?.stroke == .overhead { XCTAssertEqual(game.flight?.launchSpeedKPH,145) }
+          if game.flight?.stroke == .overhead { XCTAssertEqual(game.flight?.launchSpeedKPH,80) }
           for _ in 0..<1200 where game.phase == .live && game.flight?.hitter == 0 {
             game.step(1/120,interactiveRally:true,random:{roll})
             if game.players[1].netEffort?.stroke == .dive { sawDive = true }
@@ -285,9 +299,14 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertEqual(reply.kind,.lob)
           XCTAssertNil(reply.fault)
           XCTAssertEqual(reply.ballisticLob,true)
-          XCTAssertTrue((1.65...2.35).contains(reply.time(at:0.8)))
+          XCTAssertTrue((40*1.609344-0.5...50*1.609344+0.5).contains(Double(reply.launchSpeedKPH)))
           let t = reply.time(at:0.8)/4
-          let acceleration = (reply.altitude(at:0.6)-2*reply.altitude(at:0.4)+reply.altitude(at:0.2))/(t*t)
+          func height(at seconds:Double) -> Double {
+            var sample = reply
+            sample.elapsed = seconds
+            return sample.height
+          }
+          let acceleration = (height(at:3*t)-2*height(at:2*t)+height(at:t))/(t*t)
           XCTAssertEqual(acceleration,-9.81,accuracy:0.0001)
           XCTAssertEqual(reply.netExchange?.lobsReturned,count+1)
           guard reply.hitter == 1 else { return }
@@ -365,7 +384,7 @@ final class DefensiveMovementTests: XCTestCase {
     let attack = try XCTUnwrap(game.flight)
     XCTAssertTrue(attack.defendedAttack)
     XCTAssertGreaterThan(attack.reboundEnd.x,game.players[1].pos.x)
-    XCTAssertEqual(attack.launchSpeedKPH,145)
+    XCTAssertEqual(attack.launchSpeedKPH,80)
     for _ in 0..<240 where game.flight?.hitter == 0 {
       game.step(PointReplay.tick,interactiveRally:true,random:{0.35})
     }

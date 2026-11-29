@@ -135,7 +135,7 @@ final class RallyFootworkTests: XCTestCase {
         let depth = side == 0 ? line.landing.y : PracticeEngine.length - line.landing.y
         XCTAssertTrue(length < 30 ? depth > 7 : depth < 1.2)
         game.launch(side, aim: line.landing, kind: .cross)
-        XCTAssertEqual(line.duration, game.flight!.duration / (1.5 * 1.2), accuracy: 0.0001)
+        XCTAssertEqual(Double(line.launchSpeedKPH),(42+8*ShotSwipe.strength(length))*1.609344,accuracy:0.5)
       }
       var lastCarry = 0.0
       for length in [24.0, 82, 148] {
@@ -159,7 +159,7 @@ final class RallyFootworkTests: XCTestCase {
       XCTAssertEqual(block.contactQuality, .stretched)
       XCTAssertTrue(PracticeEngine.isShortBall(block, receiving: 1-side))
       stretched.launch(side, aim: block.landing, kind: block.kind)
-      XCTAssertEqual(block.duration, stretched.flight!.duration / 0.8, accuracy: 0.0001)
+      XCTAssertLessThanOrEqual(block.launchSpeedKPH,stretched.flight!.launchSpeedKPH)
     }
   }
 
@@ -181,7 +181,8 @@ final class RallyFootworkTests: XCTestCase {
 
   func testSwipeTempoAndEffortCarryBetweenPoints() throws {
     func run(_ duration: Double) throws -> PracticeEngine {
-      var g = incoming(side: 0)
+      var g = incoming(side:0)
+      g.players[0].pos.x -= 3.4
       var swipe = PracticeGesture(side: 0)
       _ = swipe.update(at: .zero, screenPoint: .zero, timestamp: 0)
       let action = try XCTUnwrap(swipe.update(at: Vec(x: -4,y: 0),
@@ -193,7 +194,7 @@ final class RallyFootworkTests: XCTestCase {
     }
     var fast = try run(0.08)
     let slow = try run(0.65)
-    XCTAssertEqual(fast.players[0].runPace, 1.5)
+    XCTAssertEqual(fast.players[0].runPace,1.25)
     XCTAssertGreaterThan(fast.players[0].velocity.length, slow.players[0].velocity.length)
     let energy = fast.players[0].energyLevel
     XCTAssertLessThan(energy, slow.players[0].energyLevel)
@@ -237,15 +238,15 @@ final class RallyFootworkTests: XCTestCase {
         let direction = side == 0 ? -1.0 : 1.0
         g.players[side].pos = g.flight!.contact
         if forward {
-          g.players[side].pos.y -= 1.98 * direction
+          g.players[side].pos.y -= 1.93 * direction
           g.players[side].velocity.y = 4.2 * direction
         } else {
-          g.players[side].pos.x -= 1.98
+          g.players[side].pos.x -= 1.93
           g.players[side].velocity.x = 4.2
         }
         g.players[side].destination = g.flight!.contact
         g.flight!.opponentReplyPrepared = true
-        g.flight!.elapsed = g.flight!.duration - 0.10
+        g.flight!.elapsed = g.flight!.time(at:1) - 0.16
         g.attemptRunningDive(side, incoming: g.flight!)
         let effort = try XCTUnwrap(g.players[side].netEffort)
         for _ in 0..<25 where g.flight?.hitter != side { g.step(1/120, random: {0.99}) }
@@ -262,8 +263,8 @@ final class RallyFootworkTests: XCTestCase {
   }
 
   func testLateSwipeProducesARealLobAndOpponentRunsUnderIt() throws {
-    for (aim,delay) in [(Vec(x:0.865,y:21.37),0.675),(Vec(x:7.365,y:21.37),0.675),
-                        (Vec(x:4.5,y:16.17),0.395)] {
+    for (aim,delay) in [(Vec(x:0.865,y:21.37),0.63),(Vec(x:7.365,y:21.37),0.63),
+                        (Vec(x:4.5,y:16.17),0.18)] {
       var game = PracticeEngine(settings:.init(difficulty:.medium,style:.allcourt,surface:.hard,allCourtTraining:false))
       game.phase = .live
       game.players[0].pos = Vec(x:4.115,y:23.1)

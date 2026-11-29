@@ -33,7 +33,7 @@ struct StrokeStudioClip {
       game.phase = .live
       let net = stroke == .volley
       let side = stroke == .backhand ? -1.0 : 1.0
-      game.players[0].pos = Vec(x:stroke == .chase ? 2.1 : 4.115,y:net ? 15.6 : 22.6)
+      game.players[0].pos = Vec(x:stroke == .chase ? 1.78 : 4.115,y:net ? 15.6 : 22.6)
       game.players[1].pos = Vec(x:4.115,y:1)
       for i in 0...1 { game.players[i].destination = game.players[i].pos }
       game.launch(1,aim:Vec(x:stroke == .chase ? 6.75 : 4.115+side*(net ? 0.68 : 0.43),

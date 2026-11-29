@@ -89,7 +89,7 @@ struct PracticeSetupView: View {
       } header: { Text("Match") } footer: { Text(settings.scoring.detail) }
       Section {
         Button { showGuide = true } label: { Label("How to play", systemImage: "hand.draw") }
-      } footer: { Text("Tap your half or make a small swipe to run to yellow. Swipe again to aim your return. A longer flick hits deeper and harder. Flick forward after contact to follow your shot to net. On an incoming ball, move sideways or back. Your player approaches a short ball automatically. Tap its hitting zone or swipe forward to commit to the run.") }
+      } footer: { Text("Tap your half or make a small swipe to run to yellow, then swipe again to aim your return. A longer flick hits deeper and harder. After contact, a movement swipe takes you to white. After a short ball or a change of direction, flick forward to follow your shot to the net.") }
     }.navigationTitle("Play & practice")
       .fullScreenCover(item:$training) { TrainingCourtView($0,surface:settings.surface) }
       .safeAreaInset(edge: .bottom) {

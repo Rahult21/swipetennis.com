@@ -98,7 +98,8 @@ final class CourtOnlyControlsTests: XCTestCase {
     XCTAssertFalse(engine.canChooseShot(0))
     XCTAssertNil(engine.shotGestureEpoch(0))
     engine.swipeCourt(0, delta: Vec(x: 0, y: -4))
-    XCTAssertTrue(engine.followingApproach[0])
+    XCTAssertEqual(engine.players[0].destination,engine.recoveryGuide(0))
+    XCTAssertFalse(engine.followingApproach[0])
   }
 
   func testTapConfirmsAimAndNeedsASwipeToStrike() {
