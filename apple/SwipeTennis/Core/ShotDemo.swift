@@ -408,7 +408,8 @@ extension PracticeEngine {
       demo?.stage = run.lesson.isFootwork ? .rallyRecovery
         : run.lesson == .approachVolley && run.stage == .receive ? .approachFlight : .finishFlight
       if run.lesson.isFootwork, let outgoing = flight {
-        demo?.recoveryTarget = Self.recovery(0, players[1].pos)
+        let white = recoveryTarget(0)
+        demo?.recoveryTarget = white
         demo?.recoveredAt = nil
         demo?.splitAfterRecovery = false
         applyDemoPace(trainingDuration: 3.8)

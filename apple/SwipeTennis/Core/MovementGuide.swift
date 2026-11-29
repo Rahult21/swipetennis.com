@@ -74,7 +74,7 @@ extension PracticeEngine {
       return from.distance(to: to) > 0.5
         ? MovementGuide(kind: .approach, from: from, to: to) : nil
     }
-    let to = Self.recovery(side, players[1-side].pos)
+    let to = recoveryTarget(side)
     return from.distance(to: to) > 0.5
       ? MovementGuide(kind: .recover, from: from, to: to) : nil
   }

@@ -399,22 +399,27 @@ struct PracticeEngine: Codable {
   }
 
   static let bounceSpacing = 2.0
-  static let recoveryDistance = length + 4 * 0.3048
-  static let maxRecoveryBehindBaseline = 4.0
 
   static func receiveMark(landing: Vec, receiver: Int) -> Vec {
     Vec(x: landing.x, y: landing.y + (receiver == 0 ? bounceSpacing : -bounceSpacing))
   }
 
-  static func recovery(_ side: Int, _ opponent: Vec) -> Vec {
+  static func recovery(_ side: Int, _ opponent: Vec, speed: Double = 0) -> Vec {
     let center = width / 2
     let x = center + clamp(center - opponent.x, -recoveryOffsetLimit, recoveryOffsetLimit)
-    let dx = opponent.x - x
-    let depth = sqrt(max(0, recoveryDistance * recoveryDistance - dx * dx))
-    let y = side == 0 ? min(opponent.y + depth, length + maxRecoveryBehindBaseline)
-                      : max(opponent.y - depth, -maxRecoveryBehindBaseline)
-    return own(side, Vec(x: x, y: y))
+    let opponentDepth = side == 0 ? opponent.y : length - opponent.y
+    // Ease through the baseline as the opponent accelerates into a run.
+    let runningSpeed = 2.2
+    let speedLimitedDepth = recoveryOffsetLimit * (1 - speed / runningSpeed)
+    let depth = clamp(min(opponentDepth, speedLimitedDepth), -recoveryOffsetLimit, recoveryOffsetLimit)
+    return Vec(x: x, y: side == 0 ? length + depth : -depth)
   }
+
+  func recoveryTarget(_ side: Int) -> Vec {
+    let opponent = players[1-side]
+    return Self.recovery(side, opponent.pos, speed: opponent.velocity.length)
+  }
+
   static func preset(_ side: Int, _ kind: ShotKind, _ p: Vec) -> Vec {
     var x = p.x < 4.115 ? 6.83 : 1.4
     if kind == .line { x = clamp(p.x, 0.5, 7.73) }
@@ -481,7 +486,7 @@ struct PracticeEngine: Codable {
     approachAvailable[side] = false
     players[side].receiveFlight = nil
     players[side].recoveryFlight = contactSerial
-    players[side].destination = Self.recovery(side, players[1-side].pos)
+    players[side].destination = recoveryTarget(side)
   }
   mutating func move(_ side: Int, to point: Vec) {
     guard committedRun(side) == nil else { return }
@@ -662,7 +667,7 @@ struct PracticeEngine: Codable {
     dropGestureEpoch = [nil, nil]
     if bot {
       approach = settings.style == .volley || (settings.style == .allcourt && from.y > 3)
-      let white = Self.recovery(1, players[0].pos)
+      let white = recoveryTarget(1)
       // A baseline bot holds its court after sending the opponent forward.
       // Otherwise it backpedals away from the overhead on the next reply.
       let hold = Vec(x: white.x, y: settings.style == .retriever ? -1.7 : max(0,white.y))

@@ -198,7 +198,7 @@ extension PracticeEngine {
     guard demo == nil else { return }
     guard let f = flight else { return }
     if f.hitter == 0 {
-      coach.recovery = f.fault == nil ? CoachRecovery(white: Self.recovery(0, players[1].pos),
+      coach.recovery = f.fault == nil ? CoachRecovery(white: recoveryTarget(0),
         from: players[0].pos, exempt: f.stroke == .volley || f.stroke == .overhead
           || (attacking[0] && players[0].pos.y < Self.net + 5.5)) : nil
       updateCoachRecovery()
