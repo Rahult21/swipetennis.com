@@ -235,18 +235,20 @@ struct AthleteMotion {
     var target: CourtPoint3D?
     let service = game.servePreparation.flatMap { $0.server == side ? $0 : nil }
     if let flight = game.flight, flight.hitter != side, game.phase == .live,
-      flight.fault == nil, flight.power == nil,
+      flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
       let window = game.contactWindow(side)
-      var phase = max(flight.progress, window?.entry ?? 1)
-      if window?.volley == true { style = window?.overhead == true ? .overhead : .volley }
-      arrival = max(0, flight.time(at: phase) - flight.elapsed)
-      if side == 0, let assist = game.assist {
-        phase = assist.impactProgress
-        arrival = max(0, assist.travelTime - assist.elapsed)
-        style = assist.power == .overhead && assist.setup != true ? .overhead : .groundstroke
+      if flight.fault == nil || window != nil {
+        var phase = max(flight.progress, window?.entry ?? 1)
+        if window?.volley == true { style = window?.overhead == true ? .overhead : .volley }
+        arrival = max(0, flight.time(at: phase) - flight.elapsed)
+        if side == 0, let assist = game.assist {
+          phase = assist.impactProgress
+          arrival = max(0, assist.travelTime - assist.elapsed)
+          style = assist.power == .overhead && assist.setup != true ? .overhead : .groundstroke
+        }
+        target = flight.worldBall(at: phase)
       }
-      target = flight.worldBall(at: phase)
     }
     if let effort = player.netEffort, effort.stroke == .jumpLob, effort.serial == game.contactSerial {
       arrival = max(0, effort.impactTime-game.time)

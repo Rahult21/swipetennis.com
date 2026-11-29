@@ -119,21 +119,13 @@ extension PracticeEngine {
     isResolvingPoint && !presentsNetOvation && pointResolution?.reaction?.affirmation != nil
   }
 
-  /// A dead ball can still be chased while its out bounce is being shown.
-  /// Scoring and shot selection stay closed; an affirmation keeps its tap-to-dismiss behavior.
-  var acceptsCourtMovement: Bool {
-    guard !presentsNetOvation, flight?.isFirstServeFault != true else { return false }
-    return phase.isPlaying || (isResolvingPoint && !showsAffirmation
-      && ["wide", "long"].contains(flight?.fault ?? ""))
-  }
+  var acceptsCourtMovement: Bool { phase.isPlaying && !isResolvingPoint }
 
-  var botChasesOut: Bool {
-    !settings.local && flight?.isFirstServeFault != true && flight?.hitter == 0 && (flight?.fault == "wide" || flight?.fault == "long")
-  }
+  var botChasesOut: Bool { !settings.local && outBallChaseTarget(1) != nil }
 
   func outBallChaseTarget(_ side: Int) -> Vec? {
-    guard side == 0 || settings.local, acceptsCourtMovement,
-      let flight, flight.hitter != side, ["wide", "long"].contains(flight.fault ?? "") else { return nil }
+    guard phase == .live, !isResolvingPoint, let flight, flight.hitter != side,
+      flight.isOutFlight, flight.progress < 0.8 else { return nil }
     return Self.own(side, flight.contact)
   }
 
@@ -154,12 +146,7 @@ extension PracticeEngine {
     resolution.elapsed = min(resolution.duration, resolution.elapsed + dt)
     pointResolution = resolution
     if flight != nil { ball = worldBall.courtPosition }
-    if botChasesOut, let impact = resolution.impact {
-      // Follow the rebound for a few steps while it is still on screen.
-      let chase = impact.ball(after: min(PointResolution.resultDelay, resolution.elapsed + 0.14))
-      players[1].destination = Self.own(1, chase.position)
-    }
-    updateFootwork(min(dt,0.04))
+    if resolution.impact == nil { updateFootwork(min(dt,0.04)) }
     if let walk = resolution.baselineWalk {
       let position = walk.position(at:resolution.elapsed)
       players[walk.side].pos = position

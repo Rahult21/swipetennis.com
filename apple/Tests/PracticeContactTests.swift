@@ -185,7 +185,7 @@ final class PracticeContactTests: XCTestCase {
     engine.settings.local = false
     engine.flight!.fault = "long"
     engine.flight!.landing.y = PracticeEngine.length + 0.6
-    engine.flight!.elapsed = engine.flight!.duration * 0.8 - 1 / 120
+    engine.flight!.elapsed = engine.flight!.time(at: 0.8) - 1 / 120
     XCTAssertNotNil(engine.contactGuide(0))
     XCTAssertFalse(engine.showsGoldenContact(0))
     XCTAssertNil(engine.contactWindow(0))

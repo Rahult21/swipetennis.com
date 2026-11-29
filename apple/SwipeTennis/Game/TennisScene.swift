@@ -760,16 +760,15 @@ import SwiftUI
     for side in 0...1 {
       // Each human sees one next-action guide: receive, then recover after contact.
       let golden = engine.showsGoldenContact(side)
-      let visible = (controlledSide == nil || controlledSide == side) && (engine.phase == .serving
+      let chasingOut = engine.outBallChaseTarget(side) != nil
+      let visible = chasingOut || (controlledSide == nil || controlledSide == side) && (engine.phase == .serving
         || (engine.acceptsCourtMovement && engine.flight != nil && (side == 0 || engine.settings.local)))
       let contact = engine.contactGuide(side)
-      let chasingOut = engine.outBallChaseTarget(side) != nil
       contactRings[side].strokeColor = golden
         ? UIColor(red: 1, green: 0.69, blue: 0.12, alpha: 1) : .yellow
       contactRings[side].lineWidth = golden ? 4.2 : 2
       contactRings[side].glowWidth = golden ? 2 : 0
-      contactRings[side].alpha = chasingOut ? 0.3
-        : golden && !reduceMotion ? 0.6 + 0.4 * (0.5 + 0.5 * sin(animationTime * 2 * .pi)) : 1
+      contactRings[side].alpha = golden && !reduceMotion ? 0.6 + 0.4 * (0.5 + 0.5 * sin(animationTime * 2 * .pi)) : 1
       contactRings[side].isHidden = !visualAids.yellow || !visible || contact == nil
       recoveryRings[side].isHidden = !visualAids.white || !visible || engine.recoveryGuide(side) == nil
       if let contact, visible { placeRing(contactRings[side], at: contact, radius: PracticeEngine.contactRadius) }

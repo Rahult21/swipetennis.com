@@ -451,11 +451,32 @@ import UIKit
       guard simd_length_squared(preferred) > 0.0001 else { return elbow }
       let destination = simd_normalize(preferred)
       let turn = atan2(simd_dot(axis,simd_cross(radial,destination)),simd_dot(radial,destination))
-      let final = center+destination*radius
-      let gain = pathMargin(final)-initial
-      guard gain > 0.001 else { return elbow }
-      let amount = min(1,(1-initial)/gain)
-      return center+simd_quatf(angle:turn*amount,axis:axis).act(radial)
+      // Clearance along the arc is nonlinear. Measure the links at each
+      // candidate and refine the first clear pose instead of blending margins.
+      var best = elbow, bestMargin = initial
+      for direction: Float in [turn, turn > 0 ? turn - 2 * .pi : turn + 2 * .pi] {
+        var lower: Float = 0
+        for step in 1...12 {
+          let angle = direction * Float(step) / 12
+          let candidate = center+simd_quatf(angle:angle,axis:axis).act(radial)
+          let margin = pathMargin(candidate)
+          if margin > bestMargin {
+            best = candidate
+            bestMargin = margin
+          }
+          if margin >= 1 {
+            var upper = angle
+            for _ in 0..<6 {
+              let middle = (lower+upper)*0.5
+              let probe = center+simd_quatf(angle:middle,axis:axis).act(radial)
+              if pathMargin(probe) >= 1 { upper = middle } else { lower = middle }
+            }
+            return center+simd_quatf(angle:upper,axis:axis).act(radial)
+          }
+          lower = angle
+        }
+      }
+      return best
     }
     var gripCorrection = SIMD3<Float>.zero
     for right in [true,false] {
@@ -540,7 +561,8 @@ import UIKit
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
         let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
-        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime)
+        let stable = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime)
+        let e = clearElbow(stable,socket:s,wrist:wristPoint,right:right)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)

@@ -15,7 +15,7 @@ final class PointResolutionTests: XCTestCase {
     for _ in 0..<1000 where engine.phase == .live { engine.step(dt) }
   }
 
-  func testOutTargetAcceptsSwipesThroughBounceWithoutChangingScoreOrAddingSwing() throws {
+  func testOutTargetAcceptsSwipesUntilCallAndStopsAtBounce() throws {
     for side in 0...1 {
       for kind in ["wide", "long"] {
         var engine = fault(kind, hitter: 1-side)
@@ -25,21 +25,19 @@ final class PointResolutionTests: XCTestCase {
         engine.apply(.guidedMove(.receive), side: side)
         XCTAssertEqual(engine.players[side].destination, target)
         reachImpact(&engine)
-        XCTAssertTrue(engine.acceptsCourtMovement)
-        XCTAssertEqual(engine.players[side].destination, target)
-        XCTAssertEqual(engine.contactGuide(side), target)
-        let score = engine.scoring.points, events = engine.coach.events, serial = engine.contactSerial
-        engine.players[side].pos = Vec(x: 4, y: side == 0 ? 22 : 1.77)
-        engine.players[side].velocity = .zero
-        let from = engine.players[side].pos
-        for _ in 0..<24 { engine.apply(.guidedMove(.receive), side: side); engine.step(1/120) }
-        XCTAssertLessThan(engine.players[side].pos.distance(to: target), from.distance(to: target))
-        XCTAssertEqual(engine.scoring.points, score)
-        XCTAssertEqual(engine.coach.events, events)
-        XCTAssertEqual(engine.contactSerial, serial)
-        while engine.isResolvingPoint { engine.step(1/120) }
         XCTAssertFalse(engine.acceptsCourtMovement)
         XCTAssertNil(engine.contactGuide(side))
+        XCTAssertEqual(engine.players[side].destination, engine.players[side].pos)
+        XCTAssertEqual(engine.players[side].velocity, .zero)
+        let score = engine.scoring.points, serial = engine.contactSerial
+        let feet = engine.players[side].pos
+        while engine.isResolvingPoint {
+          engine.apply(.guidedMove(.receive), side: side)
+          engine.step(1/120)
+        }
+        XCTAssertEqual(engine.players[side].pos, feet)
+        XCTAssertEqual(engine.scoring.points, score)
+        XCTAssertEqual(engine.contactSerial, serial)
         let destination = engine.players[side].destination
         engine.tapCourt(side, at: .zero)
         XCTAssertEqual(engine.players[side].destination, destination)
@@ -52,7 +50,6 @@ final class PointResolutionTests: XCTestCase {
     XCTAssertNil(net.outBallChaseTarget(0))
     XCTAssertNil(net.contactGuide(0))
     var out = fault("long")
-    reachImpact(&out)
     let target = try XCTUnwrap(out.outBallChaseTarget(0))
     out.swipeCourt(0, delta: Vec(x: target.x-out.players[0].pos.x, y: target.y-out.players[0].pos.y))
     XCTAssertEqual(out.players[0].destination, target)
@@ -85,7 +82,7 @@ final class PointResolutionTests: XCTestCase {
     }
   }
 
-  func testBotTracksWideAndLongShotsThroughTheOutBounce() throws {
+  func testBotTracksWideAndLongShotsUntilTheOutBounce() throws {
     for kind in ["wide", "long"] {
       for serve in [false,true] {
         var game = PracticeEngine(settings: .init())
@@ -95,12 +92,12 @@ final class PointResolutionTests: XCTestCase {
         game.players[1].velocity = Vec(x: -1, y: 0)
         game.launch(0, aim: Vec(x: 1.2, y: serve ? 6.3 : 2), kind: .cross, fault: kind, serve: serve)
         let start = game.players[1].pos, serial = game.contactSerial
-        XCTAssertEqual(game.players[1].velocity.x, serve ? 0 : -1)
+        XCTAssertEqual(game.players[1].velocity.x, -1)
         reachImpact(&game)
         let bounce = game.players[1].pos
-        if serve { XCTAssertEqual(bounce, start) } else { XCTAssertGreaterThan(start.distance(to: bounce), 0.3) }
+        XCTAssertGreaterThan(start.distance(to: bounce), 0.3)
         for _ in 0..<42 { game.step(1/120) }
-        if serve { XCTAssertEqual(game.players[1].pos, start) } else { XCTAssertGreaterThan(bounce.distance(to: game.players[1].pos), 0.10) }
+        XCTAssertEqual(game.players[1].pos, bounce)
         XCTAssertEqual(game.contactSerial,serial)
         XCTAssertEqual(game.phase,serve ? .serveFault : .point)
         XCTAssertEqual(game.scoring.points,serve ? [0,0] : [0,1])
@@ -108,29 +105,47 @@ final class PointResolutionTests: XCTestCase {
     }
   }
 
-  func testFirstServeFaultIgnoresReceiverMovementThroughSecondServeSetup() {
+  func testOpponentCanVolleyAnOutboundShotBeforeTheCall() throws {
+    var game = PracticeEngine(settings: .init())
+    game.phase = .live
+    game.players[0].pos = Vec(x: 4, y: 24)
+    game.launch(0, aim: Vec(x: 4, y: 1), kind: .cross, fault: "long")
+    let incoming = try XCTUnwrap(game.flight)
+    let intercept = incoming.worldBall(at: 0.69).courtPosition
+    game.players[1].pos = intercept
+    game.players[1].destination = intercept
+    game.reactAt = 0
+    game.flight!.elapsed = incoming.time(at: 0.69)
+    let serial = game.contactSerial
+    game.step(1/120, random: { 0.7 })
+    XCTAssertEqual(game.flight?.hitter, 1)
+    XCTAssertGreaterThan(game.contactSerial, serial)
+    XCTAssertEqual(game.phase, .live)
+    XCTAssertEqual(game.scoring.points, [0, 0])
+    XCTAssertNil(game.pointResolution)
+  }
+
+  func testFirstServeNetFaultIgnoresReceiverMovementThroughSecondServeSetup() {
     for receiver in 0...1 {
-      for fault in ["wide", "net", "long"] {
-        let server = 1 - receiver
-        var game = PracticeEngine(settings: .init(local: true))
-        game.scoring = PracticeScore(format: .tennis, firstServer: server)
-        game.phase = .live
-        let feet = game.players[receiver].pos
-        game.players[receiver].velocity = Vec(x: 0, y: receiver == 0 ? -4 : 4)
-        let target = Vec(x: 4, y: PracticeEngine.net)
-        game.players[receiver].destination = target
-        game.launch(server, aim: target, kind: .line, fault: fault, serve: true)
-        for _ in 0..<600 where game.phase != .serving {
-          XCTAssertNil(game.outBallChaseTarget(receiver))
-          game.apply(.guidedMove(.receive), side: receiver)
-          game.apply(.position(target), side: receiver, movementEpoch: game.contactSerial)
-          game.step(1/120, interactiveRally: true)
-          XCTAssertEqual(game.players[receiver].pos, feet)
-          XCTAssertEqual(game.players[receiver].velocity, .zero)
-        }
-        XCTAssertEqual(game.servePreparation?.number, 2)
-        XCTAssertEqual(game.scoring.points, [0, 0])
+      let server = 1 - receiver
+      var game = PracticeEngine(settings: .init(local: true))
+      game.scoring = PracticeScore(format: .tennis, firstServer: server)
+      game.phase = .live
+      let feet = game.players[receiver].pos
+      game.players[receiver].velocity = Vec(x: 0, y: receiver == 0 ? -4 : 4)
+      let target = Vec(x: 4, y: PracticeEngine.net)
+      game.players[receiver].destination = target
+      game.launch(server, aim: target, kind: .line, fault: "net", serve: true)
+      for _ in 0..<600 where game.phase != .serving {
+        XCTAssertNil(game.outBallChaseTarget(receiver))
+        game.apply(.guidedMove(.receive), side: receiver)
+        game.apply(.position(target), side: receiver, movementEpoch: game.contactSerial)
+        game.step(1/120, interactiveRally: true)
+        XCTAssertEqual(game.players[receiver].pos, feet)
+        XCTAssertEqual(game.players[receiver].velocity, .zero)
       }
+      XCTAssertEqual(game.servePreparation?.number, 2)
+      XCTAssertEqual(game.scoring.points, [0, 0])
     }
   }
 

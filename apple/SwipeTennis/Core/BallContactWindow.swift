@@ -155,8 +155,8 @@ struct BallContactWindow {
     return nil
   }
 
-  static func volley(flight: BallFlight, player: Vec, side: Int) -> BallContactWindow? {
-    guard !flight.serve, flight.fault == nil, flight.hitter != side else {
+  static func volley(flight: BallFlight, player: Vec, side: Int, allowOutFlight: Bool = false) -> BallContactWindow? {
+    guard !flight.serve, flight.fault == nil || (allowOutFlight && flight.isOutFlight), flight.hitter != side else {
       return nil
     }
     let dy = flight.landing.y - flight.launchPosition.y
