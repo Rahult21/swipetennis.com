@@ -93,6 +93,24 @@ final class TacticalTrainingTests: XCTestCase {
     }
   }
 
+  func testBrakingPreservesAirborneCrossover() {
+    var capture = CapturedTransitions()
+    let dt: Float = 1.0/120
+    var before = CapturedOffset()
+    for _ in 0..<24 {
+      before = capture.step(speed:3.6,remaining:4,recovering:true,dt:dt)
+    }
+    XCTAssertLessThan(before.left.x,-0.10)
+
+    var plant = capture.step(speed:3.4,remaining:1,recovering:false,dt:dt)
+    XCTAssertEqual(plant.left.x,before.left.x,accuracy:0.015)
+    XCTAssertEqual(plant.left.y,before.left.y,accuracy:0.015)
+    for _ in 0..<17 { plant = capture.step(speed:3.4,remaining:1,recovering:false,dt:dt) }
+    let expected = CapturedTransitions.sample("plant",seconds:18*dt)
+    XCTAssertEqual(plant.left.x,expected.left.x,accuracy:0.0001)
+    XCTAssertEqual(plant.right.x,expected.right.x,accuracy:0.0001)
+  }
+
   func testHardCourtBrakesSoonerThanClay() {
     func braking(_ surface: CourtSurface) -> Double {
       var game = PracticeEngine(settings:.init(surface:surface))

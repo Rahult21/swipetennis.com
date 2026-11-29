@@ -6,6 +6,12 @@ struct CapturedOffset {
   var left = SIMD2<Float>.zero
   var right = SIMD2<Float>.zero
   var hand = SIMD2<Float>.zero
+
+  func blended(toward other: Self, by weight: Float) -> Self {
+    Self(pelvis: pelvis + (other.pelvis-pelvis)*weight,
+         left: left + (other.left-left)*weight, right: right + (other.right-right)*weight,
+         hand: hand + (other.hand-hand)*weight)
+  }
 }
 
 struct CapturedTransitions {
@@ -31,27 +37,42 @@ struct CapturedTransitions {
     let cursor = max(0,min(seconds*50,Float(frames.count-1)))
     let index = Int(cursor), t = cursor-Float(index)
     let a = frames[index], b = frames[min(index+1,frames.count-1)]
-    return CapturedOffset(pelvis:a.pelvis+(b.pelvis-a.pelvis)*t, left:a.left+(b.left-a.left)*t,
-                          right:a.right+(b.right-a.right)*t, hand:a.hand+(b.hand-a.hand)*t)
+    return a.blended(toward:b,by:t)
   }
   private var lastSpeed: Float = 0
   private var braking = false
   private var returning = false
   private var elapsed: Float = 2
   private var clip = "plant"
+  private var output = CapturedOffset()
+  private var interrupted: CapturedOffset?
+  private var duration: Float { clip == "plant" ? 0.38 : 0.72 }
 
   mutating func step(speed:Float, remaining:Double, recovering:Bool, dt:Float) -> CapturedOffset {
     let brake = speed > 2.1 && speed < lastSpeed && remaining < Double(speed)*0.65
     let runBack = recovering && speed > 1.25
-    if brake && !braking { clip = "plant"; elapsed = 0 }
-    else if runBack && !returning { clip = "recover"; elapsed = 0 }
+    if (brake && !braking) || (runBack && !returning) {
+      // A new plant may interrupt a crossover with one shoe still airborne.
+      // Start from the displacement actually shown by the preceding sample.
+      interrupted = elapsed < duration ? output : nil
+      clip = brake && !braking ? "plant" : "recover"
+      elapsed = 0
+    }
     braking = brake; returning = runBack; lastSpeed = speed
     elapsed += dt
-    let duration:Float = clip == "plant" ? 0.38 : 0.72
-    guard elapsed < duration else { return CapturedOffset() }
+    guard elapsed < duration else {
+      output = CapturedOffset()
+      return output
+    }
     var pose = Self.sample(clip,seconds:elapsed)
     let weight = min(1,(duration-elapsed)/0.10)
-    pose.left *= weight; pose.right *= weight; pose.pelvis *= weight
+    pose = CapturedOffset().blended(toward:pose,by:weight)
+    if let previous = interrupted {
+      let t = min(1,elapsed/0.12)
+      pose = previous.blended(toward:pose,by:t*t*(3-2*t))
+      if t == 1 { interrupted = nil }
+    }
+    output = pose
     return pose
   }
 }
