@@ -32,9 +32,10 @@ struct BaselineWalk: Codable {
     let distance = origin.distance(to:target), u = progress(time)
     let direction = distance > 0.01 ? Float(atan2(origin.x-target.x,origin.y-target.y)) : startYaw
     let turn = atan2(sin(direction-startYaw),cos(direction-startYaw))
-    let yaw = startYaw+turn*Float(StrokeAnimation.ease((time-1.86)/0.79))
-    let effort = Float(min(1,distance*min(u,1-u)/0.34))
-    var pose = CourtWalk.pose(distance:Float(distance*u),effort:effort,yaw:yaw,side:side,at:position(at:time).world())
+    var pose = CourtWalk.pose(distance:Float(distance*u),total:Float(distance),travelYaw:direction,
+                              side:side,at:position(at:time).world()) { mark in
+      startYaw+turn*Float(StrokeAnimation.ease(Double(mark)/0.64))
+    }
     pose.saluteCrowd(at:time,reduceMotion:reduceMotion)
     return pose
   }

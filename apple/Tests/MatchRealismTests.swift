@@ -243,6 +243,20 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testGroundedFeetStayPlantedThroughTheApproachAndTurnToLeave() {
+    let walk = MatchHandshake(starts:[Vec(x:0.4,y:13.1),Vec(x:5.4,y:6.7)],ball:.zero)
+    var previous = walk.frame(at:0)
+    for tick in 1...Int(walk.duration*120) {
+      let frame = walk.frame(at:Double(tick)/120)
+      for (before,after) in [(previous.near,frame.near),(previous.far,frame.far)] {
+        for shoe in [BodyJoint.leftShoe,.rightShoe] where max(before[shoe].y,after[shoe].y) <= 0.06001 {
+          XCTAssertLessThan(simd_distance(before[shoe],after[shoe]),0.0001)
+        }
+      }
+      previous = frame
+    }
+  }
+
   func testWindMovesFreeFabricInTheSameCourtDirectionAndRespectsReduceMotion() {
     let here = Vec(x:4,y:12)
     var near = AthletePose(), far = AthletePose(), next = AthletePose(), still = AthletePose()
@@ -269,6 +283,8 @@ final class MatchRealismTests: XCTestCase {
         XCTAssertEqual(greeting.speaker,line == .thanks ? winner : 1-winner)
         let frame = walk.frame(at:t)
         let players = [frame.near,frame.far]
+        for pose in players { XCTAssertGreaterThan(min(pose.smile.x,pose.smile.y),0.68) }
+        XCTAssertGreaterThan(players[greeting.speaker].gaze.y,players[1-greeting.speaker].gaze.y+0.15)
         XCTAssertGreaterThan(players[greeting.speaker].jawOpen,0.08)
         XCTAssertLessThan(players[1-greeting.speaker].jawOpen,0.01)
         for aspect: Float in [0.46,2.12] {

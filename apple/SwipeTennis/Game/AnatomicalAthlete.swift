@@ -298,7 +298,8 @@ import UIKit
     // lowers the pelvis just enough for the planted heel at each step.
     if p.walking {
       let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
-      hip.y = ankleHeight+(legs[0].upper+legs[0].lower)*0.998
+      let weightShift = hip.y-CourtWalk.hipHeight
+      hip.y = ankleHeight+(legs[0].upper+legs[0].lower)*0.998+weightShift
     }
     var settle: Float = 0
     for i in 0...1 {

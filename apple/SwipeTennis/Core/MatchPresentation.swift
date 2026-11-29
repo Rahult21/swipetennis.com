@@ -150,11 +150,10 @@ struct PointBroadcast {
   }
 }
 
-/// A full left-right stride is 1.28 m. During stance the ankle moves back
-/// at ground speed, so the planted foot stays in place as the hips pass it.
+/// Walk between fixed footprints, including the first push-off and final gathering step.
 enum CourtWalk {
   static let hipHeight: Float = 0.966
-  static let strideLength: Float = 1.28
+  static let strideLength: Float = 1.45
   static func duration(_ distance: Double) -> Double {
     distance < 0.001 ? 0 : max(0.88, distance / 1.40 + 0.44)
   }
@@ -167,18 +166,24 @@ enum CourtWalk {
     return (t-ramp/2)/(duration-ramp)
   }
 
-  static func pose(distance: Float, effort: Float, yaw: Float, side: Int, at root: CourtPoint3D) -> AthletePose {
-    let cycle = distance/strideLength
+  static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
+                   headingAt: (Float) -> Float) -> AthletePose {
+    let stride = total > 0 ? 2*total/max(1,(2*total/strideLength).rounded()) : strideLength
+    let effort = max(0,min(1,min(distance,total-distance)/0.28))
+    let cycle = distance/stride+0.30
     let angle = 2 * Float.pi * (cycle-0.04)
     let beat = sin(angle), support = cos(angle)
-    let pelvis = CourtPoint3D(-0.024*beat,hipHeight-0.076*support*support*effort,0)
-    let hips = simd_quatf(angle:0.075*support*effort,axis:[0,1,0])
-    let chest = simd_quatf(angle:-0.10*support*effort,axis:[0,1,0])
+    let yaw = headingAt(distance)
+    let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
+    let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
+    let center = CourtPoint3D(-0.029*beat*effort,hipHeight-(0.008+0.031*support*support)*effort,0)
+    let hips = simd_quatf(angle:-0.095*support*effort,axis:[0,1,0])
+    let chest = simd_quatf(angle:0.105*support*effort,axis:[0,1,0])
     var p = AthletePose()
-    let center = CourtPoint3D(pelvis.x*effort,pelvis.y,0)
-    let shoulders = center + CourtPoint3D(-center.x*0.36,0.49,-0.025*effort)
+    let shoulders = center + CourtPoint3D(-center.x*0.44,0.49,-0.018*effort)
     p[.head] = shoulders + [0,0.19,-0.015]
     let leg = LimbGeometry(upper:0.465,lower:0.445)
+    var soleHeading = SIMD2<Float>.zero
     for i in 0...1 {
       let right = i == 1, sign: Float = right ? 1 : -1
       let hip: BodyJoint = right ? .rightHip : .leftHip, knee: BodyJoint = right ? .rightKnee : .leftKnee
@@ -186,26 +191,41 @@ enum CourtWalk {
       let shoulder: BodyJoint = right ? .rightShoulder : .leftShoulder
       let elbow: BodyJoint = right ? .rightElbow : .leftElbow, hand: BodyJoint = right ? .grip : .leftHand
       let phase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
-      let swing = max(0,(phase-0.60)/0.40)
-      let advance = swing*swing*(3-2*swing)
-      let footLead = (0.30-phase+advance)*strideLength
-      p[hip] = center + hips.act([sign*0.10,sign*0.009*beat*effort,0])
-      p[ankle] = [sign*0.108,0.060+0.084*sin(.pi*swing)*effort,-footLead*effort]
-      p.footRoll[i] = effort * (0.34*Float(StrokeAnimation.ease(Double((phase-0.35)/0.25)))*(1-swing)
-        - 0.12*(1-Float(StrokeAnimation.ease(Double(phase/0.12)))) - 0.12*swing)
-      p[knee] = leg.hinge(from:p[hip],to:p[ankle],guide:p[hip]+[sign*0.06,-0.3,-1],fallback:[0,0,-1])
-      p[shoulder] = shoulders + chest.act([sign*0.18,0,0])
-      let arm = footLead*effort
-      p[elbow] = p[shoulder]+[sign*0.040,-0.274,0.035+0.24*arm]
-      p[hand] = p[elbow]+[sign*0.018,-0.238,-0.075+0.24*arm]
+      let previous = distance+(0.30-phase)*stride
+      let from = max(0,min(total,previous)), to = max(0,min(total,previous+stride))
+      let liftOff = max(0,previous+0.30*stride)
+      let landing = min(total,previous+0.70*stride)
+      let swing = max(0,min(1,(distance-liftOff)/max(0.001,landing-liftOff)))
+      let blend = swing*swing*(3-2*swing)
+      let step = (to-from)/stride
+      let lift = sin(.pi*swing)*min(1,step*1.55)
+      func footprint(_ mark: Float) -> CourtPoint3D {
+        let heading = headingAt(mark)
+        return forward*(mark-distance)+[sign*0.10*cos(heading),0,-sign*0.10*sin(heading)]
+      }
+      let back = footprint(from), front = footprint(to)
+      let foot = back+(front-back)*blend
+      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*blend
+      soleHeading[i] = heading-(side == 0 ? 0 : .pi)
+      p[hip] = center + hips.act([sign*0.10,sign*0.008*beat*effort,0])
+      p[ankle] = rotation.inverse.act(foot)+[0,0.060+0.111*lift,0]
+      let heelRise = Float(StrokeAnimation.ease(Double((phase-0.38)/0.22)))
+      let heelStrike = 1-Float(StrokeAnimation.ease(Double(phase/0.13)))
+      p.footRoll[i] = effort*(0.48*heelRise*(1-swing)-0.18*(heelStrike+swing))
+      p[knee] = leg.hinge(from:p[hip],to:p[ankle],guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
+      p[shoulder] = shoulders + chest.act([sign*0.18,-sign*0.008*beat*effort,0])
+      let armAngle = -simd_dot(foot,forward)*(right ? 1.13 : 0.82)
+      let upper = simd_quatf(angle:armAngle,axis:[1,0,0])
+      let lower = simd_quatf(angle:armAngle+0.30+0.12*max(0,armAngle),axis:[1,0,0])
+      p[elbow] = p[shoulder]+upper.act([sign*0.035,-0.276,0])
+      p[hand] = p[elbow]+lower.act([sign*0.015,-0.247,0])
     }
     let shaft = simd_normalize(CourtPoint3D(0.34,-0.88,0.28))
     p[.strings] = p[.grip]+shaft*0.49
     p[.racketEdge] = p[.strings]+simd_normalize(simd_cross(shaft,[0,0,-1]))*0.132
-    let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     for joint in BodyJoint.allCases { p[joint] = root+rotation.act(p[joint]) }
     p.walking = true
-    p.soleHeading = SIMD2(repeating:yaw-(side == 0 ? 0 : .pi))
+    p.soleHeading = soleHeading
     return p
   }
 }
@@ -297,13 +317,16 @@ struct MatchHandshake {
     let root = start + delta*u + CourtPoint3D(2.8*depart,0,0)
     let facing: Float = side == 0 ? 0 : .pi
     let heading = distance > 0.01 ? atan2(-sign*delta.x,-sign*delta.z) : 0
-    let inward = heading*Float(StrokeAnimation.ease(Double(distance*(1-u))/0.55))
-    let turn = Float(StrokeAnimation.ease((t-3.82)/0.67))
-    let yaw = facing+inward-sign*turn*(.pi/2)
-    let travelled = depart > 0 ? 2.8*depart : distance*u
-    let remaining = depart > 0 ? 2.8*(1-depart) : distance*(1-u)
-    let effort = min(1,min(travelled,remaining)/0.34)
-    var body = CourtWalk.pose(distance:travelled,effort:effort,yaw:yaw,side:side,at:root)
+    let leaving = depart > 0
+    let path = leaving ? Float.pi / -2 : facing+heading
+    let length: Float = leaving ? 2.8 : distance
+    let travelled = leaving ? length*depart : distance*u
+    var body = CourtWalk.pose(distance:travelled,total:length,travelYaw:path,side:side,at:root) { mark in
+      if leaving {
+        return facing-sign*(.pi/2)*Float(StrokeAnimation.ease(Double(mark)/0.66))
+      }
+      return facing+heading*Float(StrokeAnimation.ease(Double(distance-mark)/0.72))
+    }
     body.sampleTime = startTime+seconds
     let reach = Float(StrokeAnimation.ease((t-0.10)/0.47)*(1-StrokeAnimation.ease((t-2.14)/0.41)))
     let meet = CourtPoint3D(4.115,1.19+0.026*sin(Float(t-0.55)*13),Float(PracticeEngine.net))
@@ -315,7 +338,15 @@ struct MatchHandshake {
       body[.rightElbow] = arm.hinge(from:body[.rightShoulder],to:body[.grip],guide:body[.rightShoulder]+pole,fallback:pole)
     }
     body.fingerCurl = [0.92,0.25+0.35*reach]
-    body.smile = SIMD2(repeating:0.34+0.54*reach)
+    // They notice one another before the clasp. The second player returns the smile a beat later.
+    let lead = side == firstSpeaker
+    let hello = Float(StrokeAnimation.ease((t+(lead ? 0.94 : 0.54))/0.82)
+      * (1-StrokeAnimation.ease((t-3.66)/1.05)))
+    let smile: Float = 0.07+(lead ? 0.81 : 0.70)*hello
+    body.smile = [smile,smile+0.07*hello]
+    body.gaze = [0.28*hello,0.025*hello]
+    let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
+    body.blink = Float(StrokeAnimation.ease(blinkTime/0.075)*(1-StrokeAnimation.ease((blinkTime-0.075)/0.11)))
     if let greeting = greeting(at:seconds) {
       let lineTime = t-greeting.line.start
       let envelope = Float(StrokeAnimation.ease(lineTime/0.14)
@@ -326,7 +357,9 @@ struct MatchHandshake {
       let nod = speaking ? 0 : Float(StrokeAnimation.ease((lineTime-0.36)/0.21)
         * (1-StrokeAnimation.ease((lineTime-0.57)/0.27)))
       body.jawOpen = speaking ? envelope*(0.10+0.18*abs(sin(Float(lineTime)*10.3))) : 0
-      body.gaze = [0.18*envelope,-0.025*envelope-0.23*nod]
+      body.gaze.y -= 0.26*nod
+      body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
+      body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
       body[.head] += [0,-0.012*nod,-sign*0.010*nod]
     }
     body.applyBreeze(at:startTime+seconds,position:root.courtPosition,side:side,venue:venue,reduceMotion:false)
