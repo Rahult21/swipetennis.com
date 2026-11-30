@@ -12,8 +12,8 @@ import UIKit
   private let stamp: ModelEntity
   private let footShadows: [ModelEntity]
 
-  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil) {
-    let kit = AthleteKit.current(side:side,localSide:localSide)
+  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil) {
+    let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     athlete = AnatomicalAthlete(kit:kit,side:poseSide ?? side)
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil

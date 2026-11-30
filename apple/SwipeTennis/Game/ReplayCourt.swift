@@ -337,7 +337,7 @@ enum ReplayAngle: String, CaseIterable {
     powerTrail.forEach { $0.isEnabled = false }
   }
 
-  private static func shadowStamp() -> ModelEntity {
+  static func shadowStamp() -> ModelEntity {
     let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
     let image = renderer.image { context in
       let colors = [UIColor.black.withAlphaComponent(0.46).cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray

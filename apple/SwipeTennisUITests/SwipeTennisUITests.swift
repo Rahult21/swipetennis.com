@@ -201,6 +201,26 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testHomeLayoutChangesPlayerAndPersistsAfterRelaunch() {
+    let app = XCUIApplication()
+    app.launch()
+    let menu = app.buttons["matchdayLayout"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 15))
+    for (layout, avatar) in [("Players’ Box", "Mara"), ("Sideline", "Theo"), ("Baseline", "Asha"), ("At the Net", "Nico"), ("Centre Court", "Icon player")] {
+      menu.tap()
+      app.buttons["\(layout) · \(avatar)"].tap()
+      XCTAssertEqual(menu.value as? String, "\(layout), \(avatar)")
+      XCTAssertTrue(app.buttons["matchdayWarmup"].isHittable)
+      XCTAssertTrue(app.buttons["matchdayQuickMatch"].isHittable)
+      if layout == "Sideline" {
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        XCTAssertEqual(menu.value as? String, "Sideline, Theo")
+      }
+    }
+  }
+
   func testMatchdayLandscapeWarmupAndReturn() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .landscapeLeft
@@ -209,7 +229,7 @@ final class SwipeTennisUITests: XCTestCase {
     let warm = app.buttons["matchdayWarmup"]
     XCTAssertTrue(warm.waitForExistence(timeout: 15))
     XCTAssertTrue(warm.isHittable && app.buttons["matchdayQuickMatch"].isHittable)
-    let home = XCTAttachment(screenshot: app.screenshot())
+    let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     home.name = "Matchday landscape"; home.lifetime = .keepAlways; add(home)
     warm.tap()
     app.buttons["Pause warm up"].tap()
