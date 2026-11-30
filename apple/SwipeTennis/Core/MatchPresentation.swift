@@ -217,10 +217,26 @@ enum CourtWalk {
                    carryingLeft: Bool = false, footprintOffset: (Int,Float) -> CourtPoint3D = { _,_ in .zero },
                    headingAt: (Float) -> Float) -> AthletePose {
     let nominalStride = strideLength*(side == 0 ? 1 : 0.96)
-    let stride = total > 0 ? 2*total/max(1,(2*total/nominalStride).rounded(.up)) : nominalStride
+    // Footprints draw closer as the player starts and stops. In the middle
+    // of the path the stride clock advances metre for metre with the hips.
+    let ramp = min(nominalStride,total/2)
+    let path = total+ramp
+    func footprintDistance(_ mark: Float) -> Float {
+      let s = min(path,max(0,mark))
+      if s < ramp { return s*s/(2*ramp) }
+      if s > path-ramp { return total-(path-s)*(path-s)/(2*ramp) }
+      return s-ramp/2
+    }
+    let clock: Float
+    if distance < ramp/2 { clock = sqrt(2*ramp*max(0,distance)) }
+    else if distance > total-ramp/2 { clock = path-sqrt(2*ramp*max(0,total-distance)) }
+    else { clock = distance+ramp/2 }
+    let stride = path > 0 ? 2*path/max(1,(2*path/nominalStride).rounded(.up)) : nominalStride
     let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/0.36))
-    let lead: Float = 0.27, toeOff: Float = 83.0/130
-    let cycle = distance/stride+lead+(side == 0 ? 0 : 0.5)
+    // Keep the captured cadence. Land the next heel closer under the body
+    // so the leading knee can take weight without pulling the torso down.
+    let lead: Float = 0.18, toeOff: Float = 83.0/130
+    let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     let turn = sample(WalkingCapture.turn,phase:phase)
     let tilt = sample(WalkingCapture.tilt,phase:phase)
@@ -228,7 +244,8 @@ enum CourtWalk {
     let yaw = headingAt(distance)
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
-    let center = CourtPoint3D(0,hipHeight,0)+(pelvis+[0,-0.022,0])*effort
+    let weightShift = CourtPoint3D(pelvis.x,0.18*pelvis.y-0.012,pelvis.z)
+    let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
     let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
       * simd_quatf(angle:tilt.x*effort,axis:[0,0,1])
     let chest = simd_quatf(angle:(turn.y-0.019)*effort,axis:[0,1,0])
@@ -245,11 +262,14 @@ enum CourtWalk {
       let shoulder: BodyJoint = right ? .rightShoulder : .leftShoulder
       let elbow: BodyJoint = right ? .rightElbow : .leftElbow, hand: BodyJoint = right ? .grip : .leftHand
       let footPhase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
-      let mark = distance+(lead-footPhase)*stride
-      let from = max(0,min(total,mark)), to = max(0,min(total,mark+stride))
-      let liftOff = max(0,mark+(toeOff-lead)*stride)
-      let landing = min(total,mark+(1-lead)*stride)
-      let swing = max(0,min(1,(distance-liftOff)/max(0.001,landing-liftOff)))
+      let mark = clock+(lead-footPhase)*stride
+      let from = footprintDistance(mark), to = footprintDistance(mark+stride)
+      let collecting = mark+stride > path+0.001 && mark < path
+      // Once the opposite heel lands, the trailing shoe finishes the
+      // shortened last step while the body settles between the two soles.
+      let liftOff = max(0,collecting ? path-lead*stride : mark+(toeOff-lead)*stride)
+      let landing = min(path,mark+(1-lead)*stride)
+      let swing = max(0,min(1,(clock-liftOff)/max(0.001,landing-liftOff)))
       let flight = sample(WalkingCapture.swing,phase:swing,loops:false)
       let step = min(1,(to-from)/(0.60*stride))
       func footprint(_ mark: Float) -> CourtPoint3D {
@@ -263,7 +283,11 @@ enum CourtWalk {
       p[hip] = center+hips.act([sign*0.10,0,0])
       // The shoe marker is the footprint. The rig rolls the sole around
       // its heel on landing and around its forefoot during toe-off.
-      let pitch = sample(WalkingCapture.turn,phase:footPhase).z*effort
+      // Roll off the planted forefoot as the other heel lands. Both ends
+      // of this interval rejoin the recorded angle and angular velocity.
+      let transfer = max(0,min(1,(footPhase-0.27)/0.45))
+      let roll = sin(.pi*transfer)
+      let pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
       p.footRoll[i] = pitch
       let clearance = (flight.y+0.007*sin(.pi*swing))*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
@@ -388,9 +412,18 @@ struct MatchHandshake {
       let from = start.world(), to = Self.place(side).world()
       let u = Float(CourtWalk.travel(at:seconds,duration:walks[side]))
       let root = from+(to-from)*u
-      for offset: CourtPoint3D in [[-0.34,0,-0.48],[0.34,0,0.48],[0,1.85,0]] {
-        camera = camera.including(root+offset,aspect:aspect,margin:1.05)
+      // Bound the full step along this player's path. A fixed diagonal
+      // misses the trailing shoe when the players approach from opposite angles.
+      let distance = simd_distance(from,to)
+      let direction = (to-from)/max(distance,0.001)
+      let rear = root-direction*min(distance*u,CourtWalk.strideLength*0.55)
+      let front = root+direction*min(distance*(1-u),CourtWalk.strideLength*0.21)
+      for foot in [rear,front] {
+        for x: Float in [-0.20,0.20] { for z: Float in [-0.20,0.20] {
+          camera = camera.including(foot+[x,0,z],aspect:aspect,margin:1.05)
+        } }
       }
+      camera = camera.including(root+[0,1.85,0],aspect:aspect,margin:1.05)
     }
     return camera
   }

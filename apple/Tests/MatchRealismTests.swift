@@ -244,6 +244,33 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testWalkingHeadStaysNearStandingHeightThroughEachWeightTransfer() {
+    for side in 0...1 {
+      let yaw = Float(side) * .pi+0.4
+      let direction = CourtPoint3D(-sin(yaw),0,-cos(yaw))
+      for length: Float in [0.24,2.6,12] {
+        func pose(at distance: Float) -> AthletePose {
+          CourtWalk.pose(distance:distance,total:length,travelYaw:yaw,side:side,at:direction*distance) { _ in yaw }
+        }
+        let standing = pose(at:0)[.head].y
+        let heights = (0...480).map { pose(at:length*Float($0)/480)[.head].y }
+        XCTAssertEqual(pose(at:length)[.head].y,standing,accuracy:0.0001)
+        XCTAssertLessThan(standing-heights.min()!,0.020)
+        XCTAssertLessThan(heights.max()!-heights.min()!,0.019)
+        if length > 1 { XCTAssertGreaterThan(heights.max()!-heights.min()!,0.004) }
+        // A long trailing step can pull a fitted torso down even when the
+        // capture's head stays level. Check both ends of the path.
+        for d in [min(0.07,length/2),max(length-0.07,length/2)] {
+          let body = pose(at:d)
+          for shoe in [BodyJoint.leftShoe,.rightShoe] {
+            let reach = simd_dot(body[shoe]-direction*d,direction)
+            XCTAssertLessThan(abs(reach),0.29)
+          }
+        }
+      }
+    }
+  }
+
   func testWalkingHeelLeadsAtLandingAndRollsOntoTheToeBeforeLiftoff() {
     var heelLead = [false,false], toeOff = [false,false]
     for tick in 0...360 {

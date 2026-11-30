@@ -25,6 +25,7 @@ import UIKit
   }
   private(set) var soles = Array(repeating: SoleContact(toe: .zero, heel: .zero), count: 2)
   private(set) var palms = [SIMD3<Float>](repeating:.zero,count:2)
+  private let walkingHeels: [SIMD3<Float>]
   private let modelScale: Float
   let entity: ModelEntity
   private let rest: [SIMD3<Float>]
@@ -173,15 +174,39 @@ import UIKit
       }
       return SkirtCourse(panels:panels,release:t*t*(3-2*t))
     }
+    let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
+    var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
+      var shoeIndex: Int?
       component.materials = component.materials.enumerated().map { i, material in
-        if #available(iOS 18.0, *), let name = material.name { return Self.material(name,kit:kit) }
-        return i < parts.count ? Self.material(parts[i],kit:kit) : material
+        let name: String
+        if #available(iOS 18.0, *), let label = material.name { name = label }
+        else if i < parts.count { name = parts[i] }
+        else { return material }
+        if name == "Shoe" { shoeIndex = i }
+        return Self.material(name,kit:kit)
+      }
+      if let shoeIndex {
+        // The flat outsole marker can lie on the midfoot. Find where this
+        // shoe's curved heel touches when the toe is raised at heel strike.
+        let soleNormal = SIMD3<Float>(0,1,-0.55)
+        for mesh in component.mesh.contents.models {
+          for part in mesh.parts where part.materialIndex == shoeIndex {
+            for vertex in part.positions {
+              let side = vertex.x < 0 ? 0 : 1
+              let offset = vertex*scale-feet[side]
+              if simd_dot(offset,soleNormal) < simd_dot(heels[side],soleNormal) {
+                heels[side] = [0,offset.y,offset.z]
+              }
+            }
+          }
+        }
       }
       copy.model = component
     }
+    walkingHeels = heels
   }
 
   private static func texture(_ name: String) -> MaterialParameters.Texture? {
@@ -412,7 +437,9 @@ import UIKit
       let rotation = heading*simd_quatf(angle:-p.heelPitch-p.footRoll[i],axis:[1,0,0])
       let shoe = p[right ? .rightShoe : .leftShoe]
       // A walking heel leads on landing. The forefoot supports toe-off.
-      let pivot = p.walking && p.footRoll[i] < 0 ? heel : toe
+      let landing = p.walking && p.footRoll[i] < 0
+      let pivot = landing ? walkingHeels[i] : toe
+      let heelContact = landing && rotation.act(pivot).y < rotation.act(heel).y ? pivot : heel
       var ankle = shoe+toeAtPlant.act(pivot)-rotation.act(pivot)
       if !right, p.serviceToe.y > 0 {
         // Shoe lengths differ between the two fitted bodies. Set the lead
@@ -420,8 +447,8 @@ import UIKit
         ankle.z += (p.serviceToe.x-(ankle+rotation.act(toe)).z)*p.serviceToe.y
       }
       let clearance = max(0,shoe.y-0.06-0.14*sin(p.heelPitch))
-      ankle.y = clearance-min(rotation.act(toe).y,rotation.act(heel).y)
-      return (rotation,ankle,toe,heel)
+      ankle.y = clearance-min(rotation.act(toe).y,rotation.act(heelContact).y)
+      return (rotation,ankle,toe,heelContact)
     }
     let feetTargets = (left:footTarget(0),right:footTarget(1))
     // Start the walk at this model's standing height. The reach solve below
