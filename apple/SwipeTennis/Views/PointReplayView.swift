@@ -17,7 +17,7 @@ struct ReplayReview: Identifiable {
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
     score = game.scoring
-    names = PointScoreboard.names(for:game,viewer:side)
+    names = [game.name(0), game.name(1)]
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
     let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)
     additionalSmash = recording.additionalSmash(for:winner)

@@ -820,6 +820,53 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertEqual(app.staticTexts["resultScore"].label,saved)
     }
   }
+  func testConfirmedProfileCanBeRenamedAndRestoredOnTheScoreboard() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["PROFILE_TEST_USER"], let token = env["PROFILE_TEST_TOKEN"] else {
+      throw XCTSkip("Requires a local account with an empty profile.")
+    }
+    let app = XCUIApplication()
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL": "http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER": user, "SWIPETENNIS_LOCAL_TEST_TOKEN": token]
+    app.launch()
+    let edit = app.buttons["editPlayerProfile"].firstMatch
+    XCTAssertTrue(edit.waitForExistence(timeout: 12))
+    edit.tap()
+    XCTAssertFalse(app.buttons["savePlayerProfile"].isEnabled)
+    let first = app.textFields["profileFirstName"], last = app.textFields["profileLastName"]
+    first.tap(); first.typeText("River")
+    last.tap(); last.typeText("Vale")
+    app.buttons["savePlayerProfile"].tap()
+    let layout = app.buttons["matchdayLayout"]
+    let containsName = { (name: String) in
+      XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", name), object: layout)
+    }
+    XCTAssertEqual(XCTWaiter.wait(for: [containsName("River Vale")], timeout: 10), .completed)
+    app.tabBars.buttons["Settings"].tap()
+    edit.tap()
+    XCTAssertEqual(last.value as? String, "Vale")
+    last.tap()
+    last.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "Park")
+    app.buttons["savePlayerProfile"].tap()
+    let saved = app.descendants(matching: .any)["settingsPlayerName"].firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 10))
+    XCTAssertEqual(saved.value as? String, "River Park")
+    app.terminate()
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "ordinaryPoint"
+    app.launchArguments += ["-showPointResults", "NO"]
+    app.launch()
+    XCTAssertEqual(XCTWaiter.wait(for: [containsName("River Park")], timeout: 12), .completed)
+    app.tabBars.buttons["Score"].tap()
+    app.buttons["startMatch"].tap()
+    XCTAssertTrue(app.staticTexts["River Park"].firstMatch.waitForExistence(timeout: 8))
+    app.tabBars.buttons["Court"].tap()
+    app.buttons["matchdayResume"].tap()
+    let board = app.descendants(matching: .any)["pointScoreboard"].firstMatch
+    XCTAssertTrue(board.waitForExistence(timeout: 35))
+    XCTAssertTrue(board.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "River Park, 3 games, 15 points")).firstMatch.exists)
+    XCTAssertTrue(board.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Morgan, 2 games, 40 points")).firstMatch.exists)
+  }
+
   func testTournamentPointReplay() throws {
     let env = ProcessInfo.processInfo.environment
     guard let token = env["TOUR_TEST_TOKEN"], let user = env["TOUR_TEST_USER"] else {

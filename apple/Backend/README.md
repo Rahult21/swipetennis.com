@@ -67,7 +67,7 @@ Apple's identity token is checked against Apple's public keys, issuer, app audie
 
 ## Data and rankings
 
-- Public entries contain a random app user ID, masked email and personal-best score. Only the first five characters of the username before `@` are visible (for example `rahul@example.com` → `rahul`); the full email is not stored. Apple relay addresses work.
+- Authenticated `PUT /api/me/profile` stores a confirmed first and last name for the session’s user ID. Login and `GET /api/me` return the profile. Standings, cups and tour records resolve names by ID. Unconfirmed older accounts retain their legacy public label.
 - Migration `0002_email_username_masks.sql` hides the old domain suffix for existing accounts. Because full emails were never stored, the first-five-character name is refreshed at the next verified Apple sign-in. Scores and account IDs are preserved.
 - Rule 7 records recovery-and-split consistency once per point (opportunity `0`): +2 if every eligible baseline exchange qualifies, otherwise −1. Intentional net approaches are exempt; points without an eligible exchange score neither. Repeated rule-7 entries or nonzero opportunity IDs are rejected.
 - Points are recalculated server-side as +2 / −1 from distinct rule opportunities. Repeated uploads are idempotent, saved results cannot be edited, and a session belongs to one account.

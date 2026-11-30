@@ -197,6 +197,11 @@ private struct CupMessage: Decodable {
   private func handle(_ message: CupMessage) {
     if let cup = message.cup {
       onCup(cup)
+      if let match = cup.matches.first(where: { $0.id == matchID }), match.playerIDs.count == 2 {
+        scene.engine.settings.playerName = cup.player(match.playerIDs[0])?.name ?? "Player"
+        scene.engine.settings.opponentName = cup.player(match.playerIDs[1])?.name ?? "Opponent"
+        game = scene.engine
+      }
       if let finished = cup.matches.first(where: { $0.id == matchID && $0.complete }) {
         result = finished; ready = false; scene.suspended = true; connection = "Match complete"
       } else if cup.isClosed { ready = false; scene.suspended = true; error = "This cup has \(cup.status). Return to the draw." }

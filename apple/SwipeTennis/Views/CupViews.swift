@@ -14,7 +14,7 @@ struct CupHubView: View {
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var store: AppStore
   @State private var title = "Quick Cup"
-  @State private var name = ""
+  private var name: String { account.displayName }
   @State private var invite = ""
   @State private var level: CupLevel = .medium
   @State private var size = 4
@@ -38,8 +38,8 @@ struct CupHubView: View {
         }.listRowBackground(Color.clear)
         if account.isSignedIn {
           Section {
-            TextField("Your court name", text: $name).textContentType(.nickname)
-              .onChange(of: name) { _, value in name = String(value.prefix(24)) }
+            LabeledContent("Court name", value: name)
+            ProfileNameLink()
             Label("Player emblem",systemImage:UserDefaults.standard.string(forKey:"tour.emblem." + (account.identity?.userID ?? "guest")) ?? "tennisball.fill").labelStyle(.iconOnly)
             STRankingSummary(rating: account.identity?.stRating ?? STRating())
           } header: { Text("Your player") } footer: { Text("Your court name is visible to the friends in your cup.") }
@@ -110,7 +110,6 @@ struct CupHubView: View {
       }
     }
     .onAppear {
-      if name.isEmpty { name = store.data.player?.name ?? ApplePlayerName.display(account.identity?.emailMask) }
       level = CupLevel(store.data.practice.difficulty)
       if let code = cups.pendingInvite { invite = code; cups.selectedCode = nil }
     }
@@ -331,7 +330,7 @@ struct CupMatchView: View {
             finishedBreak = game.feedback.id
           }
         } else if game.showsPointResult && game.phase == .point && !showPointResults && highlightFinished {
-          PointScoreboard(score:game.scoring,names:PointScoreboard.names(for:game,viewer:session.side))
+          PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)])
             .task(id: !showCourtMenu && scenePhase == .active && !session.waitingForNext) {
               guard !showCourtMenu, scenePhase == .active, !session.waitingForNext else { return }
               guard !Task.isCancelled, session.scene.engine.phase == .point else { return }

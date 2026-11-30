@@ -84,6 +84,28 @@ export class CupRoom {
     if (this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))) deadlines.push(Date.now() + 30000);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(this.cup.expiresAt, ...deadlines)));
   }
+  setCourtNames(game, state) {
+    if (!state?.settings) return;
+    const names = game.playerIDs.map(id => this.cup.participants.find(p => p.id === id)?.name);
+    [state.settings.playerName, state.settings.opponentName] = names;
+  }
+  async refreshNames() {
+    const humans = this.cup.participants.filter(p => p.kind === 'human');
+    if (!humans.length) return;
+    const slots = humans.map(() => '?').join(',');
+    const rows = await this.env.DB.prepare(`SELECT user_id,display_name FROM player_profiles WHERE user_id IN (${slots})`)
+      .bind(...humans.map(p => p.id)).all();
+    let changed = false;
+    for (const row of rows.results) {
+      const player = humans.find(p => p.id === row.user_id);
+      if (player.name !== row.display_name) { player.name = row.display_name; changed = true; }
+    }
+    if (changed) {
+      for (const game of this.cup.matches) this.setCourtNames(game, game.snapshot);
+      await this.save();
+      this.broadcast({type: 'cup', cup: publicCup(this.cup)});
+    }
+  }
   async fetch(request) {
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
@@ -114,6 +136,7 @@ export class CupRoom {
         }
         const member = this.cup.participants.find(p => p.id === user.id);
         if (!member) throw cupError(403, 'Join this cup with its invite code first.');
+        if (path === '/' || path.endsWith('/socket')) await this.refreshNames();
         if (path === '/' && request.method === 'GET') {
           await this.settleRatings();
           return json(publicCup(this.cup));
@@ -218,6 +241,7 @@ export class CupRoom {
             throw cupError(409, 'Match phase and tiebreak result disagree.');
           }
           if (scored) game.nextReady = [];
+          this.setCourtNames(game, state);
           game.snapshot = state; game.score = state.scoring.points;
           for (const peer of this.sockets(game.id).filter(peer => peer !== ws)) this.send(peer, message);
           if (state.phase === 'finished') {

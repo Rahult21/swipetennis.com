@@ -1,5 +1,17 @@
 import Foundation
 
+struct PlayerProfile: Codable, Equatable {
+  var firstName = ""
+  var lastName = ""
+  var displayName: String { firstName + " " + lastName }
+  var normalized: Self? {
+    let parts = [firstName, lastName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping }
+    guard parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.count <= 60 &&
+      $0.unicodeScalars.allSatisfy { ![.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) } }) else { return nil }
+    return Self(firstName: parts[0], lastName: parts[1])
+  }
+}
+
 enum CoachMetric: String, CaseIterable, Identifiable, Codable {
   case point, game, set
   var id: String { rawValue }
@@ -8,6 +20,7 @@ enum CoachMetric: String, CaseIterable, Identifiable, Codable {
 struct CoachLeader: Codable, Identifiable {
   let id: String
   let emailMask: String
+  var displayName: String?
   let score: Int
 }
 struct CoachLeaderboard: Codable {

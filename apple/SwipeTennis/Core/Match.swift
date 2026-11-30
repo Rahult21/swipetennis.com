@@ -7,6 +7,7 @@ struct CourtPoint: Codable, Equatable {
 struct TennisPlayer: Codable, Equatable {
   var name: String
   var utr = ""
+  var ownerID: String?
 }
 enum ScoringMode: String, Codable, CaseIterable {
   case swipe = "Swipe"
@@ -41,6 +42,18 @@ struct TieBreak: Codable {
   }
 }
 struct TennisMatch: Codable, Identifiable {
+  @discardableResult
+  mutating func renamePlayer(owner: String, to name: String) -> Bool {
+    guard let side = players.firstIndex(where: { $0.ownerID == owner }), players[side].name != name else { return false }
+    let previous = players[side].name
+    players[side].name = name
+    for i in log.indices where log[i].winner != side {
+      for label in ["forced error", "unforced error"] where log[i].outcome == previous + " " + label {
+        log[i].outcome = name + " " + label
+      }
+    }
+    return true
+  }
   var id = UUID()
   var createdAt = Date()
   var players: [TennisPlayer]

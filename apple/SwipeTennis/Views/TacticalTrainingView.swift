@@ -99,6 +99,7 @@ struct DecisionReviewView: View {
 }
 
 struct TrainingCourtView: View {
+  @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
   let exercise: TrainingExercise
   let original: PracticeEngine?
@@ -112,13 +113,14 @@ struct TrainingCourtView: View {
   @State private var runID = UUID()
   @State private var startingComparison: String?
   @State private var previous: String?
-  @State private var practiceRecord: TacticalPracticeRecord
-  private var storageKey: String { "tactical.practice." + exercise.rawValue }
+  @State private var practiceRecord = TacticalPracticeRecord()
+  private var storageKey: String {
+    let base = "tactical.practice." + exercise.rawValue
+    return account.identity.map { base + "." + $0.userID } ?? base
+  }
 
   init(_ exercise: TrainingExercise, surface: CourtSurface, original: PracticeEngine? = nil, comparison: String? = nil) {
     self.exercise = exercise; self.surface = surface; self.original = original; self.comparison = comparison
-    let saved = UserDefaults.standard.data(forKey:"tactical.practice." + exercise.rawValue)
-    _practiceRecord = State(initialValue:saved.flatMap { try? JSONDecoder().decode(TacticalPracticeRecord.self,from:$0) } ?? TacticalPracticeRecord())
     _feed = State(initialValue:original ?? TrainingFeed.net(surface:surface,lob:Bool.random(),right:Bool.random()))
     if let original, exercise == .net { _split = State(initialValue:original.players[0].pos) }
   }
@@ -162,6 +164,7 @@ struct TrainingCourtView: View {
             Button("Play this attempt",systemImage:"play.fill") {
               var start = exercise == .servePlusOne ? TrainingFeed.serve(serve,surface:surface) : feed
               if exercise == .net { TrainingFeed.split(split, into:&start) }
+              if let name = account.profile?.displayName { start.settings.playerName = name }
               startingComparison = previous ?? comparison
               runID = UUID(); run = start
             }.accessibilityIdentifier("startTacticalAttempt")
@@ -180,6 +183,10 @@ struct TrainingCourtView: View {
             }
           }
         }
+      }.onChange(of: storageKey, initial: true) { _, key in
+        practiceRecord = UserDefaults.standard.data(forKey: key).flatMap {
+          try? JSONDecoder().decode(TacticalPracticeRecord.self, from: $0)
+        } ?? TacticalPracticeRecord()
       }.navigationTitle(exercise.rawValue).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { dismiss() } } }
     }

@@ -100,6 +100,7 @@ struct ShotDemoFlowView: View {
 }
 
 struct ShotDemoLessonView: View {
+  @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -205,6 +206,7 @@ struct ShotDemoLessonView: View {
         }
       }
       .onAppear {
+        session.scene.engine.settings.playerName = account.displayName
         session.scene.reduceMotion = reduceMotion
         UIApplication.shared.isIdleTimerDisabled = true
       }

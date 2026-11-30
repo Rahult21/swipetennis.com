@@ -118,10 +118,4 @@ final class OpponentTacticsTests: XCTestCase {
     let restored = try JSONDecoder().decode(CoachPointRecord.self, from: JSONEncoder().encode(coach.records[0]))
     XCTAssertEqual(restored.events[0].reason, coach.events[0].reason)
   }
-  func testAppleNameShowsOnlyFirstFiveAndNeverInventsMissingLegacyCharacters() {
-    XCTAssertEqual(ApplePlayerName.display("rahulmore@example.com"), "rahul")
-    XCTAssertEqual(ApplePlayerName.display("ab"), "ab")
-    XCTAssertEqual(ApplePlayerName.display("ra•••l"), "You")
-    XCTAssertEqual(ApplePlayerName.display(nil), "You")
-  }
 }

@@ -69,7 +69,7 @@ import SwiftUI
         for side in 0...1 { game.players[side].destination = game.players[side].pos }
         game.launch(1,aim:Vec(x:7.95,y:PracticeEngine.length-0.55),kind:.line)
       }
-      try? slot.save(game,owner:DemoProgressArchive.guest)
+      try? slot.save(game,owner:CupAPI.localTestIdentity?.userID ?? DemoProgressArchive.guest)
       return slot
     }
     #endif
@@ -79,7 +79,11 @@ import SwiftUI
     WindowGroup {
       RootView().environmentObject(store).environmentObject(coachAccount).environmentObject(demos)
         .environmentObject(practiceSlot).environmentObject(cups).environmentObject(career)
-        .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in demos.activate(userID: id) }
+        .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
+          store.activate(userID: id, profile: coachAccount.profile)
+          demos.activate(userID: id)
+        }
+        .onChange(of: coachAccount.profile) { _, profile in store.activate(userID: coachAccount.identity?.userID, profile: profile) }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in cups.reset(owner: id) }
         .onOpenURL { url in
           if let code = QuickCup.inviteCode(from: url.absoluteString) { cups.pendingInvite = code }
@@ -130,9 +134,16 @@ struct SettingsView: View {
   @AppStorage(CourtVisualAids.whiteKey) private var showRecovery = true
   @AppStorage(CourtVisualAids.blueKey) private var showServePosition = true
   @AppStorage("matchViewpoint") private var matchViewpoint = MatchViewpoint.baseline.rawValue
-  @EnvironmentObject var store: AppStore
+  @EnvironmentObject private var account: CoachAccountStore
   var body: some View {
     Form {
+      Section("Player profile") {
+        if let name = account.profile?.displayName {
+          LabeledContent("Name", value: name).accessibilityElement(children: .ignore)
+            .accessibilityLabel("Player name").accessibilityValue(name).accessibilityIdentifier("settingsPlayerName")
+        }
+        ProfileNameLink()
+      }
       Section("Feel the game") {
         Toggle("Racket & bounce haptics", isOn: $haptics)
         Toggle("Court sounds", isOn: $sound)
@@ -160,18 +171,6 @@ struct SettingsView: View {
       }
       Section("Coachability account") {
         CoachAccountView()
-      }
-      Section("Player profile") {
-        if let player = store.data.player {
-          LabeledContent(
-            player.name, value: "Default player")
-          Button("Clear default player") {
-            store.data.player = nil
-            store.save()
-          }
-        } else {
-          Text("Save a default player when setting up a match.").foregroundStyle(.secondary)
-        }
       }
       Section("Made for the court") {
         Text(

@@ -3,16 +3,17 @@ import SwiftUI
 
 struct HistoryView: View {
   @EnvironmentObject var store: AppStore
+  @EnvironmentObject private var account: CoachAccountStore
   @State private var filter = false
   var matches: [TennisMatch] {
-    guard filter, let p = store.data.player else { return store.data.history }
+    guard filter else { return store.data.history }
     return store.data.history.filter {
-      $0.players.contains { $0.name.caseInsensitiveCompare(p.name) == .orderedSame }
+      $0.players.contains { $0.ownerID == account.owner }
     }
   }
   var body: some View {
     List {
-      if let player = store.data.player { Toggle("Only \(player.name)’s matches", isOn: $filter) }
+      if let profile = account.profile { Toggle("Only \(profile.displayName)’s matches", isOn: $filter) }
       if matches.isEmpty {
         ContentUnavailableView(
           "Your story starts here", systemImage: "tennisball",

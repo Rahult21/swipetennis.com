@@ -17,7 +17,7 @@ export function createCup(code, user, data, now = Date.now()) {
   return {code, size, adaptive: data.adaptive === true, division: division(user.stRating?.points ?? 4),
     divisionLocked: data.divisionLocked === true, restrictedTo: data.restrictedTo, eventWeek: data.eventWeek, title: displayName(data.title || 'Quick Cup'), hostID: user.id, status: 'lobby',
     level: data.level, surface: data.surface, createdAt: now, expiresAt: now + (size === 2 && data.divisionLocked ? 300000 : 86400000),
-    participants: [{id: user.id, name: displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating}],
+    participants: [{id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating}],
     matches: [], championID: null, version: 1, rankingVersion: 1};
 }
 export function joinCup(cup, user, data) {
@@ -26,7 +26,7 @@ export function joinCup(cup, user, data) {
   if (cup.divisionLocked && division(user.stRating?.points ?? 4) !== cup.division) throw cupError(403, 'Choose an event in your ST division.');
   if (cup.restrictedTo && !cup.restrictedTo.includes(user.id)) throw cupError(403, 'This rematch is reserved for its players.');
   if (cup.participants.length >= (cup.size ?? 4)) throw cupError(409, 'The draw is full.');
-  cup.participants.push({id: user.id, name: displayName(data.name || user.email_mask), kind: 'human', ready: false, stRating: user.stRating});
+  cup.participants.push({id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: false, stRating: user.stRating});
 }
 function match(id, players) {
   // The first human runs the native simulation. A bot is always on its far side.

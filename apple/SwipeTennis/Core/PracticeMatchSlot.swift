@@ -73,9 +73,12 @@ struct SavedPracticeMatch: Codable, Identifiable {
     }
   }
 
-  func match(for owner: String?) -> SavedPracticeMatch? {
+  func match(for owner: String?, displayName: String? = nil) -> SavedPracticeMatch? {
     guard let owner, let saved, saved.owner == owner else { return nil }
-    return saved
+    guard let displayName, saved.engine.settings.playerName != displayName else { return saved }
+    var engine = saved.engine
+    engine.settings.playerName = displayName
+    return SavedPracticeMatch(owner: owner, engine: engine)
   }
 
   func save(_ engine: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {

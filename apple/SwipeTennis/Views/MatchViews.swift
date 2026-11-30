@@ -12,7 +12,9 @@ struct MatchHub: View {
 }
 struct MatchSetupView: View {
   @EnvironmentObject var store: AppStore
+  @EnvironmentObject private var account: CoachAccountStore
   @State private var name1 = ""
+  private var localName: String { account.profile?.displayName ?? displayName(name1, fallback: account.displayName) }
   @State private var name2 = ""
   @State private var mode: ScoringMode = .swipe
   @State private var bestOfThree = true
@@ -32,9 +34,13 @@ struct MatchSetupView: View {
         }.pickerStyle(.segmented)
       }
       Section("You") {
-        TextField("Your name (optional)", text: $name1).textContentType(.name).accessibilityIdentifier(
-          "playerOne")
-        Toggle("Make my default player", isOn: $useDefault)
+        if account.profile != nil {
+          LabeledContent("Player", value: localName)
+        } else {
+          TextField("Your name (optional)", text: $name1).textContentType(.name).accessibilityIdentifier("playerOne")
+          Toggle("Make my default player", isOn: $useDefault)
+          ProfileNameLink()
+        }
       }
       Section("Opponent") {
         TextField("Opponent name (optional)", text: $name2).textContentType(.name).accessibilityIdentifier(
@@ -51,14 +57,14 @@ struct MatchSetupView: View {
         }
         Toggle("Tiebreak at \(games)–\(games)", isOn: $useSetTiebreak)
         Picker("First server", selection: $server) {
-          Text(displayName(name1, fallback: "You")).tag(0)
+          Text(localName).tag(0)
           Text(displayName(name2, fallback: "Opponent")).tag(1)
         }
       }
       Section {
         Button("Start match") {
           let players = [
-            TennisPlayer(name: displayName(name1, fallback: "You")),
+            TennisPlayer(name: localName, ownerID: account.owner),
             TennisPlayer(name: displayName(name2, fallback: "Opponent")),
           ]
           if useDefault { store.data.player = players[0] }

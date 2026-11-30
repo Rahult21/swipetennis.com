@@ -230,7 +230,7 @@ struct ShotDemoRun {
 
 extension PracticeEngine {
   mutating func beginShotDemo(_ lesson: DemoLesson, attempt: Int, demonstration: Bool) {
-    self = PracticeEngine(settings: .init(difficulty: .easy, surface: .hard, allCourtTraining: false))
+    self = PracticeEngine(settings: .init(difficulty: .easy, surface: .hard, allCourtTraining: false, playerName: settings.playerName))
     let run = ShotDemoRun(lesson: lesson, demonstration: demonstration, attempt: attempt)
     if lesson.placement != nil || lesson.isReturn {
       scoring = PracticeScore(format: .tennis, firstServer: lesson.placement == nil ? 1 : 0)

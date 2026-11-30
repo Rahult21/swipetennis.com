@@ -42,7 +42,7 @@ struct CoachStandings: View {
         } else {
           Text("\(rank + 1)").monospacedDigit().frame(width: 26).foregroundStyle(.secondary)
         }
-        Text(entry.emailMask).font(.body)
+        Text(entry.id == account.identity?.userID ? account.profile?.displayName ?? entry.displayName ?? entry.emailMask : entry.displayName ?? entry.emailMask).font(.body)
         Spacer()
         Text("\(entry.score) CP").font(.body.weight(.semibold)).monospacedDigit()
       }.padding(.vertical, 3).accessibilityElement(children: .combine)
@@ -107,14 +107,11 @@ struct CoachAccountView: View {
   var body: some View {
     Group {
       if let identity = account.identity {
-        Label(identity.emailMask, systemImage: "person.crop.circle.badge.checkmark").font(.headline)
+        Label(account.displayName, systemImage: "person.crop.circle.badge.checkmark").font(.headline)
         STRankingSummary(rating: identity.stRating ?? STRating())
         Text(account.pendingCount == 0 ? "Your completed points are ready to sync with your personal bests."
           : "\(account.pendingCount) completed points waiting to sync.").font(.subheadline).foregroundStyle(.secondary)
-        if identity.emailMask.contains("•") {
-          Text("Refresh Apple sign-in to update your player name. Your scores stay saved.").font(.subheadline)
-          Button("Refresh Apple sign-in") { Task { await account.signOut(); await account.prepareSignIn() } }
-        }
+        ProfileNameLink()
         Button("Sync results", systemImage: "arrow.triangle.2.circlepath") { Task { await account.sync() } }
         Button("Sign out") { Task { await account.signOut() } }
         Button("Delete account and results", role: .destructive) { confirmDelete = true }
@@ -132,8 +129,6 @@ struct CoachAccountView: View {
       }
       if account.busy { ProgressView("Updating account") }
       if let message = account.error { Text(message).font(.subheadline).foregroundStyle(.red) }
-      Text("Only the first five characters before @ appear as your player name. Your full email address and domain are not stored.")
-        .font(.caption).foregroundStyle(.secondary)
     }.task { if !account.isSignedIn { await account.prepareSignIn() } }
       .alert("Delete your account and all Coachability results?", isPresented: $confirmDelete) {
         Button("Delete", role: .destructive) { Task { await account.deleteAccount() } }
@@ -158,5 +153,46 @@ struct STRankingSummary: View {
       Text("Every point counts. ST compares your share of points won with the expected share against your opponent. A bigger win helps more; a close loss to a stronger player can also raise ST. A narrow win over a weaker player can lower it.")
         .font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 4)
+  }
+}
+
+struct ProfileNameLink: View {
+  @EnvironmentObject private var account: CoachAccountStore
+  var body: some View {
+    NavigationLink {
+      PlayerProfileEditor().id(account.owner)
+    } label: {
+      Label(account.profile == nil ? "Confirm your first and last name" : "Edit player name", systemImage: "person.text.rectangle")
+    }.accessibilityIdentifier("editPlayerProfile")
+  }
+}
+
+struct PlayerProfileEditor: View {
+  @EnvironmentObject private var account: CoachAccountStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var draft = PlayerProfile()
+  @State private var saving = false
+  @State private var error: String?
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("First name", text: $draft.firstName).textContentType(.givenName).accessibilityIdentifier("profileFirstName")
+        TextField("Last name", text: $draft.lastName).textContentType(.familyName).accessibilityIdentifier("profileLastName")
+      } footer: {
+        Text(account.isSignedIn ? "This name appears on scoreboards, leaderboards, and cup draws. Changing it keeps your stats with your account." : "This name appears on your scoreboards on this device. Sign in with Apple for account records.")
+      }
+      if let error { Text(error).foregroundStyle(.red) }
+      Button(account.profile == nil ? "Confirm name" : "Save name") {
+        saving = true
+        Task {
+          defer { saving = false }
+          do { try await account.confirmName(draft); dismiss() }
+          catch { self.error = error.localizedDescription }
+        }
+      }.disabled(draft.normalized == nil || saving).accessibilityIdentifier("savePlayerProfile")
+    }.navigationTitle("Player profile")
+      .onAppear { draft = account.profile ?? account.suggestedName }
+      .onChange(of: account.owner) { _, _ in dismiss() }
   }
 }

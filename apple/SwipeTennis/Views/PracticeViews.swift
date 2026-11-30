@@ -9,7 +9,7 @@ struct PracticeSetupView: View {
   @State private var settings = PracticeSettings()
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var presentedMatch: SavedPracticeMatch?
-  private var savedMatch: SavedPracticeMatch? { slot.match(for: account.identity?.userID ?? DemoProgressArchive.guest) }
+  private var savedMatch: SavedPracticeMatch? { slot.match(for: account.owner, displayName: account.profile?.displayName) }
 
   @State private var showGuide = false
   var body: some View {
@@ -32,7 +32,7 @@ struct PracticeSetupView: View {
         Section {
           Button("Quick play") {
             presentedMatch = .quickPlay(owner: account.identity?.userID ?? DemoProgressArchive.guest,
-              name: ApplePlayerName.display(account.identity?.emailMask), preferences: settings)
+              name: account.displayName, preferences: settings)
           }.accessibilityIdentifier("quickGuestPlay")
         } footer: { Text("Play a seven-point tiebreak right away. Starting replaces the saved match on this device.") }
         Section {
@@ -82,7 +82,7 @@ struct PracticeSetupView: View {
         Picker("Scoring", selection: $settings.scoring) {
           ForEach(PracticeScoring.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.accessibilityIdentifier("practiceScoring")
-        LabeledContent("You", value: ApplePlayerName.display(account.identity?.emailMask))
+        LabeledContent("You", value: account.displayName)
           .accessibilityIdentifier("practicePlayerName")
         TextField("Opponent name (optional)", text: $settings.opponentName).textContentType(.name)
           .accessibilityIdentifier("practiceOpponentName")
@@ -103,9 +103,9 @@ struct PracticeSetupView: View {
       }
       .onAppear {
         settings = store.data.practice
-        settings.playerName = ApplePlayerName.display(account.identity?.emailMask)
+        settings.playerName = account.displayName
       }
-      .onChange(of: account.identity?.emailMask) { _, mask in settings.playerName = ApplePlayerName.display(mask) }
+      .onChange(of: account.displayName) { _, name in settings.playerName = name }
       .onChange(of: demos.progress.unlocksCourt) { _, unlocked in if !unlocked { presentedMatch = nil } }
       .sensoryFeedback(.selection, trigger: settings.difficulty)
       .fullScreenCover(item: $presentedMatch) { match in
@@ -127,7 +127,7 @@ struct PracticeSetupView: View {
     demos.activate(userID: account.identity?.userID)
     guard demos.progress.unlocksCourt else { return }
     settings = selected
-    settings.playerName = ApplePlayerName.display(account.identity?.emailMask)
+    settings.playerName = account.displayName
     store.data.practice = settings
     store.save()
     openNewMatch()
@@ -329,8 +329,8 @@ struct PracticeGameView: View {
         session.restoreInventory(owner: owner)
         if startImmediately && game.phase == .ready { advance() }
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }
-        if account.identity != nil || session.scene.engine.settings.playerName.isEmpty {
-          session.scene.engine.settings.playerName = ApplePlayerName.display(account.identity?.emailMask)
+        if account.profile != nil || account.isSignedIn || session.scene.engine.settings.playerName.isEmpty {
+          session.scene.engine.settings.playerName = account.displayName
         }
         session.snapshot = session.scene.engine
         session.scene.reduceMotion = reduceMotion
@@ -651,16 +651,6 @@ struct PointScoreboard: View {
   let score: PracticeScore
   let names: [String]
 
-  static func names(for game: PracticeEngine, viewer: Int) -> [String] {
-    (0...1).map { side in
-      let name = game.name(side)
-      if name == "You" || name == "Opponent" {
-        return AthleteKit.current(side:side,localSide:viewer).model.displayName
-      }
-      return name
-    }
-  }
-
   var body: some View {
     Grid(alignment:.trailing, horizontalSpacing:16, verticalSpacing:3) {
       GridRow {
@@ -695,7 +685,7 @@ struct BetweenPointScore: View {
 
   var body: some View {
     VStack(spacing:8) {
-      PointScoreboard(score:game.scoring,names:PointScoreboard.names(for:game,viewer:scene.perspectiveSide))
+      PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)])
       if game.showsAffirmation, let reaction = game.pointResolution?.reaction, let quote = reaction.affirmation {
         VStack(spacing:3) {
           Text(reaction.displayText).font(.title3.italic())

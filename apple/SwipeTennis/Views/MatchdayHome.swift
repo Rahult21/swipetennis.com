@@ -32,7 +32,7 @@ struct HomeView: View {
   @State private var route: MatchdayRoute?
   @State private var startAfterWarmup = false
   private var owner: String { account.identity?.userID ?? DemoProgressArchive.guest }
-  private var saved: SavedPracticeMatch? { slot.match(for: owner) }
+  private var saved: SavedPracticeMatch? { slot.match(for: owner, displayName: account.profile?.displayName) }
   private let lime = Color(red: 0.84, green: 0.98, blue: 0.33)
   private let mint = Color(red: 0.61, green: 0.91, blue: 0.77)
   private let felt = Color(red: 0.035, green: 0.11, blue: 0.085)
@@ -56,6 +56,7 @@ struct HomeView: View {
             NavigationLink { CoachLeaderboardView() } label: { icon("trophy") }.accessibilityLabel("Coachability leaderboard")
             NavigationLink { CoachAccountScreen() } label: { icon("person.crop.circle") }.accessibilityLabel("Apple account")
           }
+          if account.profile == nil && !landscape { ProfileNameLink().font(.subheadline.bold()).foregroundStyle(lime) }
           if landscape {
             HStack(spacing: 18) {
               playerCourt(compact: true)
@@ -73,6 +74,7 @@ struct HomeView: View {
               play
             }.clipShape(RoundedRectangle(cornerRadius: 20))
           }
+          if account.profile == nil && landscape { ProfileNameLink() }
           heading("Competition")
           HStack(alignment: .top, spacing: 10) {
             SoloCareerLink()
@@ -126,18 +128,18 @@ struct HomeView: View {
     Menu {
       Picker("Home layout", selection: $layoutName) {
         ForEach(MatchdayLayout.allCases, id: \.self) { option in
-          Text("\(option.rawValue) · \(option.model.displayName)").tag(option.rawValue)
+          Text(account.profile == nil ? "\(option.rawValue) · \(option.model.displayName)" : option.rawValue).tag(option.rawValue)
         }
       }
     } label: {
       VStack(alignment: .leading, spacing: 1) {
-        Text(layout.model.displayName.uppercased()).font(.caption2.bold()).tracking(1.5)
+        Text((account.profile?.displayName ?? layout.model.displayName).uppercased()).lineLimit(1).minimumScaleFactor(0.65).font(.caption2.bold()).tracking(1.5)
         HStack(spacing: 6) {
           Text(layout.rawValue).font(.system(.title2, design: .serif, weight: .bold)).italic()
           Image(systemName: "chevron.down").font(.caption.bold())
         }
       }.frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
-    }.accessibilityLabel("Home layout").accessibilityValue("\(layout.rawValue), \(layout.model.displayName)")
+    }.accessibilityLabel("Home layout").accessibilityValue("\(layout.rawValue), \(account.profile?.displayName ?? layout.model.displayName)")
       .accessibilityIdentifier("matchdayLayout")
   }
 
@@ -245,7 +247,7 @@ struct HomeView: View {
   }
 
   private func quickMatch() {
-    route = .court(.quickPlay(owner: owner, name: ApplePlayerName.display(account.identity?.emailMask),
+    route = .court(.quickPlay(owner: owner, name: account.displayName,
                              preferences: store.data.practice))
   }
   private func heading(_ text: String) -> some View {

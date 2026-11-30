@@ -25,10 +25,25 @@ async function body(request) {
 async function user(request, env) {
   const auth = request.headers.get('Authorization') ?? '';
   if (!/^Bearer [a-f0-9]{64}$/.test(auth)) throw fail(401, 'Sign in with Apple to continue');
-  const row = await env.DB.prepare('SELECT u.id, u.email_mask FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?')
+  const row = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name,p.display_name FROM auth_sessions s JOIN users u ON u.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?')
     .bind(await digest(auth.slice(7)), Date.now()).first();
   if (!row) throw fail(401, 'Please sign in with Apple again');
   return row;
+}
+function profileFields(account) {
+  return account.first_name ? {profile: {firstName: account.first_name, lastName: account.last_name}} : {};
+}
+// Fetch headers use a byte string. Escape Unicode in the internal room identity.
+function cupUserHeader({id, email_mask, display_name, stRating}) {
+  return JSON.stringify({id, email_mask, display_name, stRating})
+    .replace(/[^\x20-\x7E]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+function namePart(value) {
+  const text = typeof value === 'string' ? value.trim().normalize('NFC') : '';
+  if (!text || [...text].length > 60 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text)) {
+    throw fail(400, 'Enter a first and last name of 1 to 60 characters each.');
+  }
+  return text;
 }
 function fromRow(row, format) {
   return validatePoint({id: row.id, sessionID: row.session_id, pointIndex: row.point_index,
@@ -57,7 +72,7 @@ export default {
         const account = await user(request, env);
         account.stRating = await ratingFor(env.DB, account.id);
         const roomRequest = (code, action, payload) => {
-          const headers = {'X-Cup-User': JSON.stringify(account)};
+          const headers = {'X-Cup-User': cupUserHeader(account)};
           if (request.headers.get('Upgrade')) headers.Upgrade = request.headers.get('Upgrade');
           if (payload !== undefined) headers['Content-Type'] = 'application/json';
           return env.CUPS.get(env.CUPS.idFromName(code)).fetch(new Request(`https://cup${action}`, {
@@ -129,21 +144,29 @@ export default {
         const id = crypto.randomUUID(), emailMask = maskEmail(claims.email);
         await env.DB.prepare('INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(apple_sub) DO UPDATE SET email_mask=excluded.email_mask')
           .bind(id, claims.sub, emailMask, Date.now()).run();
-        const account = await env.DB.prepare('SELECT id,email_mask FROM users WHERE apple_sub=?').bind(claims.sub).first();
+        const account = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name FROM users u LEFT JOIN player_profiles p ON p.user_id=u.id WHERE apple_sub=?').bind(claims.sub).first();
         const token = randomToken();
         await env.DB.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').bind(await digest(token), account.id, Date.now() + 30 * 86400000).run();
-        return json({token, userID: account.id, emailMask: account.email_mask, stRating: await ratingFor(env.DB, account.id)});
+        return json({token, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
       }
       if (path === '/me' && request.method === 'GET') {
         const account = await user(request, env);
-        return json({userID: account.id, emailMask: account.email_mask, stRating: await ratingFor(env.DB, account.id)});
+        return json({userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
+      }
+      if (path === '/me/profile' && request.method === 'PUT') {
+        const account = await user(request, env), data = await body(request);
+        const firstName = namePart(data?.firstName), lastName = namePart(data?.lastName);
+        await env.DB.prepare(`INSERT INTO player_profiles(user_id,first_name,last_name) VALUES(?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET first_name=excluded.first_name,last_name=excluded.last_name`)
+          .bind(account.id, firstName, lastName).run();
+        return json({firstName, lastName});
       }
       if (path === '/me' && request.method === 'DELETE') {
         const account = await user(request, env);
         const cups = await env.DB.prepare('SELECT cup_code FROM cup_memberships WHERE user_id=?').bind(account.id).all();
         for (const row of cups.results) {
           const response = await env.CUPS.get(env.CUPS.idFromName(row.cup_code)).fetch(new Request('https://cup/delete-account', {
-            method: 'POST', headers: {'X-Cup-User': JSON.stringify(account), 'Content-Type': 'application/json'}, body: '{}'}));
+            method: 'POST', headers: {'X-Cup-User': cupUserHeader(account), 'Content-Type': 'application/json'}, body: '{}'}));
           if (!response.ok && ![403, 404].includes(response.status)) throw fail(503, 'Could not remove your cup profile. Please retry.');
         }
         await env.DB.prepare('DELETE FROM users WHERE id=?').bind(account.id).run();
@@ -191,11 +214,11 @@ export default {
         const scoreQuery = metric === 'point' ? 'SELECT user_id,cp AS score FROM coach_points'
           : metric === 'game' ? 'SELECT user_id,SUM(cp) AS score FROM coach_points GROUP BY session_id,game_index,user_id HAVING MAX(game_complete)=1'
           : 'SELECT user_id,SUM(cp) AS score FROM coach_points GROUP BY session_id,user_id HAVING MAX(set_complete)=1';
-        const rows = await env.DB.prepare(`SELECT u.id,u.email_mask AS emailMask,MAX(s.score) AS score FROM (${scoreQuery}) s JOIN users u ON u.id=s.user_id GROUP BY u.id ORDER BY score DESC,u.id ASC LIMIT 10`).all();
+        const rows = await env.DB.prepare(`SELECT u.id,u.email_mask AS emailMask,p.display_name AS displayName,MAX(s.score) AS score FROM (${scoreQuery}) s JOIN users u ON u.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=u.id GROUP BY u.id ORDER BY score DESC,u.id ASC LIMIT 10`).all();
         const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM coach_points').first();
         const isDemo = count.n === 0;
         return json({metric, isDemo, entries: isDemo ? demoEntries(metric)
-          : rows.results.map(row => ({...row, emailMask: publicPlayerName(row.emailMask)}))});
+          : rows.results.map(({id,score,emailMask,displayName}) => ({id,score,emailMask: displayName ?? publicPlayerName(emailMask), ...(displayName ? {displayName} : {})}))});
       }
       return json({error: 'Not found'}, 404);
     } catch (error) {

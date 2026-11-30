@@ -9,6 +9,7 @@ struct CoachIdentity: Codable, Equatable {
   let emailMask: String
   var appleUserID: String = ""
   var stRating: STRating?
+  var profile: PlayerProfile?
 }
 struct AppleChallenge: Decodable { let id: String; let nonce: String }
 
@@ -26,6 +27,33 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
   private var api: URL? { CupAPI.url }
   var isSignedIn: Bool { identity != nil }
 
+  @Published private(set) var suggestedName = PlayerProfile()
+  @Published private var guestProfile: PlayerProfile?
+  private var profileRevision = 0
+  private let guestProfileKey = "playerProfile.guest"
+  var owner: String { identity?.userID ?? DemoProgressArchive.guest }
+  var profile: PlayerProfile? { identity == nil ? guestProfile : identity?.profile }
+  var displayName: String { profile?.displayName ?? (identity == nil ? "You" : "Player") }
+
+  func confirmName(_ draft: PlayerProfile) async throws {
+    guard let name = draft.normalized else { throw accountError("Enter both names, up to 60 characters each.") }
+    guard let signedIn = identity else {
+      UserDefaults.standard.set(try JSONEncoder().encode(name), forKey: guestProfileKey)
+      guestProfile = name
+      return
+    }
+    profileRevision += 1
+    let revision = profileRevision
+    let saved: PlayerProfile = try await request("/me/profile", method: "PUT", body: JSONEncoder().encode(name), authenticated: true)
+    guard var current = identity, current.token == signedIn.token, revision == profileRevision else {
+      throw accountError("The account changed. Reopen your profile to edit its name.")
+    }
+    profileRevision += 1
+    current.profile = saved
+    try saveIdentity(current)
+    Task { for metric in CoachMetric.allCases where boards[metric] != nil { await loadBoard(metric) } }
+  }
+
   init() {
     let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("SwipeTennis/coach-pending.json")
@@ -37,6 +65,7 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
       identity = try? JSONDecoder().decode(CoachIdentity.self, from: data)
     }
     if let fixture = CupAPI.localTestIdentity { identity = fixture }
+    if let data = UserDefaults.standard.data(forKey: guestProfileKey) { guestProfile = try? JSONDecoder().decode(PlayerProfile.self, from: data) }
     refreshPendingCount()
   }
 
@@ -54,6 +83,11 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
     guard value != identity else { return }
     let previousOwner = identity?.userID
     let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService]
+    if CupAPI.localTestIdentity != nil {
+      identity = value
+      if previousOwner != value?.userID { refreshPendingCount() }
+      return
+    }
     if let value {
       let data = try JSONEncoder().encode(value)
       let changes = [kSecValueData as String: data]
@@ -66,7 +100,7 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
       } else if status != errSecSuccess { throw accountError("Could not securely update your sign-in.") }
     } else { SecItemDelete(query as CFDictionary) }
     identity = value
-    if previousOwner != value?.userID { refreshPendingCount() }
+    if previousOwner != value?.userID { suggestedName = PlayerProfile(); refreshPendingCount() }
   }
 
   private func accountError(_ message: String) -> NSError {
@@ -104,7 +138,7 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
     catch { self.error = error.localizedDescription }
   }
   func configure(_ request: ASAuthorizationAppleIDRequest) {
-    request.requestedScopes = [.email]
+    request.requestedScopes = [.email, .fullName]
     request.nonce = challenge?.nonce
     request.state = challenge?.id
   }
@@ -120,9 +154,10 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
       }
       let payload = try JSONSerialization.data(withJSONObject: ["identityToken": token, "challengeId": challenge.id])
       // Only Apple's verified subject is used by the server. The raw token is never persisted.
-      struct Login: Decodable { let token: String; let userID: String; let emailMask: String; let stRating: STRating? }
+      struct Login: Decodable { let token: String; let userID: String; let emailMask: String; let stRating: STRating?; let profile: PlayerProfile? }
       let login: Login = try await request("/auth/apple", method: "POST", body: payload)
-      try saveIdentity(CoachIdentity(token: login.token, userID: login.userID, emailMask: login.emailMask, appleUserID: credential.user, stRating: login.stRating))
+      try saveIdentity(CoachIdentity(token: login.token, userID: login.userID, emailMask: login.emailMask, appleUserID: credential.user, stRating: login.stRating, profile: login.profile))
+      suggestedName = PlayerProfile(firstName: credential.fullName?.givenName ?? "", lastName: credential.fullName?.familyName ?? "")
       await sync()
     } catch {
       if (error as? ASAuthorizationError)?.code != .canceled { self.error = error.localizedDescription }
@@ -130,20 +165,13 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
   }
 
   func restore() async {
-    if CupAPI.localTestIdentity != nil { return }
+    if CupAPI.localTestIdentity != nil { await refreshRanking(); return }
     guard let identity else { return }
     do {
       let state = try await ASAuthorizationAppleIDProvider().credentialState(forUserID: identity.appleUserID)
+      guard self.identity?.token == identity.token else { return }
       if state == .revoked || state == .notFound { try saveIdentity(nil); return }
     } catch { /* Offline practice retains the signed-in account and queues completed points. */ }
-    do {
-      struct Profile: Decodable { let userID: String; let emailMask: String; let stRating: STRating? }
-      let profile: Profile = try await request("/me", authenticated: true)
-      if self.identity?.token == identity.token && profile.userID == identity.userID {
-        try saveIdentity(CoachIdentity(token: identity.token, userID: identity.userID,
-          emailMask: profile.emailMask, appleUserID: identity.appleUserID, stRating: profile.stRating))
-      }
-    } catch { /* Retain the offline profile; authenticated 401 responses clear expired sign-ins. */ }
     await sync()
   }
 
@@ -196,12 +224,13 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
   }
   func refreshRanking() async {
     guard let identity else { return }
+    let revision = profileRevision
     do {
-      struct Profile: Decodable { let userID: String; let emailMask: String; let stRating: STRating? }
+      struct Profile: Decodable { let userID: String; let emailMask: String; let stRating: STRating?; let profile: PlayerProfile? }
       let profile: Profile = try await request("/me", authenticated: true)
-      guard self.identity?.token == identity.token, profile.userID == identity.userID else { return }
+      guard self.identity?.token == identity.token, profile.userID == identity.userID, revision == profileRevision else { return }
       try saveIdentity(CoachIdentity(token: identity.token, userID: identity.userID,
-        emailMask: profile.emailMask, appleUserID: identity.appleUserID, stRating: profile.stRating))
+        emailMask: profile.emailMask, appleUserID: identity.appleUserID, stRating: profile.stRating, profile: profile.profile ?? self.identity?.profile))
     } catch { /* Keep the last server rating while offline. */ }
   }
   func loadBoard(_ metric: CoachMetric) async {

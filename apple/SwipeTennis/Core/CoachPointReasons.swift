@@ -150,12 +150,3 @@ struct CoachPointSummary: Identifiable {
     }
   }
 }
-
-enum ApplePlayerName {
-  static func display(_ mask: String?) -> String {
-    guard let mask, !mask.contains("•") else { return "You" }
-    let local = mask.split(separator: "@", omittingEmptySubsequences: false).first ?? ""
-    let prefix = String(local.prefix(5))
-    return prefix.isEmpty ? "You" : prefix
-  }
-}

@@ -23,6 +23,7 @@ private enum WarmupFeed: Int, CaseIterable {
 
 /// Free rehearsal uses academy feeds without recording mastery, scores, or a match checkpoint.
 struct MatchdayWarmup: View {
+  @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,7 +57,11 @@ struct MatchdayWarmup: View {
         .padding(12)
       }
     }.statusBarHidden(true)
-    .onAppear { session.scene.reduceMotion = reduceMotion; feed.load(into: session) }
+    .onAppear {
+      session.scene.engine.settings.playerName = account.displayName
+      session.scene.reduceMotion = reduceMotion
+      feed.load(into: session)
+    }
     .onDisappear { session.pause() }
     .onChange(of: phase) { _, newPhase in
       if newPhase != .active { session.pause() }

@@ -87,14 +87,14 @@ export async function career(db,id,now=Date.now()) {
   const seasonStart = Date.UTC(date.getUTCFullYear(),3*quarter,1);
   const [trophies,rivals,trend,summary,club] = await Promise.all([
     rows('SELECT code,title,division,size,won_at AS wonAt FROM tour_trophies WHERE owner=? ORDER BY won_at DESC',id),
-    rows(history+'SELECT opponent AS id,u.email_mask AS name, SUM(win) wins,COUNT(*)-SUM(win) losses FROM mine JOIN users u ON u.id=opponent GROUP BY opponent ORDER BY COUNT(*) DESC,opponent',id),
+    rows(history+'SELECT opponent AS id,u.email_mask AS name,p.display_name AS displayName, SUM(win) wins,COUNT(*)-SUM(win) losses FROM mine JOIN users u ON u.id=opponent LEFT JOIN player_profiles p ON p.user_id=u.id GROUP BY opponent ORDER BY COUNT(*) DESC,opponent',id),
     rows(history+'SELECT created_at AS time,rating FROM mine ORDER BY created_at DESC LIMIT 30',id),
     db.prepare(history+`SELECT COUNT(*) matches, COUNT(DISTINCT CAST(created_at/86400000 AS INTEGER)) activeDays,
       COUNT(CASE WHEN created_at>=?2 THEN 1 END) seasonMatches, COALESCE(SUM(CASE WHEN created_at>=?2 THEN win ELSE 0 END),0) seasonWins FROM mine`).bind(id,seasonStart).first(),
     db.prepare('SELECT c.* FROM tour_clubs c JOIN tour_members m ON m.club=c.code WHERE m.user_id=?').bind(id).first()
   ]);
-  const ladder = club ? await rows(`SELECT u.id,u.email_mask name,COALESCE(r.points,4) rating FROM tour_members m JOIN users u ON m.user_id=u.id
-    LEFT JOIN st_ratings r ON r.user_id=u.id WHERE m.club=? ORDER BY rating DESC,u.id`,club.code) : [];
-  for (const player of [...rivals,...ladder]) player.name = publicPlayerName(player.name);
+  const ladder = club ? await rows(`SELECT u.id,u.email_mask name,p.display_name AS displayName,COALESCE(r.points,4) rating FROM tour_members m JOIN users u ON m.user_id=u.id
+    LEFT JOIN player_profiles p ON p.user_id=u.id LEFT JOIN st_ratings r ON r.user_id=u.id WHERE m.club=? ORDER BY rating DESC,u.id`,club.code) : [];
+  for (const player of [...rivals,...ladder]) player.name = player.displayName ?? publicPlayerName(player.name);
   return {trophies,rivals,trend:trend.reverse(),summary,club,ladder,season:date.getUTCFullYear()+' · Season '+(quarter+1)};
 }
