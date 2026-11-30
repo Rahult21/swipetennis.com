@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import TennisCore
 
 final class TouchShotTests: XCTestCase {
@@ -173,6 +174,87 @@ final class TouchShotTests: XCTestCase {
         }
         XCTAssertEqual(engine.flight?.hitter, 1, "\(difficulty)/\(style)")
         XCTAssertNil(engine.flight?.fault)
+      }
+    }
+  }
+
+  func testTouchStrokeCarriesTheRacketThroughContactOnBothWings() {
+    for slice in [false,true] {
+      for compact in [false,true] {
+        for wing: Float in [-1,1] {
+          for height: Float in [0.45,1.0,1.52] {
+            let strike = CourtPoint3D(0.63*wing,height,0.60)
+            func sample(_ time: Float) -> TouchStrokePath {
+              TouchStrokePath(time:time,slice:slice,wing:wing,strike:strike,
+                             ready:[0.16,1.39,0.43],compact:compact)
+            }
+            let before = sample(-0.008), hit = sample(0), after = sample(0.008)
+            XCTAssertLessThan(simd_distance(hit.strings,strike),0.0001)
+            let incoming = hit.strings-before.strings, outgoing = after.strings-hit.strings
+            XCTAssertGreaterThan(min(incoming.z,outgoing.z),0.009)
+            XCTAssertGreaterThan(simd_dot(simd_normalize(incoming),simd_normalize(outgoing)),0.97)
+            let extensionPose = sample(slice ? 0.155 : 0.085)
+            XCTAssertGreaterThan(extensionPose.strings.z-hit.strings.z,compact ? 0.07 : 0.12)
+            XCTAssertGreaterThan(simd_dot(hit.shaft,extensionPose.shaft),0.92)
+            if slice {
+              XCTAssertGreaterThan(before.strings.y,strike.y)
+              XCTAssertLessThan(extensionPose.strings.y,strike.y-0.055)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testTappedVolleyAndSelectedSliceKeepContactInTheMatchReplay() throws {
+    for slice in [false,true] {
+      var game = PracticeEngine(settings:.init(local:true,allCourtTraining:false))
+      game.phase = .live
+      game.players[0].pos = Vec(x:4.115,y:slice ? 22.6 : 15.6)
+      game.players[1].pos = Vec(x:4.115,y:1)
+      for i in 0...1 { game.players[i].destination = game.players[i].pos }
+      game.launch(1,aim:Vec(x:slice ? 3.535 : 4.795,
+        y:slice ? 22.6-PracticeEngine.bounceSpacing+0.72 : 20.8),kind:.cross)
+      if slice {
+        game.selectTouchShot(.slice,side:0,epoch:game.shotGestureEpoch(0))
+      } else {
+        XCTAssertTrue(game.canTapNetShot(0))
+        game.tapCourt(0,at:Vec(x:2,y:3))
+      }
+      var performance = CourtPerformance(game:game)
+      var impact: RecordedStrike?
+      for _ in 0..<600 {
+        game.step(PointReplay.tick,random:{0.8})
+        performance.update(game:game,dt:PointReplay.tick)
+        if impact == nil, let strike = performance.replay.strikes.last(where:{$0.hitter == 0}) {
+          XCTAssertEqual(game.flight?.stroke,slice ? .slice : .volley)
+          impact = strike
+        }
+        if let impact, performance.replay.duration > impact.time+0.17 { break }
+      }
+      let replay = performance.replay, hit = try XCTUnwrap(impact)
+      let pose = try XCTUnwrap(replay.frame(at:hit.time)).near
+      XCTAssertLessThan(simd_distance(pose[.strings],hit.point),0.002)
+      if slice {
+        let chest = (pose[.rightShoulder]+pose[.leftShoulder])*0.5
+        let across = simd_normalize(pose[.rightShoulder]-pose[.leftShoulder])
+        let front = simd_normalize(simd_cross([0,1,0],across))
+        // The hitting elbow leads around the front of the ribs while the
+        // free hand extends behind the shoulder to balance the stroke.
+        XCTAssertGreaterThan(simd_dot(pose[.rightElbow]-chest,front),0.10)
+        XCTAssertLessThan(simd_dot(pose[.leftHand]-pose[.leftShoulder],front),-0.05)
+        XCTAssertGreaterThan(simd_distance(pose[.leftHand],pose[.leftShoulder]),0.43)
+      }
+      let axis = simd_normalize(pose[.strings]-pose[.grip])
+      for dt in [-0.05, -0.025, 0.025, 0.05, 0.085] {
+        let p = try XCTUnwrap(replay.frame(at:hit.time+dt)).near
+        let shaft = simd_normalize(p[.strings]-p[.grip])
+        XCTAssertGreaterThan(simd_dot(axis,shaft),0.96)
+        // The near player hits toward decreasing Z. The strings advance
+        // into the ball, and keep advancing after it leaves the racket.
+        XCTAssertGreaterThan((hit.point.z-p[.strings].z)/Float(dt),0.65)
+        if slice { XCTAssertLessThan((p[.strings].y-hit.point.y)/Float(dt),-0.20) }
+        XCTAssertEqual(simd_distance(p[.strings],p[.grip]),0.49,accuracy:0.003)
       }
     }
   }

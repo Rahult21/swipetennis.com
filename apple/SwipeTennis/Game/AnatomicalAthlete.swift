@@ -428,7 +428,7 @@ import UIKit
     if p.walkWeight > 0 {
       let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
       let weightShift = hip.y-CourtWalk.hipHeight
-      hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*0.992+weightShift-hip.y)*p.walkWeight
+      hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*0.977+weightShift-hip.y)*p.walkWeight
     }
     var settle: Float = 0
     for i in 0...1 {
@@ -808,7 +808,7 @@ import UIKit
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
-      let kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.32*p.walkWeight)
+      let kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
       let k = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
       let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)

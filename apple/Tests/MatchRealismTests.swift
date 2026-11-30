@@ -237,7 +237,8 @@ final class MatchRealismTests: XCTestCase {
       }
       for i in 0...1 {
         XCTAssertGreaterThan(plants[i],140)
-        XCTAssertGreaterThan(lifts[i],0.13)
+        XCTAssertGreaterThan(lifts[i],0.095)
+        XCTAssertLessThan(lifts[i],0.116)
       }
       XCTAssertEqual(lifts[0],lifts[1],accuracy:0.003)
     }

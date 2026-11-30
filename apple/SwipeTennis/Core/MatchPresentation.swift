@@ -192,9 +192,9 @@ struct PointBroadcast {
 /// Walk between fixed footprints, including the first push-off and final gathering step.
 enum CourtWalk {
   static let hipHeight: Float = 0.966
-  static let strideLength: Float = 1.45
+  static let strideLength: Float = 1.20
   static func duration(_ distance: Double) -> Double {
-    distance < 0.001 ? 0 : max(0.88, distance / 1.40 + 0.44)
+    distance < 0.001 ? 0 : max(0.88, distance / 1.25 + 0.44)
   }
 
   static func travel(at seconds: Double, duration: Double) -> Double {
@@ -207,7 +207,7 @@ enum CourtWalk {
 
   static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
                    headingAt: (Float) -> Float) -> AthletePose {
-    let stride = total > 0 ? 2*total/max(1,(2*total/strideLength).rounded()) : strideLength
+    let stride = total > 0 ? 2*total/max(1,(2*total/strideLength).rounded(.up)) : strideLength
     let effort = max(0,min(1,min(distance,total-distance)/0.28))
     let cycle = distance/stride+0.30
     let angle = 2 * Float.pi * (cycle-0.04)
@@ -217,9 +217,9 @@ enum CourtWalk {
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
     // Over the middle of single support the belt shifts toward that foot,
     // the free hip drops, and the chest counterbalances over the planted leg.
-    let center = CourtPoint3D(-0.037*beat*effort,hipHeight-(0.014+0.032*support*support)*effort,0.017*effort)
-    let hips = simd_quatf(angle:-0.125*support*effort,axis:[0,1,0])
-    let chest = simd_quatf(angle:0.145*support*effort,axis:[0,1,0])
+    let center = CourtPoint3D(-0.022*beat*effort,hipHeight-(0.012+0.017*support*support)*effort,0.017*effort)
+    let hips = simd_quatf(angle:-0.09*support*effort,axis:[0,1,0])
+    let chest = simd_quatf(angle:0.105*support*effort,axis:[0,1,0])
     var p = AthletePose()
     let shoulders = center + CourtPoint3D(-center.x*0.48,0.49-0.004*effort,-0.057*effort)
     p[.head] = shoulders + [0,0.19,-0.015]
@@ -234,30 +234,31 @@ enum CourtWalk {
       let phase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
       let previous = distance+(0.30-phase)*stride
       let from = max(0,min(total,previous)), to = max(0,min(total,previous+stride))
-      let liftOff = max(0,previous+0.30*stride)
-      let landing = min(total,previous+0.70*stride)
+      let liftOff = max(0,previous+0.26*stride)
+      let landing = min(total,previous+0.69*stride)
       let swing = max(0,min(1,(distance-liftOff)/max(0.001,landing-liftOff)))
-      let blend = swing*swing*(3-2*swing)
+      let blend = swing*swing*swing*(10+swing*(-15+6*swing))
       let step = (to-from)/stride
-      let lift = sin(.pi*swing)*min(1,step*1.55)
+      let arc = sin(.pi*swing)
+      let lift = arc*arc*min(1,step*1.55)
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = headingAt(mark)
-        return forward*(mark-distance)+[sign*0.10*cos(heading),0,-sign*0.10*sin(heading)]
+        return forward*(mark-distance)+[sign*0.088*cos(heading),0,-sign*0.088*sin(heading)]
       }
       let back = footprint(from), front = footprint(to)
       let foot = back+(front-back)*blend
       let heading = headingAt(from)+(headingAt(to)-headingAt(from))*blend
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
-      p[hip] = center + hips.act([sign*0.10,-sign*0.014*beat*effort,0])
+      p[hip] = center + hips.act([sign*0.10,-sign*0.009*beat*effort,0])
       // The trailing heel rises on the rolling sole. The toe then passes
       // close to the court under the hip before the heel leads the next step.
       let early = 1-Float(StrokeAnimation.ease(Double((swing-0.20)/0.34)))
       let late = Float(StrokeAnimation.ease(Double((swing-0.55)/0.25)))
-      let clearance = lift*(0.035+0.070*early+0.016*late)
+      let clearance = lift*(0.042+0.021*early+0.006*late)
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
-      let heelRise = Float(StrokeAnimation.ease(Double((phase-0.38)/0.22)))
+      let heelRise = Float(StrokeAnimation.ease(Double((phase-0.36)/0.20)))
       let heelStrike = 1-Float(StrokeAnimation.ease(Double(phase/0.13)))
-      p.footRoll[i] = effort*(0.51*heelRise*(1-swing)-0.16*(heelStrike+late))
+      p.footRoll[i] = effort*(0.31*heelRise*(1-swing)-0.105*(heelStrike+late))
       p[knee] = leg.hinge(from:p[hip],to:p[ankle],guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
       p[shoulder] = shoulders + chest.act([sign*0.18,sign*0.009*beat*effort,0])
       let armAngle = -simd_dot(foot,forward)*(right ? 0.79 : 1.09)

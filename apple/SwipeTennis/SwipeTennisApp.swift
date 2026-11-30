@@ -60,8 +60,14 @@ import SwiftUI
           game.players[0].destination = contact.point
         }
       } else {
+        // The handshake test needs a completed match from two baseline
+        // positions. A fresh serve can randomly save this match point.
         for _ in 0..<6 { game.scoring.award(1) }
-        game.start()
+        game.phase = .live
+        game.players[0].pos = Vec(x:0.30,y:PracticeEngine.length)
+        game.players[1].pos = Vec(x:4.1,y:0.15)
+        for side in 0...1 { game.players[side].destination = game.players[side].pos }
+        game.launch(1,aim:Vec(x:7.95,y:PracticeEngine.length-0.55),kind:.line)
       }
       try? slot.save(game,owner:DemoProgressArchive.guest)
       return slot

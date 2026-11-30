@@ -12,11 +12,6 @@ struct GroundstrokePath {
       let u = max(0,min(1,(t-a)/(b-a)))
       return u*u*(3-2*u)
     }
-    func arc(_ from: CourtPoint3D, _ to: CourtPoint3D, _ start: Float, _ end: Float,
-             _ v0: CourtPoint3D, _ v1: CourtPoint3D) -> CourtPoint3D {
-      let dt = end-start, u = max(0,min(1,(t-start)/dt))
-      return from+(to-from)*(u*u*(3-2*u)) + dt*u*(1-u)*((1-u)*v0-u*v1)
-    }
     func blade(_ a: CourtPoint3D, _ b: CourtPoint3D, _ start: Float, _ end: Float) -> CourtPoint3D {
       let from = simd_normalize(a), turn = simd_quatf(from:from,to:simd_normalize(b))
       return simd_slerp(simd_quatf(real:1,imag:.zero),turn,ease(t,start,end)).act(from)
@@ -40,9 +35,9 @@ struct GroundstrokePath {
     if t < setTime { shaft = blade(neutral,upright,-0.79,setTime) }
     else if t < lagTime { shaft = blade(upright,lag,setTime,lagTime) }
     else if !backhand && t < 0 {
-      shaft = simd_normalize(arc(simd_normalize(lag),face,lagTime,0,.zero,release))
+      shaft = simd_normalize(strokeArc(at:t,simd_normalize(lag),face,lagTime,0,.zero,release))
     } else if !backhand && t < 0.085 {
-      shaft = simd_normalize(arc(face,simd_normalize(lift),0,0.085,release,.zero))
+      shaft = simd_normalize(strokeArc(at:t,face,simd_normalize(lift),0,0.085,release,.zero))
     } else if t < 0 { shaft = blade(lag,face,lagTime,0) }
     else if t < 0.085 { shaft = blade(face,lift,0,0.085) }
     else if t < 0.29 { shaft = blade(lift,wrap,0.085,0.29) }
@@ -68,17 +63,65 @@ struct GroundstrokePath {
     let dropTime: Float = backhand ? -0.145 : -0.118
     let turn = CourtPoint3D(0.38,1.51,0.02)
     let turning = CourtPoint3D(0.50,0.38,-2.4)
-    if !backhand && t < -0.49 { hand = arc(ready,turn,-0.79,-0.49,.zero,turning) }
+    if !backhand && t < -0.49 { hand = strokeArc(at:t,ready,turn,-0.79,-0.49,.zero,turning) }
     else if t < setTime {
-      hand = backhand ? arc(ready,set,-0.79,setTime,.zero,setVelocity)
-        : arc(turn,set,-0.49,setTime,turning,setVelocity)
+      hand = backhand ? strokeArc(at:t,ready,set,-0.79,setTime,.zero,setVelocity)
+        : strokeArc(at:t,turn,set,-0.49,setTime,turning,setVelocity)
     }
-    else if t < dropTime { hand = arc(set,drop,setTime,dropTime,setVelocity,dropVelocity) }
-    else if t < 0 { hand = arc(drop,contact,dropTime,0,dropVelocity,contactVelocity) }
-    else if t < 0.062 { hand = arc(contact,extensionPoint,0,0.062,contactVelocity,extensionVelocity) }
-    else if t < 0.255 { hand = arc(extensionPoint,finish,0.062,0.255,extensionVelocity,finishVelocity) }
-    else if t < 0.36 { hand = arc(finish,carry,0.255,0.36,finishVelocity,carryVelocity) }
-    else { hand = arc(carry,ready,0.36,0.58,carryVelocity,.zero) }
+    else if t < dropTime { hand = strokeArc(at:t,set,drop,setTime,dropTime,setVelocity,dropVelocity) }
+    else if t < 0 { hand = strokeArc(at:t,drop,contact,dropTime,0,dropVelocity,contactVelocity) }
+    else if t < 0.062 { hand = strokeArc(at:t,contact,extensionPoint,0,0.062,contactVelocity,extensionVelocity) }
+    else if t < 0.255 { hand = strokeArc(at:t,extensionPoint,finish,0.062,0.255,extensionVelocity,finishVelocity) }
+    else if t < 0.36 { hand = strokeArc(at:t,finish,carry,0.255,0.36,finishVelocity,carryVelocity) }
+    else { hand = strokeArc(at:t,carry,ready,0.36,0.58,carryVelocity,.zero) }
     strings = hand+shaft*0.49
+  }
+}
+
+/// Cubic segments in metres, with endpoint velocities in metres per second.
+private func strokeArc(at t: Float, _ from: CourtPoint3D, _ to: CourtPoint3D, _ start: Float, _ end: Float,
+                       _ v0: CourtPoint3D, _ v1: CourtPoint3D) -> CourtPoint3D {
+  let dt = end-start, u = max(0,min(1,(t-start)/dt))
+  return from+(to-from)*(u*u*(3-2*u)) + dt*u*(1-u)*((1-u)*v0-u*v1)
+}
+
+/// Both shots carry a quiet wrist through impact. The slice starts higher,
+/// descends into the ball and extends farther before the player recovers.
+struct TouchStrokePath {
+  let strings, shaft: CourtPoint3D
+
+  init(time: Float, slice: Bool, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, compact: Bool) {
+    let scale: Float = compact ? 0.62 : 1
+    let low = max(0,min(1,(1.15-strike.y)/0.84))
+    let neutral = simd_normalize(CourtPoint3D(-0.10,0.86,0.47))
+    let face = simd_normalize(CourtPoint3D(wing*0.90,0.30-1.22*low,0.22))
+    let setFace = simd_normalize(face+CourtPoint3D(0,slice ? 0.62 : 0.17,slice ? -0.54 : -0.11)*scale)
+    let finishFace = simd_normalize(face+CourtPoint3D(0,slice ? -0.17 : -0.03,slice ? 0.30 : 0.09)*scale)
+    let start: Float = slice ? -0.64 : -0.30
+    let setTime: Float = slice ? -0.245 : -0.115
+    let extended: Float = slice ? 0.155 : 0.085
+    let recover: Float = slice ? 0.58 : 0.30
+    let hand = strike-face*0.49, readyHand = ready-neutral*0.49
+    let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : 0.065,slice ? -0.34 : -0.14)*scale
+    let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.078 : -0.015,slice ? 0.25 : 0.13)*scale
+    let through = CourtPoint3D(wing*0.10,slice ? -1.52 : -0.24,slice ? 3.18 : 2.34)*scale
+    let wrist: CourtPoint3D
+    let from, to: CourtPoint3D
+    let a, b: Float
+    if time < setTime {
+      wrist = strokeArc(at:time,readyHand,set,start,setTime,.zero,.zero)
+      (from,to,a,b) = (neutral,setFace,start,setTime)
+    } else if time < 0 {
+      wrist = strokeArc(at:time,set,hand,setTime,0,.zero,through)
+      (from,to,a,b) = (setFace,face,setTime,0)
+    } else if time < extended {
+      wrist = strokeArc(at:time,hand,finish,0,extended,through,.zero)
+      (from,to,a,b) = (face,finishFace,0,extended)
+    } else {
+      wrist = strokeArc(at:time,finish,readyHand,extended,recover,.zero,.zero)
+      (from,to,a,b) = (finishFace,neutral,extended,recover)
+    }
+    shaft = simd_normalize(strokeArc(at:time,from,to,a,b,.zero,.zero))
+    strings = wrist+shaft*0.49
   }
 }
