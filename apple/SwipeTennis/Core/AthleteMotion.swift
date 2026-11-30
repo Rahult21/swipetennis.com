@@ -8,6 +8,7 @@ enum BodyJoint: Int, CaseIterable {
 
 struct AthletePose {
   private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
+  var greetingReach: Float = 0
   var walkWeight: Float = 0
   var walking: Bool { walkWeight > 0.5 }
   var sampleTime: Double?
@@ -70,6 +71,7 @@ struct AthletePose {
 
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
+    result.greetingReach += (other.greetingReach-greetingReach)*fraction
     result.walkWeight += (other.walkWeight-walkWeight)*fraction
     if let a = sampleTime, let b = other.sampleTime { result.sampleTime = a+(b-a)*Double(fraction) }
     result.serviceArmWeight += (other.serviceArmWeight-serviceArmWeight)*fraction
@@ -1710,6 +1712,7 @@ extension AthletePose {
     let across = unit(self[.rightHip]-self[.leftHip],fallback:[1,0,0])
     let forward = simd_cross(CourtPoint3D(0,1,0),across)
     let arm = unit(self[.leftHand]-self[.leftElbow],fallback:[0,-1,0])
+    if walking { return unit(-across*0.29-forward*0.43+arm*0.36+[0,-0.76,0],fallback:[0,-1,0]) }
     return unit(-across*0.34+forward*0.16+arm*0.20+[0,-0.88,0],fallback:[0,-1,0])
   }
 

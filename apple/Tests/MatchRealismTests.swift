@@ -244,6 +244,48 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testWalkingHeelLeadsAtLandingAndRollsOntoTheToeBeforeLiftoff() {
+    var heelLead = [false,false], toeOff = [false,false]
+    for tick in 0...360 {
+      let d = 1+Float(tick)/240
+      let pose = CourtWalk.pose(distance:d,total:6,travelYaw:0,side:0,at:[0,0,-d]) { _ in 0 }
+      for (i,shoe) in [BodyJoint.leftShoe,.rightShoe].enumerated() where pose[shoe].y <= 0.06001 {
+        if pose.footRoll[i] < -0.28 { heelLead[i] = true }
+        if pose.footRoll[i] > 0.69 { toeOff[i] = true }
+      }
+    }
+    XCTAssertEqual(heelLead,[true,true])
+    XCTAssertEqual(toeOff,[true,true])
+  }
+
+  func testPlayersReachOnApproachAndTakeTurnsLeadingTheWalkToTheChair() {
+    for leader in 0...1 {
+      let scene = MatchHandshake(starts:[Vec(x:3,y:20),Vec(x:5,y:3.6)],ball:.zero,firstSpeaker:leader)
+      let closing = scene.frame(at:scene.arrival-0.25)
+      for p in [closing.near,closing.far] {
+        XCTAssertGreaterThan(p.greetingReach,0.15)
+        XCTAssertLessThan(p.greetingReach,0.65)
+      }
+      let clasp = scene.frame(at:scene.arrival+0.7), exit = scene.frame(at:scene.arrival+4.0)
+      let still = scene.camera(at:scene.arrival+4.2,aspect:0.46,reduceMotion:true)
+      for (i,pair) in [(clasp.near,exit.near),(clasp.far,exit.far)].enumerated() {
+        let x = pair.1[.leftHip].x-pair.0[.leftHip].x
+        if i == leader { XCTAssertGreaterThan(x,0.18) } else { XCTAssertEqual(x,0,accuracy:0.005) }
+      }
+      for t in stride(from:4.2,through:MatchCeremony.duration,by:0.15) {
+        let frame = scene.frame(at:scene.arrival+t)
+        let camera = scene.camera(at:scene.arrival+t,aspect:0.46,reduceMotion:true)
+        XCTAssertEqual(camera.eye,still.eye)
+        for p in [frame.near,frame.far] {
+          for joint in [BodyJoint.head,.leftShoe,.rightShoe] {
+            let point = camera.projected(p[joint],aspect:0.46)
+            XCTAssertLessThan(max(abs(point.x),abs(point.y)),1)
+          }
+        }
+      }
+    }
+  }
+
   func testGroundedFeetStayPlantedThroughTheApproachAndTurnToLeave() {
     let walk = MatchHandshake(starts:[Vec(x:0.4,y:13.1),Vec(x:5.4,y:6.7)],ball:.zero)
     var previous = walk.frame(at:0)

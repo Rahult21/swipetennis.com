@@ -411,8 +411,9 @@ import UIKit
       let toeAtPlant = heading*simd_quatf(angle:p.toePivotYaw[i],axis:[0,1,0])
       let rotation = heading*simd_quatf(angle:-p.heelPitch-p.footRoll[i],axis:[1,0,0])
       let shoe = p[right ? .rightShoe : .leftShoe]
-      // Pivot around the forefoot and land on whichever sole marker is lower.
-      var ankle = shoe+toeAtPlant.act(toe)-rotation.act(toe)
+      // A walking heel leads on landing. The forefoot supports toe-off.
+      let pivot = p.walking && p.footRoll[i] < 0 ? heel : toe
+      var ankle = shoe+toeAtPlant.act(pivot)-rotation.act(pivot)
       if !right, p.serviceToe.y > 0 {
         // Shoe lengths differ between the two fitted bodies. Set the lead
         // toe from the actual outsole before solving the knee and pelvis.
@@ -682,7 +683,8 @@ import UIKit
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
       var targetPalm = p[right ? .grip : .leftHand] + (right ? .zero : gripCorrection*p.supportGrip)
-      if p.walkWeight > 0 && !handshake {
+      let armWalk = p.walkWeight*(right && handshake ? 1-p.greetingReach : 1)
+      if armWalk > 0 {
         // Retarget the directions of a relaxed arm to this player's lengths.
         // A short marker chain forces a longer fitted arm to fold at the elbow.
         let capturedSocket = p[right ? .rightShoulder : .leftShoulder]
@@ -690,8 +692,8 @@ import UIKit
         let lowerDirection = simd_normalize(targetPalm-capturedElbow)
         let walkElbow = s+upperDirection*arms[index].upper
         let walkPalm = walkElbow+lowerDirection*(arms[index].lower+simd_distance(anchor(hand),anchor(palmJoint)))
-        elbowGuide += (walkElbow-elbowGuide)*p.walkWeight
-        targetPalm += (walkPalm-targetPalm)*p.walkWeight
+        elbowGuide += (walkElbow-elbowGuide)*armWalk
+        targetPalm += (walkPalm-targetPalm)*armWalk
       }
       let clearPalm = outsideTorso(targetPalm,right:right)
       let palm = clearPalm+(targetPalm-clearPalm)*(right ? p.airborneReach : p.supportGrip)

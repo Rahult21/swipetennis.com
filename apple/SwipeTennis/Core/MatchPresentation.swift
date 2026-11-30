@@ -192,7 +192,7 @@ struct PointBroadcast {
 /// Walk between fixed footprints, including the first push-off and final gathering step.
 enum CourtWalk {
   static let hipHeight: Float = 0.966
-  static let strideLength: Float = 1.20
+  static let strideLength: Float = 1.38
   static func duration(_ distance: Double) -> Double {
     distance < 0.001 ? 0 : max(0.88, distance / 1.25 + 0.44)
   }
@@ -205,24 +205,37 @@ enum CourtWalk {
     return (t-ramp/2)/(duration-ramp)
   }
 
+  private static func sample(_ track: [CourtPoint3D], phase: Float, loops: Bool = true) -> CourtPoint3D {
+    let count = track.count
+    let position = phase*Float(loops ? count : count-1)
+    let index = Int(position)
+    let a = track[index % count], b = track[loops ? (index+1)%count : min(index+1,count-1)]
+    return a+(b-a)*(position-Float(index))
+  }
+
   static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
+                   carryingLeft: Bool = false, footprintOffset: (Int,Float) -> CourtPoint3D = { _,_ in .zero },
                    headingAt: (Float) -> Float) -> AthletePose {
-    let stride = total > 0 ? 2*total/max(1,(2*total/strideLength).rounded(.up)) : strideLength
-    let effort = max(0,min(1,min(distance,total-distance)/0.28))
-    let cycle = distance/stride+0.30
-    let angle = 2 * Float.pi * (cycle-0.04)
-    let beat = sin(angle), support = cos(angle)
+    let nominalStride = strideLength*(side == 0 ? 1 : 0.96)
+    let stride = total > 0 ? 2*total/max(1,(2*total/nominalStride).rounded(.up)) : nominalStride
+    let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/0.36))
+    let lead: Float = 0.27, toeOff: Float = 83.0/130
+    let cycle = distance/stride+lead+(side == 0 ? 0 : 0.5)
+    let phase = cycle.truncatingRemainder(dividingBy:1)
+    let turn = sample(WalkingCapture.turn,phase:phase)
+    let tilt = sample(WalkingCapture.tilt,phase:phase)
+    let pelvis = sample(WalkingCapture.pelvis,phase:phase)
     let yaw = headingAt(distance)
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
-    // Over the middle of single support the belt shifts toward that foot,
-    // the free hip drops, and the chest counterbalances over the planted leg.
-    let center = CourtPoint3D(-0.022*beat*effort,hipHeight-(0.012+0.017*support*support)*effort,0.017*effort)
-    let hips = simd_quatf(angle:-0.09*support*effort,axis:[0,1,0])
-    let chest = simd_quatf(angle:0.105*support*effort,axis:[0,1,0])
+    let center = CourtPoint3D(0,hipHeight,0)+(pelvis+[0,-0.022,0])*effort
+    let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
+      * simd_quatf(angle:tilt.x*effort,axis:[0,0,1])
+    let chest = simd_quatf(angle:(turn.y-0.019)*effort,axis:[0,1,0])
+      * simd_quatf(angle:tilt.y*effort,axis:[0,0,1])
+    let shoulders = center + CourtPoint3D(-pelvis.x*0.45*effort,0.49,-0.027*effort)
     var p = AthletePose()
-    let shoulders = center + CourtPoint3D(-center.x*0.48,0.49-0.004*effort,-0.057*effort)
-    p[.head] = shoulders + [0,0.19,-0.015]
+    p[.head] = shoulders+[0,0.19,-0.015]
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     var soleHeading = SIMD2<Float>.zero
     for i in 0...1 {
@@ -231,51 +244,52 @@ enum CourtWalk {
       let ankle: BodyJoint = right ? .rightShoe : .leftShoe
       let shoulder: BodyJoint = right ? .rightShoulder : .leftShoulder
       let elbow: BodyJoint = right ? .rightElbow : .leftElbow, hand: BodyJoint = right ? .grip : .leftHand
-      let phase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
-      let previous = distance+(0.30-phase)*stride
-      let from = max(0,min(total,previous)), to = max(0,min(total,previous+stride))
-      let liftOff = max(0,previous+0.26*stride)
-      let landing = min(total,previous+0.69*stride)
+      let footPhase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
+      let mark = distance+(lead-footPhase)*stride
+      let from = max(0,min(total,mark)), to = max(0,min(total,mark+stride))
+      let liftOff = max(0,mark+(toeOff-lead)*stride)
+      let landing = min(total,mark+(1-lead)*stride)
       let swing = max(0,min(1,(distance-liftOff)/max(0.001,landing-liftOff)))
-      let blend = swing*swing*swing*(10+swing*(-15+6*swing))
-      let step = (to-from)/stride
-      let arc = sin(.pi*swing)
-      let lift = arc*arc*min(1,step*1.55)
+      let flight = sample(WalkingCapture.swing,phase:swing,loops:false)
+      let step = min(1,(to-from)/(0.60*stride))
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = headingAt(mark)
-        return forward*(mark-distance)+[sign*0.088*cos(heading),0,-sign*0.088*sin(heading)]
+        return forward*(mark-distance)+[sign*0.088*cos(heading),0,-sign*0.088*sin(heading)]+footprintOffset(i,mark)
       }
       let back = footprint(from), front = footprint(to)
-      let foot = back+(front-back)*blend
-      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*blend
+      let foot = back+(front-back)*flight.x
+      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*flight.x
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
-      p[hip] = center + hips.act([sign*0.10,-sign*0.009*beat*effort,0])
-      // The trailing heel rises on the rolling sole. The toe then passes
-      // close to the court under the hip before the heel leads the next step.
-      let early = 1-Float(StrokeAnimation.ease(Double((swing-0.20)/0.34)))
-      let late = Float(StrokeAnimation.ease(Double((swing-0.55)/0.25)))
-      let clearance = lift*(0.042+0.021*early+0.006*late)
+      p[hip] = center+hips.act([sign*0.10,0,0])
+      // The shoe marker is the footprint. The rig rolls the sole around
+      // its heel on landing and around its forefoot during toe-off.
+      let pitch = sample(WalkingCapture.turn,phase:footPhase).z*effort
+      p.footRoll[i] = pitch
+      let clearance = (flight.y+0.007*sin(.pi*swing))*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
-      let heelRise = Float(StrokeAnimation.ease(Double((phase-0.36)/0.20)))
-      let heelStrike = 1-Float(StrokeAnimation.ease(Double(phase/0.13)))
-      p.footRoll[i] = effort*(0.31*heelRise*(1-swing)-0.105*(heelStrike+late))
-      p[knee] = leg.hinge(from:p[hip],to:p[ankle],guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
-      p[shoulder] = shoulders + chest.act([sign*0.18,sign*0.009*beat*effort,0])
-      let armAngle = -simd_dot(foot,forward)*(right ? 0.79 : 1.09)
-      let upper = simd_quatf(angle:armAngle,axis:[1,0,0])
-      let lower = simd_quatf(angle:armAngle+(right ? 0.43 : 0.28)+0.18*max(0,armAngle),axis:[1,0,0])
-      p[elbow] = p[shoulder]+upper.act([sign*0.035,-0.276,0])
-      p[hand] = p[elbow]+lower.act([sign*0.015,-0.247,0])
+      let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
+      p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
+      p[shoulder] = shoulders+chest.act([sign*0.18,0,0])
+      let carry = carryingLeft ? !right : right
+      func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
+        var measured = sample(track,phase:footPhase)
+        if right { measured.x = -measured.x }
+        return simd_normalize(rest+(measured-rest)*(effort*(carry ? 0.66 : 1)))
+      }
+      let upper = armRay(WalkingCapture.upperArm,rest:[sign*0.17,-0.98,0.06])
+      let lower = armRay(WalkingCapture.forearm,rest:[sign*0.06,-0.97,-0.24])
+      p[elbow] = p[shoulder]+upper*0.276
+      p[hand] = p[elbow]+lower*0.247
     }
-    let wristTurn = simd_quatf(angle:(0.13*support+0.055*beat)*effort,axis:[1,0,0])
-    let shaft = wristTurn.act(simd_normalize(CourtPoint3D(0.34,-0.88,0.28)))
+    let forearm = simd_normalize(p[.grip]-p[.rightElbow])
+    let shaft = simd_normalize(CourtPoint3D(0.35,-0.77,0.38)+forearm*0.30)
     p[.strings] = p[.grip]+shaft*0.49
     p[.racketEdge] = p[.strings]+simd_normalize(simd_cross(shaft,[0,0,-1]))*0.132
     for joint in BodyJoint.allCases { p[joint] = root+rotation.act(p[joint]) }
     let nextHeading = headingAt(min(total,distance+0.28))
     p.gaze.x = -0.55*atan2(sin(nextHeading-yaw),cos(nextHeading-yaw))*effort
     p.fabricLag = SIMD2<Float>(forward.x,forward.z)*(-0.009*effort)
-    p.hemTwist = -0.055*beat*effort
+    p.hemTwist = (turn.x-turn.y)*0.40*effort
     p.walkWeight = 1
     p.soleHeading = soleHeading
     return p
@@ -301,6 +315,11 @@ struct MatchHandshake {
   let venue: TennisVenue
   let startTime: Double
   let firstSpeaker: Int
+  private static let exitDistance: Float = 5.2
+  private func departure(_ side: Int) -> Double { side == firstSpeaker ? 3.55 : 4.06 }
+  private func exitTravel(_ side: Int, at elapsed: Double) -> Float {
+    Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:CourtWalk.duration(Double(Self.exitDistance))))
+  }
   private let walks: [Double]
   let arrival: Double
   var duration: Double { arrival + MatchCeremony.duration }
@@ -335,7 +354,24 @@ struct MatchHandshake {
   }
 
   func camera(at seconds: Double, aspect: Float, reduceMotion: Bool) -> PlayerCamera {
-    let close = MatchCeremony.camera(seconds: max(0,seconds-arrival), aspect: aspect, reduceMotion: reduceMotion)
+    let elapsed = max(0,seconds-arrival)
+    var close = MatchCeremony.camera(seconds:elapsed,aspect:aspect,reduceMotion:reduceMotion)
+    if reduceMotion && elapsed >= departure(firstSpeaker) {
+      let focus = CourtPoint3D(4.115+Self.exitDistance/2,1,Float(PracticeEngine.net))
+      var still = PlayerCamera(eye:focus+[6.5,1.25,2.1],target:focus,verticalFOV:46)
+      for side in 0...1 {
+        let start = Self.place(side).world()
+        for x: Float in [-0.4, Self.exitDistance+0.4] {
+          for y: Float in [0,1.95] { still = still.including(start+[x,y,0],aspect:aspect,margin:1.15) }
+        }
+      }
+      return still
+    }
+    if !reduceMotion {
+      let middle = (exitTravel(0,at:elapsed)+exitTravel(1,at:elapsed))*0.5
+      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-6.0)/3.0))
+      close = PlayerCamera(eye:close.eye+[pan,0,0],target:close.target+[pan,0,0],verticalFOV:close.verticalFOV)
+    }
     guard seconds < arrival else { return close }
     let center = CourtPoint3D(4.115,0.9,Float(PracticeEngine.net))
     var wide = PlayerCamera(eye: center+[14,7.2,6.0], target:center, verticalFOV:48)
@@ -365,38 +401,66 @@ struct MatchHandshake {
     let u = Float(CourtWalk.travel(at:seconds,duration:walks[side]))
     let delta = end-start, distance = simd_length(delta)
     let t = seconds-arrival
-    let depart = Float(CourtWalk.travel(at:t-4.12,duration:CourtWalk.duration(2.8)))
-    let root = start + delta*u + CourtPoint3D(2.8*depart,0,0)
+    let depart = exitTravel(side,at:t)
+    let root = start + delta*u + CourtPoint3D(depart,0,0)
     let facing: Float = side == 0 ? 0 : .pi
     let heading = distance > 0.01 ? atan2(-sign*delta.x,-sign*delta.z) : 0
     let leaving = depart > 0
     let path = leaving ? Float.pi / -2 : facing+heading
-    let length: Float = leaving ? 2.8 : distance
-    let travelled = leaving ? length*depart : distance*u
-    var body = CourtWalk.pose(distance:travelled,total:length,travelYaw:path,side:side,at:root) { mark in
+    let length = leaving ? Self.exitDistance : distance
+    let travelled = leaving ? depart : distance*u
+    // Land slightly split at the net. Reuse the same world-space marks when
+    // turning toward the chair so the supporting shoe stays on the ground.
+    func stagger(_ foot: Int, _ mark: Float) -> CourtPoint3D {
+      let weight = leaving ? 1-StrokeAnimation.ease(Double(mark)/0.8)
+        : StrokeAnimation.ease(Double(mark-distance+0.8)/0.8)
+      return [0,0,sign*(foot == 1 ? -0.105 : 0.07)*Float(weight)]
+    }
+    var body = CourtWalk.pose(distance:travelled,total:length,travelYaw:path,side:side,at:root,
+                              carryingLeft:true,footprintOffset:stagger) { mark in
       if leaving {
         return facing-sign*(.pi/2)*Float(StrokeAnimation.ease(Double(mark)/0.66))
       }
       return facing+heading*Float(StrokeAnimation.ease(Double(distance-mark)/0.72))
     }
     body.sampleTime = startTime+seconds
-    let reach = Float(StrokeAnimation.ease((t-0.10)/0.47)*(1-StrokeAnimation.ease((t-2.14)/0.41)))
-    let meet = CourtPoint3D(4.115,1.19+0.026*sin(Float(t-0.55)*13),Float(PracticeEngine.net))
+    let lead = side == firstSpeaker
+    let reach = Float(StrokeAnimation.ease((t+(lead ? 0.62 : 0.50))/0.78)*(1-StrokeAnimation.ease((t-1.08)/0.54)))
+    body.greetingReach = reach
+    let dip = Float(StrokeAnimation.ease((t-0.32)/0.23)*(1-StrokeAnimation.ease((t-0.55)/0.35)))
+    let meet = CourtPoint3D(4.115,1.19-0.035*dip,Float(PracticeEngine.net))
     if reach > 0 {
+      let lean = CourtPoint3D(0,0,-sign*0.055)*reach
+      for joint in [BodyJoint.head,.leftShoulder,.rightShoulder,.leftElbow,.leftHand,.rightElbow,.grip] {
+        body[joint] += lean
+      }
       let across = simd_normalize(body[.rightHip]-body[.leftHip])
       body[.grip] += (meet-body[.grip])*reach
       let arm = LimbGeometry(upper:0.34,lower:0.34)
       let pole = across*0.43-simd_cross([0,1,0],across)
       body[.rightElbow] = arm.hinge(from:body[.rightShoulder],to:body[.grip],guide:body[.rightShoulder]+pole,fallback:pole)
     }
-    body.fingerCurl = [0.92,0.25+0.35*reach]
+    let closeHand = Float(StrokeAnimation.ease((t-0.18)/0.18)*(1-StrokeAnimation.ease((t-1.10)/0.27)))
+    body.fingerCurl = [0.92,0.47-0.21*reach+0.41*closeHand]
     // They notice one another before the clasp. The second player returns the smile a beat later.
-    let lead = side == firstSpeaker
     let hello = Float(StrokeAnimation.ease((t+(lead ? 0.94 : 0.54))/0.82)
       * (1-StrokeAnimation.ease((t-3.66)/1.05)))
     let smile: Float = 0.07+(lead ? 0.81 : 0.70)*hello
     body.smile = [smile,smile+0.07*hello]
-    body.gaze = [0.28*hello,0.025*hello]
+    // The head finds the chair, then the shoulders turn as the first shoe
+    // lifts. The hips catch up during the first step along the net.
+    let turnTime = t-departure(side)
+    let glance = Float(StrokeAnimation.ease((turnTime+0.66)/0.57)*(1-StrokeAnimation.ease(turnTime/0.84)))
+    let shoulderLead = Float(StrokeAnimation.ease((turnTime+0.39)/0.49)*(1-StrokeAnimation.ease(turnTime/0.80)))
+    if shoulderLead > 0 {
+      let pivot = (body[.leftShoulder]+body[.rightShoulder])*0.5
+      let turn = simd_quatf(angle:-sign*0.37*shoulderLead,axis:[0,1,0])
+      for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.leftHand,.rightElbow,.grip,.strings,.racketEdge] {
+        body[joint] = pivot+turn.act(body[joint]-pivot)
+      }
+    }
+    body.gaze.x += 0.28*hello+sign*0.73*glance
+    body.gaze.y = 0.025*hello
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
     body.blink = Float(StrokeAnimation.ease(blinkTime/0.075)*(1-StrokeAnimation.ease((blinkTime-0.075)/0.11)))
     if let greeting = greeting(at:seconds) {

@@ -196,7 +196,7 @@ enum MatchCeremony {
     return camera
   }
 
-  static let duration = 8.7
+  static let duration = 10.2
   static func distanceToNet(at seconds: Double) -> Double {
     0.54 + 1.18*(1-StrokeAnimation.ease(seconds/1.05))
   }
@@ -212,19 +212,19 @@ enum MatchCeremony {
                           target:center+[0,1.03,0],verticalFOV:46)
     }
     func ease(_ a: Double,_ b: Double) -> Float { Float(StrokeAnimation.ease((seconds-a)/(b-a))) }
-    let release = MatchHandshake.Greeting.reply.end
-    let rise = ease(release,8.3), expand = ease(release,6.75), orbit = ease(release,8.55)
+    let release = MatchHandshake.Greeting.reply.end+1.35
+    let rise = ease(release,9.8), expand = ease(release,8.25), orbit = ease(release,10.05)
     // Settle at shoulder height for the exchange so the smile and clasp share the frame.
-    let greeting = ease(0.12,1.08)*(1-expand)
+    let greeting = ease(0.12,1.08)*(1-ease(2.45,3.85))
     let target = center+[0,1.04+0.37*greeting-0.68*rise,0]
     let angle = Float(1.12)-(2 * .pi+1.12)*orbit
     let claspRadius = max(2.20,0.80/horizontalTangent+0.32)
     let nearRadius = openingRadius+(claspRadius-openingRadius)*greeting
-    let radius = (nearRadius+(23.5-nearRadius)*expand)*(1-0.985*ease(6.9,duration))
+    let radius = (nearRadius+(23.5-nearRadius)*expand)*(1-0.985*ease(8.4,duration))
     let halfFOV = tan(Float(56) * .pi/360)
     let seatingWidth: Float = 22.0, seatingDepth: Float = 29.6, galleryHeight: Float = 8.5
     let overheadHeight = max(seatingDepth,seatingWidth/max(0.26,aspect))*1.07/halfFOV+galleryHeight
-    let height = 1.15-0.90*greeting+rise*(overheadHeight-1.15)
+    let height = 0.72-0.52*greeting+rise*(overheadHeight-0.72)
     return PlayerCamera(eye:target+[sin(angle)*radius,height,cos(angle)*radius],
                         target:target,verticalFOV:43+13*expand)
   }

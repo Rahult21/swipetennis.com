@@ -122,9 +122,10 @@ struct TerraceCorner {
     for section in sections { section.entity.isEnabled = section.end != end }
   }
 
-  func face(camera: CourtPoint3D, ovation: Double? = nil, reduceMotion: Bool = false, fullOvation: Bool = false) {
+  func face(camera: CourtPoint3D, ovation: Double? = nil, reduceMotion: Bool = false, fullOvation: Bool = false,
+            netGreeting: Bool = false) {
     let beat = ovation.map { reduceMotion ? 0 : Int($0 * 7) } ?? -1
-    let displayBeat = fullOvation && beat >= 0 ? beat + 1000 : beat
+    let displayBeat = beat < 0 ? -1 : beat*3+(netGreeting ? 2 : fullOvation ? 1 : 0)
     if displayBeat == lastBeat, let previous = lastEye, simd_distance_squared(camera,previous)<0.16 { return }
     lastBeat = displayBeat
     lastEye = camera
@@ -135,15 +136,21 @@ struct TerraceCorner {
       let angle = (Int((radians/(.pi/4)).rounded())+8)%8
       // Stand in small waves so adjacent sections do not applaud in unison.
       let standing = beat >= 0 && (reduceMotion || beat >= section.id % 5) && Self.standingMap != nil
-      let pose = standing ? (fullOvation && !reduceMotion ? 5 : 1)+(beat+section.id)%4 : 0
+      // The handshake uses both atlases in the same row. Keep seated fans
+      // in their original seats as neighbours rise and applaud around them.
+      let mixed = netGreeting && standing
+      let stage = reduceMotion ? 2 : min(2,max(0,(beat-section.id%5)/3))
+      let pose = mixed ? 9+stage*8+(beat+section.id)%8
+        : standing ? (fullOvation && !reduceMotion ? 5 : 1)+(beat+section.id)%4 : 0
       let pitch = atan2(toEye.y,max(0.001,hypot(toEye.x,toEye.z)))
       let tier = pitch < 0.39 ? 0 : pitch < 0.98 ? 1 : 2
-      let bearing = (tier*8+angle)*9+pose
+      let poseCount = 33
+      let bearing = (tier*8+angle)*poseCount+pose
       if section.bearing == bearing { continue }
-      let key = section.id*216+bearing
+      let key = section.id*24*poseCount+bearing
       if Self.meshes[key] == nil { Self.meshes[key] = mesh(section,angle:angle,pose:pose,tier:tier) }
       if let mesh = Self.meshes[key] {
-        section.entity.model = .init(mesh:mesh,materials:[standing ? ovationMaterial : material])
+        section.entity.model = .init(mesh:mesh,materials:mixed ? [material,ovationMaterial] : [standing ? ovationMaterial : material])
         section.bearing = bearing
       }
     }
@@ -155,17 +162,34 @@ struct TerraceCorner {
     let pitch:Float = [0.096,0.68,1.27][tier]
     let vertical = CourtPoint3D(-sin(y)*sin(pitch),cos(pitch),cos(y)*sin(pitch))
     var positions: [CourtPoint3D] = [], uv: [SIMD2<Float>] = [], indices: [UInt32] = []
-    for seat in section.seats {
-      let halfHeight:Float = pose == 0 ? 0.715 : 1.02
+    let mixed = pose >= 9
+    let inward = CourtPoint3D(-sin(section.facing),0,-cos(section.facing))
+    var faceMaterials: [UInt32] = []
+    for (index, seat) in section.seats.enumerated() {
+      let seed = UInt32(index+section.id*97+1) &* 2654435761
+      let stage = (pose-9)/8
+      let standing = mixed ? Int((seed >> 19)%20) < [7,12,17][stage] : pose != 0
+      let halfHeight:Float = standing ? 1.02 : 0.715
+      if mixed {
+        let atlas: UInt32 = standing ? 1 : 0
+        faceMaterials += [atlas,atlas]
+      }
       let phase = (pose+seat.appearance+section.id)%4
-      let bounce: Float = pose >= 5 ? [0,0.09,0.18,0.09][phase] : 0
-      let center = seat.center+[0,halfHeight*seat.scale-0.525+bounce,0]+right*seat.lean
+      let bounce: Float = (5..<9).contains(pose) ? [0,0.09,0.18,0.09][phase] : 0
+      // Upright spectators stand in the footwell in front of their chair.
+      // Intersecting the billboard with the seat pan cut both legs in half.
+      let towardCourt: Float = standing ? 0.36 : 0.13
+      let centerHeight: Float = standing ? 0.94 : 0.65
+      let center = seat.center+inward*towardCourt+[0,centerHeight*seat.scale-0.42+bounce,0]+right*seat.lean
       let w = right*(halfHeight*2/3*seat.scale), h = vertical*halfHeight*seat.scale
       let base = UInt32(positions.count)
       positions += [center-w-h,center+w-h,center+w+h,center-w+h]
-      let clap = (pose+seat.appearance/3+Int(abs(seat.lean)*100))%4 >= 2
-      let tile = seat.appearance+(pose > 0 && clap ? 12 : 0)
-      let columns:Float = pose == 0 ? 12 : 24
+      let tick = ((pose-9)+Int((seed >> 12)%8)) & 7
+      let patterns = [0b00110011,0b00111000,0b10110010,0b10011000]
+      let clap = mixed ? patterns[Int((seed >> 23)%4)] & (1 << tick) != 0
+        : (pose+seat.appearance/3+Int(abs(seat.lean)*100))%4 >= 2
+      let tile = seat.appearance+(standing && clap ? 12 : 0)
+      let columns:Float = standing ? 24 : 12
       let u = Float(tile)/columns, v = Float(tier*8+angle)/24
       let u0 = u+0.0005, u1 = u+1/columns-0.0005
       let v0 = 1-v-1.0/24+0.0006, v1 = 1-v-0.0006
@@ -174,6 +198,7 @@ struct TerraceCorner {
     }
     var data = MeshDescriptor()
     data.positions = .init(positions); data.textureCoordinates = .init(uv); data.primitives = .triangles(indices)
+    if mixed { data.materials = .perFace(faceMaterials) }
     return try? MeshResource.generate(from:[data])
   }
 }

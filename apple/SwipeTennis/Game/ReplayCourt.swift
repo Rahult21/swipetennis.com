@@ -913,7 +913,7 @@ enum ReplayAngle: String, CaseIterable {
     if let ceremony, let shot = handshakeCamera {
       camera.camera.fieldOfViewInDegrees = shot.verticalFOV
       camera.look(at:shot.target,from:shot.eye,relativeTo:nil)
-      audience?.face(camera:shot.eye,ovation:ceremony,reduceMotion:reduceMotion)
+      audience?.face(camera:shot.eye,ovation:ceremony,reduceMotion:reduceMotion,netGreeting:true)
     } else { audience?.face(camera:replayCamera.eye) }
     // At the far baseline the physical ball would occupy less than one pixel on smaller phones.
     let radius = max(0.034,min(0.079,simd_distance(replayCamera.eye,frame.ball)*0.0023))

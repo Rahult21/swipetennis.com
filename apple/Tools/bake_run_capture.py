@@ -11,10 +11,13 @@ def markers(path):
     parameters = (data[0] - 1) * 512
     processor = data[parameters + 3]
     point_count, analog, first, last = struct.unpack_from("<4H", data, 2)
-    if processor != 85 or analog:
-        raise ValueError("Expected the original DEC C3D point recording")
+    if processor not in (84, 85) or analog:
+        raise ValueError("Expected an Intel or DEC C3D point recording without analog signals")
     # VAX F-float stores its two 16-bit words in reverse IEEE order.
-    scale = struct.unpack("<f", data[14:16] + data[12:14])[0] / 4
+    scale = (struct.unpack("<f", data[14:16] + data[12:14])[0] / 4 if processor == 85
+             else struct.unpack_from("<f", data, 12)[0])
+    if scale < 0 and processor != 84:
+        raise ValueError("Floating point markers require an Intel C3D recording")
     base = (struct.unpack_from("<H", data, 16)[0] - 1) * 512
     p = parameters + 4
     names = []
@@ -37,9 +40,14 @@ def markers(path):
     for frame in range(last - first + 1):
         points = {}
         for i, name in enumerate(names[:41]):
-            x, y, z, confidence = struct.unpack_from("<hhhh", data, base + 8 * (frame * point_count + i))
+            index = frame * point_count + i
+            if scale < 0:
+                x, y, z, confidence = struct.unpack_from("<4f", data, base + 16 * index)
+            else:
+                x, y, z, confidence = struct.unpack_from("<4h", data, base + 8 * index)
             if confidence >= 0:
-                points[name] = (x * scale / 1000, y * scale / 1000, z * scale / 1000)
+                factor = (1 if scale < 0 else scale) / 1000
+                points[name] = (x * factor, y * factor, z * factor)
         frames.append(points)
     return frames
 

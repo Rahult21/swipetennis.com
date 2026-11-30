@@ -217,7 +217,10 @@ final class PointReplayTests: XCTestCase {
     XCTAssertLessThanOrEqual(try XCTUnwrap(ending.strikes.last?.time), 0.55 + tick)
     XCTAssertEqual(ending.frames.last?.ball, clip.frames.last?.ball)
     ending.appendHandshake()
-    let shake = try XCTUnwrap(ending.frame(at: try XCTUnwrap(ending.ceremonyStart) + (ending.handshake?.arrival ?? 0) + 1.5))
+    let arrival = try XCTUnwrap(ending.ceremonyStart) + (try XCTUnwrap(ending.handshake)).arrival
+    let shake = try XCTUnwrap(ending.frame(at:arrival+0.55))
+    let release = try XCTUnwrap(ending.frame(at:arrival+1.65))
+    XCTAssertGreaterThan(simd_distance(release.near[.grip],release.far[.grip]),0.5)
     XCTAssertLessThan(simd_distance(shake.near[.grip], shake.far[.grip]), 0.002)
     let recorded = clip.frames[45], next = clip.frames[46]
     let halfway = try XCTUnwrap(clip.frame(at: 45 * tick + tick * PointReplay.speed))
