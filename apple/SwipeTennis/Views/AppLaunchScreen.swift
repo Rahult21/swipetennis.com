@@ -3,7 +3,7 @@ import SwiftUI
 struct AppLaunchScreen: View {
   let onFinish: () -> Void
   @State private var start = Date.now
-  private let duration = 1.4
+  private let duration = 1.8
 
   var body: some View {
     TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
