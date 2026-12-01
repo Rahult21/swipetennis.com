@@ -338,6 +338,7 @@ def court_groom(stage, name, a, scalp, joints):
             return tie + np.array([hand*(.028+curl)*t*t, .018*sin(pi*t)-length*t**1.18,
                                    .070*sin(pi*t*.70)+.032*t])
         a["tailTip"][:] = center(.58)
+        pony_elastic(stage,center(.051),center(.07)-center(.035),.014,joints)
         def weights(t):
             k = np.clip((t-.28)/.65,0,1)
             tip = k*k*(3-2*k)
@@ -373,21 +374,68 @@ def court_groom(stage, name, a, scalp, joints):
 
 
 
+def fit_headband(stage,anchors):
+    """Pull each ring around the groom at its own height and azimuth."""
+    band=UsdGeom.Mesh.Get(stage,"/Athlete/Headband")
+    shell=UsdGeom.Mesh.Get(stage,"/Athlete/GroomBase")
+    cap=np.asarray(shell.GetPointsAttr().Get())
+    triangles=cap[np.asarray(shell.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)]
+    start=triangles[:,0]
+    edge=triangles[:,1]-start;other=triangles[:,2]-start
+    pts=np.array(band.GetPointsAttr().Get())
+    normals=np.array(band.GetNormalsAttr().Get())
+    for i,point in enumerate(pts):
+        source=np.array([0.,point[1],anchors["head"][2]+.004])
+        ray=unit(point-source)
+        cross=np.cross(ray,other)
+        det=np.einsum("ij,ij->i",edge,cross)
+        inv=np.divide(1,det,out=np.zeros_like(det),where=abs(det)>1e-10)
+        offset=source-start
+        u=np.einsum("ij,ij->i",offset,cross)*inv
+        q=np.cross(offset,edge)
+        v=(q@ray)*inv
+        depth=np.einsum("ij,ij->i",other,q)*inv
+        hits=(u>=0)&(v>=0)&(u+v<=1)&(depth>.045)&(depth<.16)
+        if hits.any():
+            # Fabric sits over the cap with a few millimetres for its
+            # short overlying strands. Flyaways and the pony exit freely.
+            distance=max(np.linalg.norm(point-source),float(depth[hits].max())+.0045)
+            pts[i]=source+ray*distance
+            normals[i]=unit(ray*.9+normals[i]*.1)
+    band.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(pts.astype('f')))
+    band.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.astype('f')))
+
+
+def pony_elastic(stage,center,tangent,width,joints):
+    axis=unit(tangent)
+    across=unit(np.cross(axis,[0,1,0]))
+    vertical=unit(np.cross(axis,across))
+    band=Surface()
+    loop=[center+width*cos(phi)*across+.89*width*sin(phi)*vertical for phi in np.linspace(0,2*pi,31)]
+    band.tube(loop,[.0025]*len(loop),[{"tailBase":1}]*len(loop),8)
+    band.write(stage,"PonyElastic",joints)
+
+
 def visor_brim(stage,joints):
     band=UsdGeom.Mesh.Get(stage,"/Athlete/Headband")
     p=np.asarray(band.GetPointsAttr().Get())
-    rx=max(p[:,0]);rz=np.ptp(p[:,2])/2;cz=(p[:,2].min()+p[:,2].max())/2
-    y=(p[:,1].min()+p[:,1].max())/2
+    # Follow the fitted band itself, including its different temple and
+    # forehead radii. Its horizontal texture coordinate identifies each ray.
+    st=np.asarray(UsdGeom.PrimvarsAPI(band).GetPrimvar("st").Get())
+    columns=np.unique(np.round(st[:,0],5))
+    seam=np.array([p[np.isclose(st[:,0],u,atol=1e-5)].mean(0) for u in columns])
+    turns=columns*2*pi
     brim=Surface(); rows=[]
     # A continuous rounded rim with a cloth-covered underside. Ends meet
     # the band at the temples and the centre bows over the bridge.
     for phi in np.linspace(-1.36,1.36,49):
         row=[]
         span=(cos(phi)-cos(1.39))/(1-cos(1.39))
+        root=np.array([np.interp(phi,turns,seam[:,i],period=2*pi) for i in range(3)])
         for v,under in [(0,0),(.42,0),(.85,0),(1,.0006),(1,.0027),(.82,.0031),(0,.0031)]:
-            x=rx*sin(phi)*(1+.14*v)
-            z=cz-rz*cos(phi)-(.066*span+.002)*v
-            h=y+.0056*cos(phi)-.004-.009*v*v-.008*(sin(phi)**2)*v-under
+            x=root[0]*(1+.14*v)
+            z=root[2]-(.066*span+.002)*v
+            h=root[1]-.004-.009*v*v-.008*(sin(phi)**2)*v-under
             n=unit(np.array([.12*sin(phi),1 if under<.002 else -1,-.13*v]))
             row.append((np.array([x,h,z]),n,((phi+1.36)/2.72,v),{"head":1}))
         rows.append(row)
@@ -462,10 +510,11 @@ def spectacles(a):
 def author(stage,name,anchors,scalp,joint_index):
     folded_collar(stage,anchors,joint_index)
     polo_placket(stage,anchors,joint_index)
-    visor_brim(stage,joint_index)
     for part in ("Hair","Waves","Knot","HairTie"):
         stage.RemovePrim("/Athlete/"+part)
     court_groom(stage,name,anchors,scalp,joint_index)
+    fit_headband(stage,anchors)
+    visor_brim(stage,joint_index)
     if name == "Zuri":
         braided_pony(anchors,scalp,Scalp(stage,anchors)).write(stage,"Braids",joint_index)
     if name == "Bea":

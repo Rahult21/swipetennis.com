@@ -285,6 +285,9 @@ import UIKit
         mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
         mat.opacityThreshold = strands ? 0.23 : 0.10
       }
+    case "PonyElastic":
+      color = UIColor(white:0.12,alpha:1)
+      mat.roughness = .init(floatLiteral:0.93)
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
       mat.roughness = .init(floatLiteral:0.95)

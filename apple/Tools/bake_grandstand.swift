@@ -310,7 +310,7 @@ for number in 0..<people {
        material.diffuse.contents=silver
      } else { material.diffuse.contents=texture }
      material.transparencyMode = .aOne
-   case "Knot":material.diffuse.contents=NSColor(white:0.13,alpha:1)
+   case "Knot","PonyElastic":material.diffuse.contents=NSColor(white:0.13,alpha:1)
    case "Waves":material.diffuse.contents=input.appendingPathComponent(roster[number]=="Faye" ? "AuburnWaves.png" : "IconWaves.png");material.transparencyMode = .aOne
    case "Shirt","SidePanel","Sleeves":
      material.diffuse.contents=tinted("CourtKit.jpg",tops[number]);n.isHidden=number%4==3
