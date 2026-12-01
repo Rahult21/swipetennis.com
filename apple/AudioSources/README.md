@@ -22,6 +22,8 @@ The two stereo audience cues use the public high-quality previews of three field
 - [Small Auditorium Crowd Applause and Cheering by ElevatorFan2020](https://freesound.org/people/ElevatorFan2020/sounds/859009/)
 - [Applause, small audience by nervousneal](https://freesound.org/people/nervousneal/sounds/500977/)
 
+The 4.65-second long-rally cue starts after the point-ending call when the rally has at least nine returns. In the US Open reference the crowd swells near 27.5 seconds, holds for several seconds and eases away. The game’s mix starts with one group of hands, adds two spatially separated crowd layers, then lets the room decay. Rebuild it with `python3 apple/Tools/mix_rally_applause.py` using the credited point and match recordings already in the app. [US Open crowd reference](https://www.youtube.com/shorts/aKkHxOQsMxY)
+
 ## Winner celebration voices
 
 The archived “Come on!” calls are human recordings, trimmed and levelled as mono 24 kHz PCM. The game uses a silent fist-pump animation.

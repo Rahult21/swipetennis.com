@@ -242,6 +242,7 @@ struct BallFlight: Codable {
   var stroke: TennisStrokeStyle = .groundstroke
   var trainingApproach = false
   var trainingReply = false
+  var rallyDive: RallyDive?
   var rallyReturns: Int?
   var returnedShortBall: Bool?
   var opponentReplyPrepared = false
@@ -274,7 +275,8 @@ enum PracticePhase: String, Codable { case ready, serving, serveFault, live, poi
 struct PracticeEngine: Codable {
   // The saved match contains simulation state. Guided lessons have a separate progress store.
   private enum CodingKeys: String, CodingKey {
-    case settings, players, playerModels, scoring, phase, flight, pointResolution, servePreparation, serveLanding
+    case baseModels = "playerModels", tourModels, diveRotation
+    case settings, players, scoring, phase, flight, pointResolution, servePreparation, serveLanding
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
     case splitStarted, splitTimed, tactics, opponentErrors, coach, dropGestureEpoch, dropReturns
@@ -286,7 +288,15 @@ struct PracticeEngine: Codable {
   static let contactRadius = 0.85
   static let recoveryOffsetLimit = 3 * 0.3048  // Three feet in the court's meter coordinates.
   var settings: PracticeSettings
-  var playerModels: [AthleteModel]?
+  private var baseModels: [AthleteModel]?
+  private var tourModels: [AthleteModel]?
+  var playerModels: [AthleteModel]? {
+    get { tourModels ?? baseModels }
+    set {
+      baseModels = newValue?.map(\.template)
+      tourModels = baseModels == newValue ? nil : newValue
+    }
+  }
   var players: [CourtPlayer] = [24.6, -0.8].map {
     CourtPlayer(pos: Vec(x: 4.115, y: $0), destination: Vec(x: 4.115, y: $0))
   }
@@ -296,6 +306,7 @@ struct PracticeEngine: Codable {
   var rivalReads: RivalReads?
   var phase: PracticePhase = .ready
   var flight: BallFlight?
+  var diveRotation: DiveRotation?
   var pointResolution: PointResolution?
   var servePreparation: ServePreparation?
   var serveExplanation: String?
@@ -332,7 +343,6 @@ struct PracticeEngine: Codable {
 
   init(settings: PracticeSettings) {
     self.settings = settings
-    playerModels = AthleteModel.roster(localSide:0,selected:.selected)
     scoring = settings.clubEncounter?.openingScore ?? PracticeScore(format: settings.scoring)
     if let day = settings.pressureDay, settings.scoring == .tiebreak {
       for _ in 0..<5 { scoring.award(0); scoring.award(1) }
@@ -342,6 +352,7 @@ struct PracticeEngine: Codable {
       default: scoring.award(0); scoring.award(1)
       }
     }
+    playerModels = AthleteModel.roster(localSide:0,selected:.selected)
   }
   func name(_ side: Int) -> String { settings.name(side) }
   func athleteModel(_ side: Int) -> AthleteModel {
@@ -580,6 +591,7 @@ struct PracticeEngine: Codable {
     phase = .serving
     serveExplanation = nil
     coach.startPoint()
+    diveRotation?.newPoint()
     powerEarnedThisPoint = nil
     flight = nil
     pointResolution = nil
@@ -621,7 +633,7 @@ struct PracticeEngine: Codable {
   mutating func launch(
     _ side: Int, aim: Vec, kind: ShotKind, fault: String? = nil, explanation: String = "",
     serve: Bool = false, serveNumber: Int = 1, serveProfile: ServeProfile? = nil, stroke: TennisStrokeStyle = .groundstroke,
-    trainingApproach: Bool = false, trainingReply: Bool = false
+    trainingApproach: Bool = false, trainingReply: Bool = false, finalizeFlight: Bool = true
   ) {
     let from = players[side].pos
     // The next flight leaves the exact 3D point reached by the incoming ball on this tick.
@@ -750,12 +762,16 @@ struct PracticeEngine: Codable {
       serveLanding = ServeLanding(server: side, from: from, to: landing)
       players[side].destination = bot ? Vec(x:from.x,y:ServeGeometry.recoveryDepth(side)) : landing
     }
-    registerCoachFlight()
+    if finalizeFlight {
+      offerRallyDive()
+      registerCoachFlight()
+    }
   }
   func intercept(_ side: Int) -> Vec {
     if let target = serveReceiveTarget(side) { return target }
     guard let f = flight else { return players[side].pos }
     if let effort = players[side].netEffort, effort.serial == contactSerial { return effort.landing }
+    if let planned = f.rallyDive, f.hitter != side { return planned.takeoff }
     if side == 1, !settings.local, f.hitter == 0, let read = f.opponentIntercept {
       return f.progress <= read.progress ? read.point : f.contact
     }
@@ -841,8 +857,9 @@ struct PracticeEngine: Codable {
         return BallContactWindow(entry: effort.progress, exit: effort.progress, volley: effort.afterBounce != true,
           overhead: effort.stroke.overhead, netStroke: effort.stroke)
       }
-      if time < effort.impactTime + effort.stroke.recovery { return nil }
+      if time < effort.impactTime + effort.recovery { return nil }
     }
+    if flight.rallyDive != nil { return nil }
     let window = BallContactWindow.next(flight: flight, player: players[side].pos, side: side, after: progress)
     if window?.netStroke == .dive && players[side].diveDecision == contactSerial { return nil }
     return window
@@ -887,6 +904,7 @@ struct PracticeEngine: Codable {
     if winner == 0 { awardPowerIfDue(random: random) }
     pointResolution = PointResolution(impact: flight.flatMap(FaultImpact.init), reaction: reaction,
       celebration: WinnerCelebration.select(winner:winner,flight:flight,random:random))
+    pointResolution?.longRally = (flight?.rallyReturns ?? max(0,rally-1)) > 8 ? true : nil
     pointResolution?.wasMatchPoint = scoring.isMatchPoint
     if presentsNetOvation { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
     for side in 0...1 {
@@ -1011,7 +1029,10 @@ struct PracticeEngine: Codable {
     var quality = demo == nil && !overhead ? p.rallyContact(gap: gap) : .neutral
     if timing != nil && quality == .stretched { quality = .neutral }
     if volley && quality == .planted { quality = .neutral }
-    if effort?.stroke == .dive { quality = .diving }
+    if effort?.stroke == .dive {
+      quality = .diving
+      if effort?.fullExtension == true { diveRotation?.landed() }
+    }
     if quality == .diving && !dropReply {
       kind = .lob
       aim = Vec(x: Self.width / 2, y: side == 0 ? 3.8 : Self.length - 3.8)
@@ -1144,7 +1165,7 @@ struct PracticeEngine: Codable {
       side, aim: aim, kind: kind, fault: fault,
       explanation: reason,
       stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
-      trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply)
+      trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false)
     if jumpLob {
       flight?.jumpLob = true
       flight!.loft = 3.3
@@ -1196,6 +1217,8 @@ struct PracticeEngine: Codable {
       }
       flight?.setRallySpeed(mph:pace + (smash ? 0 : 5*(settings.surface.pace-1)))
     }
+    offerRallyDive()
+    registerCoachFlight()
     if !bot {
       if volley && !overhead && !miss && abs(p.pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine {
         players[side].madeNetVolley = true
@@ -1232,7 +1255,9 @@ struct PracticeEngine: Codable {
       }
       let route = (i == 0 || settings.local) ? committedRun(i) : nil
       let guided = players[i].receiveFlight == contactSerial
-      if guided, players[i].netEffort == nil, let yellow = contactGuide(i) {
+      if let flight, flight.hitter != i, let plan = flight.rallyDive, players[i].netEffort == nil {
+        players[i].destination = plan.takeoff
+      } else if guided, players[i].netEffort == nil, let yellow = contactGuide(i) {
         players[i].destination = Self.own(i, yellow)
         if route != nil { flight?.bounceDestinations?[i] = players[i].destination }
       } else if let route {
@@ -1241,7 +1266,7 @@ struct PracticeEngine: Codable {
       var p = players[i]
       if i == humanReceiver { p.destination.y = receivingDepth(p.destination.y, side: i) }
       if let effort = p.netEffort {
-        if time < effort.impactTime + effort.stroke.recovery {
+        if time < effort.impactTime + effort.recovery {
           var next = Self.own(i, effort.position(at: time))
           if i == humanReceiver { next.y = receivingDepth(next.y, side: i) }
           next = MatchPace.step(from:p.pos,toward:next,during:dt)
@@ -1250,7 +1275,7 @@ struct PracticeEngine: Codable {
           players[i].settled = 0
           continue
         }
-        if effort.stroke == .jumpLob, p.destination.distance(to:effort.landing) < 0.02 {
+        if (effort.stroke == .jumpLob || effort.fullExtension == true), p.destination.distance(to:effort.landing) < 0.02 {
           p.destination = p.pos
           players[i].destination = p.pos
         }
@@ -1326,7 +1351,7 @@ struct PracticeEngine: Codable {
     let manualStrike = humanReceiving && flight!.power == nil && flight!.fault == nil && queuedPower == nil
     if manualStrike && flight!.expectedContactTime == nil {
       var shot = flight!
-      if shot.elapsed == 0 && !showsGoldenContact(receiver) {
+      if shot.rallyDive == nil && shot.elapsed == 0 && !showsGoldenContact(receiver) {
         shot.extendReceiveWindow(to: players[receiver].pos.y, side: receiver)
         flight = shot
       }
@@ -1340,7 +1365,9 @@ struct PracticeEngine: Codable {
     }
     let current = flight!
     let guidedChase = manualStrike && players[receiver].receiveFlight == contactSerial
-    if current.defendedAttack {
+    if let planned = current.rallyDive {
+      approachRallyDive(planned,shot:current,side:receiver)
+    } else if current.defendedAttack {
       defendNetAttack(current)
     } else if guidedChase {
       attemptRunningDive(receiver, incoming: current, guided: true)
@@ -1348,7 +1375,7 @@ struct PracticeEngine: Codable {
       prepareJumpLob(receiver, incoming: current, dt: dt)
     }
     let saving = players[receiver].netEffort.map {
-      $0.serial == contactSerial && ($0.stroke == .jumpLob || (guidedChase && $0.stroke == .dive && $0.afterBounce == true))
+      $0.serial == contactSerial && ($0.fullExtension == true || $0.stroke == .jumpLob || (guidedChase && $0.stroke == .dive && $0.afterBounce == true))
     } ?? false
     let timing = manualStrike && !saving && players[receiver].swingStrength != nil ? current.returnSwipeTiming : nil
     let swingReady = saving || !manualStrike || timing != nil
@@ -1356,7 +1383,7 @@ struct PracticeEngine: Codable {
     // to reach the ball, but a bounce-timed groundstroke is unnecessary.
     let attackingVolley = attacking[receiver] || (manualStrike && current.swipeFinishedAt != nil && players[receiver].aim != nil)
     let readAirBall = attackingVolley || current.kind == .lob
-    if !current.defendedAttack && current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
+    if current.rallyDive == nil && !current.defendedAttack && current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
       prepareNetEffort(receiver, flight: current, dt: dt, overheadOnly: !swingReady && !attackingVolley)
       if swingReady { attemptRunningDive(receiver, incoming: current) }
     }

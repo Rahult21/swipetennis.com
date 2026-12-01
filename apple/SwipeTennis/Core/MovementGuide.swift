@@ -131,7 +131,7 @@ extension PracticeEngine {
     guard phase == .live, let flight, flight.hitter != side,
       side == 0 || settings.local else { return proposed }
     let feet = players[side].pos.y
-    if players[side].receiveFlight == contactSerial { return proposed }
+    if flight.rallyDive != nil || players[side].receiveFlight == contactSerial { return proposed }
     let ring = showsGoldenContact(side) ? intercept(side).y : feet
     return side == 0 ? max(proposed, min(feet, ring)) : min(proposed, max(feet, ring))
   }

@@ -139,45 +139,78 @@ enum TennisVenue: String, Codable, CaseIterable {
 }
 
 enum AthleteModel: String, CaseIterable, Codable {
-  case woman = "Woman", mara = "Mara", iconPlayer = "Icon player"
-  case man = "Man", ilan = "Ilan", nico = "Nico"
+  case woman = "Woman", mara = "Mara", iconPlayer = "Icon player", etta = "Etta", zuri = "Zuri"
+  case lina = "Lina", bea = "Bea", sylvie = "Sylvie", tessa = "Tessa", faye = "Faye"
+  case man = "Man", ilan = "Ilan", nico = "Nico", emil = "Emil", anton = "Anton"
+  case luca = "Luca", finn = "Finn", remy = "Remy", tomas = "Tomas", ellis = "Ellis"
 
   var displayName: String {
     switch self {
-    case .woman: return "Asha"
-    case .man: return "Theo"
-    default: return rawValue
+    case .woman: "Asha"
+    case .man: "Theo"
+    default: rawValue
     }
   }
-  var leftHanded: Bool { self == .mara || self == .nico }
-  var oneHandedBackhand: Bool { self == .ilan || self == .nico }
+  /// Each group shares a hair rig and a wire-compatible avatar on older Cup builds.
+  var template: Self {
+    switch self {
+    case .woman, .zuri, .sylvie: .woman
+    case .mara, .lina, .tessa: .mara
+    case .iconPlayer, .etta, .bea, .faye: .iconPlayer
+    case .man, .anton, .luca, .ellis: .man
+    case .ilan, .emil, .remy: .ilan
+    case .nico, .finn, .tomas: .nico
+    }
+  }
+  var heightCM: Int {
+    switch self {
+    case .woman: 169
+    case .mara: 176
+    case .iconPlayer: 175
+    case .etta: 171
+    case .zuri: 183
+    case .lina: 177
+    case .bea: 165
+    case .sylvie: 168
+    case .tessa: 173
+    case .faye: 174
+    case .man: 190
+    case .ilan: 188
+    case .nico: 187
+    case .emil: 185
+    case .anton: 195
+    case .luca: 185
+    case .finn: 189
+    case .remy: 182
+    case .tomas: 193
+    case .ellis: 186
+    }
+  }
+  var leftHanded: Bool { [.mara,.nico,.tessa,.finn,.remy,.ellis].contains(self) }
+  var oneHandedBackhand: Bool { [.ilan,.nico,.anton,.finn,.tomas,.ellis,.etta,.bea,.tessa,.faye].contains(self) }
   static func roster(localSide: Int, selected: AthleteModel) -> [AthleteModel] {
-    let other: AthleteModel = selected.isWoman ? .man : .woman
+    // Preserve the original six opponents. The new singles draws pair each
+    // additional style with its counterpart from the other half of the tour.
+    let category = allCases.filter { $0.isWoman == selected.isWoman }
+    let opponents = allCases.filter { $0.isWoman != selected.isWoman }
+    let index = category.firstIndex(of:selected) ?? 0
+    let other = opponents[index < 3 ? 0 : index]
     return localSide == 0 ? [selected,other] : [other,selected]
   }
   static var selected: AthleteModel { .init(rawValue:UserDefaults.standard.string(forKey:"athleteModel") ?? "") ?? .woman }
   // Ready height is a playing habit independent of body shape.
   var readyDrop: Float {
-    switch self {
+    switch template {
     case .iconPlayer: 0.018
     case .mara: 0.031
     case .nico: 0.023
     case .ilan: 0.010
     case .man: 0.014
-    case .woman: 0
+    default: 0
     }
   }
-  var isWoman: Bool { self == .woman || self == .mara || self == .iconPlayer }
-  var meshName: String {
-    switch self {
-    case .woman: return "CourtWoman"
-    case .mara: return "CourtMara"
-    case .iconPlayer: return "CourtIconPlayer"
-    case .man: return "CourtMan"
-    case .ilan: return "CourtIlan"
-    case .nico: return "CourtNico"
-    }
-  }
+  var isWoman: Bool { [.woman,.mara,.iconPlayer].contains(template) }
+  var meshName: String { "Court" + (self == .iconPlayer ? "IconPlayer" : rawValue) }
 }
 enum TennisKit: String, CaseIterable { case crew = "Crew neck", polo = "Polo", sleeveless = "Sleeveless" }
 enum KitColor: String, CaseIterable { case tide = "Lagoon", navy = "Midnight", ember = "Ember", violet = "Iris", white = "Chalk" }

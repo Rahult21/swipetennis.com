@@ -9,7 +9,7 @@ import UIKit
   private let playback = CourtFeedbackPlayback()
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var speech: AVSpeechSynthesizer?
-  private var lastOvation: (time: Double, playing: Bool)?
+  private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
   private var neutral: (Double, Double)?
   var tilt = Vec.zero
@@ -96,7 +96,7 @@ import UIKit
     playback.queue.async { [playback] in playback.endApplause() }
   }
 
-  func updateOvation(at seconds: Double?, playing: Bool) {
+  func updateOvation(at seconds: Double?, playing: Bool, longRally: Bool = false) {
     guard let seconds, seconds >= 0, soundEnabled else {
       guard lastOvation != nil else { return }
       lastOvation = nil
@@ -105,11 +105,11 @@ import UIKit
     }
     // The audio device keeps its own playhead. Check drift ten times a second
     // and send pause, resume and seeks immediately.
-    if let last = lastOvation, last.playing == playing,
+    if let last = lastOvation, last.playing == playing, last.longRally == longRally,
        seconds >= last.time, seconds-last.time < 0.10 { return }
-    lastOvation = (seconds,playing)
+    lastOvation = (seconds,playing,longRally)
     let level = volume
-    playback.queue.async { [playback] in playback.updateOvation(at:seconds,playing:playing,volume:level) }
+    playback.queue.async { [playback] in playback.updateOvation(at:seconds,playing:playing,volume:level,longRally:longRally) }
   }
 
   func point(_ text: String, announce: Bool = true) {
@@ -257,6 +257,7 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
 
   private var audiencePlayer: AVAudioPlayer?
   private var ovationPlayer: AVAudioPlayer?
+  private var playingLongRally = false
 
   func applaudPoint(volume: Float) {
     activateAudio()
@@ -275,17 +276,19 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   }
 
   /// Follow the ceremony playhead, including pauses, scrubbing, and early dismissal.
-  func updateOvation(at seconds: Double?, playing: Bool, volume: Float) {
+  func updateOvation(at seconds: Double?, playing: Bool, volume: Float, longRally: Bool = false) {
     guard let seconds, seconds >= 0 else {
       ovationPlayer?.stop()
       ovationPlayer = nil
       return
     }
     guard playing else { ovationPlayer?.pause(); return }
-    if ovationPlayer == nil {
+    if ovationPlayer == nil || longRally != playingLongRally {
       activateAudio()
+      ovationPlayer?.stop()
+      playingLongRally = longRally
       audiencePlayer?.stop()
-      ovationPlayer = texture("match-ovation")
+      ovationPlayer = texture(longRally ? "rally-applause" : "match-ovation")
     }
     guard let player = ovationPlayer else { return }
     guard seconds < player.duration else { if player.isPlaying { player.stop() }; return }

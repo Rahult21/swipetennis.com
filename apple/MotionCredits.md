@@ -29,3 +29,9 @@ The editable stride uses 36 samples from a left-foot contact to the next. The co
 ## Walk to the net
 
 The walking cycle uses subject 7, trial 01 of the Carnegie Mellon Graphics Lab Motion Capture Database, created with funding from NSF EIA-0196217. It uses frames 54–184 (zero-based at 120 Hz) for the pelvis, shoulders, arm directions and heel-to-toe roll. Frames 137–184 supply the swing of the shoe between fixed footprints. The game adapts these measurements to the approach distance, turns, racket hand and each avatar’s limb lengths. Regenerate the samples with `python3 apple/Tools/bake_walk_capture.py 07_01.c3d apple/SwipeTennis/Core/WalkingCapture.swift`. [Subject 7 catalog](https://mocap.cs.cmu.edu/search.php?subjectnumber=7) · [Database and usage terms](https://mocap.cs.cmu.edu/)
+
+## Full-stretch diving return
+
+Wimbledon’s diving compilation shows the player driving off an outside foot, reaching with the racket before the free hand braces, trailing the feet and gathering a knee to get up. The sequence around 4:33 shows these phases from court level. The game authors the motion against the incoming ball’s actual flight, from approach through recovery. The outgoing shot starts at the interception point. The two-link limb solves preserve the fitted bone lengths through the slide. [Wimbledon’s diving shots](https://www.youtube.com/watch?v=OmGZaWmExXc&t=273s)
+
+The clay-court braking study found greater sliding distances on the lower-friction conditions it tested. SwipeTennis uses a shorter slide on hard court and a longer one on clay, with grass between them. The three slide times are animation choices. [Court-surface friction study](https://pubmed.ncbi.nlm.nih.gov/27692798/)

@@ -19,6 +19,24 @@ struct LimbGeometry {
     return root + axis*min((upper+lower)*0.997,max(abs(upper-lower)+0.0001,length))
   }
 
+  /// Rotate a solved joint around the socket–endpoint axis until the skin clears
+  /// the court. Moving on this circle preserves both bone lengths and the grip.
+  static func clearingCourt(_ joint: SIMD3<Float>, from root: SIMD3<Float>, to end: SIMD3<Float>,
+                            clearance: Float, outward: SIMD3<Float>) -> SIMD3<Float> {
+    guard joint.y < clearance, simd_distance_squared(root,end) > 0.000001 else { return joint }
+    let axis = simd_normalize(end-root)
+    let center = root+axis*simd_dot(joint-root,axis)
+    let radial = joint-center, radius = simd_length(radial)
+    let projected = SIMD3<Float>(0,1,0)-axis*axis.y
+    let lift = simd_length(projected)
+    guard radius*lift > 0.00001 else { return joint }
+    let up = projected/lift, side = simd_cross(axis,up)
+    let vertical = min(1,max(-1,(clearance-center.y)/(radius*lift)))
+    let original = simd_dot(radial,side)
+    let sign: Float = (abs(original) < 0.005 ? simd_dot(outward,side) : original) < 0 ? -1 : 1
+    return center+radius*(up*vertical+side*(sign*sqrt(max(0,1-vertical*vertical))))
+  }
+
   func hinge(from root: SIMD3<Float>, to end: SIMD3<Float>, guide: SIMD3<Float>,
              fallback: SIMD3<Float>) -> SIMD3<Float> {
     let ray = reachable(from:root,toward:end)-root
@@ -39,30 +57,50 @@ struct LimbGeometry {
   }
 }
 
-/// Carry the elbow plane along a moving shoulder–wrist line. The hinge may
-/// turn toward its target while both links retain their solved lengths.
-struct ElbowBend {
-  private var last: (axis: SIMD3<Float>, radial: SIMD3<Float>, shoulder: SIMD3<Float>, time: Double)?
+/// Transport the bend plane as the endpoints move. Near the floor, the
+/// allowable directions are one arc. Walk along it instead of jumping
+/// between the two sides when a downward-facing hinge crosses its middle.
+struct LimbBend {
+  private var last: (axis: SIMD3<Float>, radial: SIMD3<Float>, socket: SIMD3<Float>, time: Double)?
 
   mutating func follow(_ target: SIMD3<Float>, shoulder: SIMD3<Float>, wrist: SIMD3<Float>,
-                       time: Double?) -> SIMD3<Float> {
+                       time: Double?, floor: Float? = nil, outward: SIMD3<Float> = [1,0,0],
+                       speed: Float = 15) -> SIMD3<Float> {
     let along = wrist-shoulder
-    guard let time, simd_length_squared(along) > 0.000001 else { last = nil; return target }
+    guard simd_length_squared(along) > 0.000001 else { last = nil; return target }
     let axis = simd_normalize(along)
     let centre = shoulder+axis*simd_dot(target-shoulder,axis)
-    let radial = target-centre
-    let radius = simd_length(radial)
+    let radius = simd_distance(target,centre)
     guard radius > 0.002 else { last = nil; return target }
-    var direction = radial/radius
-    if let prior = last, abs(time-prior.time) <= 0.085, simd_distance(shoulder,prior.shoulder) < 0.62 {
-      let carried = simd_quatf(from:prior.axis,to:axis).act(prior.radial)
-      let turn = atan2(simd_dot(axis,simd_cross(carried,direction)),simd_dot(carried,direction))
-      // Allow shoulder rotation during a fast swing, but never rotate a bent elbow
-      // through the body in one frame. Near extension the arc is tiny.
-      let limit = Float(abs(time-prior.time))*(15+0.35/radius)
+    let radial = (target-centre)/radius
+    let vertical = SIMD3<Float>(0,1,0)-axis*axis.y
+    let lift = simd_length(vertical)
+    var carried: SIMD3<Float>?, limit: Float = 0
+    if let time, let previous = last, abs(time-previous.time)<=0.085,
+       simd_distance(shoulder,previous.socket)<0.62 {
+      carried = simd_quatf(from:previous.axis,to:axis).act(previous.radial)
+      limit = Float(abs(time-previous.time))*(speed+0.35/radius)
+    }
+    var direction = radial
+    if let floor, lift>0.0001, centre.y-radius*lift<floor {
+      let up = vertical/lift, side = simd_cross(axis,up)
+      let halfArc = acos(max(-1,min(1,(floor-centre.y)/(radius*lift))))
+      func angle(_ vector: SIMD3<Float>) -> Float {
+        let x = simd_dot(vector,up), y = simd_dot(vector,side)
+        let signed = abs(y)<0.001 && x<0 ? (simd_dot(outward,side)<0 ? -Float.pi : .pi) : atan2(y,x)
+        return min(halfArc,max(-halfArc,signed))
+      }
+      var goal = angle(radial)
+      if let carried {
+        let previous = angle(carried)
+        goal = previous+max(-limit,min(limit,goal-previous))
+      }
+      direction = up*cos(goal)+side*sin(goal)
+    } else if let carried {
+      let turn = atan2(simd_dot(axis,simd_cross(carried,radial)),simd_dot(carried,radial))
       direction = simd_quatf(angle:max(-limit,min(limit,turn)),axis:axis).act(carried)
     }
-    last = (axis,direction,shoulder,time)
+    last = time.map { (axis,direction,shoulder,$0) }
     return centre+direction*radius
   }
 }
@@ -73,7 +111,7 @@ struct ServiceArm {
   struct Rotations {
     let upper, forearm, elbowHalf: simd_quatf
   }
-  private var elbow = ElbowBend()
+  private var elbow = LimbBend()
 
   mutating func solve(upper: SIMD3<Float>, forearmToPalm: SIMD3<Float>, knuckles: SIMD3<Float>,
                       shoulder: SIMD3<Float>, clavicle: simd_quatf, palm: SIMD3<Float>, guide: SIMD3<Float>,

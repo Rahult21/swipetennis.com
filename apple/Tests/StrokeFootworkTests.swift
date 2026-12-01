@@ -198,7 +198,7 @@ final class StrokeFootworkTests: XCTestCase {
     let chain = LimbGeometry(upper:0.32,lower:0.28)
     let shoulder = SIMD3<Float>(0,1.35,0)
     for hz in [30.0,60.0,120.0] {
-      var bend = ElbowBend(), previous = SIMD3<Float>.zero
+      var bend = LimbBend(), previous = SIMD3<Float>.zero
       for i in 0..<Int(hz/2) {
         let t = Double(i)/hz
         let wrist = shoulder+SIMD3<Float>(0.18+0.18*Float(t),-0.30,-0.12)

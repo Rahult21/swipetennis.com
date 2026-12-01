@@ -235,7 +235,7 @@ private struct CupMessage: Decodable {
       if isAuthority, ready, let input = message.input, let side = message.side, side != self.side {
         if input.kind == CupInput.tossCapability {
           guestHasTossControls = true
-          if scene.engine.phase == .ready, let avatar = input.avatar, avatar != scene.engine.athleteModel(side) {
+          if scene.engine.phase == .ready, let avatar = input.tourAvatar ?? input.avatar, avatar != scene.engine.athleteModel(side) {
             var roster = [scene.engine.athleteModel(0),scene.engine.athleteModel(1)]
             roster[side] = avatar
             scene.engine.playerModels = roster
@@ -283,7 +283,7 @@ private struct CupMessage: Decodable {
   }
   private func announceTossControls() {
     if !isAuthority, game.phase == .ready {
-      send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.rawValue]])
+      send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.template.rawValue,"tourAvatar":AthleteModel.selected.rawValue]])
     }
   }
   func next() {

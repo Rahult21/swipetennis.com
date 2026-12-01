@@ -98,7 +98,7 @@ struct AthleteKit {
     let kit = Self.tour(model)
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
-      let otherColor: KitColor = playerColor == kit.color ? .ember : kit.color
+      let otherColor: KitColor = playerColor == kit.color ? (playerColor == .ember ? .navy : .ember) : kit.color
       return Self(bottomColor:kit.bottomColor,skort:kit.skort,skinTone:kit.skinTone,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
@@ -121,13 +121,29 @@ struct AthleteKit {
     let dress = model.isWoman
     let tone: SkinTone
     switch model {
-    case .mara: tone = .espresso
-    case .ilan: tone = .honey
-    case .nico: tone = .umber
+    case .mara, .zuri: tone = .espresso
+    case .ilan, .etta, .finn, .remy: tone = .honey
+    case .nico, .tomas: tone = .umber
+    case .bea, .sylvie, .anton, .emil: tone = .porcelain
     default: tone = .bronze
     }
-    return Self(bottomColor:dress ? .match : .graphite,skort:dress,skinTone:tone,model:model,
-                shirt:dress ? .sleeveless : .polo,color:dress ? .tide : .navy,prop:.plain)
+    let outfit: MatchOutfit
+    let headwear: KitProp
+    switch model {
+    case .woman, .mara: (outfit,headwear) = (.cay,.plain)
+    case .zuri: (outfit,headwear) = (.iris,.plain)
+    case .etta, .sylvie: (outfit,headwear) = (.saltline,model == .sylvie ? .visor : .plain)
+    case .lina, .faye: (outfit,headwear) = (.navy,model == .lina ? .band : .plain)
+    case .bea, .tessa: (outfit,headwear) = (.ember,.plain)
+    case .emil, .tomas: (outfit,headwear) = (.saltline,.plain)
+    case .anton: (outfit,headwear) = (.iris,.plain)
+    case .nico, .ellis: (outfit,headwear) = (.ember,model == .nico ? .band : .plain)
+    case .finn, .remy: (outfit,headwear) = (.cay,model == .finn ? .band : .plain)
+    default: (outfit,headwear) = (.navy,.plain)
+    }
+    return Self(bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
+                skort:dress,skinTone:tone,model:model,shirt:model == .nico ? .sleeveless : outfit.cut,
+                color:outfit.color,prop:headwear)
   }
 }
 // Key-path bindings retain identity across navigation and preview updates.
@@ -143,7 +159,7 @@ struct LockerRoom: View {
   @AppStorage("kitSkort") private var savedSkort: Bool?
   @AppStorage("kitShirt") private var savedShirt: String?
   @AppStorage("kitColor") private var savedColor: String?
-  @AppStorage("kitProp") private var prop = KitProp.plain.rawValue
+  @AppStorage("kitProp") private var savedProp: String?
   @AppStorage("kitSkin") private var savedSkin: String?
   @AppStorage("kitBottomColor") private var savedBottoms: String?
   @AppStorage("kitWrist") private var wristband = Wristband.chalk.rawValue
@@ -153,10 +169,11 @@ struct LockerRoom: View {
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
-  @State private var previewReady = false
+  @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
   private var tour: AthleteKit { .tour(AthleteModel(rawValue:model) ?? .woman) }
+  private var prop: String { savedProp ?? tour.prop.rawValue }
   private var skin: String { savedSkin ?? tour.skinTone.rawValue }
   private var color: String { savedColor ?? tour.color.rawValue }
   private var skort: Bool { savedSkort ?? tour.skort }
@@ -164,39 +181,60 @@ struct LockerRoom: View {
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
   var body: some View {
+    let selection = appearance
     Form {
       Section("Your player") {
         ForEach([true,false],id:\.self) { women in
-          HStack {
+          VStack(alignment:.leading,spacing:6) {
             Text(women ? "Women" : "Men").font(.subheadline)
-            Spacer()
-            ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { athlete in
-              Button(athlete.displayName) { model = athlete.rawValue }
-                .accessibilityIdentifier(athlete.rawValue)
-                .buttonStyle(.bordered).tint(model == athlete.rawValue ? .accentColor : .secondary)
-                .accessibilityAddTraits(model == athlete.rawValue ? .isSelected : [])
+            ScrollViewReader { row in
+              ScrollView(.horizontal) {
+                HStack {
+                  ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { athlete in
+                    Button(athlete.displayName) { model = athlete.rawValue }
+                      .id(athlete.rawValue)
+                      .accessibilityIdentifier(athlete.rawValue)
+                      .buttonStyle(.bordered).tint(model == athlete.rawValue ? .accentColor : .secondary)
+                      .accessibilityAddTraits(model == athlete.rawValue ? .isSelected : [])
+                  }
+                }
+              }
+              .accessibilityIdentifier(women ? "womenRoster" : "menRoster")
+              .onAppear {
+                if tour.model.isWoman == women { row.scrollTo(model,anchor:.center) }
+              }
             }
           }
         }
       }
       Section {
+        HStack {
+          Text(tour.model.displayName)
+          Spacer()
+          Text(Measurement(value:Double(tour.model.heightCM),unit:UnitLength.centimeters),
+               format:.measurement(width:.abbreviated,usage:.personHeight))
+            .foregroundStyle(.secondary)
+        }
         Group {
           if visible {
-            KitPreview(azimuth:angle.radians+orbit+Float(drag)*0.012) { previewReady = true }
+            KitPreview(azimuth:angle.radians+orbit+Float(drag)*0.012) { renderedKit = selection }
           } else { Color.clear }
         }
-          .id(appearance).frame(height:220)
+          .id(selection).frame(height:220)
           .overlay {
             Rectangle().fill(.clear).contentShape(Rectangle())
-              .gesture(DragGesture(minimumDistance: 6)
-                .updating($drag) { value, state, _ in state = value.translation.width }
-                .onEnded { orbit += Float($0.translation.width) * 0.012 })
+              .simultaneousGesture(DragGesture(minimumDistance: 6)
+                .updating($drag) { value, state, _ in
+                  if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+                }
+                .onEnded { value in
+                  if abs(value.translation.width) > abs(value.translation.height) { orbit += Float(value.translation.width)*0.012 }
+                })
           }
           .accessibilityElement(children: .ignore)
           .accessibilityLabel("\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfit ?? "individual pieces"), \(racket), \(shoe)")
-          .accessibilityValue(previewReady ? angle.rawValue + " view" : "Loading")
+          .accessibilityValue(renderedKit == selection ? angle.rawValue + " view" : "Loading")
           .accessibilityIdentifier("kitPreview")
-          .onChange(of:appearance) { _,_ in previewReady = false }
         Picker("Preview angle", selection: $angle) {
           ForEach(LockerAngle.allCases, id: \.self) { Text($0.rawValue) }
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
@@ -232,7 +270,7 @@ struct LockerRoom: View {
         Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Wristbands", selection:$wristband) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Headwear", selection:$prop) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+        Picker("Headwear", selection:$savedProp[tourDefault:tour.prop.rawValue]) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
       }
       Section {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)
@@ -246,6 +284,6 @@ struct LockerRoom: View {
       }
       .navigationDestination(isPresented:$showingStudio) { StrokeStudioView() }
       .onAppear { visible = true }
-      .onDisappear { visible = false; previewReady = false }
+      .onDisappear { visible = false; renderedKit = nil }
   }
 }

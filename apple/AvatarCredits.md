@@ -2,21 +2,59 @@
 
 The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman Community base mesh, anatomical targets, rig weights and system assets. The source identifies Data Collection AB, Joel Palmius and Jonas Hauquier among its contributors. MakeHuman releases its bundled graphical assets under CC0 1.0. [Asset license](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md) · [System asset pack](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
 
-The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All six players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
+The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All twenty players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
 
 Asha wears a tied ponytail, and Theo wears a short crop with a swept fringe. Mara has a wider jaw and a wrapped bun. Ilan wears the side-swept `short04` cut, and Nico wears tapered `afro01` curls. The Icon player has a separately sculpted face and shoulder-length waves fitted from `bob01`. The bun, hair ties and individual wave overlays use original geometry. The converter generates the strand textures for the bun and wave overlays.
 
 The converter also uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `male_casualsuit06`, facial cards and masked skin textures. It builds the tank, binding, skort, visor, headband, wristbands and polo trim during conversion. Skin and garments share corrective joints at quarter intervals around the shoulders, elbows, hips and knees. The sleeves use the original clothing mask and a tapered underlap at the cuff. The waistband sits inside the moving shirt, and overlapping skin below the shorts and socks keeps the flexing legs covered. The brow and cheek joints carry facial expressions through live play and replay.
 
+## Tour roster
+
+The two reference reels each feature ten players. For each one, the artists’ brief draws on a recognizable silhouette, hair treatment or athletic build. The heights below are game design values in centimetres. Every player has an original face, name and body mesh. [Men’s reference](https://www.youtube.com/shorts/e2NTJhzq6Lw) · [Women’s reference](https://www.youtube.com/shorts/SXX5Q5w9OHk)
+
+| Woman | Reference | Height | Shape or styling in the game |
+| --- | --- | ---: | --- |
+| Asha | Martina Hingis | 169 | Compact frame, narrow shoulders and tied hair |
+| Mara | Serena Williams | 176 | Strong shoulders and thighs, wrapped bun |
+| Icon player | Steffi Graf | 175 | Long legs, tapered face and loose dark waves |
+| Etta | Evonne Goolagong | 171 | Light shoulders, long legs and a short curly cut |
+| Zuri | Venus Williams | 183 | Long limbs and a trailing braided ponytail |
+| Lina | Monica Seles | 177 | Strong rib cage and a compact tied silhouette |
+| Bea | Billie Jean King | 165 | Compact stance, broad jaw and sports glasses |
+| Sylvie | Chris Evert | 168 | Narrow silhouette, honey-coloured tied hair |
+| Tessa | Martina Navratilova | 173 | Developed shoulders, left racket arm and ash-brown bun |
+| Faye | Margaret Court | 174 | Long-legged frame, broad upper back and auburn waves |
+
+| Man | Reference | Height | Shape or styling in the game |
+| --- | --- | ---: | --- |
+| Theo | Novak Djokovic | 190 | Lean torso, long legs and dark crop |
+| Ilan | Roger Federer | 188 | Balanced shoulders and hips, chestnut side sweep |
+| Nico | Rafael Nadal | 187 | Developed left arm and thighs, headband |
+| Emil | Björn Borg | 185 | Slim trunk, strong legs and collar-length fair hair |
+| Anton | Ivan Lendl | 195 | Tall torso, long limbs and angular jaw |
+| Luca | Andre Agassi | 185 | Compact legs, strong upper back and shaved scalp |
+| Finn | John McEnroe | 189 | Lean build, left racket arm and copper curls |
+| Remy | Jimmy Connors | 182 | Compact lower body, left racket arm and dark cropped hair |
+| Tomas | Pete Sampras | 193 | Broad shoulders, long legs and close dark curls |
+| Ellis | Rod Laver | 186 | Compact build, developed left forearm and chestnut hair |
+
+The women average 173.1 cm and the men 188.0 cm. Each rig has its own leg-to-trunk ratio, rib depth, shoulder and pelvic breadth, and thigh and calf volume. The sculpt moves the clothing and bind joints along with the skin. Stature is measured from the outsole to the scalp in the standing bind pose. A loaded ready stance naturally reads shorter.
+
+Grand Slam entrant data show that players’ builds have varied over time. An anthropometric study of elite juniors measured upper-arm, thigh and calf girths separately. These informed the choice of independent sculpt controls. MRI measurements in professional players found greater volume in several muscles on the racket side. In the game that appears as a modest increase in mid-arm and forearm thickness that tapers to the elbow and wrist. [Nevill and colleagues](https://doi.org/10.1080/17461391.2016.1192690) · [Sánchez-Muñoz and colleagues](https://doi.org/10.1136/bjsm.2007.037119) · [Sanchís-Moysi and colleagues](https://doi.org/10.1111/j.1600-0838.2009.00969.x)
+
 ## Rebuilding
 
-Use the MakeHuman asset revision `a8bc2d54ff0ac92e78ff71431b1023eda42bf482`. In a local source directory place `base.obj`, `default.mhskel` and `default_weights.mhw`. From `makehuman/data/targets` in that revision, copy the files listed in `athlete_targets("female")` and `athlete_targets("male")` into the same directory, using their basenames and the `.target` extension. Supply the MakeHuman system asset ZIP as the second argument. The converter uses Python, the Apple USD tools, Swift and Core Graphics. [Source tree](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data)
+Use the MakeHuman asset revision `a8bc2d54ff0ac92e78ff71431b1023eda42bf482`. In a local source directory place `base.obj`, `default.mhskel` and `default_weights.mhw`. From `makehuman/data/targets` in that revision, copy the files listed in `athlete_targets("female")` and `athlete_targets("male")` into the same directory, using their basenames and the `.target` extension. Supply the MakeHuman system asset ZIP as the second argument. The converters use Python, NumPy, Pillow, OpenUSD’s Python bindings, the Apple USD tools, Swift and Core Graphics. [Source tree](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data)
 
 ```sh
 python3 apple/Tools/build_athletes.py /path/to/source /path/to/system-assets.zip apple/SwipeTennis/Players
 python3 apple/Tools/build_icon_player.py /path/to/source /path/to/system-assets.zip
 python3 apple/Tools/build_tour_players.py /path/to/source /path/to/system-assets.zip
-python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players
+fitted=$(mktemp -d)
+python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players "$fitted"
+cp "$fitted/MaraKnot.jpg" "$fitted/IconWaves.png" apple/SwipeTennis/Players/
+python3 apple/Tools/sculpt_tour_roster.py "$fitted" apple/SwipeTennis/Players
+python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players
 python3 apple/generate_project.py
@@ -37,10 +75,16 @@ swift apple/Tools/bake_match_materials.swift kloppenheim_03_puresky_1k.hdr klopp
 
 ## Spectators and first-run film
 
-The seated audience uses the same CC0 body and kit meshes. The atlas contains twelve original seated figures seen from eight directions. Each section of the stands selects its view as the camera moves. The tree silhouettes use a repeatable branch-and-leaf generator.
+Sixteen individually dressed spectators use the same CC0 source rigs. The four atlases show them seated, following play, clapping, rising and standing. Each pose has eight horizontal views and three elevations. A section selects its view as the camera moves, while individual seats vary their timing. The tree silhouettes use a repeatable branch-and-leaf generator.
 
 ```sh
-swift apple/Tools/bake_grandstand.swift apple/SwipeTennis/Players apple/SwipeTennis/Assets.xcassets/grandstand-spectators.imageset/seated.png
+swiftc -O apple/Tools/bake_grandstand.swift -o /tmp/bake-grandstand
+assets=apple/SwipeTennis/Assets.xcassets
+players=apple/SwipeTennis/Players
+/tmp/bake-grandstand "$players" "$assets/grandstand-spectators.imageset/seated.png"
+/tmp/bake-grandstand "$players" "$assets/grandstand-life.imageset/life.png" life
+/tmp/bake-grandstand "$players" "$assets/grandstand-rise.imageset/rise.png" rise
+/tmp/bake-grandstand "$players" "$assets/grandstand-ovation.imageset/ovation.png" ovation
 swift -O apple/Tools/bake_stadium_trees.swift apple/SwipeTennis/Assets.xcassets/venue-trees.imageset/grove.png
 ```
 

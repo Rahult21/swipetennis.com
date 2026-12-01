@@ -481,6 +481,29 @@ final class SwipeTennisUITests: XCTestCase {
     for (_,names) in choices { XCTAssertTrue(preview.label.contains(names.last!)) }
   }
 
+  func testTourPlayersAtTheEndOfBothRowsLoadAndPersist() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    app.launch()
+    app.buttons["playerOutfits"].tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    for (row,avatar) in [("womenRoster","Faye"),("menRoster","Ellis")] {
+      let choices = app.scrollViews[row]
+      XCTAssertTrue(choices.waitForExistence(timeout:8))
+      let button = choices.buttons[avatar]
+      for _ in 0..<5 where !button.isHittable { choices.swipeLeft() }
+      XCTAssertTrue(button.isHittable)
+      button.tap()
+      let fitted = XCTNSPredicateExpectation(
+        predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@",avatar,"Front view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:20),.completed)
+    }
+    app.navigationBars.buttons.element(boundBy:0).tap()
+    app.buttons["playerOutfits"].tap()
+    XCTAssertTrue(app.buttons["Ellis"].isSelected)
+    XCTAssertTrue(app.buttons["Ellis"].isHittable)
+  }
+
   func testLockerRoomChangesKitAndKeepsItWhenReopened() {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1", "YES"]
@@ -508,7 +531,10 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.segmentedControls.buttons["Back"].isSelected)
     app.segmentedControls.buttons["Front"].tap()
     let skin = app.buttons["kitSkinTone"]
-    if !skin.isHittable { app.swipeUp() }
+    for _ in 0..<4 where !skin.isHittable {
+      app.coordinate(withNormalizedOffset:CGVector(dx:0.16,dy:0.83)).press(forDuration:0.05,
+        thenDragTo:app.coordinate(withNormalizedOffset:CGVector(dx:0.16,dy:0.34)))
+    }
     skin.tap()
     let choices = ["Porcelain", "Espresso"]
     let tone = choices.first { !preview.label.contains($0) }!

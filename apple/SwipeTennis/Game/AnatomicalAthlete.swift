@@ -39,7 +39,8 @@ import UIKit
     let fist: simd_quatf
   }
   private var serviceArms = [ServiceArm(),ServiceArm()]
-  private var elbowBends = [ElbowBend(),ElbowBend()]
+  private var elbowBends = [LimbBend(),LimbBend()]
+  private var divingKnees = [LimbBend(),LimbBend()]
   private let fingers: [Finger]
   private let arms, legs: [LimbGeometry]
   private let shoulderMid, hipMid: SIMD3<Float>
@@ -62,19 +63,29 @@ import UIKit
   private let seams: [Seam]
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
-  private static var models: [String:ModelEntity] = [:]
-  private static var maps: [String:TextureResource] = [:]
+  private static let models: NSCache<NSString,ModelEntity> = {
+    let cache = NSCache<NSString,ModelEntity>()
+    cache.countLimit = 5
+    return cache
+  }()
+  private static let maps: NSCache<NSString,TextureResource> = {
+    let cache = NSCache<NSString,TextureResource>()
+    cache.totalCostLimit = 88*1024*1024
+    return cache
+  }()
 
   init?(kit: AthleteKit, side: Int) {
     self.side = side
     wearsSkort = kit.skort
-    hairStyle = kit.model
+    hairStyle = kit.model.template
     let name = kit.model.meshName
-    if Self.models[name] == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
+    var source = Self.models.object(forKey:name as NSString)
+    if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      Self.models[name] = model
+      Self.models.setObject(model,forKey:name as NSString)
+      source = model
     }
-    guard let copy = Self.models[name]?.clone(recursive:true) else { return nil }
+    guard let copy = source?.clone(recursive:true) else { return nil }
     entity = copy
     var keys: [Joint:Int] = [:]
     for (i,path) in copy.jointNames.enumerated() {
@@ -83,9 +94,8 @@ import UIKit
     guard keys.count == Joint.allCases.count else { return nil }
     transforms = copy.jointTransforms
     let bindPoints = transforms.map(\.translation)
-    let bodyHeight = (bindPoints[keys[.upperArmR]!].y + bindPoints[keys[.upperArmL]!].y
-                      - bindPoints[keys[.thighR]!].y - bindPoints[keys[.thighL]!].y)*0.5
-    modelScale = 0.49/bodyHeight
+    // The baked rigs measure 1.80 m from the outsole to the scalp.
+    modelScale = Float(kit.model.heightCM) / 180
     let scale = modelScale
     rest = bindPoints.map { $0*scale }
     copy.scale = SIMD3(repeating:scale)
@@ -210,10 +220,10 @@ import UIKit
   }
 
   private static func texture(_ name: String) -> MaterialParameters.Texture? {
-    if let cached = maps[name] { return .init(cached) }
+    if let cached = maps.object(forKey:name as NSString) { return .init(cached) }
     guard let url = Bundle.main.url(forResource:name,withExtension:nil),
           let map = try? TextureResource.load(contentsOf:url, options:.init(semantic:name.contains("Normal") ? .normal : name.contains("Roughness") ? .raw : .color)) else { return nil }
-    maps[name] = map
+    maps.setObject(map,forKey:name as NSString,cost:map.width*map.height*4)
     return .init(map)
   }
 
@@ -226,14 +236,15 @@ import UIKit
     var hidden = false
     let surface = name == "Wristband" && kit.wristband == .none ? "Skin" : name
     switch surface {
-    case "Skin","TankSkin","CrewSkin":
+    case "Skin","TankSkin","CrewSkin","HairRoots":
       hidden = (name == "TankSkin" && kit.shirt != .sleeveless) || (name == "CrewSkin" && kit.shirt == .sleeveless)
       let tones: [SkinTone:UIColor] = [.porcelain:.white,
         .honey:UIColor(red:0.91,green:0.81,blue:0.72,alpha:1),
         .bronze:UIColor(red:0.79,green:0.64,blue:0.54,alpha:1),
         .umber:UIColor(red:0.64,green:0.47,blue:0.38,alpha:1),
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
-      color = tones[kit.skinTone] ?? .white; image = body+"Skin.jpg"
+      color = tones[kit.skinTone] ?? .white
+      image = kit.model.meshName+"Skin.jpg"
       if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
       mat.specular = .init(floatLiteral:0.35)
@@ -241,8 +252,33 @@ import UIKit
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none
       mat.opacityThreshold = 0.32
+    case "SportsFrames":
+      color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
+      mat.roughness = .init(floatLiteral:0.38)
+    case "Braids","CroppedCurls":
+      color = name == "Braids" ? UIColor(red:0.095,green:0.073,blue:0.063,alpha:1)
+                              : UIColor(red:0.13,green:0.097,blue:0.080,alpha:1)
+      mat.roughness = .init(floatLiteral:0.78)
+      mat.specular = .init(floatLiteral:0.22)
+      mat.faceCulling = .none
+    case "SideSweep":
+      image = kit.model.rawValue+"Sweep.jpg"
+      mat.roughness = .init(floatLiteral:0.78)
+      mat.specular = .init(floatLiteral:0.17)
+      mat.faceCulling = .none
+    case "CurlUndercoat","FeatheredBase":
+      image = name == "CurlUndercoat" ? "CroppedCoils.jpg" : "FeatheredGold.jpg"
+      mat.roughness = .init(floatLiteral:0.82)
+      mat.specular = .init(floatLiteral:0.17)
+      mat.faceCulling = .none
+    case "FeatheredLocks":
+      image = "WheatWaves.png"
+      mat.blending = .transparent(opacity:.init(floatLiteral:1))
+      mat.opacityThreshold = 0.18
+      mat.roughness = .init(floatLiteral:0.72)
+      mat.faceCulling = .none
     case "Hair":
-      switch kit.model {
+      switch kit.model.template {
       case .iconPlayer:
         image = "IconPlayerHair.png"
         color = UIColor(red:1,green:0.89,blue:0.77,alpha:1)
@@ -253,35 +289,44 @@ import UIKit
       case .ilan: image = "IlanHair.png"
       default: image = body+"Hair.png"
       }
-      mat.roughness = .init(floatLiteral:kit.model == .nico ? 0.84 : 0.64)
-      mat.specular = .init(floatLiteral:kit.model == .nico ? 0.12 : 0.25)
+      switch kit.model {
+      case .sylvie: image = "HoneyStrands.png"
+      case .finn: image = "CopperStrands.png"
+      case .faye: image = "AuburnStrands.png"; color = .white
+      case .tessa: image = "AshStrands.png"; color = .white
+      case .luca: hidden = true
+      default: break
+      }
+      mat.roughness = .init(floatLiteral:kit.model.template == .nico ? 0.84 : 0.64)
+      mat.specular = .init(floatLiteral:kit.model.template == .nico ? 0.12 : 0.25)
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.faceCulling = .none
-      mat.opacityThreshold = kit.model == .iconPlayer ? 0.18 : 0.37
+      mat.opacityThreshold = kit.model.template == .iconPlayer ? 0.18 : 0.37
     case "Waves":
-      image = "IconWaves.png"
+      image = kit.model == .faye ? "AuburnWaves.png" : "IconWaves.png"
       mat.roughness = .init(floatLiteral:0.69)
       mat.specular = .init(floatLiteral:0.20)
       mat.faceCulling = .none
       mat.blending = .transparent(opacity:.init(floatLiteral:0.86))
       mat.opacityThreshold = 0.12
     case "Knot":
-      image = "MaraKnot.jpg"
+      image = kit.model == .lina ? "LinaKnot.jpg" : kit.model == .tessa ? "TessaKnot.jpg" : "MaraKnot.jpg"
       mat.roughness = .init(floatLiteral:0.72)
       mat.specular = .init(floatLiteral:0.19)
-    case "HairRoots":
-      color = kit.model == .nico ? UIColor(red:0.075,green:0.047,blue:0.039,alpha:1)
-                                 : UIColor(red:0.12,green:0.10,blue:0.094,alpha:1)
-      mat.roughness = .init(floatLiteral:0.89)
     case "HairTie":
-      color = kit.model == .mara ? UIColor(red:0.24,green:0.12,blue:0.17,alpha:1) : UIColor(white:0.12,alpha:1)
+      color = kit.model.template == .mara ? UIColor(red:0.24,green:0.12,blue:0.17,alpha:1) : UIColor(white:0.12,alpha:1)
       mat.roughness = .init(floatLiteral:0.92)
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
       mat.roughness = .init(floatLiteral:0.95)
     case "Teeth": image = "CourtTeeth.jpg"; mat.roughness = .init(floatLiteral:0.46)
     case "Eyes":
-      image = "AthleteEyes.jpg"
+      switch kit.model {
+      case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
+      case .bea, .finn, .ellis: image = "MossEyes.jpg"
+      case .iconPlayer, .lina, .remy, .ilan: image = "HazelEyes.jpg"
+      case .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
+      }
       mat.roughness = .init(floatLiteral:0.20)
       mat.clearcoat = .init(floatLiteral:0.6)
       mat.clearcoatRoughness = .init(floatLiteral:0.16)
@@ -412,6 +457,9 @@ import UIKit
             at += normal*min(0.085,sqrt(offset*offset+gap)-offset)*q
           }
         }
+        // At the end of a slide the free courses puddle against the court.
+        // Keep the moving pleats just above the playing surface.
+        at.y = max(0.013*modelScale,at.y)
         transforms[panel.joint].translation = at/modelScale
         transforms[panel.joint].rotation = turn*rotation
       }
@@ -463,7 +511,11 @@ import UIKit
       let weightShift = hip.y-CourtWalk.hipHeight
       hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*0.977+weightShift-hip.y)*p.walkWeight
     }
-    var settle: Float = 0
+    // A taller player's natural knee flex needs a higher socket, even if
+    // the reference hip is already within reach. Preserve the low airborne
+    // and walking poses that have their own landing mechanics.
+    let standing = max(0,min(1,(hip.y-0.53)/0.27))*(1-p.walkWeight)
+    var settle: Float = -0.12*standing
     for i in 0...1 {
       let right = i == 1
       let referenceHip = p[right ? .rightHip : .leftHip]
@@ -554,12 +606,12 @@ import UIKit
     let tipSway = SIMD2<Float>(tipWind.x,-tipWind.z)
     let crown, tied, tipBend: Float
     switch hairStyle {
-    case .woman: (crown,tied,tipBend) = (0.12,0.64,0.45)
     case .mara: (crown,tied,tipBend) = (0.11,0.15,0.085)
     case .iconPlayer: (crown,tied,tipBend) = (0.09,0.37,0.34)
     case .man: (crown,tied,tipBend) = (0.24,0,0)
     case .ilan: (crown,tied,tipBend) = (0.32,0,0)
     case .nico: (crown,tied,tipBend) = (0.17,0,0)
+    default: (crown,tied,tipBend) = (0.12,0.64,0.45)
     }
     func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
       simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])
@@ -638,9 +690,13 @@ import UIKit
       if min(simd_dot(elbow-shoulder,lateral)*sign,simd_dot(wrist-shoulder,lateral)*sign) > 0.20 { return elbow }
       func clearance(_ point: SIMD3<Float>) -> Float {
         let depth = simd_dot(shoulder-point,up)/max(0.20,simd_dot(shoulder-hip,up))
-        guard depth > 0.01 && depth < 1.35 else { return 2 }
+        guard depth > -0.26 && depth < 1.35 else { return 2 }
         let relative = point-(shoulder+(hip-shoulder)*depth)
-        let radius = torsoRadii(at:depth)
+        // The upper chest continues above the glenohumeral joint. A flat
+        // cutoff at the socket allowed a cross-body arm to pass through the
+        // collar and emerge through the opposite shoulder on shorter rigs.
+        let cap = 1-min(0.60,max(0,-depth)*2.5)
+        let radius = torsoRadii(at:depth)*cap
         let x = simd_dot(relative,lateral)/radius.x
         let z = simd_dot(relative,anterior)
         let front = z/(radius.y*(z >= 0 ? 1.02 : 0.9))
@@ -742,6 +798,19 @@ import UIKit
         func orientHand(elbow: SIMD3<Float>) -> simd_quatf {
           let alongArm = simd_normalize(palm-elbow)
           let open = simd_quatf(from:natural.act(restHand),to:alongArm)*natural
+          if !hitting, p.floorBrace > 0 {
+            // Spread the supporting hand on the court. Knuckle order reverses
+            // between the two hands, so both palm pads face the turf.
+            let acrossPalm = anchor(across)-anchor(palmJoint)
+            let pad = simd_normalize(simd_cross(acrossPalm,restHand)) * Float(right ? 1 : -1)
+            let forward = open.act(restHand)
+            let flat = SIMD3<Float>(forward.x,0,forward.z)
+            if simd_length_squared(flat) > 0.0001 {
+              let planted = handBasis(simd_normalize(flat),towardWrist:[0,-1,0])
+                * handBasis(restHand,towardWrist:pad).inverse
+              return simd_slerp(open,planted,p.floorBrace)
+            }
+          }
           guard attachment > 0 else { return open }
           let handle = handshake ? p.handshakeRacketAxis : simd_normalize(p[.strings]-p[p.racketHand])
           let knuckles = simd_normalize(anchor(across)-anchor(palmJoint))
@@ -787,7 +856,8 @@ import UIKit
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime)
+        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
+                                        floor:0.047,outward:bend)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)
@@ -844,7 +914,16 @@ import UIKit
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
       let kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
-      let k = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
+      let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
+      let outside = hips.act([right ? 1 : -1,0,0])
+      let k: SIMD3<Float>
+      if p.diveWeight > 0 {
+        k = divingKnees[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
+                                      floor:0.106*modelScale,outward:outside,speed:10)
+      } else {
+        divingKnees[index] = LimbBend()
+        k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)
+      }
       let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
       set(thigh,at:h,rotation:femur)

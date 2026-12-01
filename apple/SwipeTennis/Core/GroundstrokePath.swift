@@ -44,7 +44,9 @@ struct GroundstrokePath {
     else if t < 0.36 { shaft = blade(wrap,settle,0.29,0.36) }
     else { shaft = blade(settle,neutral,0.36,0.58) }
 
-    let ready = CourtPoint3D(0.12,1.44,0.43)-simd_normalize(neutral)*0.49
+    // Hold the throat ahead of the sternum so the non-hitting upper arm
+    // clears the ribs on the set. The takeback still leaves from these hands.
+    let ready = CourtPoint3D(0.015,1.44,0.54)-simd_normalize(neutral)*0.49
     let set = backhand ? CourtPoint3D(-0.37+0.07*rush,1.16,-0.15+0.09*rush)
       : CourtPoint3D(0.38-0.06*rush,shoulderHeight+0.015-0.04*rush,-0.69+0.23*rush)
     let drop = CourtPoint3D(s*(backhand ? 0.41 : 0.54),max(0.77,min(1.36,strike.y+0.14)),

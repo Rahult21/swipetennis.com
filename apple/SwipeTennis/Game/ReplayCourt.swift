@@ -121,6 +121,10 @@ enum ReplayAngle: String, CaseIterable {
   private let court = AnchorEntity(world: .zero)
   private var courtside: ArenaCourtside?
   private var audience: GrandstandAudience?
+  private var audienceView: GrandstandAudience.ViewCone {
+    .init(rotation:camera.orientation,verticalFOV:camera.camera.fieldOfViewInDegrees,
+          aspect:Float(bounds.width/max(1,bounds.height)))
+  }
   private let scenery = Entity()
   private var baselineStands: [Entity] = []
   private var hiddenStand: Int?
@@ -724,18 +728,18 @@ enum ReplayAngle: String, CaseIterable {
     let eye = focus + CourtPoint3D(-0.97*distance,0.17,0.24*distance)
     camera.camera.fieldOfViewInDegrees = 40
     camera.look(at:focus,from:eye,relativeTo:nil)
-    audience?.face(camera:eye)
+    audience?.face(camera:eye,view:audienceView)
   }
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
-                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, salutingWinner: BaselineWalk? = nil) {
+                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil) {
     if let walk = salutingWinner, let ovation {
       let frame = MatchCeremony.saluteView(winner:walk.position(at:ovation),side:walk.side,
         aspect:Float(bounds.width/max(1,bounds.height)))
       hideBaselineStand(nil)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV
       camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
-      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion,fullOvation:true)
+      audience?.face(camera:frame.eye,view:audienceView,ovation:ovation,reduceMotion:reduceMotion,fullOvation:true)
       return
     }
     // The adaptive portrait camera can back through the gallery behind its baseline.
@@ -762,7 +766,7 @@ enum ReplayAngle: String, CaseIterable {
       let frame = freeze || reduceMotion ? trackedFrame : trackedFrame.including(ball,aspect:aspect)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV
       camera.look(at:frame.target,from:frame.eye,relativeTo:nil)
-      audience?.face(camera:frame.eye,ovation:ovation,reduceMotion:reduceMotion)
+      audience?.face(camera:frame.eye,view:audienceView,ovation:ovation,reduceMotion:reduceMotion,longRally:longRally,ball:trackingBall ? ball : nil,clock:time)
     }
   }
   func portraitCamera(azimuth: Float) {
@@ -803,7 +807,7 @@ enum ReplayAngle: String, CaseIterable {
     let distance: Float = stroke == .chase ? 5.7 : serve ? 4.95 : 3.9
     let eye = target+CourtPoint3D(distance*sin(azimuth),0.25,-distance*cos(azimuth))
     camera.look(at:target,from:eye,relativeTo:nil)
-    audience?.face(camera:eye)
+    audience?.face(camera:eye,view:audienceView)
   }
 
   func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool) {
@@ -829,7 +833,7 @@ enum ReplayAngle: String, CaseIterable {
     let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.70,-cos(azimuth)*sign*distance)
     camera.camera.fieldOfViewInDegrees = 39
     camera.look(at:target,from:eye,relativeTo:nil)
-    audience?.face(camera:eye)
+    audience?.face(camera:eye,view:audienceView)
   }
 
   func finishWinnerWalk() {
@@ -928,8 +932,11 @@ enum ReplayAngle: String, CaseIterable {
     if let ceremony, let shot = handshakeCamera {
       camera.camera.fieldOfViewInDegrees = shot.verticalFOV
       camera.look(at:shot.target,from:shot.eye,relativeTo:nil)
-      audience?.face(camera:shot.eye,ovation:ceremony,reduceMotion:reduceMotion,netGreeting:true)
-    } else { audience?.face(camera:replayCamera.eye) }
+      audience?.face(camera:shot.eye,view:audienceView,ovation:ceremony,reduceMotion:reduceMotion,netGreeting:true)
+    } else {
+      audience?.face(camera:replayCamera.eye,view:audienceView,reduceMotion:reduceMotion,ball:handshake ? nil : frame.ball,
+                     clock:frame.near.sampleTime ?? time)
+    }
     // At the far baseline the physical ball would occupy less than one pixel on smaller phones.
     let radius = max(0.034,min(0.079,simd_distance(replayCamera.eye,frame.ball)*0.0023))
     ball.scale = .init(repeating: radius)

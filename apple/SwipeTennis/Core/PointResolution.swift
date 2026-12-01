@@ -46,6 +46,7 @@ struct PointResolution: Codable {
   static let readyDuration = 3.0
   static let markerDuration = 0.3
   static let resultDelay = 0.75
+  static let rallyApplauseDuration = 4.65
   var elapsed = 0.0
   let impact: FaultImpact?
   let reaction: PointReaction?
@@ -53,6 +54,7 @@ struct PointResolution: Codable {
   let celebration: WinnerCelebration?
   var baselineWalk: BaselineWalk?
   var wasMatchPoint: Bool?
+  var longRally: Bool?
 
   init(impact: FaultImpact?, reaction: PointReaction? = nil, celebration: WinnerCelebration? = nil) {
     self.celebration = celebration
@@ -60,7 +62,8 @@ struct PointResolution: Codable {
     self.reaction = reaction
   }
   var duration: Double {
-    celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : (reaction?.duration ?? Self.resultDelay)
+    let ordinary = celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : (reaction?.duration ?? Self.resultDelay)
+    return max(ordinary,longRally == true ? Self.rallyApplauseDuration : 0)
   }
 
   var isWaiting: Bool { elapsed < duration - 0.000001 }
@@ -106,6 +109,7 @@ extension PracticeEngine {
   // Use one stable draw per point so render ticks and reconnects cannot reroll it.
   var arenaOvationTime: Double? {
     guard isResolvingPoint, phase == .point || phase == .finished, let time = pointResolution?.elapsed else { return nil }
+    if pointResolution?.longRally == true { return time < PointResolution.rallyApplauseDuration ? time : nil }
     if pointResolution?.celebration == .saluteCrowd { return time < WinnerCelebration.netOvationDuration ? time : nil }
     guard let point = coach.records.last, point.id.uuid.0 < 85, time < 1.45 else { return nil }
     return time

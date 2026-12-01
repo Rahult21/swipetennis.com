@@ -122,6 +122,7 @@ struct QuickCup: Codable, Identifiable {
 struct CupInput: Codable {
   static let tossCapability = "canChooseOpeningServe"
   var avatar: AthleteModel?
+  var tourAvatar: AthleteModel?
   var kind: String
   var point: Vec?
   var shot: ShotKind?

@@ -501,6 +501,9 @@ import SwiftUI
   }
   override func update(_ currentTime: TimeInterval) {
     guard !suspended else {
+      if engine.isResolvingPoint && (engine.presentsNetOvation || engine.pointResolution?.longRally == true) {
+        Immersion.shared.updateOvation(at:engine.arenaOvationTime,playing:false,longRally:engine.pointResolution?.longRally == true)
+      }
       ovationStartedAt = nil
       frameClock.reset()
       return
@@ -570,8 +573,8 @@ import SwiftUI
     }
     cameraPlayerX += (Float(engine.players[perspectiveSide].pos.x)-cameraPlayerX)*Float(1-exp(-dt*2.5))
     animationTime += dt
-    if engine.pointResolution?.celebration == .saluteCrowd {
-      Immersion.shared.updateOvation(at:engine.arenaOvationTime,playing:!suspended)
+    if engine.presentsNetOvation || engine.pointResolution?.longRally == true {
+      Immersion.shared.updateOvation(at:engine.arenaOvationTime,playing:true,longRally:engine.pointResolution?.longRally == true)
     }
     let oldMiss = missPresentation.current
     missPresentation.update(coach: engine.coach, delta: dt)
@@ -581,7 +584,7 @@ import SwiftUI
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
     if !racketContact && engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x, in:view) }
     if !isReplica { soundLineCall(from:oldPhase,to:engine) }
-    if oldPhase == .live && (engine.phase == .point || engine.phase == .finished) && engine.demo == nil {
+    if !isReplica, oldPhase == .live, (engine.phase == .point || engine.phase == .finished), engine.demo == nil, !engine.presentsNetOvation, engine.pointResolution?.longRally != true {
       Immersion.shared.applaudPoint()
     }
     if oldPhase.isPlaying && !engine.phase.isPlaying {
@@ -690,7 +693,7 @@ import SwiftUI
       resetRallyPresentation()
     }
     soundLineCall(from:old.phase,to:value)
-    if old.phase.isPlaying && (value.phase == .point || value.phase == .finished) {
+    if old.phase.isPlaying, (value.phase == .point || value.phase == .finished), value.demo == nil, !value.presentsNetOvation, value.pointResolution?.longRally != true {
       Immersion.shared.applaudPoint()
     }
     if old.contactSerial != value.contactSerial || !value.phase.isPlaying && !value.isResolvingPoint { trails.removeAll() }
@@ -767,6 +770,7 @@ import SwiftUI
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
+        longRally:engine.pointResolution?.longRally == true, trackingBall:engine.phase == .live,
         salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil)
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }

@@ -17,11 +17,14 @@ struct NetEffort: Codable {
   let target: CourtPoint3D
   let reachable: Bool
   var afterBounce: Bool?
+  var fullExtension: Bool?
+  var slideDuration: Double?
+  var recovery: Double { fullExtension == true ? 1.03+(slideDuration ?? 0.26)*0.68 : stroke.recovery }
   var entryVelocity: Vec?
 
   private enum CodingKeys: String, CodingKey {
     case recordedStroke = "stroke", runningLob, serial, startTime, impactTime, progress
-    case from, landing, target, reachable, afterBounce, entryVelocity
+    case from, landing, target, reachable, afterBounce, entryVelocity, fullExtension, slideDuration
   }
 
   init(stroke: NetStroke, serial: Int, startTime: Double, impactTime: Double, progress: Double,
@@ -44,7 +47,7 @@ struct NetEffort: Codable {
   }
 
   func position(at time: Double) -> Vec {
-    if stroke == .jumpLob {
+    if stroke == .jumpLob || fullExtension == true {
       // Run through the takeoff, then carry the same momentum to landing.
       let duration = max(0.001,impactTime-startTime)
       let distance = from.distance(to:landing)
@@ -62,8 +65,9 @@ struct NetEffort: Codable {
       let t = clamp(time-startTime,0,duration)
       let rising = min(t,ramp)
       let travel = initial*rising+0.5*(cruise-initial)*rising*rising/max(0.0001,ramp)+cruise*(t-rising)
-      let braking = clamp(time-impactTime,0,0.10)
-      let carry = cruise*braking*(1-braking/0.20)
+      let stopTime = fullExtension == true ? (slideDuration ?? 0.26) : 0.10
+      let braking = clamp(time-impactTime,0,stopTime)
+      let carry = cruise*braking*(1-braking/(2*stopTime))
       // Fade out the incoming cross-step as the runner turns onto the line.
       let cross = ramp > 0 ? rising*pow(1-rising/ramp,2) : 0
       return Vec(x:from.x+direction.x*(travel+carry)+(entry.x-direction.x*initial)*cross,
