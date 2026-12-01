@@ -332,7 +332,13 @@ struct AthleteMotion {
       flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
       let window = game.contactWindow(side)
-      if flight.fault == nil || window != nil {
+      if let dive = flight.rallyDive {
+        // Read the interception while the outside foot is still on the court.
+        // The run-up and the airborne reach prepare the same defensive lob.
+        target = position(flight.worldBall(at:dive.progress))
+        arrival = max(0,flight.time(at:dive.progress)-flight.elapsed)
+        style = .lob
+      } else if flight.fault == nil || window != nil {
         var phase = max(flight.progress, window?.entry ?? 1)
         if game.demo == nil, player.receiveFlight == game.contactSerial,
            player.velocity.length > 1.8, player.netEffort == nil, !flight.serve,
@@ -448,7 +454,8 @@ struct AthleteMotion {
     var wantedOffset = CourtPoint3D.zero
     if let elapsed {
       wantedOffset = plantedOffset * (1-ramp(Float(elapsed),0.54,0.85))
-    } else if swing.style == .groundstroke || swing.style == .lob || slice, player.netEffort == nil, let target, let arrival, activePower == nil {
+    } else if swing.style == .groundstroke || swing.style == .lob || slice,
+              player.netEffort == nil, game.flight?.rallyDive == nil, let target, let arrival, activePower == nil {
       let base = closingOnBall ? position(player.destination.world()) : centre
       var contact = target
       var remaining = arrival

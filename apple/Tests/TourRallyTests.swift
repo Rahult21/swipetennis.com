@@ -65,12 +65,24 @@ final class TourRallyTests: XCTestCase {
           let target = try XCTUnwrap(game.flight).worldBall(at:plan.progress)
           var perf = CourtPerformance(game:game)
           var reached = false, previous = game.players[receiver].pos
-          for _ in 0..<400 {
+          let impact = game.time + (try XCTUnwrap(game.flight)).time(at:plan.progress)
+          var previousHip: SIMD3<Float>?
+          for tick in 0..<400 {
             game.step(PointReplay.tick,interactiveRally:true,random:{0.81})
             perf.update(game:game,dt:PointReplay.tick)
             XCTAssertLessThanOrEqual(previous.distance(to:game.players[receiver].pos),
                                      MatchPace.run.upperBound*PointReplay.tick+0.000001)
             previous = game.players[receiver].pos
+            if tick.isMultiple(of:3), game.time >= impact-0.43, game.time < impact, let frame = perf.frame {
+              let pose = receiver == 0 ? frame.near : frame.far
+              let hip = (pose[.leftHip]+pose[.rightHip])*0.5
+              if let previousHip {
+                // Swapping a groundstroke stance for a dive mid-run used to
+                // pitch the pelvis forward at over six metres per second.
+                XCTAssertLessThan(simd_distance(hip,previousHip),Float(5*3*PointReplay.tick))
+              }
+              previousHip = hip
+            }
             if !reached, game.flight?.hitter == receiver {
               XCTAssertEqual(game.flight?.contactQuality,.diving)
               XCTAssertLessThan(simd_distance(try XCTUnwrap(game.flight?.strikeOrigin),target),0.001)
