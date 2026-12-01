@@ -249,6 +249,27 @@ final class SwipeTennisUITests: XCTestCase {
     home.name = "Autograph court"; home.lifetime = .keepAlways; add(home)
   }
 
+  func testMenusAndForegroundResumeKeepTheLaunchScreenDismissed() {
+    let app = XCUIApplication()
+    app.launch()
+    let splash = app.descendants(matching: .any)["playerLoading"].firstMatch
+    let avatar = app.buttons["playerOutfits"]
+    waitForHitTarget(avatar)
+    avatar.tap()
+    XCTAssertTrue(app.navigationBars["Avatar"].waitForExistence(timeout: 8))
+    XCTAssertFalse(splash.exists)
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    waitForHitTarget(avatar)
+    app.tabBars.buttons["Settings"].tap()
+    let settings = app.navigationBars["Settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 8))
+    XCTAssertFalse(splash.exists)
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    XCTAssertTrue(settings.waitForExistence(timeout: 8))
+    XCTAssertFalse(splash.exists)
+  }
+
   func testMatchdayLandscapeWarmupAndReturn() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .landscapeLeft

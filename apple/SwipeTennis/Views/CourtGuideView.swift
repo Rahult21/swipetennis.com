@@ -7,8 +7,7 @@ struct CourtGuideView: View {
   @State private var pageCount = 1
   private var url: URL? { Bundle.main.url(forResource: "CourtGuide", withExtension: "pdf") }
   init(initialPage: Int = 0) { _page = State(initialValue: initialPage) }
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     NavigationStack {
       Group {
         if let url {

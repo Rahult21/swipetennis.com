@@ -54,8 +54,7 @@ struct CoachStandings: View {
 struct CoachLeaderboardView: View {
   @EnvironmentObject var account: CoachAccountStore
   @State private var metric: CoachMetric = .point
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     List {
       Section {
         Picker("Leaderboard category", selection: $metric) {
@@ -94,8 +93,7 @@ struct CoachRulesCard: View {
 }
 
 struct CoachAccountScreen: View {
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     Form { Section { CoachAccountView() } }
       .navigationTitle("Apple account").navigationBarTitleDisplayMode(.inline)
   }
@@ -176,8 +174,7 @@ struct PlayerProfileEditor: View {
   @State private var saving = false
   @State private var error: String?
 
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     Form {
       Section {
         TextField("First name", text: $draft.firstName).textContentType(.givenName).accessibilityIdentifier("profileFirstName")

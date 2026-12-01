@@ -41,8 +41,7 @@ struct HomeView: View {
       ? Float(min(volume, 0.1)) : 0
   }
 
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     GeometryReader { screen in
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {

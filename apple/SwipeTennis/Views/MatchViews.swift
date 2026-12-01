@@ -3,8 +3,7 @@ import SwiftUI
 
 struct MatchHub: View {
   @EnvironmentObject var store: AppStore
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     Group {
       if let match = store.data.match { LiveMatchView(match: match) } else { MatchSetupView() }
     }
@@ -340,8 +339,7 @@ struct PointReview: View {
   @State var point: PendingPoint
   var names: [String]
   var confirm: (PendingPoint) -> Void
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     NavigationStack {
       Form {
         Section {
@@ -389,8 +387,7 @@ struct TraceTutorial: View {
     CourtPoint(x: 68, y: 148), .init(x: 60, y: 118), .init(x: 40, y: 80), .init(x: 25, y: 58),
     .init(x: 40, y: 90), .init(x: 75, y: 138), .init(x: 57, y: 80), .init(x: 20, y: 22),
   ]
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {

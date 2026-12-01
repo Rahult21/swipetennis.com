@@ -21,8 +21,7 @@ struct ShotDemoHub: View {
   @EnvironmentObject private var demos: ShotDemoStore
   @State private var selected: DemoLesson?
   private var count: Int { DemoLesson.allCases.count - demos.progress.remaining.count }
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     List {
       Section {
         Label("Learn every skill", systemImage: "figure.tennis").font(.title2.bold())
@@ -88,8 +87,7 @@ struct ShotDemoFlowView: View {
   @EnvironmentObject private var demos: ShotDemoStore
   @State private var flow: DemoLessonFlow
   init(first: DemoLesson) { _flow = State(initialValue: DemoLessonFlow(first: first)) }
-  var body: some View { screen.playerEntrance(deferPlayback:true) }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     NavigationStack {
       if let lesson = flow.current {
         ShotDemoLessonView(lesson: lesson, store: demos, onNext: { [completed = lesson] in

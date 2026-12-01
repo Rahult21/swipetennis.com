@@ -181,8 +181,7 @@ struct LockerRoom: View {
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     let selection = appearance + [angle.rawValue]
     Form {
       Section("Your player") {

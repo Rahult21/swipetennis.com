@@ -14,8 +14,7 @@ struct QuickStartFilm: View {
     "Reach the ball on your racket side. Swipe farther toward the far court for a deeper return.",
     "Reach the ball on the opposite side. Use a shorter diagonal swipe to land closer to the net."
   ]
-  var body: some View { screen.playerEntrance(deferPlayback:true) }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     NavigationStack {
       GeometryReader { geometry in
         let layout = geometry.size.width > geometry.size.height ? AnyLayout(HStackLayout(spacing:16)) : AnyLayout(VStackLayout(spacing:12))

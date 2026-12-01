@@ -12,8 +12,7 @@ struct PracticeSetupView: View {
   private var savedMatch: SavedPracticeMatch? { slot.match(for: account.owner, displayName: account.profile?.displayName) }
 
   @State private var showGuide = false
-  var body: some View { screen.playerEntrance() }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     Form {
       if let savedMatch {
         Section {
@@ -206,8 +205,7 @@ struct PracticeGameView: View {
         if session.scene.engine.canChooseShot(0) { session.scene.engine.choose(0, .slice) }
       }
   }
-  var body: some View { screen.playerEntrance(deferPlayback:true) }
-  @ViewBuilder private var screen: some View {
+  var body: some View {
     ZStack {
       courtView.ignoresSafeArea()
       if replayReview == nil {
