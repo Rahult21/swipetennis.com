@@ -64,6 +64,46 @@ FEATURES = {
     "Tomas":     ( 1,-2,-2,-3, 3, 5,-1, 3, 2,-1),
     "Ellis":     ( 2, 1, 2, 2, 0,-1, 2,-2, 0, 2),
 }
+# Fitted waist expansion, chosen from the chest and hip breadth of the
+# individual athlete. The same envelope fits either top, the skin and skirt.
+WAIST_GAIN = {
+    "Woman":.27, "Mara":.38, "IconPlayer":.31, "Etta":.26, "Zuri":.35,
+    "Lina":.36, "Bea":.34, "Sylvie":.25, "Tessa":.36, "Faye":.34,
+}
+
+# Local overrides for the cheek and jaw fit. Keep the fitted coefficients
+# above for the hair, eyewear, sockets and the rest of the rig. Columns
+# are jaw breadth, cheek fullness, malar width, jaw angle, chin length,
+# chin projection, alar width and tip projection (last six in millimetres).
+FACE_CONTOUR = {
+    "Mara":       (-0.038, 0.090, 0,-1, 2,-1, 3, 0),
+    "IconPlayer": (-0.035, 0.100,-1,-1, 1, 1,-1, 2),
+    "Etta":       (-0.061, 0.030,-1,-2,-3, 0, 2,-2),
+    "Lina":       (-0.021, 0.130, 0,-2, 0, 2, 1, 3),
+    "Bea":        (-0.029, 0.130, 0, 0,-5, 2, 2,-2),
+    "Sylvie":     (-0.015, 0.080, 0,-1,-2,-1,-3, 1),
+    "Tessa":      (-0.025, 0.030,-1, 0, 4, 3,-1, 4),
+    "Faye":       (-0.047, 0.100, 0,-1, 2, 2, 0, 0),
+    "Ilan":       ( 0.027, 0.040,-1, 0, 4, 0, 0, 1),
+    "Nico":       ( 0.018, 0.110, 2, 2, 3, 2, 1, 0),
+    "Emil":       ( 0.002, 0.090,-2,-1, 1, 1,-1,-1),
+    "Anton":      ( 0.022, 0.080, 1,-1, 2, 1, 1, 0),
+    "Luca":       (-0.018, 0.100, 2, 0, 0, 1, 1, 1),
+    "Remy":       ( 0.032, 0.000, 0, 2,-1, 2, 1,-1),
+}
+
+# Rebalance the original lower-face sculpt around the fitted cheek planes.
+# The remaining share preserves distinctions between the source heads.
+MIDFACE_BLEND = {"Mara":.88, "Lina":.79, "Tessa":.84, "IconPlayer":.55,
+                 "Etta":.63, "Bea":.70, "Faye":.60,
+                 "Ilan":.85, "Nico":.84, "Emil":.87, "Remy":.78}
+
+# Nasal dorsum, tip projection, alar half-width, and tip height (mm).
+# These broad fields keep the sidewalls continuous into the midface.
+NOSE_FORM = {"Ilan":(-1.0,-1.5,-0.6,0.4), "Nico":(1.3,1.1,0.8,-0.6),
+             "Emil":(-1.6,-1.0,0.4,0.1), "Anton":(-0.5,-1.3,0.3,0.7),
+             "Luca":(0.8,0.2,-0.5,-0.6), "Remy":(-0.7,-1.2,-0.5,0.5)}
+
 # Length adjustment to shoulder–elbow and elbow–wrist segments. The three
 # imported women's builds have proportionally shorter arms in the bind pose.
 # The long-reach and compact players retain distinct fingertip spans.
@@ -87,7 +127,7 @@ class Sculpt:
         self.sole, self.scalp = sole, scalp
         self.profile = PROFILES[name]
 
-    def __call__(self, points, surface=""):
+    def __call__(self, points, surface="", torso_weight=0):
         source = np.asarray(points, dtype=float)
         out = source.copy()
         x, y, z = source.T
@@ -102,6 +142,13 @@ class Sculpt:
         out[:,0] += x*(hips*pelvis+shoulder*ribs)*(1-smooth(.19,.31,abs(x)))
         out[:,0] += np.sign(x)*shoulder*a["upperArmR"][0]*smooth(.15,.28,abs(x))*smooth(belt-.02,belt+.09,y)
         out[:,2] += (z-a["waist"][2])*depth*ribs*(1-smooth(.15,.27,abs(x)))
+        if self.name in WAIST_GAIN:
+            # Centre the correction on the old fit_body midriff. The gradual
+            # pelvic taper supports the waistband without widening the thighs.
+            waist = 1-smooth(0,.17,abs(y-1.080))
+            gain = WAIST_GAIN[self.name]*waist*torso_weight*(1-smooth(.17,.25,abs(x)))
+            out[:,0] *= 1+gain
+            out[:,2] += (out[:,2]-.012)*gain
         # Expand perpendicular to the bone, tapering to zero at both sockets.
         # The racket arm gets a little extra muscle without lengthening it.
         for side in ("L","R"):
@@ -137,9 +184,19 @@ class Sculpt:
         chin = np.exp(-((y-(eye-.080))/.044)**2)*front
         cheeks = np.exp(-((y-(eye-.035))/.026)**2)*smooth(.018,.047,abs(x))*front
         nose = np.exp(-(x/.021)**2-((y-eye+.030)/.043)**2)*front
+        face_surfaces = {"Skin","CrewSkin","TankSkin","Eyes","Teeth","Brows","Lashes","SportsFrames"}
+        face_joint = surface.startswith(("eye","lid","brow","cheek","lipCorner")) or surface in {"jaw","upperLip"}
+        spacing, lid, brow, cheek_width, wings, tip, mouth, length, chin_tip, angle = np.array(FEATURES[self.name])*.001
+        if self.name in FACE_CONTOUR and (surface in {"Skin","CrewSkin","TankSkin","Teeth"} or face_joint):
+            # Leave the eyelids and globes fitted together as the cheeks move.
+            orbit = np.exp(-((abs(x)-abs(a["eyeR"][0]))/.024)**4-((y-eye)/.017)**4)
+            blend = smooth(eye-.150,eye-.115,y)*(1-smooth(eye-.018,eye+.003,y))*(1-orbit)
+            previous = (jaw,cheek,cheek_width,angle,length,chin_tip,wings,tip)
+            target = np.array(FACE_CONTOUR[self.name])*[1,1,.001,.001,.001,.001,.001,.001]
+            jaw,cheek,cheek_width,angle,length,chin_tip,wings,tip = (
+                old+(new-old)*blend for old,new in zip(previous,target))
         out[:,0] += x*(jaw*chin+.10*cheek*cheeks)
         out[:,2] -= .012*cheek*cheeks+.012*jaw*chin+.008*cheek*nose
-        spacing, lid, brow, cheek_width, wings, tip, mouth, length, chin_tip, angle = np.array(FEATURES[self.name])*.001
         side = np.tanh(x/.012)
         def region(ax, ay, width, height):
             return np.exp(-((abs(x)-ax)/width)**2-((y-ay)/height)**2)*front
@@ -156,8 +213,6 @@ class Sculpt:
         # Sculpt in metres around the orbital and lip landmarks. Use the same
         # continuous displacement for the skin, eyelids, teeth and facial rig.
         # The hairline, ears and back of the skull retain their fitted shape.
-        face_surfaces = {"Skin","CrewSkin","TankSkin","Eyes","Teeth","Brows","Lashes","SportsFrames"}
-        face_joint = surface.startswith(("eye","lid","brow","cheek","lipCorner")) or surface in {"jaw","upperLip"}
         if surface in face_surfaces or face_joint:
             female = self.profile[0] in ("Woman","Mara","IconPlayer")
             cheekbone = region(.061, eye-.023, .040, .045)
@@ -193,6 +248,14 @@ class Sculpt:
             sidewall = region(.009,eye-(.031 if female else .037),.008,.013)
             out[:,0] -= side*.0012*sidewall
             out[:,2] += .0009*region(0,eye-(.036 if female else .041),.010,.009)
+            if self.name in NOSE_FORM and surface in {"Skin","TankSkin","CrewSkin"}:
+                dorsum, tip_depth, wing_width, tip_lift = np.array(NOSE_FORM[self.name])*.001
+                ridge = region(0,eye-.024,.012,.029)
+                lobule = region(0,eye-.043,.012,.012)
+                wings = region(.014,eye-.045,.009,.012)
+                out[:,2] -= dorsum*ridge+tip_depth*lobule
+                out[:,0] += side*wing_width*wings
+                out[:,1] += tip_lift*(lobule+.36*wings)
         if surface in ("Hair","HairTie","Knot","Waves") or surface.startswith("lock") or surface.startswith("tail"):
             back = smooth(a["head"][2]+.012,a["head"][2]+.080,z)
             below = np.maximum(0,eye+.045-y)
@@ -237,6 +300,49 @@ def join_neck_normals(stage, eye):
         for name,ids in parts.items(): fields[name][1][ids] = common
     for mesh,normals in fields.values():
         mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.astype('f')))
+
+
+def balance_midface(stage, neutral, eye, head_z, strength, cheeks_only):
+    """Blend corresponding fitted surfaces around the cheeks, jaw and nose."""
+    for part in ("Skin","TankSkin","CrewSkin","Teeth"):
+        mesh = UsdGeom.Mesh.Get(stage,"/Athlete/"+part)
+        ref = UsdGeom.Mesh.Get(neutral,"/Athlete/"+part)
+        points = np.array(mesh.GetPointsAttr().Get())
+        target = np.asarray(ref.GetPointsAttr().Get())
+        normals = np.array(mesh.GetNormalsAttr().Get())
+        target_normals = np.asarray(ref.GetNormalsAttr().Get())
+        x,y,z = points.T
+        # On the men's rigs, follow the narrow nasal bridge up between the
+        # sockets. The women's correction ends beside the nose and lips.
+        upper = eye if cheeks_only else eye+.023*(1-smooth(.010,.026,abs(x)))
+        weight = strength*smooth(eye-.150,eye-.110,y)*(1-smooth(upper-.016,upper+.008,y))
+        if cheeks_only:
+            weight *= smooth(.018,.039,abs(x))
+        orbit = np.exp(-((abs(x)-.030)/.024)**4-((y-eye)/.017)**4)
+        weight *= (1-orbit)*(1-smooth(head_z-.030,head_z-.002,z))
+        ids = np.flatnonzero(weight)
+        if not len(ids): continue
+        def uv(m):
+            return np.asarray(UsdGeom.PrimvarsAPI(m).GetPrimvar("st").Get())
+        st, other = uv(mesh),uv(ref)
+        if np.array_equal(st,other):
+            matches = ids
+        else:
+            # Styled scalps can split off a few polygons, changing point
+            # indices. Their inherited UVs still identify the same landmarks.
+            by_uv = {}
+            for i,coord in enumerate(other):
+                by_uv.setdefault(tuple(coord),[]).append(i)
+            matches = []
+            for i in ids:
+                candidates = by_uv[tuple(st[i])]
+                matches.append(min(candidates,key=lambda j:np.linalg.norm(target[j]-points[i])))
+        blend = weight[ids,None]
+        points[ids] += blend*(target[matches]-points[ids])
+        normals[ids] += blend*(target_normals[matches]-normals[ids])
+        normals[ids] /= np.maximum(1e-12,np.linalg.norm(normals[ids],axis=1)[:,None])
+        mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(points))
+        mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
 
 
 def refine_eyes(stage):
@@ -306,10 +412,20 @@ def bake(name, src, dst):
         rig = UsdSkel.Skeleton.Get(stage,"/Athlete/Rig")
         refine_eyes(stage)
         author(stage,name,anchors,scalp,{tag:i for i,tag in enumerate(tags)})
+        if name in MIDFACE_BLEND:
+            neutral = "Woman" if name in WAIST_GAIN else "Man"
+            reference = Usd.Stage.Open(str(src.with_name(f"Court{neutral}.usdz")))
+            balance_midface(stage,reference,anchors["eyeR"][1],anchors["head"][2],
+                            MIDFACE_BLEND[name],cheeks_only=name in WAIST_GAIN)
+        # A sleeve or wrist can share a waist vertex's height and lateral
+        # position in bind space. Only expand skin and cloth carried by the torso.
+        torso = np.array([tag in {"pelvis","waist","chest"} or
+                         tag.startswith(("hipCap","hem","drape","seamTop","seamHem"))
+                         for tag in tags],dtype=float)
         bind = base.copy()
         for i,tag in enumerate(tags):
             if tag != "root":
-                bind[i,3,:3] = sculpt(base[i:i+1,3,:3],tag)[0]
+                bind[i,3,:3] = sculpt(base[i:i+1,3,:3],tag,torso[i])[0]
         rest = bind.copy()
         for i,key in enumerate(paths):
             parent = str(key).rpartition("/")[0]
@@ -322,13 +438,19 @@ def bake(name, src, dst):
             mesh = UsdGeom.Mesh(prim)
             points = np.array(mesh.GetPointsAttr().Get(),dtype=float)
             surface = prim.GetName()
-            moved = sculpt(points,surface)
+            torso_weight = 0
+            if name in WAIST_GAIN:
+                binding = UsdSkel.BindingAPI(mesh)
+                indices = np.asarray(binding.GetJointIndicesPrimvar().Get()).reshape(len(points),-1)
+                weights = np.asarray(binding.GetJointWeightsPrimvar().Get()).reshape(indices.shape)
+                torso_weight = (torso[indices]*weights).sum(axis=1)
+            moved = sculpt(points,surface,torso_weight)
             mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(moved.astype('f')))
             mesh.GetExtentAttr().Set([Gf.Vec3f(*moved.min(axis=0)),Gf.Vec3f(*moved.max(axis=0))])
             normals = np.array(mesh.GetNormalsAttr().Get())
             # Preserve material-boundary smoothing by transporting the normal
             # with the inverse transpose of the local deformation gradient.
-            cols=[(sculpt(points+axis*.00005,surface)-moved)/.00005 for axis in np.eye(3)]
+            cols=[(sculpt(points+axis*.00005,surface,torso_weight)-moved)/.00005 for axis in np.eye(3)]
             n=sum(np.cross(cols[(i+1)%3],cols[(i+2)%3])*normals[:,i,None] for i in range(3))
             n /= np.maximum(1e-12,np.linalg.norm(n,axis=1)[:,None])
             mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(n.astype('f')))

@@ -36,7 +36,7 @@ STRANDS = {
 KNOTS = {"Lina":(64,40,28),"Tessa":(84,66,56)}
 
 
-def raster_head(stage, size, eye):
+def raster_head(stage, size, eye, depth=.138):
     """3D skin positions per texel of the head island, including its UV seams."""
     pos = np.full((size,size,3),np.nan,dtype=np.float32)
     for surface in ("Skin","HairRoots","CrewSkin","TankSkin"):
@@ -48,7 +48,7 @@ def raster_head(stage, size, eye):
         triangles = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
         for tri in triangles:
             xyz = vertices[tri]
-            if xyz[:,1].min() < eye-.138 or abs(xyz[:,0]).max() > .108: continue
+            if xyz[:,1].min() < eye-depth or abs(xyz[:,0]).max() > .108: continue
             st = uv[tri]
             x0,y0 = np.maximum(0,np.floor(st.min(0))-1).astype(int)
             x1,y1 = np.minimum(size,np.ceil(st.max(0))+2).astype(int)
@@ -61,6 +61,42 @@ def raster_head(stage, size, eye):
             covered = (b>=-.0001)&(c>=-.0001)&(b+c<=1.0001)
             pos[y0:y1,x0:x1][covered] = xyz[0]+b[covered,None]*(xyz[1]-xyz[0])+c[covered,None]*(xyz[2]-xyz[0])
     return pos
+
+
+def pad_islands(pixels, valid, radius):
+    """Extend edge texels into the UV gutters sampled by texture filtering."""
+    current = valid
+    for _ in range(radius):
+        expanded = current.copy()
+        for axis,step in [(0,1),(1,1),(0,-1),(1,-1)]:
+            src = np.roll(current,step,axis)
+            fill = src & ~expanded
+            pixels[fill] = np.roll(pixels,step,axis)[fill]
+            expanded |= src
+        current = expanded
+
+
+def jaw_reflectance(stage, eye, center, output):
+    """Temper the grazing reflection on the stubbled underside of the jaw."""
+    size = 1024
+    xyz = raster_head(stage,size,eye,depth=.180)
+    valid = np.isfinite(xyz[:,:,1])
+    x,y,z = xyz[valid].T
+    y = y-eye
+    az = np.arctan2(abs(x),center-z)
+    edge = np.interp(az,[0,.44,.80,1.07,1.39,1.7],
+                        [-.102,-.100,-.092,-.078,-.060,-.054])
+    underside = (1-smooth(edge-.012,edge+.015,y))*smooth(-.165,-.136,y)
+    underside *= 1-smooth(1.39,1.77,az)
+    # Use the same linear 0.27 coefficient as the rest of the body.
+    # Both selectable necklines share this unwrap, including the chin seam.
+    spec = np.full((size,size),.27,dtype=float)
+    spec[valid] -= .237*underside
+    # The chin and neck meet in space but sit apart in the texture. Extend
+    # both borders so mip filtering cannot pick up a bright line in the gap.
+    pad_islands(spec,valid,16)
+    pixels = Image.fromarray(np.rint(spec*255).astype("uint8"))
+    pixels.filter(ImageFilter.GaussianBlur(.8)).save(output/"ManSkinSpecular.png",optimize=True)
 
 
 def facial_pigment(name, pixels, x, y, az, roots):
@@ -98,6 +134,7 @@ def facial_pigment(name, pixels, x, y, az, roots):
         fx=(px.clip(0,w-2)-ix)[:,None];fy=(py.clip(0,h-2)-iy)[:,None]
         return ((data[iy,ix]*(1-fx)+data[iy,ix+1]*fx)*(1-fy)
                 +(data[iy+1,ix]*(1-fx)+data[iy+1,ix+1]*fx)*fy)
+    fitted_skin = pixels.copy() if not woman else None
     sharp = sample(patch)
     local = sample(patch.filter(ImageFilter.GaussianBlur(w*.019)))
     broad = sample(patch.filter(ImageFilter.GaussianBlur(w*.080)))
@@ -135,6 +172,15 @@ def facial_pigment(name, pixels, x, y, az, roots):
     flush = np.exp(-((abs(x)-.039)/.024)**2-((y+.025)/.020)**2)
     flush += .43*np.exp(-(x/.012)**2-((y-nose)/.012)**2)
     pixels *= 1+(flush*mask)[:,None]*[.025,-.014,-.016]
+    if fitted_skin is not None:
+        # In the photographed beard zone, cool follicle pigment and warm
+        # surrounding skin form a visible colour boundary when stretched over
+        # the jaw. Transfer its luminance detail using the athlete's own hue.
+        luma = np.array([.30,.59,.11])
+        value = (pixels@luma)/np.maximum(1,fitted_skin@luma)
+        jaw = 1-smooth(-.066,-.029,y)
+        amount = jaw*(1-lips)*(1-nostrils)
+        pixels += (fitted_skin*value[:,None]-pixels)*amount[:,None]
     # Keep lip pigmentation related to the player's complexion and restore
     # fine vertical lines, without duplicating the photographed mouth shape.
     lip_detail = np.clip((sharp-local).mean(1),-14,14)
@@ -221,15 +267,7 @@ def bake_skin(name, base, xyz, eye, center, output):
     adjusted[valid] = np.uint8(np.clip(pixels,0,255))
     # Pad the new scalp colour across unwrap boundaries before mip generation.
     # Only missing neighbours change. Texture outside the head stays original.
-    current = valid
-    for _ in range(4):
-        expanded = current.copy()
-        for axis,step in [(0,1),(1,1),(0,-1),(1,-1)]:
-            src = np.roll(current,step,axis)
-            fill = src & ~expanded
-            adjusted[fill] = np.roll(adjusted,step,axis)[fill]
-            expanded |= src
-        current = expanded
+    pad_islands(adjusted,valid,4)
     Image.fromarray(adjusted).save(output/(f"Court{name}Skin.jpg"),quality=94,subsampling=0,optimize=True)
 
 
@@ -330,6 +368,8 @@ def main():
         rig = UsdSkel.Skeleton.Get(stage,"/Athlete/Rig")
         anchors = {str(k).split("/")[-1]:np.asarray(v)[3,:3] for k,v in zip(rig.GetJointsAttr().Get(),rig.GetBindTransformsAttr().Get())}
         eye, center = anchors["eyeR"][1],anchors["head"][2]
+        if template == "Man":
+            jaw_reflectance(stage,eye,center,args.players)
         xyz = raster_head(stage,len(base),eye)
         for name,profile in PROFILES.items():
             if profile[0]==template: bake_skin(name,base,xyz,eye,center,args.players)

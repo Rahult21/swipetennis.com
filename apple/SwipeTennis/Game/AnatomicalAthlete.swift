@@ -222,8 +222,16 @@ import UIKit
 
   private static func texture(_ name: String) -> MaterialParameters.Texture? {
     if let cached = maps.object(forKey:name as NSString) { return .init(cached) }
+    let options: TextureResource.CreateOptions
+    if name.contains("Normal") {
+      options = .init(semantic:.normal)
+    } else if name.contains("Roughness") || name.contains("Specular") {
+      options = .init(semantic:.raw)
+    } else {
+      options = .init(semantic:.color)
+    }
     guard let url = Bundle.main.url(forResource:name,withExtension:nil),
-          let map = try? TextureResource.load(contentsOf:url, options:.init(semantic:name.contains("Normal") ? .normal : name.contains("Roughness") ? .raw : .color)) else { return nil }
+          let map = try? TextureResource.load(contentsOf:url,options:options) else { return nil }
     maps.setObject(map,forKey:name as NSString,cost:map.width*map.height*4)
     return .init(map)
   }
@@ -249,7 +257,11 @@ import UIKit
       if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
-      mat.specular = .init(floatLiteral:0.27)
+      if !kit.model.isWoman, let specular = texture("ManSkinSpecular.png") {
+        mat.specular = .init(texture:specular)
+      } else {
+        mat.specular = .init(floatLiteral:0.27)
+      }
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none
@@ -643,8 +655,9 @@ import UIKit
     func torsoRadii(at depth: Float) -> SIMD2<Float> {
       let t = max(0,min(1,depth))
       let waist = sin(.pi*t)
-      let beltWidth: Float = hairStyle.isWoman ? 0.071 : 0.045
-      return [0.203+0.014*t-beltWidth*waist*waist,0.182+0.015*t-0.049*waist*waist]
+      // Clearance includes the hand outside the fitted waist.
+      let inset: SIMD2<Float> = hairStyle.isWoman ? [0.042,0.031] : [0.045,0.049]
+      return SIMD2(0.203+0.014*t,0.182+0.015*t)-inset*(waist*waist)
     }
     func outsideTorso(_ target: SIMD3<Float>, right: Bool) -> SIMD3<Float> {
       let spineHeight = max(0.24,simd_dot(shoulder-hip,up))
