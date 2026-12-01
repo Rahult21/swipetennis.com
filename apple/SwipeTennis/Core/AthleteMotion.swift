@@ -8,6 +8,10 @@ enum BodyJoint: Int, CaseIterable {
 
 struct AthletePose {
   private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
+  var leftHanded = false
+  var racketHand: BodyJoint { leftHanded ? .leftHand : .grip }
+  var contactWeight: Float = 0
+  var plantedFoot: Int?
   var greetingReach: Float = 0
   var walkWeight: Float = 0
   var walking: Bool { walkWeight > 0.5 }
@@ -48,6 +52,41 @@ struct AthletePose {
     set { joints[joint.rawValue] = newValue }
   }
 
+  /// Resolve the rendered string plane around the fitted hand without sliding the handle.
+  func racketOrientation(at palm: CourtPoint3D) -> simd_quatf {
+    let shaft = unit(self[.strings]-self[racketHand],fallback:[0,1,0])
+    let edge = self[.racketEdge]-self[.strings]
+    let normal = unit(simd_cross(edge,shaft),fallback:[0,0,1])
+    let frame = simd_quatf(simd_float3x3(columns:(simd_cross(shaft,normal),shaft,normal)))
+    guard contactWeight > 0 else { return frame }
+    let ball = self[.strings]-palm
+    let inPlane = ball-normal*simd_dot(ball,normal)
+    guard simd_length_squared(inPlane)>0.0001 else { return frame }
+    let turn = simd_quatf(from:simd_normalize(inPlane),to:simd_normalize(ball))
+    return simd_slerp(simd_quatf(real:1,imag:.zero),turn,contactWeight)*frame
+  }
+
+  func reflectedForLeftHand(across centerX: Float = Float(PracticeEngine.width)/2) -> Self {
+    var out = self
+    for j in BodyJoint.allCases { out[j].x = 2*centerX-self[j].x }
+    for (a,b) in [(BodyJoint.grip,BodyJoint.leftHand),(.rightElbow,.leftElbow),(.rightShoulder,.leftShoulder),
+                  (.rightHip,.leftHip),(.rightKnee,.leftKnee),(.rightShoe,.leftShoe)] {
+      let temp = out[a]; out[a] = out[b]; out[b] = temp
+    }
+    out.leftHanded = true
+    out.plantedFoot = plantedFoot.map { 1-$0 }
+    out.gaze.x = -gaze.x
+    out.footRoll = SIMD2(footRoll.y,footRoll.x)
+    out.fingerCurl = SIMD2(fingerCurl.y,fingerCurl.x)
+    out.shoeYaw = -SIMD2(shoeYaw.y,shoeYaw.x)
+    out.soleHeading = soleHeading.map { SIMD2(-$0.y,-$0.x) }
+    out.toePivotYaw = -SIMD2(toePivotYaw.y,toePivotYaw.x)
+    out.hairSway.x = -hairSway.x
+    out.fabricLag.x = -fabricLag.x
+    out.hemTwist = -hemTwist
+    return out
+  }
+
   func blended(to other: Self, by fraction: Float) -> Self {
     if fraction <= 0 { return self }
     if fraction >= 1 { return other }
@@ -71,6 +110,8 @@ struct AthletePose {
 
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
+    if plantedFoot != other.plantedFoot { result.plantedFoot = nil }
+    result.contactWeight += (other.contactWeight-contactWeight)*fraction
     result.greetingReach += (other.greetingReach-greetingReach)*fraction
     result.walkWeight += (other.walkWeight-walkWeight)*fraction
     if let a = sampleTime, let b = other.sampleTime { result.sampleTime = a+(b-a)*Double(fraction) }
@@ -153,7 +194,7 @@ struct AthletePose {
     // The racket is a rigid object between samples, including slow-motion scrubbing.
     // Blend its orientation as one frame around the already interpolated hand.
     func rotation(_ p: Self) -> simd_quatf? {
-      let shaft = p[.strings]-p[.grip], width = p[.racketEdge]-p[.strings]
+      let shaft = p[.strings]-p[p.racketHand], width = p[.racketEdge]-p[.strings]
       let normal = simd_cross(width,shaft)
       guard simd_length_squared(normal) > 0.000001 else { return nil }
       let y = simd_normalize(shaft), z = simd_normalize(normal)
@@ -161,7 +202,7 @@ struct AthletePose {
     }
     if let a = rotation(self), let b = rotation(other) {
       let q = simd_slerp(a,b,fraction)
-      result[.strings] = result[.grip] + q.act([0,0.49,0])
+      result[.strings] = result[result.racketHand] + q.act([0,0.49,0])
       result[.racketEdge] = result[.strings] + q.act([0.132,0,0])
     }
     return result
@@ -186,12 +227,21 @@ private func hinge(_ start: CourtPoint3D, _ end: CourtPoint3D, length: Float, be
 }
 
 struct AthleteMotion {
+  var model: AthleteModel = .woman
+  // Work in the capture performer's anatomical frame. The simulation stays in court coordinates.
+  private func position(_ p: CourtPoint3D) -> CourtPoint3D {
+    model.leftHanded ? [Float(PracticeEngine.width)-p.x,p.y,p.z] : p
+  }
+  private func vector(_ v: CourtPoint3D) -> CourtPoint3D {
+    model.leftHanded ? [-v.x,v.y,v.z] : v
+  }
   private var capture = CapturedTransitions()
   private var captureSide: Float = 0
   private var feet = CourtFootwork()
   private var touchdownHeading = [Float?](repeating:nil,count:2)
   private var previousHeading: SIMD2<Float>?
   private var pivotOffset = SIMD2<Float>.zero
+  private var supportMark: (foot: Int, sole: CourtPoint3D)?
   private var previousSoles = [CourtPoint3D?](repeating:nil,count:2)
   private var returnLanding: (left: CourtPoint3D, right: CourtPoint3D)?
   private var gaze = SIMD2<Float>.zero
@@ -254,8 +304,8 @@ struct AthleteMotion {
 
   mutating func sample(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool) -> AthletePose {
     let player = game.players[side]
-    var centre = player.pos.world()
-    let velocity = player.velocity.world()
+    var centre = position(player.pos.world())
+    let velocity = vector(player.velocity.world())
     if let prior = lastVelocity, dt > 0 {
       let change = (velocity-prior)/Float(dt)
       // A remote update or a point ending can stop the root in one sample.
@@ -318,18 +368,18 @@ struct AthleteMotion {
           arrival = max(0, assist.travelTime - assist.elapsed)
           style = assist.power == .overhead && assist.setup != true ? .overhead : .groundstroke
         }
-        target = flight.worldBall(at: phase)
+        target = position(flight.worldBall(at: phase))
       }
     }
     if let effort = player.netEffort, effort.stroke == .jumpLob, effort.serial == game.contactSerial {
       arrival = max(0, effort.impactTime-game.time)
       style = .lob
-      target = effort.target
+      target = position(effort.target)
     }
     if let elapsed = service?.tossElapsed {
       arrival = max(0, ServePreparation.tossDuration - elapsed)
       style = .serve
-      target = serviceImpact(at: player.pos, side: side, explosive: game.queuedPower == .ace)
+      target = position(serviceImpact(at: player.pos, side: side, explosive: game.queuedPower == .ace,leftHanded:model.leftHanded))
     }
     // A missed ball must pass the runner. Only prepare a reach the athlete could make.
     if let goal = target, let remaining = arrival {
@@ -343,17 +393,17 @@ struct AthleteMotion {
     }
     let oldFollow = swing.timeAfterContact != nil
     if hit, let outgoing = game.flight {
-      hitPoint = outgoing.strikeOrigin ?? game.worldBall
+      hitPoint = position(outgoing.strikeOrigin ?? game.worldBall)
       swing.hit(style: outgoing.stroke)
       transitionStart = nil
     }
-    let lateral = Double(((target ?? game.worldBall).x - centre.x) * sign)
+    let lateral = Double(((target ?? position(game.worldBall)).x - centre.x) * sign)
     swing.update(delta: hit ? 0 : dt, lateralBall: lateral, arrival: arrival, incomingStyle: style)
     let assisted = side == 0 ? game.assist : nil
     let activePower = assisted?.setup == true ? nil : assisted?.power
       ?? (game.flight?.hitter == side && swing.timeAfterContact != nil ? game.flight?.power : nil)
       ?? (service != nil ? game.queuedPower : nil)
-    if activePower == .rally { swing.setPowerHand(backhand: assisted?.backhand ?? game.flight?.powerBackhand ?? false) }
+    if activePower == .rally { swing.setPowerHand(backhand: (assisted?.backhand ?? game.flight?.powerBackhand ?? false) != model.leftHanded) }
     if oldFollow && swing.timeAfterContact == nil && arrival != nil {
       transitionStart = previousStrings; transitionTime = game.time
     }
@@ -393,19 +443,19 @@ struct AthleteMotion {
     var wantedOffset = CourtPoint3D.zero
     if let elapsed {
       wantedOffset = plantedOffset * (1-ramp(Float(elapsed),0.54,0.85))
-    } else if swing.style == .groundstroke || slice, player.netEffort == nil, let target, let arrival, activePower == nil {
-      let base = closingOnBall ? player.destination.world() : centre
+    } else if swing.style == .groundstroke || swing.style == .lob || slice, player.netEffort == nil, let target, let arrival, activePower == nil {
+      let base = closingOnBall ? position(player.destination.world()) : centre
       var contact = target
       var remaining = arrival
       if closingOnBall, let flight = game.flight,
          let window = BallContactWindow.next(flight: flight, player: player.destination, side: side),
          !window.volley {
-        contact = flight.worldBall(at: window.entry)
+        contact = position(flight.worldBall(at: window.entry))
         remaining = max(0,flight.time(at: window.entry)-flight.elapsed)
       }
       let heightFactor = ramp(contact.y,0.35,0.95)
       let driveWidth: Float = sideOfBall > 0 ? 1.055+0.095*heightFactor : 0.87+0.07*heightFactor
-      let width: Float = blocked ? 0.77 : slice ? 0.71+0.09*heightFactor : driveWidth
+      let width: Float = blocked ? 0.77 : swing.style == .lob ? 0.76 : slice ? 0.71+0.09*heightFactor : driveWidth
       let lead: Float = slice ? 0.48 : sideOfBall > 0 ? 0.38 : 0.54
       let required = contact - base - right*(sideOfBall*width) - forward*lead
       // A late reach takes only the adjustment steps time permits.
@@ -489,7 +539,7 @@ struct AthleteMotion {
     let reboundLunge = effort?.afterBounce == true ? dive : 0
     let landingBrace = effort?.stroke == .dive && effort?.afterBounce != true
       ? ramp(effortTime,-0.015,0.16)*(1-ramp(effortTime,0.33,0.78))*actionScale : 0
-    let reachDirection = effort.map { unit(CourtPoint3D($0.target.x - Float($0.from.x), 0, $0.target.z - Float($0.from.y)), fallback: right) } ?? right
+    let reachDirection = effort.map { unit(vector(CourtPoint3D($0.target.x - Float($0.from.x), 0, $0.target.z - Float($0.from.y))), fallback: right) } ?? right
     let highOverhead = swing.style == .overhead && strike.y > 2.15 && (arrival != nil || elapsed != nil)
     let jumpTime = activePower == .overhead || highOverhead ? time : effortTime
     let jumping = effort?.stroke == .jump || activePower == .overhead || highOverhead
@@ -499,8 +549,8 @@ struct AthleteMotion {
     let saveLift = saving ? ramp(effortTime,-0.16,0.016)*(1-ramp(effortTime,0.016,0.22))*actionScale : 0
     let saveLoad = saving ? ramp(effortTime,-0.31,-0.17)*(1-ramp(effortTime,-0.17,-0.028))
       + 0.70*ramp(effortTime,0.12,0.23)*(1-ramp(effortTime,0.23,0.37)) : 0
-    let saveHeight = ramp(effort?.target.y ?? 1.14,0.28,1.12)
-    let lowSave = saving ? (1-saveHeight)*ramp(effortTime,-0.25,-0.08)*(1-ramp(effortTime,0.022,0.21)) : 0
+    let saveHeight = ramp(effort?.target.y ?? 1.14,0.45,1.43)
+    let lowSave = saving ? (1-saveHeight)*ramp(effortTime,-0.24,-0.055)*(1-ramp(effortTime,0.055,0.25)) : 0
     let leap = 0.16*saveHeight*saveLift + jumpHeight * jump + (reduceMotion ? 0 : Float(ServeMotion.jumpHeight(tossProgress: service?.tossProgress,
       landingProgress: landing)) * (activePower == .ace ? 0.026 : 0.013))
     // The racket can prepare early while the legs stay tall. Load just before the
@@ -515,6 +565,10 @@ struct AthleteMotion {
       gather = ramp(time,-0.39,-0.23)
       extend = ramp(time,-0.23,-0.045)
       depth = 0.18
+    case .lob, .slice:
+      gather = ramp(time,-0.39,-0.14)
+      extend = ramp(time,-0.060+0.055*lowBall,0.12+0.12*lowBall)
+      depth = swing.style == .slice ? 0.08+0.145*lowBall : 0.12+0.17*lowBall
     case .volley:
       gather = ramp(time, -0.22, -0.085)
       extend = ramp(time, -0.075, 0.09 + 0.05 * lowBall)
@@ -545,7 +599,9 @@ struct AthleteMotion {
     let saveBend = 0.092*saveLoad+0.265*lowSave
     let bend = max(strokeBend,saveBend)+0.016*rush+0.105*landingLoad+0.075*splitLanding
     let volleyStep = volley ? drive : 0
-    let step = (forward * 0.36 + right * (sideOfBall * 0.15)) * volleyStep
+    let volleyAngle = strike-centre
+    let stepSide = max(-0.23,min(0.23,simd_dot(volleyAngle,right)*0.22))
+    let step = (forward*(0.27+0.10*lowBall)+right*stepSide)*volleyStep
     let stance = max(rush, kneeLoad)
     if receiver.landing, let offsets = returnLanding {
       feet.landSplit(leftOffset: offsets.left, rightOffset: offsets.right)
@@ -589,7 +645,7 @@ struct AthleteMotion {
     let rightSet = leadRight ? front : rearSet
     let lateralDriveTime: Float? = !reduceMotion && game.phase == .live && swing.style == .groundstroke
       && effort == nil && activePower == nil && (arrival != nil || elapsed != nil) ? time : nil
-    feet.advance(centre: centre, velocity: velocity, destination: player.destination.world()+stanceOffset,
+    feet.advance(centre: centre, velocity: velocity, destination: position(player.destination.world())+stanceOffset,
       facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
       rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime)
     let recoveryRun = game.phase == .live && game.flight?.hitter == side && !game.followingApproach[side] && abs(player.velocity.x) > 0.9
@@ -615,14 +671,16 @@ struct AthleteMotion {
     pose[.rightShoe] += right * splitWidth
     pose[.leftShoe] += (up * 0.18 - reachDirection * 0.45) * dive + forward * (0.19 * jump)
     pose[.rightShoe] += (up * 0.29 - reachDirection * 0.51) * dive + (up * 0.17 - forward * 0.24) * jump
-    if reboundLunge > 0 {
+    if reboundLunge > 0, let effort {
       let rightLeads = simd_dot(reachDirection,right) >= 0
       for i in 0...1 {
         let lead = (i == 1) == rightLeads
         let shoe: BodyJoint = i == 1 ? .rightShoe : .leftShoe
         let base = centre + right*(i == 1 ? 0.14 : -0.14)
         let step = reachDirection*(lead ? 0.24 : -0.31) + forward*(lead ? 0.13 : -0.09)
-        let planted = base + step + up*(lead ? 0.06 : 0.12)
+        let planted = lead
+          ? position(effort.landing.world())+step+right*(i == 1 ? 0.14 : -0.14)+up*0.06
+          : base+step+up*(lead ? 0.06 : 0.12)
         pose[shoe] += (planted-pose[shoe])*reboundLunge
       }
     }
@@ -636,10 +694,10 @@ struct AthleteMotion {
       // court space while the hips pass over it and the rear knee folds.
       let rightLeads = simd_dot(reachDirection,right) >= 0
       let leading: BodyJoint = rightLeads ? .rightShoe : .leftShoe
-      let plant = effort.landing.world()+reachDirection*0.25+right*(rightLeads ? 0.08 : -0.08)+up*0.06
+      let plant = position(effort.landing.world())+reachDirection*0.25+right*(rightLeads ? 0.08 : -0.08)+up*0.06
       pose[leading] += (plant-pose[leading])*lowSave
       let trailing: BodyJoint = rightLeads ? .leftShoe : .rightShoe
-      let toe = effort.landing.world()-reachDirection*0.51+right*(rightLeads ? -0.09 : 0.09)+up*0.087
+      let toe = position(effort.landing.world())-reachDirection*0.51+right*(rightLeads ? -0.09 : 0.09)+up*0.087
       pose[trailing] += (toe-pose[trailing])*lowSave
     }
     if highOverhead {
@@ -684,7 +742,7 @@ struct AthleteMotion {
       let lift = up * ankleHeight
       var leadShoe = centre - right * 0.16 + forward * 0.19 + lift
       if let touchdown = game.serveLanding, touchdown.server == side {
-        let remaining = touchdown.to.world() - player.pos.world()
+        let remaining = vector(touchdown.to.world() - player.pos.world())
         let residual = remaining*min(1,0.24/max(0.001,simd_length(remaining)))
         leadShoe += residual*ramp(time,0.19,0.335)
       }
@@ -735,7 +793,7 @@ struct AthleteMotion {
     hipTurn *= swingDrive
     chestTurn *= swingDrive
     let running = reduceMotion ? 0 : feet.runBlend
-    let shuffleTurn = min(0.28,abs(Float(player.velocity.x))*0.065)*(player.velocity.x*Double(sign) >= 0 ? Float(-1) : 1)
+    let shuffleTurn = min(0.28,abs(Float(player.velocity.x))*0.065)*(velocity.x*sign >= 0 ? Float(-1) : 1)
     let moveTurn = shuffleTurn+(feet.runYaw-shuffleTurn)*running
     let armSwing = feet.armStride * (1-drive)
     let runner = running > 0.001 ? RunningStride.sample(phase:feet.gaitPhase) : nil
@@ -775,6 +833,14 @@ struct AthleteMotion {
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))
     var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
+    // At a stretched pickup the pelvis passes over the outside shoe before the rear leg gathers.
+    // Weight shifts laterally on a sideline chase and forward on a short ball.
+    if outsideLoad > 0 {
+      let lead: BodyJoint = simd_dot(reachDirection,right) >= 0 ? .rightShoe : .leftShoe
+      let distance = simd_dot(pose[lead]-pelvis,reachDirection)
+      pelvis += reachDirection * min(0.16,max(0,distance-0.10))*outsideLoad
+    }
+    pelvis.y -= model.readyDrop*readiness*(1-drive)*(1-rush)
     var plantLoad = CourtPoint3D.zero
     if feet.plantedSide != 0 {
       // Carry the belt over the outside knee as the shot loads, then send it
@@ -816,7 +882,7 @@ struct AthleteMotion {
     let loading = (1-serviceWeight)*(1-jump)*(1-dive)*(reduceMotion ? Float(0) : 1)
     let hipHinge = loading*min(1,0.48*feet.supportCompression*rush+0.57*kneeLoad*(0.4+lowBall*0.6)+0.48*lowSave)
     pelvis -= forward*(0.055*hipHinge)
-    let room = effort.map { hypot($0.target.x-centre.x,$0.target.z-centre.z) } ?? 1
+    let room = effort.map { hypot(position($0.target).x-centre.x,$0.target.z-centre.z) } ?? 1
     let stretch = ramp(room,0.64,1.16)
     // Leave room between the rib cage and the ball for a bent arm and
     // half a racket. A close reflex save loads behind the outside shoe.
@@ -877,7 +943,7 @@ struct AthleteMotion {
     if side == 1, let winner = game.flight, winner.power != nil {
       let elapsed = Float(winner.elapsed)
       let reaching = ramp(elapsed,0.075,0.29) * (1 - ramp(elapsed,0.39,0.74))
-      let direction: Float = winner.landing.x >= player.pos.x ? 1 : -1
+      let direction: Float = (winner.landing.x >= player.pos.x) != model.leftHanded ? 1 : -1
       wrongStep = CourtPoint3D(direction,0,0) * (reduceMotion ? 0.06 : 0.18) * reaching
       pelvis += wrongStep * 0.35
     }
@@ -969,7 +1035,7 @@ struct AthleteMotion {
     if dt>0 && !reduceMotion {
       let tick = min(0.033,Float(dt)), prev = lastShoulderYaw ?? chestYaw
       let turning = atan2(sin(chestYaw-prev),cos(chestYaw-prev))/Float(dt)
-      let lateral = Float(player.velocity.x)*sign
+      let lateral = velocity.x*sign
       // A tied ponytail trails a shoulder turn and settles after the feet land.
       let wanted = SIMD2<Float>(max(-0.48,min(0.48,-0.044*turning-0.025*lateral)),
         max(-0.26,min(0.38,-simd_dot(velocity,forward)*0.035 - 0.16*pushOff + 0.18*landingLoad)))
@@ -993,6 +1059,24 @@ struct AthleteMotion {
     pose.applyBreeze(at: game.time, position: player.pos, side: side,
       venue: game.settings.matchVenue, reduceMotion: reduceMotion)
     // Track the knees outward over the wider base as the feet plant for the shot.
+    // Keep the loaded hard-court footprint during the stroke. Release with the
+    // push off, so a moving hip or changing reach cannot drag the support shoe.
+    let lowPlant = reboundLunge > 0.85 || (lowSave > 0.78 && leap < 0.012)
+    var supportFoot: Int?
+    if game.settings.surface == .hard && !reduceMotion {
+      if lowPlant { supportFoot = simd_dot(reachDirection,right) >= 0 ? 1 : 0 }
+      else if feet.plantedSide != 0 && feet.push < 0.1 { supportFoot = feet.plantedSide > 0 ? 1 : 0 }
+    }
+    if let i = supportFoot {
+      let joint: BodyJoint = i == 1 ? .rightShoe : .leftShoe
+      let sole = pose[joint]
+      if supportMark?.foot != i { supportMark = (i,sole) }
+      if let mark = supportMark {
+        pose[joint].x = mark.sole.x
+        pose[joint].z = mark.sole.z
+        pose.plantedFoot = i
+      }
+    } else { supportMark = nil }
     var soleHeading = SIMD2<Float>.zero
     func solveKnee(_ i: Int, heading: Float) {
       let left = i == 0
@@ -1017,11 +1101,13 @@ struct AthleteMotion {
       if reset { touchdownHeading[i] = nil; pivotOffset[i] = 0 }
       if height > 0.038 { touchdownHeading[i] = nil }
       else if touchdownHeading[i] == nil && height <= 0.008 { touchdownHeading[i] = toeTurn }
+      if supportFoot == i, touchdownHeading[i] == nil { touchdownHeading[i] = toeTurn }
       let pivot = touchdownHeading[i].map { max(-1.35,min(1.35,$0-toeTurn)) } ?? 0
       // Release the old forefoot over several frames as weight leaves it.
       // Ankle and toe remain continuous through the first airborne sample.
       let release = Float(max(0,dt))*8
       pivotOffset[i] += max(-release,min(release,pivot-pivotOffset[i]))
+      if supportFoot == i { pivotOffset[i] = pivot }
       pose.toePivotYaw[i] = pivotOffset[i]
       previousSoles[i] = sole
       solveKnee(i,heading:toeTurn)
@@ -1031,7 +1117,7 @@ struct AthleteMotion {
     pose[.head] = chest + up * 0.23 + forward * 0.042 + (reachDirection * 0.14 - up * 0.09) * dive
 
     // Keep the head quiet through impact, then pick up the outgoing ball.
-    let watch = elapsed.map { $0 < 0.14 } == true ? hitPoint : game.worldBall
+    let watch = elapsed.map { $0 < 0.14 } == true ? hitPoint : position(game.worldBall)
     let sight = watch - pose[.head]
     let forwardDistance = max(0.28, simd_dot(sight, forward))
     let yaw = max(-0.88, min(0.88, atan2(simd_dot(sight,right),forwardDistance)))
@@ -1078,42 +1164,27 @@ struct AthleteMotion {
         let set = ramp(time,-0.56,-0.31)*(1-ramp(time,-0.14,-0.035))
         strings += chestFront*max(0,0.26-simd_dot(palm-chest,chestFront))*set
       }
+    } else if swing.style == .lob {
+      let ray = strike-centre
+      let lob = LobPath(time:time,wing:sideOfBall,strike:[simd_dot(ray,right),ray.y,simd_dot(ray,forward)],
+                        ready:[0.16,atNet ? 1.48 : 1.29,0.43],rushed:blocked || saving || dive>0)
+      strings = centre+relative(lob.strings)
+      shaft = relative(lob.shaft)
     } else if blocked {
       // Meet the ball in front with a firm face and only a short extension.
       let set = local(sideOfBall * 0.43, max(0.58, strike.y-0.13), 0.24)
       strings = ready + (set - ready) * load
       strings -= forward*(0.12*load*(1-ramp(time,-0.14,0)))
       strings += (strike - strings) * ramp(time, -0.135, 0)
-      let lift: Float = swing.style == .lob ? 0.35 : 0.18
-      strings += (forward*0.17+up*lift-right*sideOfBall*0.12)*ramp(time,0,0.18)
+      strings += (forward*0.17+up*0.18-right*sideOfBall*0.12)*ramp(time,0,0.18)
       strings += (ready - strings) * (1 - finish)
       shaft = up * 0.78 + right * sideOfBall * 0.72
     } else if swing.style == .groundstroke {
       let ray = strike-centre
       let path = GroundstrokePath(time: time, backhand: backhand,
-        strike: [simd_dot(ray,right),ray.y,simd_dot(ray,forward)], rush: rush, power: activePower == .rally, shoulderHeight:pose[.rightShoulder].y)
+        strike: [simd_dot(ray,right),ray.y,simd_dot(ray,forward)], rush: rush, power: activePower == .rally, shoulderHeight:pose[.rightShoulder].y,oneHanded:backhand && model.oneHandedBackhand)
       strings = centre+relative(path.strings)
       shaft = relative(path.shaft)
-    } else if backhand {
-      let set = local(-0.56, 1.40, -0.33 + 0.12 * rush)
-      let drop = local(-0.68, max(0.29, strike.y - 0.24), -0.30 + 0.14 * rush)
-      let follow = local(0.42, swing.style == .lob ? 1.89 : 1.73, 0.06 + rush * 0.18)
-      strings = ready + (set - ready) * ramp(time, -0.62, -0.20)
-      strings += (drop - set) * ramp(time, -0.22, -0.105)
-      strings += (strike - strings) * ramp(time, -0.105, 0)
-      // Extend out in front first, then wrap high over the right shoulder.
-      let extensionPoint = strike + forward * (activePower == .rally ? 0.42 : 0.20) + right * 0.17 + up * 0.13
-      strings += (extensionPoint - strings) * ramp(time, 0, 0.055)
-      strings += (follow - strings) * ramp(time, 0.035, 0.23)
-      strings += (ready - strings) * (1 - finish)
-      if activePower == .rally {
-        strings += (forward * 0.28 + up * 0.20 - right * 0.18) * ramp(time, 0, 0.11) * finish
-      }
-      let turn = ramp(time, -0.105, 0.035)
-      shaft = up * 0.9 + right * 0.24
-      shaft += (-right * 1.08 - up * 0.64 - forward * 0.67) * drive
-      shaft += forward * turn * drive
-      shaft += (right * 1.65 + up * 0.58 - forward * 0.52) * ramp(time, 0.025, 0.21) * finish
     } else if overheadLoad, let measured {
       let smash = swing.style == .overhead
       // The tracked wrist leads. The racket drops behind the back, then its
@@ -1170,7 +1241,7 @@ struct AthleteMotion {
       strings += (strike - strings) * lock
       shaft = right * Float(-sin(existing.racketAngle)) + up * Float(cos(existing.racketAngle)) + forward * 0.18
     }
-    if let measured, swing.style == .groundstroke && !blocked {
+    if let measured, swing.style == .groundstroke && !blocked && !(backhand && model.oneHandedBackhand) {
       let palm = pose[.rightShoulder] + relative(measured.hand)*0.64
       let recorded = palm+unit(shaft,fallback:up)*0.49
       let onBall = ramp(time,-0.11,-0.005)*(1-ramp(time,0.004,0.13))
@@ -1193,7 +1264,7 @@ struct AthleteMotion {
       shaft = simd_slerp(simd_quatf(real:1,imag:.zero),simd_quatf(from:followShaft,to:blade),(backhand ? 0.55 : 0.72)*wrap).act(followShaft)
       strings += (palm+shaft*0.49-strings)*((backhand ? 0.65 : 0.84)*wrap)
     }
-    if backhand && !blocked && (arrival != nil || elapsed != nil) {
+    if backhand && swing.style == .groundstroke && !model.oneHandedBackhand && !blocked && (arrival != nil || elapsed != nil) {
       // Carry both hands around the front of the ribs. After contact the
       // chest turns under the arms, so a handle left in its old court lane
       // would pull the hitting elbow straight through the shirt.
@@ -1216,7 +1287,7 @@ struct AthleteMotion {
       let release = ramp(t, -0.15, 0), wrap = ramp(t, 0, 0.23)
       var contact = strike
       if let effort, effort.stroke == .jump {
-        contact = effort.reachable ? effort.target : effort.target - up * 0.20 - reachDirection * 0.08
+        contact = effort.reachable ? position(effort.target) : position(effort.target) - up * 0.20 - reachDirection * 0.08
       }
       let raised = local(0.41, 1.98 + leap, -0.28)
       let finishPoint = local(-0.44, 0.90 + leap, 0.38)
@@ -1241,12 +1312,12 @@ struct AthleteMotion {
       let under = lowPalm+blade*0.49
       let followHand = chest+shoulders*(backhand ? 0.16 : 0.04)+chestFront*0.38+up*0.075
       let lifting = followHand+blade*0.49
-      let atBall = under+(effort.target-under)*scoop
+      let atBall = under+(position(effort.target)-under)*scoop
       strings += (atBall+(lifting-atBall)*follow-strings)*weight
       shaft += (blade-shaft)*weight
     }
     if let effort, dive > 0 {
-      var extensionPoint = effort.target
+      var extensionPoint = position(effort.target)
       if !effort.reachable { extensionPoint -= reachDirection * 0.23 }
       // The ball leaves the strings while the player is still travelling.
       // Carry the scoop with the shoulder, then fold the arm outside the
@@ -1255,7 +1326,7 @@ struct AthleteMotion {
       let gather = ramp(effortTime,0.21,0.59)
       let out = unit(reachDirection+right*0.20,fallback:reachDirection)
       let pickup = pose[.rightShoulder]+chestFront*0.31+out*0.12-up*0.12
-      let impactBlade = unit(effort.target-pickup,fallback:out)
+      let impactBlade = unit(position(effort.target)-pickup,fallback:out)
       let finishBlade = unit(out+up*(0.32+0.34*scoop-0.52*gather),fallback:out)
       let blade = unit(impactBlade+(finishBlade-impactBlade)*scoop,fallback:out)
       var followingPalm = pose[.rightShoulder]+out*(0.58-0.32*gather)
@@ -1290,6 +1361,19 @@ struct AthleteMotion {
     let runningShaft = unit(carryAcross*0.43+up*0.80+carryForward*(0.36+stride*0.12),fallback:up)
     strings += (runningGrip+runningShaft*0.49-strings)*chaseCarry
     shaft += (runningShaft-shaft)*chaseCarry
+    if elapsed == nil, arrival == nil, game.phase == .live, let incoming = game.flight,
+       incoming.hitter != side, !incoming.serve, game.contactWindow(side) == nil,
+       speed > 1.0, !game.isResolvingPoint {
+      // Finish the chase with a reachable gesture while the ball passes. This cannot generate a hit.
+      let until = Float(incoming.time(at:0.99)-incoming.elapsed)
+      let effort = ramp(-until,-0.32,-0.04)*(1-ramp(-until,0.015,0.22))
+      let ball = position(incoming.worldBall(at:0.99))
+      let line = unit(ball-pose[.rightShoulder],fallback:forward)
+      let blade = unit(line+up*0.18,fallback:forward)
+      let palm = pose[.rightShoulder]+line*0.52+chestFront*0.07
+      strings += (palm+blade*0.49-strings)*effort
+      shaft += (blade-shaft)*effort
+    }
     if receiver.readyHands > 0 {
       let handle = chest + right*0.095 + forward*0.36 - up*0.22
       let blade = unit(up*0.82 + forward*0.45 - right*0.16, fallback: up)
@@ -1338,6 +1422,7 @@ struct AthleteMotion {
     // Release the constraint into impact to leave the actual ball on the strings.
     let delta = Float(max(0,dt))
     let release = ramp(time,-0.085,-0.005)*(1-ramp(time,0.012,0.095))
+    pose.contactWeight = hit ? 1 : release
     if !hit, delta > 0, let previous = carryingPalm, let oldAxis = carryingAxis {
       let intendedShaft = shaft
       let directionChange = simd_quatf(from:oldAxis,to:shaft)
@@ -1359,7 +1444,8 @@ struct AthleteMotion {
     let preparedDrive = swing.style == .groundstroke && !blocked && dive == 0 && (arrival != nil || elapsed != nil)
     let armReach: Float = preparedDrive ? 0.615 + 0.035*release : volley && dive == 0 ? 0.60 : 0.66
     let handleToStrings: Float = 0.49
-    let twoHands = backhand && swing.pose.supportHandOnGrip && !saving && !blocked && rest < 0.05
+    let oneHandDrive = backhand && model.oneHandedBackhand && swing.style == .groundstroke && !blocked
+    let twoHands = backhand && swing.style == .groundstroke && !oneHandDrive && swing.pose.supportHandOnGrip && !saving && !blocked && rest < 0.05
     func makeRoom(at shoulder: BodyJoint, handle: Float) {
       let ray = strings-pose[shoulder], distance = simd_length(ray)
       let extra = distance-armReach-handle
@@ -1470,13 +1556,18 @@ struct AthleteMotion {
     }
     let supportDistance: Float = backhand && (elapsed != nil || arrival != nil) ? 0.095 : 0.20
     if swing.pose.supportHandOnGrip && !saving { offHand = pose[.grip] + shaft*supportDistance }
-    if slice && (arrival != nil || elapsed != nil) {
+    if (slice || oneHandDrive) && (arrival != nil || elapsed != nil) {
       let release = ramp(time,-0.245,-0.085)*(1-ramp(time,0.22,0.56))
       let throat = pose[.grip]+shaft*0.20
       // Release the throat and spread the free arm as the hitting hand
       // extends. Its counterweight keeps the chest from spinning open.
-      let balance = pose[.leftShoulder]-shoulders*0.39-up*0.29-chestFront*0.16
+      let balance = pose[.leftShoulder]-shoulders*(oneHandDrive ? 0.48 : 0.40)-up*0.22-chestFront*0.22
       offHand = throat+(balance-throat)*release
+    }
+    if swing.style == .lob && (elapsed != nil || arrival != nil) {
+      let extend = ramp(time,-0.33,-0.11)*(1-ramp(time,0.18,0.43))
+      let balance = pose[.leftShoulder]-shoulders*0.28+chestFront*0.13-up*0.32
+      offHand += (balance-offHand)*extend
     }
     if forehand && !blocked && (arrival != nil || elapsed != nil) {
       let onThroat = 1-ramp(time,-0.48,-0.32)
@@ -1514,7 +1605,7 @@ struct AthleteMotion {
     if let service {
       let t = Float(service.tossProgress ?? 0)
       let fold = ramp(t,0.68,0.95)
-      let tossHand = ServiceToss.palm(feet:player.pos,side:side,progress:t)
+      let tossHand = position(ServiceToss.palm(feet:player.pos,side:side,progress:t,leftHanded:model.leftHanded))
       let tucked = chest-shoulders*0.10-up*0.21+chestFront*0.22
       // Fold the tossing arm around the face, keeping its initial toss and
       // final tuck fixed. A straight chord between them passes through the shoulder.
@@ -1654,20 +1745,22 @@ struct AthleteMotion {
       lastReceivePose = nil
     }
     if let resolution = game.pointResolution, let walk = resolution.baselineWalk, walk.side == side {
-      var walking = walk.pose(at:resolution.elapsed,reduceMotion:reduceMotion)
+      let walkingPath = model.leftHanded ? BaselineWalk(side:side,origin:position(walk.origin.world()).courtPosition) : walk
+      var walking = walkingPath.pose(at:resolution.elapsed,reduceMotion:reduceMotion)
       walking.sampleTime = pose.sampleTime
       walking.hairWind = pose.hairWind
       walking.hairTipWind = pose.hairTipWind
       walking.hemRipple = pose.hemRipple
       walking.hemDrift = pose.hemDrift
       walking.hairSway = pose.hairSway
-      return pose.blended(to:walking,by:ramp(Float(resolution.elapsed),0,0.32))
+      let result = pose.blended(to:walking,by:ramp(Float(resolution.elapsed),0,0.32))
+      return model.leftHanded ? result.reflectedForLeftHand() : result
     }
     if game.isResolvingPoint, let resolution = game.pointResolution,
        game.coach.records.last?.winner == side && speed < 0.9 {
       pose.settleForApplause(at:resolution.elapsed,side:side)
     }
-    return pose
+    return model.leftHanded ? pose.reflectedForLeftHand() : pose
   }
 }
 

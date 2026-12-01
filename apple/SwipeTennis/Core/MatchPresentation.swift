@@ -117,7 +117,7 @@ enum TennisVenue: String, Codable, CaseIterable {
   }
 }
 
-enum AthleteModel: String, CaseIterable {
+enum AthleteModel: String, CaseIterable, Codable {
   case woman = "Woman", mara = "Mara", iconPlayer = "Icon player"
   case man = "Man", ilan = "Ilan", nico = "Nico"
 
@@ -126,6 +126,24 @@ enum AthleteModel: String, CaseIterable {
     case .woman: return "Asha"
     case .man: return "Theo"
     default: return rawValue
+    }
+  }
+  var leftHanded: Bool { self == .mara || self == .nico }
+  var oneHandedBackhand: Bool { self == .ilan || self == .nico }
+  static func roster(localSide: Int, selected: AthleteModel) -> [AthleteModel] {
+    let other: AthleteModel = selected.isWoman ? .man : .woman
+    return localSide == 0 ? [selected,other] : [other,selected]
+  }
+  static var selected: AthleteModel { .init(rawValue:UserDefaults.standard.string(forKey:"athleteModel") ?? "") ?? .woman }
+  // Ready height is a playing habit independent of body shape.
+  var readyDrop: Float {
+    switch self {
+    case .iconPlayer: 0.018
+    case .mara: 0.031
+    case .nico: 0.023
+    case .ilan: 0.010
+    case .man: 0.014
+    case .woman: 0
     }
   }
   var isWoman: Bool { self == .woman || self == .mara || self == .iconPlayer }
@@ -492,7 +510,12 @@ struct MatchHandshake {
         body[joint] = pivot+turn.act(body[joint]-pivot)
       }
     }
-    body.gaze.x += 0.28*hello+sign*0.73*glance
+    let lookUp = Float(StrokeAnimation.ease((seconds-walks[side]+1.25)/0.78))*(1-glance)
+    let toOther = Self.place(1-side).world()-root
+    let acrossBody = simd_normalize(body[.rightHip]-body[.leftHip])
+    let forward = simd_cross([0,1,0],acrossBody)
+    let gazeToPartner = atan2(simd_dot(toOther,acrossBody),simd_dot(toOther,forward))
+    body.gaze.x += max(-0.66,min(0.66,gazeToPartner))*lookUp+0.28*hello+sign*0.73*glance
     body.gaze.y = 0.025*hello
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
     body.blink = Float(StrokeAnimation.ease(blinkTime/0.075)*(1-StrokeAnimation.ease((blinkTime-0.075)/0.11)))

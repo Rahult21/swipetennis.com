@@ -63,7 +63,7 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func makeUIView(context: Context) -> Stage {
-    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide), ownsSurface:liveStadium == nil, replay:replay)
+    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels), ownsSurface:liveStadium == nil, replay:replay)
     if let celebration { stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration) }
     return stage
   }
@@ -149,7 +149,7 @@ enum ReplayAngle: String, CaseIterable {
   private let impression: ModelEntity
   private let ball: ModelEntity
   private let shadow: ModelEntity
-  private let players: [ReplayAthlete]
+  private var players: [ReplayAthlete]
   var hasFittedPlayers: Bool { players.allSatisfy(\.usesAnatomicalMesh) }
   let powerTrail: [ModelEntity]
   private var firstFrame: Cancellable?
@@ -160,7 +160,7 @@ enum ReplayAngle: String, CaseIterable {
   var playbackID = -1
   var lastTime = -1.0
 
-  init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false) {
+  init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false, models: [AthleteModel]? = nil) {
     matchVenue = venue ?? .standard(surface)
     let sphere = MeshResource.generateSphere(radius: 1)
     let markColor: UIColor = surface == .clay ? UIColor(red:0.49,green:0.245,blue:0.14,alpha:1)
@@ -185,7 +185,11 @@ enum ReplayAngle: String, CaseIterable {
     }
     let stamp = Self.shadowStamp()
     shadow = stamp
-    players = [0, 1].map { ReplayAthlete(side: $0, sphere: sphere, shadow: stamp.clone(recursive: true), localSide:localSide) }
+    players = [0, 1].map { side in
+      let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
+      let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:model)
+      return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit)
+    }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])
     isUserInteractionEnabled = false
@@ -766,6 +770,17 @@ enum ReplayAngle: String, CaseIterable {
     let target = CourtPoint3D(4.115, 0.98, 24.6)
     let eye = target + CourtPoint3D(3.42 * sin(azimuth), 0.26, -3.42 * cos(azimuth))
     camera.look(at:target,from:eye,relativeTo:nil)
+  }
+
+  func updateRoster(_ game: PracticeEngine, localSide: Int) {
+    for side in players.indices where players[side].model != game.athleteModel(side) {
+      let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:game.athleteModel(side))
+      let replacement = ReplayAthlete(side:side,sphere:.generateSphere(radius:1),
+                                     shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit)
+      players[side].root.removeFromParent()
+      court.addChild(replacement.root)
+      players[side] = replacement
+    }
   }
 
   func drawStudio(_ frame: RallyFrame, origin: CourtPoint3D, azimuth: Float, stroke: StudioStroke) {

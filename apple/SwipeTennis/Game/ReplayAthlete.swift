@@ -4,6 +4,7 @@ import UIKit
 /// A single rig drives match play, the three replay cameras and the locker room.
 @MainActor final class ReplayAthlete {
   let root = Entity()
+  let model: AthleteModel
   let usesAnatomicalMesh: Bool
   private let athlete: AnatomicalAthlete?
   private let fallback: PrimitiveAthlete?
@@ -14,6 +15,7 @@ import UIKit
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
+    model = kit.model
     athlete = AnatomicalAthlete(kit:kit,side:poseSide ?? side)
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
@@ -30,10 +32,8 @@ import UIKit
   func draw(_ p: AthletePose, handshake: Bool = false) {
     athlete?.pose(p,handshake:handshake)
     fallback?.draw(p,handshake:handshake)
-    let shaft = simd_normalize(p[.strings]-p[.grip]), width = simd_normalize(p[.racketEdge]-p[.strings])
-    let normal = simd_normalize(simd_cross(width,shaft))
-    racket.position = athlete?.palms[1] ?? p[.grip]
-    racket.orientation = simd_quatf(simd_float3x3(columns:(simd_cross(shaft,normal),shaft,normal)))
+    racket.position = athlete?.palms[p.leftHanded ? 0 : 1] ?? p[p.racketHand]
+    racket.orientation = p.racketOrientation(at:racket.position)
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]
       let axis = p.handshakeRacketAxis

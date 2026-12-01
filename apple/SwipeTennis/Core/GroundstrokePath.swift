@@ -5,7 +5,7 @@ import simd
 struct GroundstrokePath {
   let strings, shaft: CourtPoint3D
 
-  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45) {
+  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45, oneHanded: Bool = false) {
     let s: Float = backhand ? -1 : 1
     let low = max(0,min(1,(1.10-strike.y)/0.85))
     func ease(_ t: Float, _ a: Float, _ b: Float) -> Float {
@@ -24,7 +24,7 @@ struct GroundstrokePath {
     let lag: CourtPoint3D = backhand ? [-0.52,-0.33,-0.78] : [0.48,-0.55,-0.78]
     let face = simd_normalize(CourtPoint3D(s*(0.40+0.57*room),0.20-1.14*low,0.48-0.16*room))
     let lift: CourtPoint3D = [s*0.75,0.12+0.18*(1-low),0.67]
-    let wrap: CourtPoint3D = backhand ? [0.59,0.55,-0.64] : [-0.54,0.20,-0.81]
+    let wrap: CourtPoint3D = oneHanded ? [0.27,0.90,-0.12] : backhand ? [0.59,0.55,-0.64] : [-0.54,0.20,-0.81]
     let settle: CourtPoint3D = backhand ? [0.39,0.72,-0.54] : [-0.50,-0.16,-0.85]
     let setTime: Float = backhand ? -0.32 : -0.265
     let lagTime: Float = backhand ? -0.12 : -0.103
@@ -50,8 +50,8 @@ struct GroundstrokePath {
     let drop = CourtPoint3D(s*(backhand ? 0.41 : 0.54),max(0.77,min(1.36,strike.y+0.14)),
       (backhand ? -0.19 : -0.42)+0.10*rush)
     let contact = strike-face*0.49
-    let extensionPoint = contact+CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21)
-    let finish = CourtPoint3D(-s*(backhand ? 0.32 : 0.29),backhand ? 1.66 : 1.70,0.19)
+    let extensionPoint = oneHanded ? contact+CourtPoint3D(0.12,0.17,0.30) : contact+CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21)
+    let finish = oneHanded ? CourtPoint3D(0.49,1.72,0.39) : CourtPoint3D(-s*(backhand ? 0.32 : 0.29),backhand ? 1.66 : 1.70,0.19)
     let carry = finish+CourtPoint3D(-s*0.025,-0.035,-0.10)
     let setVelocity = backhand ? CourtPoint3D(-0.26,-0.38,-0.56) : CourtPoint3D(0.64,-0.64,-0.60)
     let dropVelocity = CourtPoint3D(-s*0.14,-0.10,1.45)
@@ -85,6 +85,44 @@ private func strokeArc(at t: Float, _ from: CourtPoint3D, _ to: CourtPoint3D, _ 
   return from+(to-from)*(u*u*(3-2*u)) + dt*u*(1-u)*((1-u)*v0-u*v1)
 }
 
+/// A lob lifts from below the ball. Contact velocity joins the low set to the extension,
+/// then the hand gathers in front of the shoulders for the next step.
+struct LobPath {
+  let strings, shaft: CourtPoint3D
+
+  init(time: Float, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, rushed: Bool) {
+    let scale: Float = rushed ? 0.55 : 1
+    let level = max(-0.53,min(0.12,(strike.y-1.10)*0.75))
+    let face = simd_normalize(CourtPoint3D(wing*0.79,level,0.49))
+    let neutral = simd_normalize(CourtPoint3D(-0.12,0.86,0.46))
+    let contact = strike-face*0.49
+    let under = contact+CourtPoint3D(-wing*0.06,-0.19,-0.25)*scale
+    let through = contact+CourtPoint3D(wing*0.025,0.27,0.23)*scale
+    let readyHand = ready-neutral*0.49
+    let velocity = CourtPoint3D(wing*0.16,2.75,2.25)*scale
+    let set: Float = rushed ? -0.105 : -0.18
+    let hand: CourtPoint3D
+    if time < set {
+      hand = strokeArc(at:time,readyHand,under,rushed ? -0.34 : -0.58,set,.zero,.zero)
+      shaft = simd_normalize(strokeArc(at:time,neutral,face,rushed ? -0.34 : -0.58,set,.zero,.zero))
+    } else if time <= 0 {
+      hand = strokeArc(at:time,under,contact,set,0,.zero,velocity)
+      shaft = face
+    } else {
+      let finish = simd_normalize(face+CourtPoint3D(0,0.37,0.06))
+      let extended: Float = rushed ? 0.13 : 0.19
+      if time <= extended {
+        hand = strokeArc(at:time,contact,through,0,extended,velocity,.zero)
+        shaft = simd_normalize(strokeArc(at:time,face,finish,0,extended,.zero,.zero))
+      } else {
+        hand = strokeArc(at:time,through,readyHand,extended,0.54,.zero,.zero)
+        shaft = simd_normalize(strokeArc(at:time,finish,neutral,extended,0.54,.zero,.zero))
+      }
+    }
+    strings = hand+shaft*0.49
+  }
+}
+
 /// Both shots carry a quiet wrist through impact. The slice starts higher,
 /// descends into the ball and extends farther before the player recovers.
 struct TouchStrokePath {
@@ -103,8 +141,8 @@ struct TouchStrokePath {
     let recover: Float = slice ? 0.58 : 0.30
     let hand = strike-face*0.49, readyHand = ready-neutral*0.49
     let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : 0.065,slice ? -0.34 : -0.14)*scale
-    let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.078 : -0.015,slice ? 0.25 : 0.13)*scale
-    let through = CourtPoint3D(wing*0.10,slice ? -1.52 : -0.24,slice ? 3.18 : 2.34)*scale
+    let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.068 : -0.008,slice ? 0.34 : 0.115)*scale
+    let through = CourtPoint3D(wing*0.10,slice ? -0.95 : -0.20,slice ? 3.55 : 2.18)*scale
     let wrist: CourtPoint3D
     let from, to: CourtPoint3D
     let a, b: Float

@@ -36,8 +36,9 @@ enum MatchdayLayout: String, CaseIterable {
     let receiving = self == .centre || self == .baseline || self == .net
     let settle = Float(StrokeAnimation.ease((cycle-3.3)/1.1)*(1-StrokeAnimation.ease((cycle-4.6)/1.7)))
     let turn = simd_quatf(angle:0.14-0.08*look,axis:[0,1,0])
-    let hips = CourtPoint3D(sway,(receiving ? 0.908 : 0.947)-0.008*settle,0)
-    let chest = hips+[0,0.49+breath,receiving ? -0.075 : -0.032]
+    let weight = 0.034*cos(Float(cycle)*2*Float.pi/11)+0.022*settle
+    let hips = CourtPoint3D(sway+weight,(receiving ? 0.908 : 0.947)-0.008*settle,0)
+    let chest = hips+[-weight*0.44,0.49+breath,receiving ? -0.075 : -0.032]
     var p = AthletePose()
     p[.head] = chest+[0,0.19,-0.02]
     let leg = LimbGeometry(upper:0.465,lower:0.445)
@@ -46,7 +47,7 @@ enum MatchdayLayout: String, CaseIterable {
       let side: Float = right ? 1 : -1
       let hip = hips+turn.act([0.10*side,0,0])
       let shoe = CourtPoint3D((receiving ? 0.225 : 0.165)*side,0.060,0.075*side)
-      let shoulder = chest+turn.act([side*0.175,0,0])
+      let shoulder = chest+turn.act([side*0.175,-side*weight*0.16,0])
       p[right ? .rightHip : .leftHip] = hip
       p[right ? .rightShoe : .leftShoe] = shoe
       p[right ? .rightKnee : .leftKnee] = leg.hinge(from:hip,to:shoe,guide:hip+[side*0.12,-0.30,-0.65],fallback:[0,0,-1])
@@ -75,7 +76,13 @@ enum MatchdayLayout: String, CaseIterable {
     p.smile = SIMD2(repeating:0.20)
     let blink = seconds.truncatingRemainder(dividingBy:4.4)
     p.blink = Float(StrokeAnimation.ease((blink-2.5)/0.08)*(1-StrokeAnimation.ease((blink-2.59)/0.10)))
-    return p
+    // Hair follows the turn of the head and settles during the held glance.
+    let prior = max(0,cycle-0.14)
+    func priorGlance(_ start: Double,_ hold: Double) -> Float {
+      Float(StrokeAnimation.ease((prior-start)/0.66)*(1-StrokeAnimation.ease((prior-start-hold)/0.85)))
+    }
+    p.hairSway.x = (0.63*priorGlance(1.1,2.4)-0.55*priorGlance(6.2,1.8)-look)*0.77
+    return model.leftHanded ? p.reflectedForLeftHand(across:0) : p
   }
 }
 
@@ -114,12 +121,12 @@ struct MatchdayPlayer: UIViewRepresentable {
       anchor.addChild(camera)
       anchor.addChild(player.root)
       let sun = DirectionalLight()
-      sun.light.intensity = 2450
+      sun.light.intensity = 2680
       sun.light.color = UIColor(red:1,green:0.94,blue:0.84,alpha:1)
       sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
       anchor.addChild(sun)
       let fill = DirectionalLight()
-      fill.light.intensity = 780
+      fill.light.intensity = 580
       fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
       anchor.addChild(fill)
       camera.camera.fieldOfViewInDegrees = 34

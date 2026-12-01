@@ -274,7 +274,7 @@ enum PracticePhase: String, Codable { case ready, serving, serveFault, live, poi
 struct PracticeEngine: Codable {
   // The saved match contains simulation state. Guided lessons have a separate progress store.
   private enum CodingKeys: String, CodingKey {
-    case settings, players, scoring, phase, flight, pointResolution, servePreparation, serveLanding
+    case settings, players, playerModels, scoring, phase, flight, pointResolution, servePreparation, serveLanding
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
     case splitStarted, splitTimed, tactics, opponentErrors, coach, dropGestureEpoch, dropReturns
@@ -286,6 +286,7 @@ struct PracticeEngine: Codable {
   static let contactRadius = 0.85
   static let recoveryOffsetLimit = 3 * 0.3048  // Three feet in the court's meter coordinates.
   var settings: PracticeSettings
+  var playerModels: [AthleteModel]?
   var players: [CourtPlayer] = [24.6, -0.8].map {
     CourtPlayer(pos: Vec(x: 4.115, y: $0), destination: Vec(x: 4.115, y: $0))
   }
@@ -331,6 +332,7 @@ struct PracticeEngine: Codable {
 
   init(settings: PracticeSettings) {
     self.settings = settings
+    playerModels = AthleteModel.roster(localSide:0,selected:.selected)
     scoring = settings.clubEncounter?.openingScore ?? PracticeScore(format: settings.scoring)
     if let day = settings.pressureDay, settings.scoring == .tiebreak {
       for _ in 0..<5 { scoring.award(0); scoring.award(1) }
@@ -342,6 +344,11 @@ struct PracticeEngine: Codable {
     }
   }
   func name(_ side: Int) -> String { settings.name(side) }
+  func athleteModel(_ side: Int) -> AthleteModel {
+    if let models = playerModels, models.count == 2 { return models[side] }
+    // Historical games used right-handed strokes on both court ends.
+    return side == 0 ? .woman : .man
+  }
   func quickNetFeet(_ side: Int) -> Bool {
     phase == .live && (side == 0 || settings.local) && players[side].madeNetVolley == true
       && abs(players[side].pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine
@@ -564,11 +571,11 @@ struct PracticeEngine: Codable {
     players[receiver].pos.x = receiverX
     players[receiver].destination = players[receiver].pos
     let initial = ServeGeometry.target(.body, from: players[server].pos,
-      receiver: players[receiver].pos, server: server, fromRight: fromRight)
+      receiver: players[receiver].pos, server: server, fromRight: fromRight,leftHanded:athleteModel(server).leftHanded)
     let bot = server == 1 && !settings.local
     let choice = bot ? ServePlacement.allCases[Int(clamp(random(), 0, 0.999999) * 3)] : .body
     let target = ServeGeometry.target(choice, from: players[server].pos,
-      receiver: players[receiver].pos, server: server, fromRight: fromRight)
+      receiver: players[receiver].pos, server: server, fromRight: fromRight,leftHanded:athleteModel(server).leftHanded)
     servePreparation = ServePreparation(server: server, target: initial, destination: target,
       placement: choice)
     ball = players[server].pos
@@ -585,7 +592,7 @@ struct PracticeEngine: Codable {
   ) {
     let from = players[side].pos
     // The next flight leaves the exact 3D point reached by the incoming ball on this tick.
-    let impact = serve ? serviceImpact(at: from, side: side, explosive: queuedPower == .ace)
+    let impact = serve ? serviceImpact(at: from, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
       : flight.flatMap { $0.hitter != side ? $0.worldBall(at: $0.progress) : nil } ?? from.world(height: 0.93)
     let origin = impact.courtPosition
     var landing = aim

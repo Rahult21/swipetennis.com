@@ -121,6 +121,7 @@ struct QuickCup: Codable, Identifiable {
 // The room assigns the side; clients can never choose their opponent's side.
 struct CupInput: Codable {
   static let tossCapability = "canChooseOpeningServe"
+  var avatar: AthleteModel?
   var kind: String
   var point: Vec?
   var shot: ShotKind?

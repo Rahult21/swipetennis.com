@@ -48,6 +48,7 @@ struct RecordedStrike {
 struct PointReplay {
   static let tick = 1.0 / 120
   static let speed = 0.5
+  private(set) var playerModels: [AthleteModel]?
   private(set) var frames: [RallyFrame] = []
   private(set) var strikes: [RecordedStrike] = []
   private(set) var bounceTimes: [Double] = []
@@ -97,6 +98,7 @@ struct PointReplay {
       (game.pointResolution?.elapsed ?? .infinity) <= PointResolution.resultDelay
     guard active else { gap = true; return }
     if gap { cuts.insert(frames.count); gap = false }
+    if frames.isEmpty { playerModels = [game.athleteModel(0),game.athleteModel(1)] }
     frames.append(frame)
     if let mark = frame.bounce, mark.serial != recordedBounce {
       recordedBounce = mark.serial
@@ -234,6 +236,7 @@ struct CourtPerformance {
   mutating func discardReplay() { replay.discard() }
 
   init(game: PracticeEngine) {
+    for side in 0...1 { athletes[side].model = game.athleteModel(side) }
     serial = game.contactSerial
     bounceSerial = game.bounceSerial
     previousFlight = game.flight
@@ -241,6 +244,10 @@ struct CourtPerformance {
 
   @discardableResult
   mutating func update(game: PracticeEngine, dt: Double, reduceMotion: Bool = false) -> Bool {
+    for side in athletes.indices where athletes[side].model != game.athleteModel(side) {
+      athletes[side] = AthleteMotion()
+      athletes[side].model = game.athleteModel(side)
+    }
     let hit = serial != game.contactSerial && game.flight != nil
     serial = game.contactSerial
     let near = athletes[0].sample(game: game, side: 0, hit: hit && game.flight?.hitter == 0, dt: dt, reduceMotion: reduceMotion)

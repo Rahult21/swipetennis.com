@@ -56,7 +56,7 @@ def icon_layers(points, influences, bones):
                 combined([(w/total,weights) for w,_,weights in terms]))
 
     locks = Part("Waves")
-    def ribbon(top, bottom, path, half_width, lift):
+    def ribbon(top, bottom, path, half_width, lift, free_tip=0):
         previous = None
         for j in range(25):
             t = j/24
@@ -70,9 +70,10 @@ def icon_layers(points, influences, bones):
                 if sample is None:
                     break
                 radius,weights = sample
+                height_at_tip = height-free_tip*t**3
                 radius += 0.0013+lift*sin(pi*t)**1.5+0.0013*sin(pi*u)*sin(pi*t)
                 x,z = sin(angle)*radius,center_z-cos(angle)*radius
-                vertices.append(Vertex((-10*x,10*(height-0.88),-10*z),(u,1-t),weights))
+                vertices.append(Vertex((-10*x,10*(height_at_tip-0.88),-10*z),(u,1-t),weights))
             if len(vertices)!=3:
                 break
             if previous:
@@ -93,6 +94,19 @@ def icon_layers(points, influences, bones):
         def fringe(t):
             return -0.36+0.12*i+(0.67-0.057*i)*t+0.085*sin(pi*t)
         ribbon(1.646-0.003*i,1.572+0.003*i,fringe,0.075,0.0026)
+    for i in range(26):
+        side = -1 if i % 2 else 1
+        phase = (i//2)*2.39996
+        temple = 0.83+0.39*(0.5+0.5*cos(phase))
+        def wisp(t):
+            return side*(temple+0.08*sin(phase+4.4*t)-0.18*t)
+        ribbon(1.612+0.022*sin(phase),1.40+0.063*cos(phase),wisp,
+               0.018+0.009*sin(phase),0.004+0.002*cos(phase),0.013+0.012*sin(phase))
+    for i in range(13):
+        phase = i*1.73
+        def hairline(t):
+            return -0.70+0.079*i+(0.37+0.075*sin(phase))*t
+        ribbon(1.630+0.013*cos(phase),1.593+0.013*sin(phase),hairline,0.018,0.002,0.007)
     return locks.usd(bones)
 
 
@@ -108,7 +122,8 @@ def strand_texture(path):
             fiber = 0.5+0.22*sin(tau*44*strand)+0.14*sin(tau*(77*strand+v))+0.08*cos(tau*27*strand)
             fold = 0.78+0.22*cos(tau*(2.5*strand-0.1*sin(v*8)))
             edge = min(1,7*min(u,1-u))**0.75
-            opacity = edge*(0.68+0.29*fiber)
+            tip = max(0,min(1,(1-v)*8 + 0.32*sin(41*strand+2*v)))
+            opacity = edge*(0.55+0.39*fiber)*tip
             pixels.extend((int((36+48*fiber)*fold),int((25+38*fiber)*fold),int((23+30*fiber)*fold),int(255*opacity)))
     def chunk(kind,data):
         return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data))

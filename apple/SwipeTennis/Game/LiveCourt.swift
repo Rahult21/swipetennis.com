@@ -12,7 +12,7 @@ struct LiveCourt: UIViewRepresentable {
     let stadium: CourtReplayView
     let controls = SKView()
     init(scene: TennisScene) {
-      stadium = CourtReplayView(surface:scene.engine.settings.surface,venue:scene.engine.settings.matchVenue,localSide:scene.perspectiveSide)
+      stadium = CourtReplayView(surface:scene.engine.settings.surface,venue:scene.engine.settings.matchVenue,localSide:scene.perspectiveSide,models:scene.engine.playerModels)
       super.init(frame:.zero)
       addSubview(stadium); addSubview(controls)
       controls.allowsTransparency = true
@@ -31,6 +31,7 @@ struct LiveCourt: UIViewRepresentable {
   }
   func makeUIView(context: Context) -> Container { Container(scene:scene) }
   func updateUIView(_ view: Container, context: Context) {
+    view.stadium.updateRoster(scene.engine,localSide:scene.perspectiveSide)
     view.controls.isPaused = paused
     // The live RealityKit drawable stays mounted while replay controls drive its camera.
     view.controls.alpha = reviewing ? 0 : 1

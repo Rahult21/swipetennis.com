@@ -10,7 +10,7 @@ enum StudioStroke: String, CaseIterable {
     case .serve: return "Watch the tossing shoulder rise, then the racket climb through contact."
     case .chase: return "Watch the first step toward the ball and the outside foot plant before the return."
     case .forehand: return "Watch the outside leg load and the hitting shoulder turn through the ball."
-    case .backhand: return "Watch the right shoulder turn toward the net before both hands drive forward."
+    case .backhand: return "Watch the hitting shoulder turn toward the net and the racket extend through contact."
     case .volley: return "Watch the step toward the ball and the short punch in front of the body."
     }
   }
@@ -32,7 +32,7 @@ struct StrokeStudioClip {
       game = PracticeEngine(settings:.init(local:true,surface:.hard,allCourtTraining:false))
       game.phase = .live
       let net = stroke == .volley
-      let side = stroke == .backhand ? -1.0 : 1.0
+      let side = (stroke == .backhand) != AthleteModel.selected.leftHanded ? -1.0 : 1.0
       game.players[0].pos = Vec(x:stroke == .chase ? 1.78 : 4.115,y:net ? 15.6 : 22.6)
       game.players[1].pos = Vec(x:4.115,y:1)
       for i in 0...1 { game.players[i].destination = game.players[i].pos }

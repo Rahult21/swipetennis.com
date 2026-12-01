@@ -139,11 +139,13 @@ private struct CupMessage: Decodable {
     cupCode = cup.code; matchID = match.id
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
     isAuthority = match.authorityID == identity.userID
-    let engine = cup.engine(for: match)
+    var engine = cup.engine(for: match)
+    engine.playerModels = AthleteModel.roster(localSide:side,selected:.selected)
     game = engine
     scene = TennisScene(settings: engine.settings)
     scene.engine = engine; scene.controlledSide = side; scene.perspectiveSide = side
     scene.isReplica = !isAuthority; scene.suspended = true
+    scene.resetRallyPresentation()
     scene.publish = { [weak self] engine in self?.game = engine }
     scene.onCupInput = { [weak self] input in self?.input(input) }
     scene.onCupFrame = { [weak self] engine in self?.sendSnapshot(engine) }
@@ -231,7 +233,16 @@ private struct CupMessage: Decodable {
       }
     case "input":
       if isAuthority, ready, let input = message.input, let side = message.side, side != self.side {
-        if input.kind == CupInput.tossCapability { guestHasTossControls = true }
+        if input.kind == CupInput.tossCapability {
+          guestHasTossControls = true
+          if scene.engine.phase == .ready, let avatar = input.avatar, avatar != scene.engine.athleteModel(side) {
+            var roster = [scene.engine.athleteModel(0),scene.engine.athleteModel(1)]
+            roster[side] = avatar
+            scene.engine.playerModels = roster
+            game = scene.engine
+            sendSnapshot(scene.engine)
+          }
+        }
         else { applyInput(input, from: side) }
       }
     case "advance":
@@ -272,7 +283,7 @@ private struct CupMessage: Decodable {
   }
   private func announceTossControls() {
     if !isAuthority, game.phase == .ready {
-      send(["type":"input", "input":["kind":CupInput.tossCapability]])
+      send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.rawValue]])
     }
   }
   func next() {

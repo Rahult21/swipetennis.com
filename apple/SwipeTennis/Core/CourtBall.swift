@@ -10,9 +10,9 @@ extension Vec {
   }
 }
 
-func serviceImpact(at feet: Vec, side: Int, explosive: Bool) -> CourtPoint3D {
+func serviceImpact(at feet: Vec, side: Int, explosive: Bool, leftHanded: Bool = false) -> CourtPoint3D {
   let facing: Float = side == 0 ? 1 : -1
-  return feet.world() + CourtPoint3D(0.35 * facing, explosive ? 2.88 : 2.73, -0.32 * facing)
+  return feet.world() + CourtPoint3D((leftHanded ? -0.35 : 0.35) * facing, explosive ? 2.88 : 2.73, -0.32 * facing)
 }
 
 extension SIMD3 where Scalar == Float {
@@ -238,7 +238,7 @@ extension PracticeEngine {
     }
     if let serve = servePreparation, phase == .serving {
       let feet = players[serve.server].pos
-      return ServiceToss.ball(feet:feet,side:serve.server,progress:Float(serve.tossProgress ?? 0),explosive:queuedPower == .ace)
+      return ServiceToss.ball(feet:feet,side:serve.server,progress:Float(serve.tossProgress ?? 0),explosive:queuedPower == .ace,leftHanded:athleteModel(serve.server).leftHanded)
     }
     return flight.map { $0.worldBall(at: $0.progress) } ?? ball.world()
   }

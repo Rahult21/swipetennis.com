@@ -98,7 +98,7 @@ struct PlayerCamera {
     for joint: BodyJoint in [.head,.leftElbow,.rightElbow,.leftHand,.grip,.leftShoe,.rightShoe,.strings,.racketEdge] {
       var p = athlete[joint]
       if joint == .head { p.y += 0.15 }
-      if joint == .strings { p += simd_normalize(p-athlete[.grip])*0.19 }
+      if joint == .strings { p += simd_normalize(p-athlete[athlete.racketHand])*0.19 }
       fit = fit.including(p,aspect:aspect,margin:1.16)
     }
     return fit
@@ -153,7 +153,7 @@ struct ReplayStrokeCamera {
       envelope.append(pose[.head]+[0,0.17,0])
       envelope.append(pose[.leftShoe]-[0,0.08,0])
       envelope.append(pose[.rightShoe]-[0,0.08,0])
-      let tip = pose[.strings]-pose[.grip]
+      let tip = pose[.strings]-pose[pose.racketHand]
       envelope.append(pose[.strings]+tip*0.42)
       if hit.serve && Double(index)*PointReplay.tick <= hit.time { envelope.append(frame.ball) }
     }

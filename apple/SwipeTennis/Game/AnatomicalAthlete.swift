@@ -212,7 +212,7 @@ import UIKit
   private static func texture(_ name: String) -> MaterialParameters.Texture? {
     if let cached = maps[name] { return .init(cached) }
     guard let url = Bundle.main.url(forResource:name,withExtension:nil),
-          let map = try? TextureResource.load(contentsOf:url, options:.init(semantic:name.contains("Normal") ? .normal : .color)) else { return nil }
+          let map = try? TextureResource.load(contentsOf:url, options:.init(semantic:name.contains("Normal") ? .normal : name.contains("Roughness") ? .raw : .color)) else { return nil }
     maps[name] = map
     return .init(map)
   }
@@ -234,7 +234,8 @@ import UIKit
         .umber:UIColor(red:0.64,green:0.47,blue:0.38,alpha:1),
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
       color = tones[kit.skinTone] ?? .white; image = body+"Skin.jpg"
-      mat.roughness = .init(floatLiteral:0.62)
+      if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
+      else { mat.roughness = .init(floatLiteral:0.62) }
       mat.specular = .init(floatLiteral:0.35)
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
@@ -256,7 +257,7 @@ import UIKit
       mat.specular = .init(floatLiteral:kit.model == .nico ? 0.12 : 0.25)
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.faceCulling = .none
-      mat.opacityThreshold = 0.37
+      mat.opacityThreshold = kit.model == .iconPlayer ? 0.18 : 0.37
     case "Waves":
       image = "IconWaves.png"
       mat.roughness = .init(floatLiteral:0.69)
@@ -396,7 +397,10 @@ import UIKit
         let normal = rotation.act(panel.outward)
         let wave = ripple.x+(ripple.y-ripple.x)*w
         var at = hip+turn.act(a+(b-a)*w-hip)
-        at += (wind*0.73+normal*(max(0,simd_dot(normal,wind))*0.45+0.12*abs(wave))+up*(wave*0.17))*q
+        let pressure = max(0,simd_dot(normal,wind))
+        // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
+        at += wind*(0.73*q)+normal*((pressure*0.45+0.12*abs(wave))*q)
+        at += up*((wave*0.17+pressure*0.58)*q*q)
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
@@ -441,7 +445,7 @@ import UIKit
       let pivot = landing ? walkingHeels[i] : toe
       let heelContact = landing && rotation.act(pivot).y < rotation.act(heel).y ? pivot : heel
       var ankle = shoe+toeAtPlant.act(pivot)-rotation.act(pivot)
-      if !right, p.serviceToe.y > 0 {
+      if right == p.leftHanded, p.serviceToe.y > 0 {
         // Shoe lengths differ between the two fitted bodies. Set the lead
         // toe from the actual outsole before solving the knee and pelvis.
         ankle.z += (p.serviceToe.x-(ankle+rotation.act(toe)).z)*p.serviceToe.y
@@ -450,6 +454,7 @@ import UIKit
       ankle.y = clearance-min(rotation.act(toe).y,rotation.act(heelContact).y)
       return (rotation,ankle,toe,heelContact)
     }
+    let hittingIndex = p.leftHanded ? 0 : 1
     let feetTargets = (left:footTarget(0),right:footTarget(1))
     // Start the walk at this model's standing height. The reach solve below
     // lowers the pelvis just enough for the planted heel at each step.
@@ -489,9 +494,9 @@ import UIKit
       }
     }
     let chestLine = simd_normalize(p[.rightShoulder]-p[.leftShoulder])
-    let socket = capturedShoulder+chestLine*(anchor(.upperArmR).x-shoulderMid.x)
-    let handRay = p[.grip]-socket, handDistance = simd_length(handRay)
-    let radius = arms[1].upper+arms[1].lower+simd_distance(anchor(.handR),anchor(.palmR))
+    let socket = capturedShoulder+chestLine*(anchor(p.leftHanded ? .upperArmL : .upperArmR).x-shoulderMid.x)
+    let handRay = p[p.racketHand]-socket, handDistance = simd_length(handRay)
+    let radius = arms[hittingIndex].upper+arms[hittingIndex].lower+simd_distance(anchor(p.leftHanded ? .handL : .handR),anchor(p.leftHanded ? .palmL : .palmR))
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,handDistance-radius+0.015))
     let shoulder = hip+simd_normalize(capturedShoulder+reachLean-hip)*simd_distance(shoulderMid,hipMid)
     let up = simd_normalize(shoulder-hip)
@@ -522,7 +527,7 @@ import UIKit
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
-      let rest = max(0.05,min(0.23,0.13+gaze.y*0.16+0.035*p.focus))
+      let rest = max(0.05,min(0.28,0.16+gaze.y*0.19+0.050*p.focus))
       let closure = rest+(1-rest)*p.blink
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
           rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))
@@ -551,7 +556,7 @@ import UIKit
     switch hairStyle {
     case .woman: (crown,tied,tipBend) = (0.12,0.64,0.45)
     case .mara: (crown,tied,tipBend) = (0.11,0.15,0.085)
-    case .iconPlayer: (crown,tied,tipBend) = (0.17,0.34,0.31)
+    case .iconPlayer: (crown,tied,tipBend) = (0.09,0.37,0.34)
     case .man: (crown,tied,tipBend) = (0.24,0,0)
     case .ilan: (crown,tied,tipBend) = (0.32,0,0)
     case .nico: (crown,tied,tipBend) = (0.17,0,0)
@@ -684,7 +689,8 @@ import UIKit
       return best
     }
     var gripCorrection = SIMD3<Float>.zero
-    for right in [true,false] {
+    for right in [!p.leftHanded,p.leftHanded] {
+      let hitting = right != p.leftHanded
       let upper: Joint = right ? .upperArmR : .upperArmL, fore: Joint = right ? .forearmR : .forearmL
       let hand: Joint = right ? .handR : .handL
       let thigh: Joint = right ? .thighR : .thighL, shin: Joint = right ? .shinR : .shinL
@@ -709,7 +715,7 @@ import UIKit
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
-      var targetPalm = p[right ? .grip : .leftHand] + (right ? .zero : gripCorrection*p.supportGrip)
+      var targetPalm = p[right ? .grip : .leftHand] + (hitting ? .zero : gripCorrection*p.supportGrip)
       let armWalk = p.walkWeight*(right && handshake ? 1-p.greetingReach : 1)
       if armWalk > 0 {
         // Retarget the directions of a relaxed arm to this player's lengths.
@@ -723,7 +729,7 @@ import UIKit
         targetPalm += (walkPalm-targetPalm)*armWalk
       }
       let clearPalm = outsideTorso(targetPalm,right:right)
-      let palm = clearPalm+(targetPalm-clearPalm)*(right ? p.airborneReach : p.supportGrip)
+      let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
       // Align the knuckles with the forearm when the hand is free. Using the
       // bind-pose forearm alone leaves the wrist cocked as the running arm swings.
@@ -732,12 +738,12 @@ import UIKit
         let palmDirection = simd_normalize(palm-elbowGuide)
         let restHand = simd_normalize(anchor(palmJoint)-anchor(hand))
         let natural = simd_quatf(from:chest.act(restHand),to:palmDirection)*chest
-        let attachment: Float = handshake ? (right ? 0 : 1) : right ? 1 : p.supportGrip
+        let attachment: Float = handshake ? (right ? 0 : 1) : hitting ? 1 : p.supportGrip
         func orientHand(elbow: SIMD3<Float>) -> simd_quatf {
           let alongArm = simd_normalize(palm-elbow)
           let open = simd_quatf(from:natural.act(restHand),to:alongArm)*natural
           guard attachment > 0 else { return open }
-          let handle = handshake ? p.handshakeRacketAxis : simd_normalize(p[.strings]-p[.grip])
+          let handle = handshake ? p.handshakeRacketAxis : simd_normalize(p[.strings]-p[p.racketHand])
           let knuckles = simd_normalize(anchor(across)-anchor(palmJoint))
           // A tennis handle crosses the palm diagonally. Let that diagonal
           // vary between the knuckle line and the heel of the hand as the
@@ -791,7 +797,7 @@ import UIKit
       let upperRotation, proximal, handRotation: simd_quatf
       var elbowHalf: simd_quatf?
       if weight > 0 {
-        let handle = right ? simd_normalize(p[.strings]-p[.grip]) : nil
+        let handle = hitting ? simd_normalize(p[.strings]-p[p.racketHand]) : nil
         let serve = serviceArms[index].solve(upper:anchor(fore)-anchor(upper),
           forearmToPalm:anchor(palmJoint)-anchor(fore),knuckles:anchor(across)-anchor(palmJoint),
           shoulder:s,clavicle:clavRotation,palm:palm,guide:elbowGuide,fallback:bend,handle:handle,time:p.sampleTime)
@@ -813,7 +819,7 @@ import UIKit
       set(upper,at:s,rotation:upperRotation)
       set(fore,at:e,rotation:proximal)
       palms[index] = wristPoint-handRotation.act(offset)
-      if right { gripCorrection = palms[index]-palm }
+      if hitting { gripCorrection = palms[index]-palm }
       setBendArc(right ? (.deltoidInnerR,.deltoidR,.deltoidOuterR) : (.deltoidInnerL,.deltoidL,.deltoidOuterL),
            at:s,from:clavRotation,to:upperRotation)
       setBendArc(right ? (.elbowCapInnerR,.elbowCapR,.elbowCapOuterR) : (.elbowCapInnerL,.elbowCapL,.elbowCapOuterL),
@@ -881,13 +887,13 @@ import UIKit
     }
     for finger in fingers {
       let curl = p.fingerCurl[finger.side]
-      let fist = finger.side == 0 ? p.reactionFist : 0
+      let fist = finger.side != hittingIndex ? p.reactionFist : 0
       let relaxed = simd_quatf(angle:finger.bend*curl,axis:finger.axis)
       transforms[finger.index].rotation = simd_slerp(relaxed,finger.fist,fist)*bindRotation[finger.index]
     }
     // At the apex the feet are free. Carry the whole jumper the final few
     // centimetres to the recorded strings; there is no bone stretch or foot slide.
-    let airborneOffset = (p[.grip]-palms[1])*p.airborneReach
+    let airborneOffset = (p[p.racketHand]-palms[hittingIndex])*p.airborneReach
     entity.position = airborneOffset
     for i in 0..<2 {
       palms[i] += airborneOffset

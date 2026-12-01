@@ -29,6 +29,14 @@ final class RallyFootworkTests: XCTestCase {
           let rightPlant = (direction > 0) == (side == 0)
           let outside: BodyJoint = rightPlant ? .rightShoe : .leftShoe
           let inside: BodyJoint = rightPlant ? .leftShoe : .rightShoe
+          let locked = poses.filter { $0.plantedFoot == (outside == .rightShoe ? 1 : 0) }
+          XCTAssertGreaterThan(locked.count,3)
+          if let first = locked.first {
+            for pose in locked {
+              let delta = pose[outside]-first[outside]
+              XCTAssertLessThanOrEqual(hypot(delta.x,delta.z),0.020)
+            }
+          }
           let anchor = poses[hit-17][outside]
           // A shoe can roll about the forefoot while keeping its place on court.
           for i in (hit-17)...(hit+33) {

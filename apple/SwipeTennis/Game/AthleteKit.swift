@@ -90,16 +90,16 @@ struct AthleteKit {
   var skort = false
   var skinTone = SkinTone.bronze
   let model: AthleteModel, shirt: TennisKit, color: KitColor, prop: KitProp
-  static func current(side: Int, localSide: Int) -> Self {
+  static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil) -> Self {
     let d = UserDefaults.standard
-    let selfModel = AthleteModel(rawValue: d.string(forKey:"athleteModel") ?? "") ?? .woman
+    let selfModel = AthleteModel.selected
     let local = side == localSide
-    let model: AthleteModel = local ? selfModel : (selfModel.isWoman ? .man : .woman)
+    let model = modelOverride ?? AthleteModel.roster(localSide:localSide,selected:selfModel)[side]
     let kit = Self.tour(model)
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
       let otherColor: KitColor = playerColor == kit.color ? .ember : kit.color
-      return Self(bottomColor:kit.bottomColor,skort:kit.skort,skinTone:.umber,model:model,
+      return Self(bottomColor:kit.bottomColor,skort:kit.skort,skinTone:kit.skinTone,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
     return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,

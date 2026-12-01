@@ -119,14 +119,14 @@ enum ServeGeometry {
     landing.projected(from: origin, toDepth: returnDepth(server: server, number: number))
   }
 
-  static func bounded(_ point: Vec, from: Vec, server: Int, fromRight: Bool) -> Vec {
+  static func bounded(_ point: Vec, from: Vec, server: Int, fromRight: Bool, leftHanded: Bool = false) -> Vec {
     let leftBox = (server == 0) == fromRight
     let center = PracticeEngine.width / 2
     let y = server == 0
       ? clamp(point.y, serviceLine + 0.4, PracticeEngine.net - 1.3)
       : clamp(point.y, PracticeEngine.net + 1.3, PracticeEngine.length - serviceLine - 0.4)
     let returnY = receivingBaseline(server: server)
-    let origin = serviceImpact(at: from, side: server, explosive: false).courtPosition
+    let origin = serviceImpact(at: from, side: server, explosive: false,leftHanded:leftHanded).courtPosition
     let fraction = (returnY - origin.y) / (y - origin.y)
     // Keep even the most acute custom serve's yellow target within the playable runoff.
     let reachableMin = origin.x + (-1.15 - origin.x) / fraction
@@ -152,7 +152,7 @@ enum ServeGeometry {
   }
 
   static func target(_ placement: ServePlacement, from: Vec, receiver: Vec,
-    server: Int, fromRight: Bool, number: Int = 1) -> Vec
+    server: Int, fromRight: Bool, number: Int = 1, leftHanded: Bool = false) -> Vec
   {
     let leftBox = (server == 0) == fromRight
     let center = PracticeEngine.width / 2
@@ -163,10 +163,10 @@ enum ServeGeometry {
     case .center: x = center + (leftBox ? -0.28 : 0.28)
     case .body:
       let contactY = returnDepth(server: server, number: number)
-      let origin = serviceImpact(at: from, side: server, explosive: false).courtPosition
+      let origin = serviceImpact(at: from, side: server, explosive: false,leftHanded:leftHanded).courtPosition
       x = Vec(x:receiver.x,y:contactY).projected(from:origin,toDepth:y).x
     }
-    return bounded(Vec(x: x, y: y), from: from, server: server, fromRight: fromRight)
+    return bounded(Vec(x: x, y: y), from: from, server: server, fromRight: fromRight,leftHanded:leftHanded)
   }
 }
 
@@ -192,7 +192,7 @@ extension PracticeEngine {
   mutating func chooseServe(_ placement: ServePlacement, side: Int) {
     guard canAimServe(side) else { return }
     let target = ServeGeometry.target(placement, from: players[side].pos,
-      receiver: players[1 - side].pos, server: side, fromRight: scoring.serveFromRight, number: servePreparation?.number ?? 1)
+      receiver: players[1 - side].pos, server: side, fromRight: scoring.serveFromRight, number: servePreparation?.number ?? 1,leftHanded:athleteModel(side).leftHanded)
     aimServe(at: target, side: side)
     servePreparation?.placement = placement
   }
@@ -201,7 +201,7 @@ extension PracticeEngine {
     guard canAimServe(side), point.x.isFinite, point.y.isFinite else { return }
     guard queuedPower != .ace, let serve = servePreparation else { return }
     let target = ServeGeometry.bounded(point, from: players[side].pos,
-      server: side, fromRight: scoring.serveFromRight)
+      server: side, fromRight: scoring.serveFromRight,leftHanded:athleteModel(side).leftHanded)
     let moved = target.distance(to: serve.destination) > 0.001
     if moved || !serve.pickedBlue || serve.tuningDeadline == nil {
       servePreparation?.tuningDeadline = serve.elapsed + 0.5
@@ -243,7 +243,7 @@ extension PracticeEngine {
     guard humanServing, let serve = servePreparation, serve.server == side, serve.acceptsSwing,
           let tossID, tossID == serve.tossID, swipe.length.isFinite, swipe.length >= 16,
           swipe.y >= swipe.length * 0.8660254 else { return nil }
-    let origin = serviceImpact(at: players[side].pos, side: side, explosive: queuedPower == .ace)
+    let origin = serviceImpact(at: players[side].pos, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
     let bounce = ServeGeometry.swipeLanding(through: serve.target, from: origin.courtPosition,
       server: side, length: swipe.length)
     return ShotDirection(serveTarget: bounce, origin: origin.courtPosition,
@@ -262,7 +262,7 @@ extension PracticeEngine {
       guard !(settings.tournament && settings.local) || viewer == serve.server else { return nil }
       if let swipe, let preview = serveSwingCue(swipe, side: serve.server, tossID: tossID) { return preview }
       guard serve.swingCommitted == true, let strength = serve.swipeStrength else { return nil }
-      let origin = serviceImpact(at: players[serve.server].pos, side: serve.server, explosive: queuedPower == .ace)
+      let origin = serviceImpact(at: players[serve.server].pos, side: serve.server, explosive: queuedPower == .ace,leftHanded:athleteModel(serve.server).leftHanded)
       return ShotDirection(serveTarget: serve.intendedLanding, origin: origin.courtPosition,
         strength: strength, side: serve.server, serial: contactSerial, time: time)
     }
@@ -278,7 +278,7 @@ extension PracticeEngine {
     guard !(settings.tournament && settings.local) else { return nil }
     guard phase == .serving, let servePreparation, servePreparation.server != side else { return nil }
     let server = servePreparation.server
-    let origin = serviceImpact(at: players[server].pos, side: server, explosive: false).courtPosition
+    let origin = serviceImpact(at: players[server].pos, side: server, explosive: false,leftHanded:athleteModel(server).leftHanded).courtPosition
     return ServeGeometry.returnMark(through: servePreparation.intendedLanding, from: origin, server: server, number: servePreparation.number)
   }
 
@@ -363,7 +363,7 @@ extension PracticeEngine {
     players[receiver].swingStrength = nil
     players[receiver].aim = nil
     let target = ServeGeometry.target(.body, from: players[server].pos,
-      receiver: players[1 - server].pos, server: server, fromRight: scoring.serveFromRight, number: 2)
+      receiver: players[1 - server].pos, server: server, fromRight: scoring.serveFromRight, number: 2,leftHanded:athleteModel(server).leftHanded)
     servePreparation = ServePreparation(server: server, number: 2, target: target, destination: target, placement: .body)
     phase = .serving
     flight = nil
