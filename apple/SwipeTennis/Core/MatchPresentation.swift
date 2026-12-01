@@ -55,7 +55,8 @@ extension TennisVenue {
     let gust = min(1, pulse*pulse) * (0.82 + 0.16*sin(phase*1.7))
     let ripple = 0.12*sin(t*4.7 + x*0.96 + z*0.42)
     let angle = bearing + 0.38*sin(phase*0.57)
-    return (angle,gust*(1+ripple))
+    let breeze = 0.27 + 0.045*sin(phase*1.21)
+    return (angle,(breeze + 0.70*gust)*(1+ripple))
   }
 
   func breeze(at seconds: Double, position: Vec) -> SIMD2<Float> {

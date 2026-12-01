@@ -123,7 +123,7 @@ struct AthleteKit {
 
   static func tour(_ model: AthleteModel) -> Self {
     if model == .iconPlayer {
-      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.visor)
+      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.plain)
     }
     let dress = model.isWoman
     let tone: SkinTone

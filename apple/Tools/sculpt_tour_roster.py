@@ -202,6 +202,25 @@ class Sculpt:
                 distance = np.linalg.norm(radial,axis=1)
                 weight = girth*np.sin(np.pi*fraction)**2*(1-smooth(radius,radius*1.35,distance))
                 out += radial*weight[:,None]
+        if self.name in WAIST_GAIN:
+            # Measure from the previously fitted surface, so the same 20%
+            # reduction applies to every build. Keep the rib cage and seat.
+            waist_fit = (1-smooth(.025,.125,abs(y-1.080)))*torso_weight
+            out[:,0] *= 1-.20*waist_fit
+            out[:,2] += .20*waist_fit*(a["waist"][2]-out[:,2])
+            if surface in {"Skin","Shorts","Liner","Sock"}:
+                # Trim girth about each leg's own centreline, keeping joint
+                # height, stance, knees and shoe attachments in place.
+                hip,knee,ankle = (a[j+"R"] for j in ("thigh","shin","foot"))
+                axis_x = np.interp(y,[ankle[1],knee[1],hip[1]],[ankle[0],knee[0],hip[0]])
+                axis_z = np.interp(y,[ankle[1],knee[1],hip[1]],[ankle[2],knee[2],hip[2]])
+                fit = .20*smooth(ankle[1]+.008,ankle[1]+.085,y)*(1-smooth(hip[1]-.059,hip[1]+.045,y))
+                fit *= 1-smooth(.13,.18,abs(abs(x)-axis_x))
+                # Join the two short legs continuously across the crotch.
+                join_width = .009+.039*smooth(hip[1]-.15,hip[1]-.04,y)
+                center = np.sign(x)*axis_x*smooth(0,join_width,abs(x))
+                out[:,0] += fit*(center-out[:,0])
+                out[:,2] += fit*(axis_z-out[:,2])
         # Apply the same face field to the eye, lid and teeth anchors and all
         # facial cards. Cheekbones, jaw angle and nasal bridge vary separately.
         eye = a["eyeR"][1]
@@ -309,6 +328,16 @@ class Sculpt:
                 out[:,1] += .00055*width*np.exp(-(below/.007)**2)
             if surface == "Eyes":
                 out[:,2] += .00065
+            if self.name == "IconPlayer":
+                # The portrait has a soft lower cheek, short chin and a
+                # gently lifted outer canthus. Carry the lids, lashes and
+                # their pivots through the same field as the eye surface.
+                across = abs(x)-abs(a["eyeR"][0])
+                socket_fit = region(abs(a["eyeR"][0]),eye,.025,.017)
+                out[:,0] += side*.055*across*socket_fit
+                out[:,1] += (.095*across+.065*(y-eye))*socket_fit
+                out[:,1] += .0027*lower_chin
+                out[:,2] -= .0018*midface
             # A gentle taper from bridge to tip, respecting the player's
             # individual alar width and the fold at the base of each nostril.
             sidewall = region(.009,eye-(.031 if female else .037),.008,.013)
@@ -337,6 +366,17 @@ class Sculpt:
                 fringe = smooth(.019,.063,abs(x))*smooth(eye-.07,eye+.035,y)
                 out[:,1] -= (.044 if self.name=="Emil" else .019)*fringe
                 out[:,2] += (.030 if self.name=="Emil" else .012)*back
+            if self.name == "IconPlayer" and surface in {"Hair","Waves"}:
+                layers = smooth(.035,.077,abs(x))*smooth(-.025,.095,eye-y)
+                wave = np.sin((eye-y)*50 + z*14)
+                out[:,0] += np.sign(x)*layers*(.005+.010*wave)
+                out[:,2] += .008*layers*np.cos((eye-y)*50+z*14)
+                # Lift the part and break up the edge of the side-swept
+                # fringe on the fitted bob itself, following its moving locks.
+                fringe = (1-smooth(.028,.072,abs(y-eye-.039)))*front
+                fringe *= 1-smooth(.065,.094,abs(x))
+                out[:,1] += fringe*(.006*np.sin(x*89+.45)-.003*np.cos(x*155))
+                out[:,2] -= fringe*(.003+.0025*np.sin(x*97))
         # Runtime sets physical stature. All rig assets have the same neutral
         # scalp-to-outsole reference length, without including hair or a visor.
         out[:,1] -= self.sole

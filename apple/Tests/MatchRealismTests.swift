@@ -396,14 +396,15 @@ final class MatchRealismTests: XCTestCase {
     XCTAssertLessThan(simd_length(halfway.hemRipple-(start.hemRipple+end.hemRipple)*0.5),0.00001)
   }
 
-  func testGustsHaveQuietIntervalsAndReachBothPlayersAtDifferentTimes() {
+  func testLightBreezePersistsBetweenGustsAndReachesBothPlayersAtDifferentTimes() {
     for venue in TennisVenue.allCases {
       let near = Vec(x:4,y:22), far = Vec(x:4,y:2)
       let samples = (0...480).map { t -> (Float,Float) in
         let time = Double(t)/12
         return (simd_length(venue.breeze(at:time,position:near)),simd_length(venue.breeze(at:time,position:far)))
       }
-      XCTAssertTrue(samples.contains { $0.0 == 0 && $0.1 == 0 })
+      XCTAssertTrue(samples.allSatisfy { $0.0 > 0.18 && $0.1 > 0.18 })
+      XCTAssertTrue(samples.contains { $0.0 < 0.32 && $0.1 < 0.32 })
       XCTAssertTrue(samples.contains { $0.0 > 0.6 })
       XCTAssertTrue(samples.contains { abs($0.0-$0.1) > 0.35 })
     }

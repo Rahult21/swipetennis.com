@@ -78,7 +78,7 @@ import UIKit
   init?(kit: AthleteKit, side: Int) {
     self.side = side
     wearsSkort = kit.skort
-    hairStyle = kit.model.template
+    hairStyle = kit.model
     let name = kit.model.meshName
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
@@ -271,12 +271,21 @@ import UIKit
     case "SportsFrames":
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
       mat.roughness = .init(floatLiteral:0.38)
-    case "GroomBase","PonyCore","GroomStrands","Braids":
+    case "Hair","Waves":
+      hidden = kit.prop != .plain
+      image = name == "Hair" ? "IconPlayerHair.png" : "IconWaves.png"
+      color = UIColor(red:1,green:0.92,blue:0.84,alpha:1)
+      mat.faceCulling = .none
+      mat.roughness = .init(floatLiteral:0.62)
+      mat.blending = .transparent(opacity:.init(floatLiteral:1))
+      mat.opacityThreshold = 0.28
+    case "GroomBase","PonyCore","GroomStrands","LockBody","LooseLayers","LooseFringe","Braids":
       let rgb: (Int,Int,Int)
       switch kit.model {
       case .woman: rgb = (65,43,34)
       case .mara, .zuri: rgb = (48,35,31)
-      case .iconPlayer, .bea: rgb = (79,54,41)
+      case .iconPlayer: rgb = (56,38,31)
+      case .bea: rgb = (79,54,41)
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina, .ilan, .remy: rgb = (69,48,34)
       case .sylvie, .emil: rgb = (129,99,69)
@@ -285,18 +294,33 @@ import UIKit
       case .man, .anton: rgb = (62,50,43)
       case .ellis: rgb = (99,66,47)
       }
-      let strands = name == "GroomStrands"
+      let strands = name == "GroomStrands" || name == "LooseFringe"
+      hidden = name == "LooseFringe" && kit.prop != .plain
       let brightness: CGFloat = strands ? 1.32 : (name == "GroomBase" ? 1.23 : 0.97)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
                       blue:CGFloat(rgb.2)*brightness/255,alpha:1)
       mat.roughness = .init(floatLiteral:strands ? 0.59 : 0.71)
       mat.specular = .init(floatLiteral:strands ? 0.20 : 0.17)
       mat.faceCulling = .none
-      if strands || name == "GroomBase" {
+      if name == "LockBody" { image = "GroomUndercoat.png" }
+      if name == "GroomStrands" || name == "GroomBase" {
         image = strands ? "GroomFibres.png" : "GroomUndercoat.png"
-        let coverage: Float = !strands && kit.model == .luca ? 0.30 : 1
+        let coverage: Float = name == "GroomBase" && kit.model == .luca ? 0.30 : 1
         mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
         mat.opacityThreshold = strands ? 0.23 : 0.10
+      }
+      if name == "LooseLayers" || name == "LooseFringe" {
+        // This strip has a dense centre and feathered tips at court distance.
+        // Keep individual fibres on the surrounding crown and flyaways.
+        switch kit.model {
+        case .sylvie,.emil,.tessa: image = "WheatWaves.png"
+        case .finn,.faye: image = "AuburnWaves.png"
+        default: image = "IconWaves.png"
+        }
+        color = UIColor(red:min(1,CGFloat(rgb.0)/58),green:min(1,CGFloat(rgb.1)/41),
+                        blue:min(1,CGFloat(rgb.2)/36),alpha:1)
+        mat.blending = .transparent(opacity:.init(floatLiteral:1))
+        mat.opacityThreshold = 0.27
       }
     case "PonyElastic":
       color = UIColor(white:0.12,alpha:1)
@@ -309,8 +333,8 @@ import UIKit
       switch kit.model {
       case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
       case .bea, .finn, .ellis: image = "MossEyes.jpg"
-      case .iconPlayer, .lina, .remy, .ilan: image = "HazelEyes.jpg"
-      case .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
+      case .lina, .remy, .ilan: image = "HazelEyes.jpg"
+      case .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
       }
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.28)
@@ -448,7 +472,7 @@ import UIKit
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
-          let radius = modelScale*(0.110-0.041*along)
+          let radius = modelScale*(0.110-0.041*along)*(hairStyle.isWoman ? 0.80 : 1)
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
@@ -611,12 +635,12 @@ import UIKit
     let tipSway = SIMD2<Float>(tipWind.x,-tipWind.z)
     let crown, tied, tipBend: Float
     switch hairStyle {
-    case .mara: (crown,tied,tipBend) = (0.08,0.39,0.31)
-    case .iconPlayer: (crown,tied,tipBend) = (0.09,0.37,0.34)
-    case .man: (crown,tied,tipBend) = (0.24,0,0)
-    case .ilan: (crown,tied,tipBend) = (0.32,0,0)
-    case .nico: (crown,tied,tipBend) = (0.17,0,0)
-    default: (crown,tied,tipBend) = (0.12,0.64,0.45)
+    case .mara,.etta,.bea: (crown,tied,tipBend) = (0.15,0.33,0.29)
+    case .iconPlayer,.faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
+    case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
+    case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
+    case .nico,.finn,.tomas: (crown,tied,tipBend) = (0.22,0.17,0.12)
+    case .man,.ilan,.emil,.ellis: (crown,tied,tipBend) = (0.31,0.26,0.18)
     }
     func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
       simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])
