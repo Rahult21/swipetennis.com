@@ -77,7 +77,7 @@ def pad_islands(pixels, valid, radius):
 
 
 def jaw_reflectance(stage, eye, center, output):
-    """Temper the grazing reflection on the stubbled underside of the jaw."""
+    """Temper the grazing reflection on the underside of the fitted jaw."""
     size = 1024
     xyz = raster_head(stage,size,eye,depth=.180)
     valid = np.isfinite(xyz[:,:,1])
@@ -96,7 +96,7 @@ def jaw_reflectance(stage, eye, center, output):
     # both borders so mip filtering cannot pick up a bright line in the gap.
     pad_islands(spec,valid,16)
     pixels = Image.fromarray(np.rint(spec*255).astype("uint8"))
-    pixels.filter(ImageFilter.GaussianBlur(.8)).save(output/"ManSkinSpecular.png",optimize=True)
+    pixels.filter(ImageFilter.GaussianBlur(.8)).save(output,optimize=True)
 
 
 def facial_pigment(name, pixels, x, y, az, roots):
@@ -134,7 +134,7 @@ def facial_pigment(name, pixels, x, y, az, roots):
         fx=(px.clip(0,w-2)-ix)[:,None];fy=(py.clip(0,h-2)-iy)[:,None]
         return ((data[iy,ix]*(1-fx)+data[iy,ix+1]*fx)*(1-fy)
                 +(data[iy+1,ix]*(1-fx)+data[iy+1,ix+1]*fx)*fy)
-    fitted_skin = pixels.copy() if not woman else None
+    fitted_skin = pixels.copy()
     sharp = sample(patch)
     local = sample(patch.filter(ImageFilter.GaussianBlur(w*.019)))
     broad = sample(patch.filter(ImageFilter.GaussianBlur(w*.080)))
@@ -172,15 +172,14 @@ def facial_pigment(name, pixels, x, y, az, roots):
     flush = np.exp(-((abs(x)-.039)/.024)**2-((y+.025)/.020)**2)
     flush += .43*np.exp(-(x/.012)**2-((y-nose)/.012)**2)
     pixels *= 1+(flush*mask)[:,None]*[.025,-.014,-.016]
-    if fitted_skin is not None:
-        # In the photographed beard zone, cool follicle pigment and warm
-        # surrounding skin form a visible colour boundary when stretched over
-        # the jaw. Transfer its luminance detail using the athlete's own hue.
-        luma = np.array([.30,.59,.11])
-        value = (pixels@luma)/np.maximum(1,fitted_skin@luma)
-        jaw = 1-smooth(-.066,-.029,y)
-        amount = jaw*(1-lips)*(1-nostrils)
-        pixels += (fitted_skin*value[:,None]-pixels)*amount[:,None]
+    # The portrait plate includes reflected court colour under the jaw.
+    # Carry its luminance detail across the fitted skin, using the local
+    # albedo for hue. Feather out before the blush or the vermilion border.
+    luma = np.array([.30,.59,.11])
+    value = (pixels@luma)/np.maximum(1,fitted_skin@luma)
+    jaw = 1-smooth(-.066,-.029,y)
+    amount = jaw*(1-lips)*(1-nostrils)
+    pixels += (fitted_skin*value[:,None]-pixels)*amount[:,None]
     # Keep lip pigmentation related to the player's complexion and restore
     # fine vertical lines, without duplicating the photographed mouth shape.
     lip_detail = np.clip((sharp-local).mean(1),-14,14)
@@ -423,8 +422,8 @@ def main():
         eye, center = anchors["eyeR"][1],anchors["head"][2]
         if template == "Woman":
             court_skin_roughness(stage,eye,center,args.players)
-        if template == "Man":
-            jaw_reflectance(stage,eye,center,args.players)
+        if template in ("Man","Woman"):
+            jaw_reflectance(stage,eye,center,args.players/(template+"SkinSpecular.png"))
         xyz = raster_head(stage,len(base),eye)
         for name,profile in PROFILES.items():
             if profile[0]==template: bake_skin(name,base,xyz,eye,center,args.players)

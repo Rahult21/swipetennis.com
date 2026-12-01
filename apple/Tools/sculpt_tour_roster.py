@@ -247,6 +247,28 @@ class Sculpt:
                 out[:,2] -= .0007*bow
             orbit_lid = region(abs(a["eyeR"][0]), eye, .025, .021)
             out[:,1] += (y-eye)*.11*orbit_lid
+            if female and surface not in ("Eyes","SportsFrames") and not surface.startswith("eye"):
+                # Lower the steep outer corner, lift the tear duct and let the
+                # upper lid crest just inside the iris. The globe stays round.
+                across = abs(x)-abs(a["eyeR"][0])
+                opening = region(abs(a["eyeR"][0]),eye,.024,.014)
+                slope = .066 if self.profile[0] == "Mara" else .126
+                out[:,1] += (-slope*across+.0011*np.exp(-((across+.003)/.008)**2))*opening
+                # Brows start fuller and nearly level at the nose, arch in the
+                # outer third, then taper down toward the temple.
+                brow_line = eye+np.interp(across,[-.018,-.012,-.003,.009,.018,.025],
+                                         [.007,.009,.012,.0154,.0145,.0115])
+                brow_band = np.exp(-((y-brow_line)/.0055)**2)*front
+                brow_band *= smooth(-.025,-.016,across)*(1-smooth(.022,.030,across))
+                out[:,1] += brow_band*(.0023*(1-smooth(-.013,.004,across))-.0023*smooth(.009,.024,across))
+                if surface == "Brows":
+                    out[:,1] += (y-brow_line)*.38*(1-.45*smooth(.009,.025,across))
+                if surface == "Lashes":
+                    # Fan the upper tips out beyond the lash roots. The low
+                    # row remains short and follows the lower lid through blinks.
+                    tips = smooth(.0038,.010,y-eye)*smooth(-.014,.002,across)
+                    out[:,1] += .0012*tips
+                    out[:,0] += side*.0015*tips
             if surface == "Eyes":
                 out[:,2] += .00065
             # A gentle taper from bridge to tip, respecting the player's
@@ -306,6 +328,50 @@ def join_neck_normals(stage, eye):
         for name,ids in parts.items(): fields[name][1][ids] = common
     for mesh,normals in fields.values():
         mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.astype('f')))
+
+
+def join_womens_jaw(stage, eye):
+    """Render face and neck as one continuous skin surface in either neckline."""
+    def attributes(mesh):
+        binding = UsdSkel.BindingAPI(mesh)
+        return (mesh.GetPointsAttr(), mesh.GetNormalsAttr(), UsdGeom.PrimvarsAPI(mesh).GetPrimvar("st"),
+                binding.GetJointIndicesPrimvar(), binding.GetJointWeightsPrimvar())
+
+    def read(mesh):
+        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+        data = [np.asarray(field.Get()).reshape(-1,width)
+                for field,width in zip(attributes(mesh),(3,3,2,4,4))]
+        return data,faces
+
+    def write(mesh, data, faces):
+        used, local = np.unique(faces,return_inverse=True)
+        types = (Vt.Vec3fArray,Vt.Vec3fArray,Vt.Vec2fArray,Vt.IntArray,Vt.FloatArray)
+        for field,values,kind in zip(attributes(mesh),data,types):
+            v = values[used]
+            if kind in (Vt.IntArray,Vt.FloatArray): v = v.ravel()
+            field.Set(kind.FromNumpy(np.ascontiguousarray(v)))
+        mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(local.ravel().astype('i')))
+        mesh.GetFaceVertexCountsAttr().Set(Vt.IntArray.FromNumpy(np.full(len(faces),3,dtype='i')))
+        points = data[0][used]
+        mesh.GetExtentAttr().Set([Gf.Vec3f(*points.min(0).tolist()),Gf.Vec3f(*points.max(0).tolist())])
+
+    skin = UsdGeom.Mesh.Get(stage,"/Athlete/Skin")
+    source,faces = read(skin)
+    # In bind pose the head is disconnected from the legs and hands in
+    # this mesh. Its original lower border is high on the jaw.
+    head = source[0][faces,1].min(axis=1) > eye-.15
+    for part in ("TankSkin","CrewSkin"):
+        neck = UsdGeom.Mesh.Get(stage,"/Athlete/"+part)
+        data,neck_faces = read(neck)
+        offset = len(data[0])
+        combined = [np.concatenate((body,face)) for body,face in zip(data,source)]
+        surface = np.concatenate((neck_faces,faces[head]+offset))
+        # Weld the old cut, retaining split vertices at actual UV and
+        # weight seams. Both sides already have a common smoothed normal.
+        vertex = np.column_stack(combined)
+        _, first, remap = np.unique(vertex,axis=0,return_index=True,return_inverse=True)
+        write(neck,[values[first] for values in combined],remap[surface])
+    write(skin,source,faces[~head])
 
 
 def balance_midface(stage, neutral, eye, head_z, strength, cheeks_only):
@@ -461,6 +527,8 @@ def bake(name, src, dst):
             n /= np.maximum(1e-12,np.linalg.norm(n,axis=1)[:,None])
             mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(n.astype('f')))
         join_neck_normals(stage,bind[tags.index("eyeR"),3,1])
+        if name in WAIST_GAIN:
+            join_womens_jaw(stage,bind[tags.index("eyeR"),3,1])
         stage.GetRootLayer().Save()
         package = Path(folder)/dst.name
         if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(path)), str(package)): raise RuntimeError(name)
