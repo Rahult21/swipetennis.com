@@ -1,14 +1,14 @@
 """Bake each adult player's hairline and complexion onto the fitted skin UVs.
 
 Run after sculpt_tour_roster.py with the same two directories. Pillow, numpy
-and usd-core are required. All source colour and strand detail comes from the
-existing CC0 character textures. No reference-video pixels enter these maps.
+and usd-core are required. The fitted CC0 textures provide base colour. An original generated reference
+sheet provides local skin detail.
 """
 import argparse
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 from pxr import Usd, UsdGeom, UsdSkel
 
 from sculpt_tour_roster import PROFILES, smooth
@@ -39,7 +39,7 @@ KNOTS = {"Lina":(64,40,28),"Tessa":(84,66,56)}
 def raster_head(stage, size, eye):
     """3D skin positions per texel of the head island, including its UV seams."""
     pos = np.full((size,size,3),np.nan,dtype=np.float32)
-    for surface in ("Skin","HairRoots"):
+    for surface in ("Skin","HairRoots","CrewSkin","TankSkin"):
         mesh = UsdGeom.Mesh.Get(stage,"/Athlete/"+surface)
         if not mesh: continue
         vertices = np.asarray(mesh.GetPointsAttr().Get())
@@ -63,6 +63,123 @@ def raster_head(stage, size, eye):
     return pos
 
 
+def facial_pigment(name, pixels, x, y, az, roots):
+    """Register original photographic detail to the six templates in bind space.
+
+    Transfer only local contrast. A broad filter removes the source lighting,
+    and animated eyelids, nostrils and the mouth opening keep their own edges.
+    Landmarks in the source are measured in units of a 320 px portrait.
+    """
+    woman = PROFILES[name][0] in ("Woman","Mara","IconPlayer")
+    darker = name in ("Mara","Zuri","Etta","Tessa","Lina","Nico","Tomas","Man","Ellis","Finn")
+    sheet = Path(__file__).parent/"References"/"AthleteComplexions.jpg"
+    with Image.open(sheet) as reference:
+        w,h = reference.width//2,reference.height//2
+        left,top = int(darker)*w,int(not woman)*h
+        patch = reference.crop((left,top,left+w,top+h)).convert("RGB")
+    # Vertical anchors: chin, lip line, subnasale, pupils, forehead.
+    # Horizontal scale follows the mouth width, nasal wings and eye spacing.
+    layout = {
+        (True,False):  (163, [304,237,195,123,34], [44,44,24,52,52]),
+        (True,True):   (162, [306,242,198,127,34], [43,43,25,53,53]),
+        (False,False): (165, [306,229,185,118,33], [45,45,26,52,52]),
+        (False,True):  (164, [307,236,188,117,34], [44,44,26,52,52]),
+    }
+    cx,source_y,source_width = layout[woman,darker]
+    seam = -.062 if woman else -.072
+    nose = -.039 if woman else -.046
+    anchors = [-.094 if woman else -.104,seam,nose,0,.053]
+    widths = np.array(source_width)/[.023,.023,.012 if woman else .013,.029 if woman else .031,.029 if woman else .031]
+    px = (cx+x*np.interp(y,anchors,widths))*w/320
+    py = np.interp(y,anchors,source_y)*h/320
+    def sample(image):
+        data = np.asarray(image,dtype=float)
+        ix,iy = px.clip(0,w-2).astype(int),py.clip(0,h-2).astype(int)
+        fx=(px.clip(0,w-2)-ix)[:,None];fy=(py.clip(0,h-2)-iy)[:,None]
+        return ((data[iy,ix]*(1-fx)+data[iy,ix+1]*fx)*(1-fy)
+                +(data[iy+1,ix]*(1-fx)+data[iy+1,ix+1]*fx)*fy)
+    sharp = sample(patch)
+    local = sample(patch.filter(ImageFilter.GaussianBlur(w*.019)))
+    broad = sample(patch.filter(ImageFilter.GaussianBlur(w*.080)))
+    mask = (1-smooth(.73,1.22,az))*(1-roots)*smooth(anchors[0],anchors[0]+.016,y)*(1-smooth(.040,.054,y))
+    sockets = np.exp(-((abs(x)-.029)/.019)**4-((y-.006)/.018)**4)
+    nostrils = np.exp(-((abs(x)-.010)/.007)**4-((y-nose)/.005)**2)
+    lips = np.exp(-(x/.024)**6-((y-seam)/.010)**4)
+    # A frontal plate runs out of parallax at the sides. Fade within the
+    # cheek before the projection reaches the ear, brow or a hairline.
+    mask *= (1-smooth(.038,.054,abs(x)))*(1-smooth(.73,1.0,az))
+    mask *= 1-np.exp(-((abs(x)-.032)/.032)**4-((y-.015)/.014)**4)
+    # The closed seam and nostrils are geometric occlusion, not pigmentation.
+    protected = np.maximum.reduce([sockets,nostrils,lips])
+    detail = np.clip((sharp-local)/(local+25),-.24,.24)
+    variation = np.clip((local-broad)/(broad+25),-.12,.12)
+    pixels *= 1+(detail*.41+variation*.23)*(mask*(1-protected))[:,None]
+    # Transfer broad pigment variation separately from illumination. Normalize
+    # chromaticity to cheek skin, so an existing complexion stays recognizable.
+    cheek = np.asarray(patch.crop((int(.63*w),int(.49*h),int(.72*w),int(.57*h))),dtype=float)
+    reference = np.median(cheek.reshape(-1,3),axis=0)
+    chroma = (broad+4)/(reference+4)
+    chroma /= (chroma @ np.array([.30,.59,.11]))[:,None]
+    pixels *= 1 + np.clip(chroma-1,-.15,.15)*(mask*(1-protected)*.78)[:,None]
+    # Keep soft occlusion in the nasal folds, below the lip and around the
+    # orbit. Remove the broad left/right daylight gradient from the plate.
+    local_luma = local @ np.array([.30,.59,.11])
+    broad_luma = broad @ np.array([.30,.59,.11])
+    local_value = np.clip(local_luma / np.maximum(1,broad_luma),.78,1.12)
+    form = (1-smooth(.035,.050,abs(x)))*(1-smooth(.78,1.03,az))
+    form *= (1-sockets)*(1-nostrils)*(1-lips)*smooth(anchors[0],anchors[0]+.019,y)
+    form *= 1-smooth(.017,.031,y)
+    pixels *= 1+((local_value-1)*form*.55)[:,None]
+    # Restoring a little capillary warmth near the cheeks and nose is more
+    # stable at playing distance than sharpening the high frequency map.
+    flush = np.exp(-((abs(x)-.039)/.024)**2-((y+.025)/.020)**2)
+    flush += .43*np.exp(-(x/.012)**2-((y-nose)/.012)**2)
+    pixels *= 1+(flush*mask)[:,None]*[.025,-.014,-.016]
+    # Keep lip pigmentation related to the player's complexion and restore
+    # fine vertical lines, without duplicating the photographed mouth shape.
+    lip_detail = np.clip((sharp-local).mean(1),-14,14)
+    neutral = pixels @ np.array([.30,.59,.11])
+    pigment = neutral[:,None]*[1.18,.94,.90]+lip_detail[:,None]*.32
+    pixels += (pigment-pixels)*(lips*mask*(.31 if woman else .46))[:,None]
+
+
+def groom_undercoat(path):
+    """Directional fibre colour and a feathered perimeter on the cap UV."""
+    rng=np.random.default_rng(9217)
+    w,h=1024,512
+    y,x=np.indices((h,w))
+    t=y/(h-1)
+    phi=2*np.pi*x/w
+    # USD v=1 falls on row zero, the perimeter of the fitted cap.
+    phase=x+8*np.sin(2*phi+3*t)+3*np.sin(11*phi-4*t)+2*np.sin(25*phi+7*t)
+    fine=7*np.sin(phase*1.55)+5*np.sin(phase*.81+2*t)
+    broad=9*np.sin(phase*.22)+6*np.sin(phase*.091+np.cos(phi*4))
+    value=np.uint8(np.clip(204+fine+broad+rng.normal(0,3,(h,w)),0,255))
+    edge=(.035+.016*np.sin(phase*.13)+.009*np.sin(phase*.76)+.008*np.cos(phase*1.35))
+    coverage=smooth(edge-.025,edge+.067,t)
+    alpha=np.uint8(255*coverage)
+    Image.fromarray(np.stack([value,value,value,alpha],axis=-1)).save(path,optimize=True)
+
+
+def strand_ribbon(path):
+    """A small mipmapped strip of tapered fibres shared by all hair cards."""
+    rng=np.random.default_rng(19262)
+    w,h=128,256
+    im=Image.new("RGBA",(w,h))
+    draw=ImageDraw.Draw(im)
+    for _ in range(82):
+        root=rng.uniform(1,w-1); tip=rng.uniform(.66,1)*h
+        phase=rng.random()*2*np.pi; amplitude=rng.uniform(1.0,5.0)
+        shade=int(rng.uniform(124,247))
+        pts=[]
+        for t in np.linspace(0,1,28):
+            width=1-.55*t*t
+            px=w*.5+(root-w*.5)*width+amplitude*np.sin(4*t+phase)
+            pts.append((px,t*tip))
+        draw.line(pts,fill=(shade,shade,shade,int(rng.uniform(140,255))),width=int(rng.integers(1,4)))
+    im.save(path,optimize=True)
+
+
 def bake_skin(name, base, xyz, eye, center, output):
     rgb, height, beard, freckles = LOOKS[name]
     valid = np.isfinite(xyz[:,:,1])
@@ -82,6 +199,7 @@ def bake_skin(name, base, xyz, eye, center, output):
     grain = 1+.105*noise+.074*np.sin(az*265+y*400+.7*np.sin(y*158+az*11))
     undercoat = np.array(rgb)*grain[:,None]
     pixels = base[valid].astype(float)
+    facial_pigment(name,pixels,x,y,az,roots)
     if name == "Luca":
         # The scalp shows through a shaved cut. Follicles make a gradual edge.
         forehead = (abs(x)<.036)&(y>.032)&(y<.05)&(az<.60)
@@ -112,7 +230,7 @@ def bake_skin(name, base, xyz, eye, center, output):
             adjusted[fill] = np.roll(adjusted,step,axis)[fill]
             expanded |= src
         current = expanded
-    Image.fromarray(adjusted).save(output/(f"Court{name}Skin.jpg"),quality=89,subsampling=1,optimize=True)
+    Image.fromarray(adjusted).save(output/(f"Court{name}Skin.jpg"),quality=94,subsampling=0,optimize=True)
 
 
 def hair_colour(source, target, rgb):
@@ -181,13 +299,22 @@ def eyes(source, target, pigment):
         # Leave a little more sclera around each iris and catch the studio
         # light on its corneal surface at close range.
         sample = Image.fromarray(np.uint8(np.clip(base,0,255)))
-        zoom = 1.13
+        zoom = 1.055
         warped = np.array(sample.transform(sample.size,Image.Transform.AFFINE,
             (zoom,0,cx*(1-zoom),0,zoom,cy*(1-zoom)),Image.Resampling.BILINEAR))
         inside = 1-smooth(29,40,r)
         base += (warped-base)*inside[:,:,None]
         highlight = np.exp(-((xx-cx+5.8)/1.6)**2-((yy-cy+7.8)/1.9)**2)
-        base += (224-base)*highlight[:,:,None]*.72
+        base += (210-base)*highlight[:,:,None]*.37
+        # In daylight the pupil contracts. Sample the adjacent iris fibres
+        # into the outer pupil while retaining the original limbal ring.
+        dilation = 1+.34*(1-smooth(6,16,r))
+        sx=np.rint(cx+(xx-cx)*dilation).astype(int).clip(0,base.shape[1]-1)
+        sy=np.rint(cy+(yy-cy)*dilation).astype(int).clip(0,base.shape[0]-1)
+        base += (base[sy,sx]-base)*(1-smooth(12,16,r))[:,:,None]
+        sclera=smooth(25,30,r)*(1-smooth(65,76,r))
+        upper=1-smooth(-25,12,yy-cy)
+        base *= 1-(sclera*(.055+.13*upper))[:,:,None]
     Image.fromarray(np.uint8(np.clip(base,0,255))).save(target,quality=92)
 
 
@@ -206,6 +333,8 @@ def main():
         xyz = raster_head(stage,len(base),eye)
         for name,profile in PROFILES.items():
             if profile[0]==template: bake_skin(name,base,xyz,eye,center,args.players)
+    groom_undercoat(args.players/"GroomUndercoat.png")
+    strand_ribbon(args.players/"GroomFibres.png")
     undercoats(args.players)
     for tone,rgb in [("Hazel",(91,79,48)),("Steel",(74,87,96)),("Moss",(67,81,64)),("Umber",(58,44,36))]:
         eyes(args.players/"AthleteEyes.jpg",args.players/(tone+"Eyes.jpg"),rgb)

@@ -289,6 +289,15 @@ for number in 0..<people {
    case "Skin","CrewSkin","TankSkin","HairRoots","Wristband":
      material.diffuse.contents=tinted("Court"+roster[number]+"Skin.jpg",NSColor(srgbRed:tone,green:tone*0.91,blue:tone*0.82,alpha:1))
      n.isHidden=(id=="TankSkin" && number%4 != 3) || (id=="CrewSkin" && number%4 == 3)
+   case "GroomBase","PonyCore","GroomStrands":
+     let pigment = number == 0 || number == 10 ? NSColor(white:0.56,alpha:1)
+       : [7,12].contains(number) ? NSColor(srgbRed:0.44,green:0.32,blue:0.21,alpha:1)
+       : NSColor(srgbRed:0.23,green:0.16,blue:0.12,alpha:1)
+     material.diffuse.contents=pigment
+     if id != "PonyCore" {
+       material.transparent.contents=input.appendingPathComponent(id=="GroomBase" ? "GroomUndercoat.png" : "GroomFibres.png")
+       material.transparencyMode = .aOne
+     }
    case "Hair":
      n.isHidden = roster[number]=="Luca"
      let texture = NSImage(contentsOf:input.appendingPathComponent(hairMaps[number]))!
@@ -323,7 +332,7 @@ for number in 0..<people {
    case "Braids","CroppedCurls":material.diffuse.contents=NSColor(srgbRed:0.12,green:0.09,blue:0.08,alpha:1)
    case "Shoe":material.diffuse.contents=input.appendingPathComponent("CourtShoes.jpg")
    case "Sock":material.diffuse.contents=NSColor(white:0.79,alpha:1)
-   case "Collar","SleeveEdge","CollarEdge","Headband":material.diffuse.contents=NSColor(white:0.83,alpha:1); n.isHidden=number%4 != 0
+   case "Collar","Placket","PoloButtons","SleeveEdge","CollarEdge","Headband":material.diffuse.contents=NSColor(white:0.83,alpha:1); n.isHidden=number%4 != 0
    case "Visor":material.diffuse.contents=palette[number%8];n.isHidden = ![0,8].contains(number)
    default:n.isHidden=true
    }

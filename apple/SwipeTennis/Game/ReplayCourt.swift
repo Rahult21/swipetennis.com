@@ -152,6 +152,8 @@ enum ReplayAngle: String, CaseIterable {
   private var restingCoin: CourtPoint3D?
   private let impression: ModelEntity
   private let ball: ModelEntity
+  private var portraitBackdrop: ModelEntity?
+  private static var portraitCourtMap: TextureResource?
   private let shadow: ModelEntity
   private var players: [ReplayAthlete]
   var hasFittedPlayers: Bool { players.allSatisfy(\.usesAnatomicalMesh) }
@@ -217,21 +219,23 @@ enum ReplayAngle: String, CaseIterable {
       rim.look(at:[4,0,12],from:[19,15,-7],relativeTo:nil)
       court.addChild(rim)
     }
-    if #available(iOS 18, *) {
-      // Fit the shadow map to the playable court. Seat instances and the
-      // distant skyline contribute no extra shadow passes.
-      sun.shadow = .init(shadowProjection:.fixed(zNear:0.1,zFar:65,orthographicScale:studio ? 8 : 39),
-                         depthBias:0.9)
-    } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
-    sun.look(at: [4,0,12], from: lightPosition, relativeTo: nil)
+    if !studio {
+      if #available(iOS 18, *) {
+        // Fit the shadow map to the playable court. The portrait uses the
+        // diffuse skylight and the fitted face normals at much closer range.
+        sun.shadow = .init(shadowProjection:.fixed(zNear:0.1,zFar:65,orthographicScale:39),
+                           depthBias:0.9)
+      } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
+    }
+    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-3,8,16] : lightPosition, relativeTo: nil)
     court.addChild(sun)
     if studio {
       court.addChild(scenery)
       box([4,-0.055,24],[14,0.1,12],UIColor(red:0.18,green:0.28,blue:0.28,alpha:1))
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = 950
-      fill.light.color = UIColor(red:1,green:0.94,blue:0.88,alpha:1)
+      fill.light.intensity = 1200
+      fill.light.color = UIColor(red:0.93,green:0.97,blue:1,alpha:1)
       fill.look(at:[4,1,24],from:[6,5,19],relativeTo:nil)
       court.addChild(fill)
       players[1].root.isEnabled = false
@@ -773,7 +777,21 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func portraitCamera(azimuth: Float, closeUp: Bool = false) {
+    portraitBackdrop?.isEnabled = closeUp
     if closeUp, let eyes = players[0].eyeCenter {
+      if portraitBackdrop == nil {
+        if Self.portraitCourtMap == nil, let image = UIImage(named:"PortraitCourt")?.cgImage {
+          Self.portraitCourtMap = try? TextureResource.generate(from:image,options:.init(semantic:.color))
+        }
+        if let map = Self.portraitCourtMap {
+          var material = UnlitMaterial()
+          material.color = .init(tint:.white,texture:.init(map))
+          let plate = ModelEntity(mesh:.generatePlane(width:4.5,height:3),materials:[material])
+          plate.position = [0,0,-5]
+          camera.addChild(plate)
+          portraitBackdrop = plate
+        }
+      }
       let target = eyes + CourtPoint3D(0,-0.036,0)
       camera.camera.fieldOfViewInDegrees = 17
       camera.look(at:target,from:target+[1.31*sin(azimuth),0.036,-1.31*cos(azimuth)],relativeTo:nil)

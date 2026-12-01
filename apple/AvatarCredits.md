@@ -4,7 +4,9 @@ The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman 
 
 The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All twenty players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
 
-Asha wears a tied ponytail, and Theo wears a short crop with a swept fringe. Mara has a wider jaw and a wrapped bun. Ilan wears the side-swept `short04` cut, and Nico wears tapered `afro01` curls. The Icon player has a separately sculpted face and shoulder-length waves fitted from `bob01`. The bun, hair ties and individual wave overlays use original geometry. The converter generates the strand textures for the bun and wave overlays.
+The roster groom follows each fitted scalp. Tapered strands, curls and flyaways bend with the crown and ponytail joints. Asha has a long tied style, Mara a shorter curled ponytail, and the Icon player a swept-back ponytail. The men wear individual short cuts ranging from Luca’s buzz to Finn’s copper curls.
+
+The playable heads use the fitted skin UVs and original generated complexion studies in `Tools/References/AthleteComplexions.jpg`. The bake transfers local pigment and pore contrast while preserving each player’s skin tone. The defocused outdoor court in the locker portrait is an original generated background.
 
 The converter also uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `male_casualsuit06`, facial cards and masked skin textures. It builds the tank, binding, skort, visor, headband, wristbands and polo trim during conversion. Skin and garments share corrective joints at quarter intervals around the shoulders, elbows, hips and knees. The sleeves use the original clothing mask and a tapered underlap at the cuff. The waistband sits inside the moving shirt, and overlapping skin below the shorts and socks keeps the flexing legs covered. The brow and cheek joints carry facial expressions through live play and replay.
 
@@ -15,24 +17,24 @@ The two reference reels each feature ten players. For each one, the artists’ b
 | Woman | Reference | Height | Shape or styling in the game |
 | --- | --- | ---: | --- |
 | Asha | Martina Hingis | 169 | Compact frame, narrow shoulders and tied hair |
-| Mara | Serena Williams | 176 | Strong shoulders and thighs, wrapped bun |
-| Icon player | Steffi Graf | 175 | Long legs, tapered face and loose dark waves |
-| Etta | Evonne Goolagong | 171 | Light shoulders, long legs and a short curly cut |
+| Mara | Serena Williams | 176 | Strong shoulders and thighs, compact curly ponytail |
+| Icon player | Steffi Graf | 175 | Long legs, tapered face and a dark swept ponytail |
+| Etta | Evonne Goolagong | 171 | Light shoulders, long legs and a short curly ponytail |
 | Zuri | Venus Williams | 183 | Long limbs and a trailing braided ponytail |
 | Lina | Monica Seles | 177 | Strong rib cage and a compact tied silhouette |
 | Bea | Billie Jean King | 165 | Compact stance, broad jaw and sports glasses |
 | Sylvie | Chris Evert | 168 | Narrow silhouette, honey-coloured tied hair |
-| Tessa | Martina Navratilova | 173 | Developed shoulders, left racket arm and ash-brown bun |
-| Faye | Margaret Court | 174 | Long-legged frame, broad upper back and auburn waves |
+| Tessa | Martina Navratilova | 173 | Developed shoulders, left racket arm and ash-brown ponytail |
+| Faye | Margaret Court | 174 | Long-legged frame, broad upper back and tied auburn waves |
 
 | Man | Reference | Height | Shape or styling in the game |
 | --- | --- | ---: | --- |
 | Theo | Novak Djokovic | 190 | Lean torso, long legs and dark crop |
 | Ilan | Roger Federer | 188 | Balanced shoulders and hips, chestnut side sweep |
 | Nico | Rafael Nadal | 187 | Developed left arm and thighs, headband |
-| Emil | Björn Borg | 185 | Slim trunk, strong legs and collar-length fair hair |
+| Emil | Björn Borg | 185 | Slim trunk, strong legs and a fair swept crop |
 | Anton | Ivan Lendl | 195 | Tall torso, long limbs and angular jaw |
-| Luca | Andre Agassi | 185 | Compact legs, strong upper back and shaved scalp |
+| Luca | Andre Agassi | 185 | Compact legs, strong upper back and a close buzz cut |
 | Finn | John McEnroe | 189 | Lean build, left racket arm and copper curls |
 | Remy | Jimmy Connors | 182 | Compact lower body, left racket arm and dark cropped hair |
 | Tomas | Pete Sampras | 193 | Broad shoulders, long legs and close dark curls |
@@ -55,6 +57,7 @@ python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players "$fitted"
 cp "$fitted/MaraKnot.jpg" "$fitted/IconWaves.png" apple/SwipeTennis/Players/
 python3 apple/Tools/sculpt_tour_roster.py "$fitted" apple/SwipeTennis/Players
 python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
+python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players
 python3 apple/generate_project.py

@@ -137,8 +137,8 @@ class Sculpt:
         chin = np.exp(-((y-(eye-.080))/.044)**2)*front
         cheeks = np.exp(-((y-(eye-.035))/.026)**2)*smooth(.018,.047,abs(x))*front
         nose = np.exp(-(x/.021)**2-((y-eye+.030)/.043)**2)*front
-        out[:,0] += x*(jaw*chin+.19*cheek*cheeks)
-        out[:,2] -= .021*cheek*cheeks+.012*jaw*chin+.028*cheek*nose
+        out[:,0] += x*(jaw*chin+.10*cheek*cheeks)
+        out[:,2] -= .012*cheek*cheeks+.012*jaw*chin+.008*cheek*nose
         spacing, lid, brow, cheek_width, wings, tip, mouth, length, chin_tip, angle = np.array(FEATURES[self.name])*.001
         side = np.tanh(x/.012)
         def region(ax, ay, width, height):
@@ -150,9 +150,9 @@ class Sculpt:
         lips = region(.017,a["upperLip"][1],.026,.019)
         mandible = region(.047,eye-.087,.036,.036)
         lower_chin = region(0,eye-.106,.037,.030)
-        out[:,0] += side*(spacing*orbit+cheek_width*midface+wings*ala+mouth*lips+angle*mandible)
-        out[:,1] += lid*orbit+brow*(abs(x)-a["browR"][0])/.026*brow_zone-length*lower_chin
-        out[:,2] -= tip*nose+chin_tip*lower_chin+.45*cheek_width*midface
+        out[:,0] += side*(spacing*orbit+.57*cheek_width*midface+.68*wings*ala+.70*mouth*lips+angle*mandible)
+        out[:,1] += lid*orbit+.68*brow*(abs(x)-a["browR"][0])/.026*brow_zone-length*lower_chin
+        out[:,2] -= .62*tip*nose+chin_tip*lower_chin+.26*cheek_width*midface
         # Sculpt in metres around the orbital and lip landmarks. Use the same
         # continuous displacement for the skin, eyelids, teeth and facial rig.
         # The hairline, ears and back of the skull retain their fitted shape.
@@ -162,26 +162,37 @@ class Sculpt:
             female = self.profile[0] in ("Woman","Mara","IconPlayer")
             cheekbone = region(.061, eye-.023, .040, .045)
             jawline = region(.056, eye-.073, .034, .036)
-            muzzle = region(.010, a["upperLip"][1]+.009, .042, .024)
-            bridge = region(0, eye-.016, .011, .030)
-            smile_corner = region(.022, a["upperLip"][1]-.005, .009, .015)
-            out[:,0] -= side*((.0070 if female else .0030)*cheekbone
-                              + (.0082 if female else .0020)*jawline
-                              + (.0019 if female else .0010)*ala)
-            out[:,1] += .0025*cheekbone + .0050*smile_corner
-            out[:,2] += .0032*muzzle + .0020*smile_corner
-            out[:,2] -= .0026*bridge + (.0015 if female else .0040)*lower_chin
-            # Open the palpebral fissure around the eye centre without
-            # separating the eye and lid surfaces. Compress the lip volume
-            # around its own axis, leaving the philtrum and chin independent.
-            eye_opening = region(abs(a["eyeR"][0]), eye, .023, .018)
-            out[:,1] += (y-eye)*.20*eye_opening
-            out[:,0] += side*(abs(x)-abs(a["eyeR"][0]))*.09*eye_opening
-            lip_y = a["upperLip"][1]-.004
-            lip_shape = region(0, lip_y, .034, .017)
-            out[:,1] -= (y-lip_y)*.29*lip_shape
-            out[:,2] += .0034*lip_shape
-            out[:,0] += side*.0015*smile_corner
+            # The upperLip joint pivots at the philtrum. Locate the visible
+            # vermilion seam on the fitted skin rather than at that pivot.
+            seam = eye - (.062 if female else .072)
+            lip_center = region(0, seam, .032, .022)
+            commissure = region(.023, seam, .010, .014)
+            bridge = region(0, eye-.015, .013, .032)
+            out[:,0] -= side*((.0058 if female else .0024)*cheekbone
+                              + (.0063 if female else .0018)*jawline)
+            # Ease the cheekbone into the lower cheek. The original narrow
+            # jaw and separately raised zygoma otherwise leave a sharp hollow
+            # when the face turns into profile.
+            buccal = region(.052,eye-.054,.029,.030)
+            out[:,0] += side*.0025*buccal
+            out[:,2] -= .0028*buccal
+            out[:,1] += .0010*cheekbone
+            out[:,2] -= .0018*bridge + (.0020 if female else .0032)*lower_chin
+            # Flatten lip roll and keep a continuous transition into the
+            # chin and philtrum. A broad field keeps both corners relaxed.
+            out[:,1] -= (y-seam)*(.44 if female else .53)*lip_center
+            out[:,2] += (.0048 if female else .0054)*lip_center
+            out[:,0] += side*.0018*commissure
+            out[:,1] += .0008*commissure
+            orbit_lid = region(abs(a["eyeR"][0]), eye, .025, .021)
+            out[:,1] += (y-eye)*.11*orbit_lid
+            if surface == "Eyes":
+                out[:,2] += .00065
+            # A gentle taper from bridge to tip, respecting the player's
+            # individual alar width and the fold at the base of each nostril.
+            sidewall = region(.009,eye-(.031 if female else .037),.008,.013)
+            out[:,0] -= side*.0012*sidewall
+            out[:,2] += .0009*region(0,eye-(.036 if female else .041),.010,.009)
         if surface in ("Hair","HairTie","Knot","Waves") or surface.startswith("lock") or surface.startswith("tail"):
             back = smooth(a["head"][2]+.012,a["head"][2]+.080,z)
             below = np.maximum(0,eye+.045-y)
@@ -201,6 +212,76 @@ class Sculpt:
         # scalp-to-outsole reference length, without including hair or a visor.
         out[:,1] -= self.sole
         return out*(1.80/(self.scalp-self.sole))
+
+
+def join_neck_normals(stage, eye):
+    """Match normals where the fitted head meets both selectable necklines."""
+    entries = {}
+    fields = {}
+    for name in ("Skin","TankSkin","CrewSkin"):
+        mesh = UsdGeom.Mesh.Get(stage,"/Athlete/"+name)
+        points = np.asarray(mesh.GetPointsAttr().Get())
+        normals = np.array(mesh.GetNormalsAttr().Get())
+        fields[name] = mesh,normals
+        neck = (points[:,1]>eye-.156)&(points[:,1]<eye-.063)&(abs(points[:,0])<.112)
+        for i in np.flatnonzero(neck):
+            entries.setdefault(tuple(np.round(points[i],5)),{}).setdefault(name,[]).append(i)
+    for parts in entries.values():
+        if "Skin" not in parts or len(parts)<2: continue
+        # Crew and tank duplicate the same skin on the torso side of the
+        # cut. Give that side the same contribution as the head.
+        head = fields["Skin"][1][parts["Skin"]].mean(0)
+        torso = np.mean([fields[name][1][ids].mean(0) for name,ids in parts.items() if name!="Skin"],axis=0)
+        common = head+torso
+        common /= max(1e-10,np.linalg.norm(common))
+        for name,ids in parts.items(): fields[name][1][ids] = common
+    for mesh,normals in fields.values():
+        mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals.astype('f')))
+
+
+def refine_eyes(stage):
+    """Round the polygonal eye surface while retaining each iris UV island."""
+    mesh = UsdGeom.Mesh.Get(stage,"/Athlete/Eyes")
+    pts = np.asarray(mesh.GetPointsAttr().Get())
+    norm = np.asarray(mesh.GetNormalsAttr().Get())
+    st = UsdGeom.PrimvarsAPI(mesh).GetPrimvar("st")
+    uv = np.asarray(st.Get())
+    faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+    # Each globe is rigidly bound to its own gaze joint. Fit its centre
+    # separately so the new vertices follow the original optical surface.
+    binding = UsdSkel.BindingAPI(mesh)
+    indices = np.asarray(binding.GetJointIndicesPrimvar().Get()).reshape(-1,4)
+    centers = {}
+    for joint in np.unique(indices[:,0]):
+        points = pts[indices[:,0]==joint]
+        system = np.column_stack([2*points,np.ones(len(points))])
+        centers[joint] = np.linalg.lstsq(system,(points*points).sum(1),rcond=None)[0][:3]
+    positions,normals,coords,bones = list(pts),list(norm),list(uv),list(indices)
+    edges,refined = {},[]
+    def midpoint(i,j):
+        key = tuple(sorted((i,j)))
+        if key not in edges:
+            center = centers[indices[i,0]]
+            a,b = pts[i]-center,pts[j]-center
+            direction = (a+b)/np.linalg.norm(a+b)
+            radius = .5*(np.linalg.norm(a)+np.linalg.norm(b))
+            edges[key] = len(positions)
+            positions.append(center+direction*radius)
+            normals.append(direction)
+            coords.append((uv[i]+uv[j])*.5)
+            bones.append(indices[i])
+        return edges[key]
+    for a,b,c in faces:
+        ab,bc,ca = midpoint(a,b),midpoint(b,c),midpoint(c,a)
+        refined.extend(((a,ab,ca),(ab,b,bc),(ca,bc,c),(ab,bc,ca)))
+    mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(np.asarray(positions,dtype='f')))
+    mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(np.asarray(normals,dtype='f')))
+    st.Set(Vt.Vec2fArray.FromNumpy(np.asarray(coords,dtype='f')))
+    mesh.GetFaceVertexCountsAttr().Set(Vt.IntArray.FromNumpy(np.full(len(refined),3,dtype='i')))
+    mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(np.asarray(refined,dtype='i').ravel()))
+    binding.GetJointIndicesPrimvar().Set(Vt.IntArray.FromNumpy(np.asarray(bones,dtype='i').ravel()))
+    weights = np.zeros((len(bones),4),dtype='f');weights[:,0] = 1
+    binding.GetJointWeightsPrimvar().Set(Vt.FloatArray.FromNumpy(weights.ravel()))
 
 
 def bake(name, src, dst):
@@ -223,6 +304,7 @@ def bake(name, src, dst):
         stage.Flatten().Export(str(path))
         stage = Usd.Stage.Open(str(path))
         rig = UsdSkel.Skeleton.Get(stage,"/Athlete/Rig")
+        refine_eyes(stage)
         author(stage,name,anchors,scalp,{tag:i for i,tag in enumerate(tags)})
         bind = base.copy()
         for i,tag in enumerate(tags):
@@ -250,6 +332,7 @@ def bake(name, src, dst):
             n=sum(np.cross(cols[(i+1)%3],cols[(i+2)%3])*normals[:,i,None] for i in range(3))
             n /= np.maximum(1e-12,np.linalg.norm(n,axis=1)[:,None])
             mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(n.astype('f')))
+        join_neck_normals(stage,bind[tags.index("eyeR"),3,1])
         stage.GetRootLayer().Save()
         package = Path(folder)/dst.name
         if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(path)), str(package)): raise RuntimeError(name)

@@ -56,8 +56,11 @@ struct KitPreview: UIViewRepresentable {
     performance.update(game:game,dt:0,reduceMotion:true)
     if let frame = performance.frame {
       var pose = frame.near
-      pose.smile = SIMD2(repeating:0.48)
-      pose.gaze = .zero
+      pose.jawOpen = 0
+      pose.lipRound = 0
+      pose.focus = 0
+      pose.smile = SIMD2(repeating:0.30)
+      pose.gaze = closeUp ? [0.12,0.035] : .zero
       let portrait = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
       view.draw(portrait,angle:.neutral,reduceMotion:true,powerBeat:nil)
     }

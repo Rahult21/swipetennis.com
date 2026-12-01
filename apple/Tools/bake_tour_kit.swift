@@ -53,3 +53,27 @@ for name in ["Saltline Club", "Cay Current", "Clay Finch", "Iris Relay", "Vesper
   CGImageDestinationAddImage(writer,ctx.makeImage()!,[kCGImageDestinationLossyCompressionQuality:0.91] as CFDictionary)
   precondition(CGImageDestinationFinalize(writer))
 }
+
+// Neutral woven fabric for the default tops, bands and visor. The small
+// cross-knit breaks up highlights without putting garment-atlas shadows
+// across unrelated UVs.
+do {
+  let size = 512
+  var pixels = [UInt8](repeating:0,count:size*size)
+  for row in 0..<size {
+    for col in 0..<size {
+      let x = 2 * Double.pi * Double(col) / Double(size)
+      let y = 2 * Double.pi * Double(row) / Double(size)
+      let knit = 3.2*cos(92*x+0.65*sin(84*y)) + 2.4*cos(84*y) + 1.3*sin(31*x+17*y)
+      pixels[row*size+col] = UInt8((242+knit).rounded())
+    }
+  }
+  let data = Data(pixels) as CFData
+  let image = CGImage(width:size,height:size,bitsPerComponent:8,bitsPerPixel:8,bytesPerRow:size,
+    space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGBitmapInfo(rawValue:0),provider:CGDataProvider(data:data)!,
+    decode:nil,shouldInterpolate:true,intent:.defaultIntent)!
+  let output = folder.appendingPathComponent("TourWeave.jpg")
+  let writer = CGImageDestinationCreateWithURL(output as CFURL,UTType.jpeg.identifier as CFString,1,nil)!
+  CGImageDestinationAddImage(writer,image,[kCGImageDestinationLossyCompressionQuality:0.93] as CFDictionary)
+  precondition(CGImageDestinationFinalize(writer))
+}

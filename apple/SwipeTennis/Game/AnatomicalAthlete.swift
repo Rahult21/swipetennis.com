@@ -248,76 +248,43 @@ import UIKit
       image = kit.model.meshName+"Skin.jpg"
       if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
-      if surface == "Skin", let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
-      mat.specular = .init(floatLiteral:0.35)
+      if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
+      mat.specular = .init(floatLiteral:0.27)
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none
+      mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? 0.72 : 0.89))
       mat.opacityThreshold = 0.32
     case "SportsFrames":
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
       mat.roughness = .init(floatLiteral:0.38)
-    case "Braids","CroppedCurls":
-      color = name == "Braids" ? UIColor(red:0.095,green:0.073,blue:0.063,alpha:1)
-                              : UIColor(red:0.13,green:0.097,blue:0.080,alpha:1)
-      mat.roughness = .init(floatLiteral:0.78)
-      mat.specular = .init(floatLiteral:0.22)
-      mat.faceCulling = .none
-    case "SideSweep":
-      image = kit.model.rawValue+"Sweep.jpg"
-      mat.roughness = .init(floatLiteral:0.78)
-      mat.specular = .init(floatLiteral:0.17)
-      mat.faceCulling = .none
-    case "CurlUndercoat","FeatheredBase":
-      image = name == "CurlUndercoat" ? "CroppedCoils.jpg" : "FeatheredGold.jpg"
-      mat.roughness = .init(floatLiteral:0.82)
-      mat.specular = .init(floatLiteral:0.17)
-      mat.faceCulling = .none
-    case "FeatheredLocks":
-      image = "WheatWaves.png"
-      mat.blending = .transparent(opacity:.init(floatLiteral:1))
-      mat.opacityThreshold = 0.18
-      mat.roughness = .init(floatLiteral:0.72)
-      mat.faceCulling = .none
-    case "Hair":
-      switch kit.model.template {
-      case .iconPlayer:
-        image = "IconPlayerHair.png"
-        color = UIColor(red:1,green:0.89,blue:0.77,alpha:1)
-      case .mara:
-        image = "WomanHair.png"
-        color = UIColor(red:0.48,green:0.34,blue:0.27,alpha:1)
-      case .nico: image = "NicoHair.png"
-      case .ilan: image = "IlanHair.png"
-      default: image = body+"Hair.png"
-      }
+    case "GroomBase","PonyCore","GroomStrands","Braids":
+      let rgb: (Int,Int,Int)
       switch kit.model {
-      case .sylvie: image = "HoneyStrands.png"
-      case .finn: image = "CopperStrands.png"
-      case .faye: image = "AuburnStrands.png"; color = .white
-      case .tessa: image = "AshStrands.png"; color = .white
-      case .luca: hidden = true
-      default: break
+      case .woman: rgb = (65,43,34)
+      case .mara, .zuri: rgb = (48,35,31)
+      case .iconPlayer, .bea: rgb = (79,54,41)
+      case .etta, .nico, .tomas: rgb = (51,40,35)
+      case .lina, .ilan, .remy: rgb = (69,48,34)
+      case .sylvie, .emil: rgb = (129,99,69)
+      case .tessa, .luca: rgb = (106,85,68)
+      case .faye, .finn: rgb = (110,62,43)
+      case .man, .anton: rgb = (62,50,43)
+      case .ellis: rgb = (99,66,47)
       }
-      mat.roughness = .init(floatLiteral:kit.model.template == .nico ? 0.84 : 0.64)
-      mat.specular = .init(floatLiteral:kit.model.template == .nico ? 0.12 : 0.25)
-      mat.blending = .transparent(opacity:.init(floatLiteral:1))
+      let strands = name == "GroomStrands"
+      let brightness: CGFloat = strands ? 1.32 : (name == "GroomBase" ? 1.23 : 0.97)
+      color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
+                      blue:CGFloat(rgb.2)*brightness/255,alpha:1)
+      mat.roughness = .init(floatLiteral:strands ? 0.59 : 0.71)
+      mat.specular = .init(floatLiteral:strands ? 0.20 : 0.17)
       mat.faceCulling = .none
-      mat.opacityThreshold = kit.model.template == .iconPlayer ? 0.18 : 0.37
-    case "Waves":
-      image = kit.model == .faye ? "AuburnWaves.png" : "IconWaves.png"
-      mat.roughness = .init(floatLiteral:0.69)
-      mat.specular = .init(floatLiteral:0.20)
-      mat.faceCulling = .none
-      mat.blending = .transparent(opacity:.init(floatLiteral:0.86))
-      mat.opacityThreshold = 0.12
-    case "Knot":
-      image = kit.model == .lina ? "LinaKnot.jpg" : kit.model == .tessa ? "TessaKnot.jpg" : "MaraKnot.jpg"
-      mat.roughness = .init(floatLiteral:0.72)
-      mat.specular = .init(floatLiteral:0.19)
-    case "HairTie":
-      color = kit.model.template == .mara ? UIColor(red:0.24,green:0.12,blue:0.17,alpha:1) : UIColor(white:0.12,alpha:1)
-      mat.roughness = .init(floatLiteral:0.92)
+      if strands || name == "GroomBase" {
+        image = strands ? "GroomFibres.png" : "GroomUndercoat.png"
+        let coverage: Float = !strands && kit.model == .luca ? 0.30 : 1
+        mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
+        mat.opacityThreshold = strands ? 0.23 : 0.10
+      }
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
       mat.roughness = .init(floatLiteral:0.95)
@@ -329,9 +296,11 @@ import UIKit
       case .iconPlayer, .lina, .remy, .ilan: image = "HazelEyes.jpg"
       case .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
       }
-      mat.roughness = .init(floatLiteral:0.20)
-      mat.clearcoat = .init(floatLiteral:0.6)
-      mat.clearcoatRoughness = .init(floatLiteral:0.16)
+      color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
+      mat.roughness = .init(floatLiteral:0.28)
+      mat.specular = .init(floatLiteral:0.23)
+      mat.clearcoat = .init(floatLiteral:0.16)
+      mat.clearcoatRoughness = .init(floatLiteral:0.23)
     case "Shoe": image = kit.shoe.texture
     case "Sock":
       color = UIColor(white:0.90,alpha:1)
@@ -345,7 +314,8 @@ import UIKit
       hidden = name == "Shorts" ? kit.skort : !kit.skort
     case "Tank","TankBinding":
       hidden = kit.shirt != .sleeveless
-      color = name == "TankBinding" ? kit.color.tint.sidePanelTint : kit.color.tint
+      color = kit.color.tint
+      image = "TourWeave.jpg"
       mat.roughness = .init(floatLiteral:0.88)
     case "SidePanel":
       hidden = kit.shirt == .sleeveless
@@ -354,19 +324,30 @@ import UIKit
     case "Shirt","Sleeves":
       color = kit.color.tint; image = "CourtKit.jpg"
       hidden = kit.shirt == .sleeveless
-    case "Collar","CollarEdge":
+    case "PoloButtons":
+      color = UIColor(white:0.81,alpha:1)
+      hidden = kit.shirt != .polo
+      mat.faceCulling = .none
+    case "Collar","CollarEdge","Placket":
+      image = "TourWeave.jpg"
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
     case "SleeveEdge":
       color = kit.color == .white ? UIColor(red:0.12,green:0.30,blue:0.25,alpha:1) : UIColor(white:0.92,alpha:1)
       hidden = kit.shirt != .polo
-    case "Headband": hidden = kit.prop == .plain
-    case "Visor": color = kit.color.tint; hidden = kit.prop != .visor
+    case "Headband":
+      image = "TourWeave.jpg"
+      hidden = kit.prop == .plain
+    case "Visor":
+      image = "TourWeave.jpg"
+      color = UIColor(white:0.96,alpha:1)
+      hidden = kit.prop != .visor
+      mat.faceCulling = .none
     default: break
     }
     if let outfit = kit.outfit, ["Tank","Shirt","Skort"].contains(name) { image = "Knit-"+outfit.rawValue+".jpg" }
     mat.baseColor = .init(tint:color,texture:image.flatMap(texture))
-    if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge"].contains(name) { mat.faceCulling = .none }
+    if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge","Placket"].contains(name) { mat.faceCulling = .none }
     if ["Shirt","SidePanel","Sleeves","Shorts","Liner"].contains(name), let normal = texture("CourtKitNormal.jpg") {
       mat.normal = .init(texture:normal)
     }
@@ -575,13 +556,13 @@ import UIKit
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
-        rotation:head*simd_quatf(angle:-p.jawOpen*0.20,axis:[1,0,0]))
-    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,p.jawOpen*0.002+(p.smile.x+p.smile.y)*0.0008,-p.lipRound*0.005)
+        rotation:head*simd_quatf(angle:0.021-p.jawOpen*0.221,axis:[1,0,0]))
+    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.00045+p.jawOpen*0.0025+(p.smile.x+p.smile.y)*0.0005,-p.lipRound*0.005)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
-      let rest = max(0.025,min(0.24,0.065+gaze.y*0.16+0.050*p.focus))
+      let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))
       let closure = rest+(1-rest)*p.blink
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
           rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))
@@ -594,7 +575,7 @@ import UIKit
       let smile = p.smile[right ? 1 : 0]
       let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*max(p.reactionFist,smile)
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0055,0.007,-0.001)*smile
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0045,0.004,0.0005)*smile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
@@ -608,7 +589,7 @@ import UIKit
     let tipSway = SIMD2<Float>(tipWind.x,-tipWind.z)
     let crown, tied, tipBend: Float
     switch hairStyle {
-    case .mara: (crown,tied,tipBend) = (0.11,0.15,0.085)
+    case .mara: (crown,tied,tipBend) = (0.08,0.39,0.31)
     case .iconPlayer: (crown,tied,tipBend) = (0.09,0.37,0.34)
     case .man: (crown,tied,tipBend) = (0.24,0,0)
     case .ilan: (crown,tied,tipBend) = (0.32,0,0)
@@ -628,7 +609,7 @@ import UIKit
     // The tie still turns with the head, and the free length can swing out.
     let down = SIMD3<Float>(0,-1,0)
     let gravity = simd_quatf(from:head.act(down),to:down)
-    let hang = hairStyle == .woman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,0.48)*head : head
+    let hang = hairStyle.isWoman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,0.48)*head : head
     let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))

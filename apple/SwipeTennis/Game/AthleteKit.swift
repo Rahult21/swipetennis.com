@@ -116,7 +116,7 @@ struct AthleteKit {
 
   static func tour(_ model: AthleteModel) -> Self {
     if model == .iconPlayer {
-      return Self(bottomColor:.white,skort:true,skinTone:.honey,model:model,shirt:.polo,color:.white,prop:.plain)
+      return Self(bottomColor:.white,skort:true,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.visor)
     }
     let dress = model.isWoman
     let tone: SkinTone
@@ -128,21 +128,16 @@ struct AthleteKit {
     default: tone = .bronze
     }
     let outfit: MatchOutfit
-    let headwear: KitProp
     switch model {
-    case .woman, .mara: (outfit,headwear) = (.cay,.plain)
-    case .zuri: (outfit,headwear) = (.iris,.plain)
-    case .etta, .sylvie: (outfit,headwear) = (.saltline,model == .sylvie ? .visor : .plain)
-    case .lina, .faye: (outfit,headwear) = (.navy,model == .lina ? .band : .plain)
-    case .bea, .tessa: (outfit,headwear) = (.ember,.plain)
-    case .emil, .tomas: (outfit,headwear) = (.saltline,.plain)
-    case .anton: (outfit,headwear) = (.iris,.plain)
-    case .nico, .ellis: (outfit,headwear) = (.ember,model == .nico ? .band : .plain)
-    case .finn, .remy: (outfit,headwear) = (.cay,model == .finn ? .band : .plain)
-    default: (outfit,headwear) = (.navy,.plain)
+    case .woman, .mara, .finn, .remy: outfit = .cay
+    case .etta, .sylvie, .emil, .tomas: outfit = .saltline
+    case .zuri, .anton: outfit = .iris
+    case .bea, .tessa, .nico, .ellis: outfit = .ember
+    default: outfit = .navy
     }
+    let headwear: KitProp = dress ? .visor : (model == .nico || model == .finn ? .band : .plain)
     return Self(bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
-                skort:dress,skinTone:tone,model:model,shirt:model == .nico ? .sleeveless : outfit.cut,
+                skort:dress,skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
                 color:outfit.color,prop:headwear)
   }
 }
@@ -219,7 +214,7 @@ struct LockerRoom: View {
         }
         Group {
           if visible {
-            KitPreview(azimuth:angle == .face ? 0 : angle.radians+orbit+Float(drag)*0.012, closeUp:angle == .face) { image in
+            KitPreview(azimuth:angle == .face ? 0.34 : angle.radians+orbit+Float(drag)*0.012, closeUp:angle == .face) { image in
               portrait = angle == .face ? image : nil
               renderedKit = selection
             }
