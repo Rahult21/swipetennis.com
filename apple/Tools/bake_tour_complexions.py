@@ -189,6 +189,57 @@ def facial_pigment(name, pixels, x, y, az, roots):
     pixels += (pigment-pixels)*(lips*mask*(.31 if woman else .46))[:,None]
 
 
+# Sheer lip stain (red, green, blue multipliers), cheek colour and lid
+# definition. Pigment modifies existing skin detail under the court lights.
+COURT_MAKEUP = {
+    "Woman": ((1.11,.91,1.04),.80,.74), "Mara": ((1.12,.90,1.12),.95,.84),
+    "IconPlayer": ((1.10,.94,1.03),.77,.70), "Etta": ((1.12,.90,1.09),.85,.87),
+    "Zuri": ((1.13,.91,1.13),.98,.82), "Lina": ((1.12,.93,1.02),.90,.69),
+    "Bea": ((1.09,.91,1.06),.72,.76), "Sylvie": ((1.08,.94,1.03),.67,.61),
+    "Tessa": ((1.13,.92,1.04),.87,.74), "Faye": ((1.11,.92,1.07),.81,.72),
+}
+
+
+def lip_coverage(x, y, skin):
+    # Follow the vermilion boundary in the fitted albedo. This retains the
+    # Cupid's bow and narrows naturally into the commissures during a smile.
+    red = skin[:,0]-2*skin[:,1]+skin[:,2]
+    outline = (1-smooth(.018,.025,abs(x)))*smooth(-.076,-.070,y)*(1-smooth(-.055,-.049,y))
+    return smooth(18,54,red)*outline
+
+
+def court_makeup(name, pixels, skin, x, y, az, roots):
+    stain, blush, definition = COURT_MAKEUP[name]
+    front = (1-smooth(1.12,1.49,az))*(1-roots)
+    side = abs(x)
+    # A feathered diagonal from the apple of the cheek toward the temple.
+    cheek_y = -.031+.30*(side-.039)
+    cheek = np.exp(-((side-.043)/.022)**2-((y-cheek_y)/.015)**2)*front
+    pixels *= 1+(cheek*blush)[:,None]*[.056,-.026,.005]
+    # A wash of warm taupe above the moving upper lid. The actual lashes
+    # supply the sharp edge, so blinking cannot expose a second painted lash.
+    arch = .006+.006*(1-np.minimum(1,((side-.030)/.020)**2))
+    lid = np.exp(-((side-.033)/.016)**4-((y-arch)/.0050)**2)*front
+    pixels *= 1+(lid*definition)[:,None]*[-.078,-.112,-.102]
+    lips = lip_coverage(x,y,skin)*front
+    pixels *= 1+lips[:,None]*(np.array(stain)-1)
+
+
+def court_skin_roughness(stage, eye, center, players):
+    # The women's rigs share one unwrap. Place a satin highlight on the lip
+    # surface so the highlight moves with the light as the head turns.
+    rough = np.array(Image.open(players/"SkinRoughness.png").convert("L"),dtype=float)
+    size = len(rough)
+    base = Image.open(players/"WomanSkin.jpg").convert("RGB").resize((size,size),Image.Resampling.LANCZOS)
+    xyz = raster_head(stage,size,eye)
+    valid = np.isfinite(xyz[:,:,1])
+    x,y,z = xyz[valid].T
+    az = np.arctan2(abs(x),center-z)
+    lips = lip_coverage(x,y-eye,np.asarray(base,dtype=float)[valid])*(1-smooth(.65,1.05,az))
+    rough[valid] -= 40*lips
+    Image.fromarray(np.uint8(np.rint(rough).clip(0,255))).save(players/"WomanSkinRoughness.png",optimize=True)
+
+
 def groom_undercoat(path):
     """Directional fibre colour and a feathered perimeter on the cap UV."""
     rng=np.random.default_rng(9217)
@@ -246,6 +297,8 @@ def bake_skin(name, base, xyz, eye, center, output):
     undercoat = np.array(rgb)*grain[:,None]
     pixels = base[valid].astype(float)
     facial_pigment(name,pixels,x,y,az,roots)
+    if name in COURT_MAKEUP:
+        court_makeup(name,pixels,base[valid].astype(float),x,y,az,roots)
     if name == "Luca":
         # The scalp shows through a shaved cut. Follicles make a gradual edge.
         forehead = (abs(x)<.036)&(y>.032)&(y<.05)&(az<.60)
@@ -368,6 +421,8 @@ def main():
         rig = UsdSkel.Skeleton.Get(stage,"/Athlete/Rig")
         anchors = {str(k).split("/")[-1]:np.asarray(v)[3,:3] for k,v in zip(rig.GetJointsAttr().Get(),rig.GetBindTransformsAttr().Get())}
         eye, center = anchors["eyeR"][1],anchors["head"][2]
+        if template == "Woman":
+            court_skin_roughness(stage,eye,center,args.players)
         if template == "Man":
             jaw_reflectance(stage,eye,center,args.players)
         xyz = raster_head(stage,len(base),eye)

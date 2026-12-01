@@ -254,7 +254,7 @@ import UIKit
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
       color = tones[kit.skinTone] ?? .white
       image = kit.model.meshName+"Skin.jpg"
-      if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
+      if let roughness = texture(kit.model.isWoman ? "WomanSkinRoughness.png" : "SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
       if !kit.model.isWoman, let specular = texture("ManSkinSpecular.png") {
@@ -265,8 +265,9 @@ import UIKit
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none
-      mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? 0.72 : 0.89))
-      mat.opacityThreshold = 0.32
+      let lashOpacity: Float = kit.model.isWoman ? 0.85 : 0.72
+      mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
+      mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.32
     case "SportsFrames":
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
       mat.roughness = .init(floatLiteral:0.38)
@@ -577,7 +578,10 @@ import UIKit
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
-      let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))
+      let upperLid = lid == .lidTopL || lid == .lidTopR
+      let smile = lid == .lidTopL ? p.smile.x : p.smile.y
+      let portraitRest: Float = hairStyle.isWoman && upperLid ? 0.055+0.09*smile : 0
+      let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))+portraitRest
       let closure = rest+(1-rest)*p.blink
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
           rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))

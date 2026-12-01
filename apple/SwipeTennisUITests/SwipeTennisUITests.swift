@@ -571,11 +571,11 @@ final class SwipeTennisUITests: XCTestCase {
     let woman = app.buttons["Woman"]
     let man = app.buttons["Man"]
     XCTAssertTrue(woman.waitForExistence(timeout: 8))
-    let selected = woman.isSelected ? man : woman
-    selected.tap()
+    man.tap()
+    woman.tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     locker.tap()
-    XCTAssertTrue(selected.isSelected)
+    XCTAssertTrue(woman.isSelected)
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     XCTAssertTrue(preview.waitForExistence(timeout:8))
     let side = app.buttons["Side"]
@@ -610,6 +610,34 @@ final class SwipeTennisUITests: XCTestCase {
     photo.name = "Player-kit"
     photo.lifetime = .keepAlways
     add(photo)
+  }
+
+  func testBottomsFollowTheSelectedRosterAndRememberWomensChoice() {
+    let app = XCUIApplication()
+    app.launch()
+    app.buttons["playerOutfits"].tap()
+    let woman = app.buttons["Woman"], man = app.buttons["Man"]
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let bottoms = app.buttons["kitBottoms"]
+    func show(_ element: XCUIElement, towardTop: Bool) {
+      let upper = app.coordinate(withNormalizedOffset:CGVector(dx:0.12,dy:0.34))
+      let lower = app.coordinate(withNormalizedOffset:CGVector(dx:0.12,dy:0.83))
+      for _ in 0..<6 where !element.isHittable {
+        (towardTop ? upper : lower).press(forDuration:0.05,thenDragTo:towardTop ? lower : upper)
+      }
+    }
+    woman.tap()
+    for choice in ["Skort","Shorts"] {
+      show(bottoms,towardTop:false)
+      bottoms.tap()
+      app.buttons[choice].tap()
+      show(man,towardTop:true)
+      man.tap()
+      XCTAssertTrue(preview.label.contains(", shorts,"))
+      show(woman,towardTop:true)
+      woman.tap()
+      XCTAssertTrue(preview.label.contains(", "+choice.lowercased()+","))
+    }
   }
 
   func testStudioCanRepeatServeAndFreezeTheLanding() throws {

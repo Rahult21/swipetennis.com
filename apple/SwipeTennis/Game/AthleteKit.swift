@@ -81,13 +81,20 @@ enum RacketFinish: String, CaseIterable {
   }
 }
 
+private extension AthleteModel {
+  func wearsSkort(preference: Bool?) -> Bool {
+    isWoman && (preference ?? true)
+  }
+}
+
 struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
   var outfit: MatchOutfit?
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
-  var skort = false
+  var preferredSkort: Bool?
+  var skort: Bool { model.wearsSkort(preference:preferredSkort) }
   var skinTone = SkinTone.bronze
   let model: AthleteModel, shirt: TennisKit, color: KitColor, prop: KitProp
   static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil) -> Self {
@@ -99,7 +106,7 @@ struct AthleteKit {
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
       let otherColor: KitColor = playerColor == kit.color ? (playerColor == .ember ? .navy : .ember) : kit.color
-      return Self(bottomColor:kit.bottomColor,skort:kit.skort,skinTone:kit.skinTone,model:model,
+      return Self(bottomColor:kit.bottomColor,skinTone:kit.skinTone,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
     return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,
@@ -107,7 +114,7 @@ struct AthleteKit {
                 outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? ""),
                 bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
                 wristband:Wristband(rawValue:d.string(forKey:"kitWrist") ?? "") ?? kit.wristband,
-                skort:d.object(forKey:"kitSkort") == nil ? kit.skort : d.bool(forKey:"kitSkort"),
+                preferredSkort:d.object(forKey:"kitSkort") == nil ? nil : d.bool(forKey:"kitSkort"),
                 skinTone:SkinTone(rawValue:d.string(forKey:"kitSkin") ?? "") ?? kit.skinTone,model:model,
                 shirt:TennisKit(rawValue:d.string(forKey:"kitShirt") ?? "") ?? kit.shirt,
                 color:KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? kit.color,
@@ -116,7 +123,7 @@ struct AthleteKit {
 
   static func tour(_ model: AthleteModel) -> Self {
     if model == .iconPlayer {
-      return Self(bottomColor:.white,skort:true,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.visor)
+      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.visor)
     }
     let dress = model.isWoman
     let tone: SkinTone
@@ -137,7 +144,7 @@ struct AthleteKit {
     }
     let headwear: KitProp = dress ? .visor : (model == .nico || model == .finn ? .band : .plain)
     return Self(bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
-                skort:dress,skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
+                skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
                 color:outfit.color,prop:headwear)
   }
 }
@@ -172,7 +179,7 @@ struct LockerRoom: View {
   private var prop: String { savedProp ?? tour.prop.rawValue }
   private var skin: String { savedSkin ?? tour.skinTone.rawValue }
   private var color: String { savedColor ?? tour.color.rawValue }
-  private var skort: Bool { savedSkort ?? tour.skort }
+  private var skort: Bool { tour.model.wearsSkort(preference:savedSkort) }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
@@ -255,7 +262,6 @@ struct LockerRoom: View {
             outfit = value
             guard let look = MatchOutfit(rawValue:value) else { return }
             savedShirt = look.cut.rawValue
-            savedSkort = tour.model.isWoman
             savedColor = look.color.rawValue
             savedBottoms = look.bottom.rawValue
           })) {
@@ -273,8 +279,12 @@ struct LockerRoom: View {
         }
         .accessibilityIdentifier("kitSkinTone")
         Picker("Shirt", selection:$savedShirt[tourDefault:tour.shirt.rawValue]) { ForEach(TennisKit.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Bottoms",selection:$savedSkort[tourDefault:tour.skort]) { Text("Shorts").tag(false); Text("Skort").tag(true) }
-          .accessibilityIdentifier("kitBottoms")
+        if tour.model.isWoman {
+          Picker("Bottoms",selection:$savedSkort[tourDefault:tour.skort]) { Text("Shorts").tag(false); Text("Skort").tag(true) }
+            .accessibilityIdentifier("kitBottoms")
+        } else {
+          LabeledContent("Bottoms",value:"Shorts")
+        }
         Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Wristbands", selection:$wristband) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }

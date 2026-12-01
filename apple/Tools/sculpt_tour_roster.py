@@ -235,10 +235,16 @@ class Sculpt:
             out[:,2] -= .0018*bridge + (.0020 if female else .0032)*lower_chin
             # Flatten lip roll and keep a continuous transition into the
             # chin and philtrum. A broad field keeps both corners relaxed.
-            out[:,1] -= (y-seam)*(.44 if female else .53)*lip_center
+            out[:,1] -= (y-seam)*(.34 if female else .53)*lip_center
             out[:,2] += (.0048 if female else .0054)*lip_center
             out[:,0] += side*.0018*commissure
-            out[:,1] += .0008*commissure
+            out[:,1] += (.00145 if female else .0008)*commissure
+            if female:
+                # Two soft peaks flank the philtrum. Carry skin and facial
+                # anchors through the same field as the mouth opens or smiles.
+                bow = region(.0055,seam+.0055,.0045,.0050)
+                out[:,1] += .00055*bow
+                out[:,2] -= .0007*bow
             orbit_lid = region(abs(a["eyeR"][0]), eye, .025, .021)
             out[:,1] += (y-eye)*.11*orbit_lid
             if surface == "Eyes":
