@@ -71,6 +71,14 @@ WAIST_GAIN = {
     "Lina":.36, "Bea":.34, "Sylvie":.25, "Tessa":.36, "Faye":.34,
 }
 
+# Extra forward depth in metres at the fullest part of the supported top.
+TOP_PROJECTION = {
+    "Woman":.005, "Mara":.014, "IconPlayer":.011, "Etta":.007, "Zuri":.010,
+    "Lina":.012, "Bea":.016, "Sylvie":.004, "Tessa":.009, "Faye":.013,
+}
+FITTED_TOP = {"Tank", "TankBinding", "TankSkin"}
+SLEEVED_TOP = {"Shirt", "CrewSkin", "SidePanel", "Placket", "PoloButtons", "Collar", "CollarEdge"}
+
 # Local overrides for the cheek and jaw fit. Keep the fitted coefficients
 # above for the hair, eyewear, sockets and the rest of the rig. Columns
 # are jaw breadth, cheek fullness, malar width, jaw angle, chin length,
@@ -149,6 +157,23 @@ class Sculpt:
             gain = WAIST_GAIN[self.name]*waist*torso_weight*(1-smooth(.17,.25,abs(x)))
             out[:,0] *= 1+gain
             out[:,2] += (out[:,2]-.012)*gain
+            if surface in FITTED_TOP or surface in SLEEVED_TOP:
+                # In front of the rib cage the knit bridges the sternum and
+                # rounds into both armholes. Blend out below the support band.
+                height = y - (socket-.095)
+                band = smooth(-.089,-.046,height)*(1-smooth(.046,.099,height))
+                front = (1-smooth(.128,.165,abs(x)))*(1-smooth(-.065,-.025,z))
+                ease = .008 if surface in SLEEVED_TOP else 0
+                height = np.clip(height,-.089,.099)
+                depth_at_center = .118 + .10*height + TOP_PROJECTION[self.name]*np.exp(-(height/.074)**2)
+                # Fit the front and sides along the same rounded section. A
+                # front-only depth adjustment can leave a ridge in profile.
+                half_width = .131 + .22*height + ease
+                half_depth = depth_at_center + ease - .023
+                radius = ((abs(x)/half_width)**2.35 + (abs(z+.023)/half_depth)**2.35)**(1/2.35)
+                stretch = .91*band*front*torso_weight*(1/np.maximum(radius,.5)-1)
+                out[:,0] += stretch*x
+                out[:,2] += stretch*(z+.023)
         # Expand perpendicular to the bone, tapering to zero at both sockets.
         # The racket arm gets a little extra muscle without lengthening it.
         for side in ("L","R"):
