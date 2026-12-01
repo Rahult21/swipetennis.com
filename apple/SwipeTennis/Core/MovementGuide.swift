@@ -27,6 +27,16 @@ struct MovementGuide: Equatable {
   let kind: MovementGuideKind
   let from: Vec
   let to: Vec
+
+  func acceptsResetFlick(_ delta: Vec, endingAt point: Vec) -> Bool {
+    guard kind == .recover else { return false }
+    if point.distance(to:to) <= PracticeEngine.contactRadius { return true }
+    let path = Vec(x:to.x-from.x,y:to.y-from.y)
+    // A compact flick from the player's vicinity can cover the full distance to white.
+    let start = Vec(x:point.x-delta.x,y:point.y-delta.y)
+    return start.distance(to:from) <= PracticeEngine.contactRadius && delta.length > 0
+      && delta.length <= min(1.2,path.length) && delta.x*path.x+delta.y*path.y >= 0.95*delta.length*path.length
+  }
 }
 
 /// One demonstration per action, at most three during the lifetime of a practice screen.
@@ -126,13 +136,11 @@ extension PracticeEngine {
     return side == 0 ? max(proposed, min(feet, ring)) : min(proposed, max(feet, ring))
   }
 
-  /// Resolve against the current exchange on the host, including a misdirected
-  /// swipe from a remote player. Once chosen, the route follows the moving ring.
+  /// Resolve a receiving run against the incoming ball on the host.
   @discardableResult
-  mutating func runToGuide(_ side: Int, pace: Double? = nil) -> Bool {
-    if contactGuide(side) != nil { receiveAtGuide(side) }
-    else if recoveryGuide(side) != nil { recover(side) }
-    else { return false }
+  mutating func runToContact(_ side: Int, pace: Double? = nil) -> Bool {
+    guard contactGuide(side) != nil else { return false }
+    receiveAtGuide(side)
     if let pace { players[side].runPace = clamp(pace,0.75,1.25) }
     return true
   }
@@ -143,21 +151,28 @@ extension PracticeEngine {
     let receiver = 1 - flight.hitter
     let contact = contactWindow(receiver)?.entry ?? 1
     guard flight.time(at: contact) - flight.elapsed > 0.16 else { return }
-    runToGuide(side,pace:pace ?? 0.8)
+    runToContact(side,pace:pace ?? 0.8)
   }
 
   mutating func apply(_ action: PracticeGestureAction, side: Int, shotEpoch: Int? = nil, movementEpoch: Int? = nil, runPace: Double? = nil, shotDistance: Double? = nil, displayedLanding: Vec? = nil) {
     guard !phase.isPlaying || side != 0 || (queuedPower == nil && flight?.power == nil) else { return }
     if case .shotSwipe = action, shotEpoch != shotGestureEpoch(side) { return }
     switch action {
-    case .position: positionDuringRally(side, epoch: movementEpoch, pace: runPace)
+    case .position(let point):
+      if canReset(side), movementEpoch == contactSerial { resetPosition(side,to:point,pace:runPace ?? 1) }
+      else { positionDuringRally(side,epoch:movementEpoch,pace:runPace) }
     case .move(let point):
+      if canReset(side) {
+        guard movementEpoch == nil || movementEpoch == contactSerial else { return }
+        resetPosition(side,to:point,pace:runPace ?? 1)
+        return
+      }
       guard committedRun(side) == nil else { return }
       if let movementEpoch {
         guard movementEpoch == contactSerial, acceptsCourtMovement,
               flight?.fault == nil || outBallChaseTarget(side) != nil else { return }
       }
-      if !runToGuide(side,pace:runPace ?? 1) && flight?.fault == nil {
+      if !runToContact(side,pace:runPace ?? 1) && flight?.fault == nil {
         if movementEpoch != nil { move(side,to:point) } else { steer(side,to:point) }
       }
     case .aim(let point): if canChooseShot(side) { players[side].aim = point }
@@ -168,7 +183,7 @@ extension PracticeEngine {
       guard movementEpoch == nil || movementEpoch == contactSerial else { return }
       tapCourt(side, at: point)
     case .run(let delta):
-      guard committedRun(side) == nil else { return }
+      guard canReset(side) || committedRun(side) == nil else { return }
       guard movementEpoch == nil || movementEpoch == contactSerial else { return }
       swipeCourt(side,delta:delta,pace:runPace ?? 1)
     case .shotSwipe(let delta): selectShotSwipe(delta, side: side, displayedLanding: displayedLanding)

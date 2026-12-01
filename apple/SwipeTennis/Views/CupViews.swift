@@ -93,7 +93,7 @@ struct CupHubView: View {
         }
         Section {
           Text("First to seven points, win by two. Standard tennis, with no match powers. Cups have their own trophies and do not affect Coachability standings.")
-          Text("Human matches update ST ranking. AI matches never change ST. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive, and toward white to recover.")
+          Text("Human matches update ST ranking. AI matches never change ST. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
           Text("Play together while the cup is open. Join or reconnect within 60 seconds of your opponent entering the court. Cups close after 24 hours.")
         }.font(.subheadline).foregroundStyle(.secondary)
       }

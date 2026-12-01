@@ -48,7 +48,7 @@ final class PracticeDifficultyTests: XCTestCase {
       engine.players[0].destination.x, PracticeEngine.width / 2 - 0.9144, accuracy: 0.000001)
   }
 
-  func testWhiteTracksOpponentDepthAndOnlyAnExplicitRecoveryFollowsIt() throws {
+  func testWhiteTracksOpponentWhileTheChosenResetStaysFixed() throws {
     for side in 0...1 {
       var game = PracticeEngine(settings: .init(local: true))
       game.phase = .live
@@ -59,12 +59,13 @@ final class PracticeDifficultyTests: XCTestCase {
       game.players[1-side].pos = atDepth(0)
       game.launch(side, aim: atDepth(2), kind: .cross)
       game.recover(side)
+      let chosen = try XCTUnwrap(game.recoveryGuide(side))
       for depth in [-3.5, -0.75, 0, 0.5, 2.77] {
         game.players[1-side].pos = atDepth(depth)
         game.players[1-side].destination = atDepth(depth)
         game.updateFootwork(1/120)
         let white = try XCTUnwrap(game.recoveryGuide(side))
-        XCTAssertEqual(white, game.players[side].destination)
+        XCTAssertEqual(chosen, game.players[side].destination)
         let expectedDepth = PracticeEngine.length + min(0.9144, max(-0.9144, depth))
         XCTAssertEqual(white.y, atDepth(expectedDepth).y, accuracy: 0.000001)
         if side == 0 {

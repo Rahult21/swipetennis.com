@@ -24,7 +24,8 @@ final class ApproachAndFootworkTests: XCTestCase {
       game.flight!.elapsed = game.flight!.duration * 0.8 - 0.003
       game.step(1.0/120, random: { 0.99 })
       XCTAssertFalse(game.followingApproach[side])
-      let recovery = try XCTUnwrap(game.recoveryGuide(side))
+      let origin = game.players[side].pos
+      let recovery = Vec(x:origin.x+forward.x,y:origin.y+forward.y)
       game.apply(.run(forward), side: side, movementEpoch: outgoing)
       game.followShot(side)
       XCTAssertEqual(game.players[side].destination, recovery)

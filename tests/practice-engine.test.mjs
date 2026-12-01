@@ -8,6 +8,8 @@ import {
   movePlayer,
   redZone,
   recoverySpot,
+  resetGuide,
+  resetPlayer,
   pointSplitSummary,
   splitStep,
   swipeTowardGuide,
@@ -23,7 +25,7 @@ test("short guide swipes run fully to yellow and white without changing the shot
     const s = createPractice(settings);
     startPoint(s);
     s.flight.hitter = receiving ? 1 : 0;
-    const target = receiving ? interceptPoint(s, 0) : recoverySpot(0, s.flight.contact);
+    const target = receiving ? interceptPoint(s, 0) : resetGuide(s, 0);
     s.players[0].pos = {x: 7.5, y: 24.6};
     s.players[0].kind = "lob";
     const delta = {x: (target.x - 7.5) * 0.01, y: (target.y - 24.6) * 0.01};
@@ -31,6 +33,24 @@ test("short guide swipes run fully to yellow and white without changing the shot
     assert.equal(swipeTowardGuide(s, 0, delta), true);
     assert.deepEqual(s.players[0].destination, target);
     assert.equal(s.players[0].kind, "lob");
+  }
+});
+
+test("reset taps and swipes can change a fixed destination on either end after the bounce", () => {
+  for (const side of [0, 1]) {
+    const s = createPractice({...settings, mode: "local"});
+    startPoint(s);
+    s.flight.hitter = side;
+    const p = s.players[side];
+    const white = resetGuide(s, side);
+    assert.equal(resetPlayer(s, side, white), true);
+    s.players[1-side].pos = {x: 8, y: side === 0 ? 1 : 22};
+    assert.deepEqual(p.destination, white);
+    const chosen = {x: 7.1, y: side === 0 ? 17 : 6};
+    s.flight.elapsed = 0.83*s.flight.duration;
+    assert.equal(resetPlayer(s, side, chosen, p.pos), true);
+    assert.deepEqual(p.destination, chosen);
+    assert.equal(resetPlayer(s, 1-side, chosen), false);
   }
 });
 
@@ -137,10 +157,10 @@ test("red zones include lines and short-angle corners while deep central targets
   assert.equal(redZone({ x: 3, y: 2 }), false);
 });
 
-test("recovery bisects opponent angles and responds to their position", () => {
+test("white suggests a spot diagonally opposite the opponent", () => {
   const a = recoverySpot(0, { x: 0.5, y: 2 });
   const b = recoverySpot(0, { x: 7.7, y: 2 });
-  assert.notEqual(a.x, b.x);
+  assert.ok(a.x > 4.115 && b.x < 4.115);
   assert.ok(a.x > 2 && a.x < 6.23);
   assert.ok(a.y > 23.77);
 });

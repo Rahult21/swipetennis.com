@@ -23,7 +23,8 @@ import {
   tapInPlace,
   playerName,
   presetAim,
-  recoverySpot,
+  resetGuide,
+  resetPlayer,
   redZone,
   startPoint,
   stepPractice,
@@ -268,6 +269,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
       const point = coordinate(event);
       if (Math.hypot(event.clientX - pointer.screenStart.x, event.clientY - pointer.screenStart.y) < 8) return;
       pointer.dragged = true;
+      if (pointer.flight?.hitter === pointer.side) return;
       if (!pointer.aiming && swipeTowardGuide(state.current, pointer.side,
         {x: point.x - pointer.start.x, y: point.y - pointer.start.y})) {
         pointer.committed = true;
@@ -298,7 +300,9 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
     const pointer = pointers.current.get(event.pointerId);
     if (pointer && !paused && pointer.flight === state.current.flight) {
       pointerMove(event);
+      const point = coordinate(event);
       if (!pointer.dragged) tapInPlace(state.current, pointer.side, serveLead.current);
+      if (resetPlayer(state.current, pointer.side, point, pointer.dragged ? pointer.start : undefined)) update();
     }
     pointers.current.delete(event.pointerId);
   }
@@ -326,7 +330,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
   const incomingSide = current.flight ? other(current.flight.hitter) : 0;
   const target = current.flight ? interceptPoint(current, incomingSide) : null;
   const recovery = current.flight
-    ? recoverySpot(current.flight.hitter, current.flight.contact)
+    ? resetGuide(current, current.flight.hitter)
     : null;
   const ballHeight = current.flight ? flightHeight(current.flight) * 0.83 : 0;
 
@@ -426,7 +430,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
           <p className="practice-note">
             {settings.mode === "local"
               ? "Two players share this screen. Player 1 uses WASD and Z/X/C/V. Player 2 uses arrow keys and I/O/P/[. On touchscreens, each player starts their gesture on their own half."
-              : "Swipe a little toward yellow to receive or white to recover. Your player keeps running after you lift your finger. Swipe across the net to aim. Tap in position to split, volley, or smash; contact is automatic when the ball reaches you. On a keyboard, use WASD to move, Z/X/C/V to aim, and Space to split."}
+              : "Swipe toward yellow to receive. After contact, tap or swipe to choose your reset spot. White suggests diagonal coverage. Swipe across the net to aim. Tap in position to split, volley, or smash; contact is automatic when the ball reaches you. On a keyboard, use WASD to move, Z/X/C/V to aim, and Space to split."}
           </p>
         </section>
       )}
@@ -457,7 +461,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
               className="practice-court"
               viewBox="-2.2 -3.2 12.63 30.17"
               role="img"
-              aria-label="Interactive practice court. Swipe toward yellow to receive or white to recover. Tap to split; swipe across the net to aim."
+              aria-label="Interactive practice court. Swipe toward yellow to receive. After contact, tap or swipe to choose where to reset. Tap in place to split."
               tabIndex={0}
               onPointerDown={pointerDown}
               onPointerMove={pointerMove}
@@ -682,7 +686,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
                   <legend>
                     {settings.mode === "local"
                       ? `Player ${side + 1} · ${side === 0 ? "WASD" : "arrow keys"} to move`
-                      : "WASD to move · short swipe toward yellow or white"}
+                      : "WASD to move · tap or swipe to reset after contact"}
                   </legend>
                   <div>
                     {(Object.keys(shotNames) as ShotKind[]).map(
@@ -704,19 +708,13 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
                   </div>
                   <button
                     className="recover-button"
-                    disabled={!active}
+                    disabled={!active || current.flight?.hitter !== side}
                     onClick={() => {
-                      const f = state.current.flight;
-                      state.current.players[side].destination = recoverySpot(
-                        side,
-                        f?.hitter === side
-                          ? f.contact
-                          : state.current.players[other(side)].pos,
-                      );
+                      resetPlayer(state.current, side, resetGuide(state.current, side));
                       update();
                     }}
                   >
-                    Move to recovery position ↶
+                    Reset to white
                   </button>
                 </fieldset>
               ))}

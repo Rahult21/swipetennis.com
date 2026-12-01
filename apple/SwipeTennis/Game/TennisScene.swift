@@ -623,7 +623,7 @@ import SwiftUI
           pad.buttonY.isPressed,
         ]
         for i in pressed.indices where pressed[i] { shotButtons.insert(i) }
-      } else if side == 0 && !engine.settings.local && UserDefaults.standard.bool(forKey: "tilt") {
+      } else if side == 0 && !engine.settings.local && !engine.canReset(side) && UserDefaults.standard.bool(forKey: "tilt") {
         let t = Immersion.shared.tilt
         if t.length * gain > 0.12 {
           engine.steer(
@@ -1189,7 +1189,8 @@ import SwiftUI
     }
     guard var gesture = touchGestures[touch] else { return }
     // A rally touch belongs to the exchange on which the finger went down.
-    if gesture.intent == .rally && gesture.movementEpoch != engine.contactSerial {
+    if gesture.movementEpoch != engine.contactSerial,
+       gesture.intent == .rally || gesture.intent == .reset || engine.canReset(gesture.side) {
       touchGestures.removeValue(forKey: touch)
       aimPreview = nil
       return
@@ -1200,7 +1201,7 @@ import SwiftUI
       ended: ended, timestamp: sampleTime ?? touch.timestamp, playerPosition: engine.players[gesture.side].pos)
     // Only a fresh steering sample may cross a contact boundary. A late lift
     // or a queued network command still belongs to its original exchange.
-    if !ended, case .move = action { gesture.movementEpoch = engine.contactSerial }
+    if !ended, gesture.intent != .reset, case .move = action { gesture.movementEpoch = engine.contactSerial }
     touchGestures[touch] = gesture
     if ended { aimPreview = nil }
     else if let delta = gesture.previewDelta, let cue = ShotDirection(action: .shotSwipe(delta),
@@ -1267,7 +1268,9 @@ import SwiftUI
         }
       }
       let intent: CourtTouchIntent
-      if interactiveRally && engine.demo == nil && engine.phase == .live && engine.flight?.fault == nil {
+      if engine.canReset(side) && engine.demo?.stage != .approachFlight {
+        intent = .reset
+      } else if interactiveRally && engine.demo == nil && engine.phase == .live && engine.flight?.fault == nil {
         intent = .rally
       } else {
         intent = engine.canChooseShot(side) && (onPlayer || engine.canDrawDrop(side)) ? .shot : .movement

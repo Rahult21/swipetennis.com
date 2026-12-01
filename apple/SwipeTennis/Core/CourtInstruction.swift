@@ -54,7 +54,7 @@ extension PracticeEngine {
     if settings.local {
       return CourtInstruction(
         title: "Yellow: receive. White: recover.",
-        detail: "Flick to aim your shot. Hold and drag to run toward yellow or recover to white.", symbol: "person.2.fill")
+        detail: "Flick to aim your shot. Run toward yellow to receive. After contact, tap or swipe to choose where to reset.", symbol: "person.2.fill")
     }
     guard let flight else {
       return CourtInstruction(
@@ -118,8 +118,8 @@ extension PracticeEngine {
     }
     if flight.hitter == 0 {
       return CourtInstruction(
-        title: "Recover to white",
-        detail: "Swipe toward white to recover. Its depth follows your opponent’s position.",
+        title: "Choose your reset spot",
+        detail: "Tap or swipe to reset. White suggests a position diagonally opposite your opponent.",
         symbol: "arrow.uturn.backward")
     }
     if movementGuide(0)?.kind == .receive {

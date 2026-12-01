@@ -441,16 +441,19 @@ final class ShotRiskAndServeTests: XCTestCase {
       game = try JSONDecoder().decode(PracticeEngine.self, from: JSONEncoder().encode(game))
       game.apply(.move(Vec(x: 0.5, y: y)), side: receiver, movementEpoch: game.contactSerial)
       game.recover(receiver)
-      game.steer(hitter, to: Vec(x: 1, y: still.y))
+      let reset = Vec(x:1,y:still.y)
+      game.steer(hitter,to:reset)
+      XCTAssertEqual(game.committedRun(hitter),reset)
       XCTAssertEqual(game.players[receiver].destination, route)
       var lastX = game.players[receiver].pos.x
       for _ in 0..<200 {
         game.updateFootwork(1/120)
         XCTAssertGreaterThanOrEqual(game.players[receiver].pos.x, lastX)
         XCTAssertLessThanOrEqual(game.players[receiver].pos.x, route.x)
-        XCTAssertEqual(game.players[hitter].pos, still)
+        XCTAssertEqual(game.players[hitter].destination,reset)
         lastX = game.players[receiver].pos.x
       }
+      XCTAssertLessThan(game.players[hitter].pos.x,still.x)
       XCTAssertEqual(game.players[receiver].pos, route)
       game.selectShotSwipe(Vec(x: 0, y: -100), side: receiver)
       XCTAssertNotNil(game.players[receiver].swingStrength)

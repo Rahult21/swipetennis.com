@@ -98,7 +98,7 @@ final class CourtOnlyControlsTests: XCTestCase {
     XCTAssertFalse(engine.canChooseShot(0))
     XCTAssertNil(engine.shotGestureEpoch(0))
     engine.swipeCourt(0, delta: Vec(x: 0, y: -4))
-    XCTAssertEqual(engine.players[0].destination,engine.recoveryGuide(0))
+    XCTAssertEqual(engine.players[0].destination,Vec(x:engine.players[0].pos.x,y:engine.players[0].pos.y-4))
     XCTAssertFalse(engine.followingApproach[0])
   }
 

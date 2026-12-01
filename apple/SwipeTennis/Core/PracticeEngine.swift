@@ -385,13 +385,16 @@ struct PracticeEngine: Codable {
       let side = old.server
       let stance = Vec(x:old.from.x,y:ServeGeometry.stanceDepth(side))
       let plant = Vec(x:old.to.x,y:ServeGeometry.landingDepth(side))
+      let retreat = Vec(x:plant.x,y:ServeGeometry.recoveryDepth(side))
+      if (side == 0 || settings.local), players[side].recoveryFlight != contactSerial,
+         players[side].destination == retreat { players[side].destination = plant }
       guard old.from != stance || old.to != plant else { return }
       let landing = ServeLanding(server:side,from:stance,to:plant,elapsed:old.elapsed)
       serveLanding = landing
       players[side].pos = landing.position
       players[side].velocity = .zero
       if players[side].destination == old.to || players[side].destination == old.from {
-        players[side].destination = Vec(x:plant.x,y:ServeGeometry.recoveryDepth(side))
+        players[side].destination = side == 0 || settings.local ? plant : retreat
       }
     }
   }
@@ -480,6 +483,7 @@ struct PracticeEngine: Codable {
       if serveLanding?.server == side { return player.destination }
       let dx = player.destination.x - player.pos.x, dy = player.destination.y - player.pos.y
       let distance = hypot(dx, dy), speed = player.velocity.length
+      if player.recoveryFlight == contactSerial { return player.destination }
       if let effort = player.netEffort, effort.serial == contactSerial { return effort.landing }
       if player.receiveFlight == contactSerial { return player.destination }
       guard distance > 0.02, speed > 0.05,
@@ -493,7 +497,35 @@ struct PracticeEngine: Codable {
     }
   }
 
+  func canReset(_ side: Int) -> Bool {
+    acceptsCourtMovement && phase == .live && flight?.hitter == side && (side == 0 || settings.local)
+      && queuedPower == nil && flight?.power == nil
+  }
+
+  mutating func resetPosition(_ side: Int, to point: Vec, pace: Double = 1) {
+    guard canReset(side) else { return }
+    let target = Self.own(side,point)
+    if side == 0, demo?.stage == .rallyRecovery, players[side].recoveryFlight != contactSerial {
+      let white = recoveryTarget(side)
+      demo?.recoveryTarget = white
+    }
+    let netDepth = abs(target.y-Self.net)
+    if canFollowShot(side), netDepth <= Self.net-ServeGeometry.serviceLine,
+       netDepth+Self.contactRadius < abs(players[side].pos.y-Self.net) {
+      followShot(side)
+    } else {
+      followingApproach[side] = false
+      attacking[side] = false
+    }
+    players[side].receiveFlight = nil
+    players[side].recoveryFlight = contactSerial
+    players[side].runPace = clamp(pace,0.75,1.25)
+    players[side].destination = target
+    if flight?.bounceDestinations != nil { flight?.bounceDestinations?[side] = target }
+  }
+
   mutating func recover(_ side: Int) {
+    if canReset(side), let white = recoveryGuide(side) { resetPosition(side,to:white); return }
     guard committedRun(side) == nil else { return }
     guard side != 0 || queuedPower == nil else { return }
     attacking[side] = false
@@ -514,6 +546,7 @@ struct PracticeEngine: Codable {
   }
   // Free steering can still chase an incoming ball or recover laterally after the bounce.
   mutating func steer(_ side: Int, to target: Vec) {
+    if canReset(side) { resetPosition(side,to:target); return }
     guard phase.isPlaying, flight?.fault == nil else { return }
     var destination = target
     if !canFollowShot(side) {
@@ -656,7 +689,6 @@ struct PracticeEngine: Codable {
       duration = max(duration, (travel + 0.15) / 0.86)
     }
     let receiver = 1 - side
-    let finishedAirChase = (stroke == .overhead || stroke == .volley) && players[side].receiveFlight == contactSerial
     let closeRun = (receiver == 0 || settings.local) && flight?.hitter == receiver
       && (followingApproach[receiver] || ((flight?.progress ?? 1) < 0.8 && advancingToNet(receiver)))
     let returnedShort = !serve && fault == nil && stroke != .volley && stroke != .overhead
@@ -705,24 +737,18 @@ struct PracticeEngine: Codable {
         players[index].velocity = .zero
         followingApproach[index] = false
       }
-    } else if !serve && !bot && advancingToNet(side) {
-      // The run to the incoming ball ends at contact. A fresh swipe starts the approach.
-      players[side].destination = players[side].pos
-      players[side].velocity = .zero
-    } else if !bot && finishedAirChase {
-      // The airborne contact ends this run. Braking from the current stride
-      // leaves the player ready for the next lob instead of chasing the old bounce.
-      players[side].destination = players[side].pos
+    } else if !serve && !bot {
+      // The stroke may still carry the body through its landing. End the previous run.
+      players[side].destination = players[side].netEffort?.landing ?? players[side].pos
       players[side].receiveFlight = nil
+      players[side].recoveryFlight = nil
     }
     followingApproach[receiver] = false
     approachAvailable[receiver] = false
     if serve {
       let landing = Vec(x: from.x, y: ServeGeometry.landingDepth(side))
       serveLanding = ServeLanding(server: side, from: from, to: landing)
-      // Load the lead foot, then push back to read the return. A fresh movement
-      // command or the next ball can replace this recovery destination.
-      players[side].destination = Vec(x: from.x, y: ServeGeometry.recoveryDepth(side))
+      players[side].destination = bot ? Vec(x:from.x,y:ServeGeometry.recoveryDepth(side)) : landing
     }
     registerCoachFlight()
   }
@@ -1198,6 +1224,7 @@ struct PracticeEngine: Codable {
         players[i].settled = 0
         serveLanding = landing.progress >= 1 ? nil : landing
         if landing.progress >= 1 {
+          if players[i].destination == landing.to { players[i].velocity = .zero }
           landingSerial += 1
           if flight?.fault == nil { players[i].servedAndLandedAt = time }
         }
@@ -1210,8 +1237,6 @@ struct PracticeEngine: Codable {
         if route != nil { flight?.bounceDestinations?[i] = players[i].destination }
       } else if let route {
         players[i].destination = route
-      } else if players[i].recoveryFlight == contactSerial, let white = recoveryGuide(i) {
-        players[i].destination = white
       }
       var p = players[i]
       if i == humanReceiver { p.destination.y = receivingDepth(p.destination.y, side: i) }
@@ -1246,7 +1271,8 @@ struct PracticeEngine: Codable {
       let fraction = change > 0 ? min(1, acceleration * dt / change) : 1
       p.velocity.x += (desired.x - p.velocity.x) * fraction
       p.velocity.y += (desired.y - p.velocity.y) * fraction
-      if (guided || route != nil) && (d <= 0.02 || dt * (p.velocity.x * (p.destination.x - p.pos.x) + p.velocity.y * (p.destination.y - p.pos.y)) >= d * d) {
+      let resetting = p.recoveryFlight == contactSerial
+      if (guided || resetting || route != nil) && (d <= 0.02 || dt * (p.velocity.x * (p.destination.x - p.pos.x) + p.velocity.y * (p.destination.y - p.pos.y)) >= d * d) {
         p.pos = p.destination
         p.velocity = .zero
       } else {

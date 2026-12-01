@@ -3,6 +3,65 @@ import XCTest
 @testable import TennisCore
 
 final class PracticeGestureTests: XCTestCase {
+  func testResetWaitsForANewTouchAndCanBeRedirectedAfterBounceOnEitherEnd() throws {
+    for side in 0...1 {
+      let sign = side == 0 ? 1.0 : -1.0
+      func spot(_ x: Double, _ depth: Double) -> Vec {
+        Vec(x:x,y:side == 0 ? depth : PracticeEngine.length-depth)
+      }
+      var game = PracticeEngine(settings:.init(local:true,allCourtTraining:false))
+      game.phase = .live
+      game.players[side].pos = spot(1,21)
+      game.players[side].destination = spot(0,22) // Unfinished run to the incoming ball.
+      game.players[1-side].pos = spot(7,1)
+      game.players[1-side].destination = spot(7,1)
+      game.launch(side,aim:spot(7,2),kind:.cross)
+      let epoch = game.contactSerial
+      let feet = game.players[side].pos
+      for _ in 0..<24 { game.step(1/120,interactiveRally:true,random:{0.9}) }
+      XCTAssertEqual(game.players[side].destination,feet)
+      XCTAssertEqual(game.players[side].pos,feet)
+
+      func gesture(in game: PracticeEngine, _ from: Vec, _ to: Vec, drag: Bool) throws -> CupInput {
+        var input = PracticeGesture(side:side,intent:.reset,movementEpoch:epoch,
+          targetGuide:game.swipeMovementGuide(side),movementOrigin:game.players[side].pos)
+        XCTAssertNil(input.update(at:from,screenPoint:.zero,timestamp:0))
+        let screen = drag ? Vec(x:32,y:10*sign) : .zero
+        XCTAssertNil(input.update(at:to,screenPoint:screen,timestamp:0.08))
+        let action = try XCTUnwrap(input.update(at:to,screenPoint:screen,ended:true,timestamp:0.12))
+        return try JSONDecoder().decode(CupInput.self,from:JSONEncoder().encode(
+          CupInput(action,shotEpoch:nil,movementEpoch:epoch)))
+      }
+      let white = try XCTUnwrap(game.recoveryGuide(side))
+      let nudge = Vec(x:feet.x+0.12*(white.x-feet.x),y:feet.y+0.12*(white.y-feet.y))
+      let flick = try gesture(in:game,feet,nudge,drag:true)
+      flick.apply(to:&game,side:side)
+      XCTAssertEqual(game.players[side].destination,white)
+      game.players[1-side].pos = spot(0,4)
+      game.updateFootwork(1/120)
+      XCTAssertEqual(game.players[side].destination,white)
+      XCTAssertNotEqual(game.recoveryGuide(side),white)
+      let away = spot(0,18)
+      let swipe = try gesture(in:game,feet,away,drag:true)
+      swipe.apply(to:&game,side:side)
+      XCTAssertEqual(game.players[side].destination,away)
+      let routes = game.players.map(\.destination)
+      game.flight?.bounceDestinations = routes
+      let next = spot(7.9,25)
+      let tap = try gesture(in:game,next,next,drag:false)
+      tap.apply(to:&game,side:side)
+      XCTAssertEqual(game.committedRun(side),next)
+      for _ in 0..<12 { game.updateFootwork(1/120) }
+      XCTAssertGreaterThan(game.players[side].pos.x,feet.x)
+      XCTAssertEqual(game.players[side].destination,next)
+      game.launch(1-side,aim:away,kind:.line)
+      game.receiveAtGuide(side)
+      let incoming = game.players[side].destination
+      tap.apply(to:&game,side:side)
+      XCTAssertEqual(game.players[side].destination,incoming)
+    }
+  }
+
   func testRallyFlickAndHeldDragWithSameDirectionHaveDifferentResults() throws {
     for side in 0...1 {
       let origin = Vec(x: 4, y: side == 0 ? 20 : 4)
@@ -53,7 +112,7 @@ final class PracticeGestureTests: XCTestCase {
       let command = CupInput(.position(to), shotEpoch: nil, movementEpoch: epoch, runPace: 0.7)
       let encoded = try JSONEncoder().encode(command)
       try JSONDecoder().decode(CupInput.self, from: encoded).apply(to: &game, side: side)
-      XCTAssertEqual(game.players[side].destination,game.recoveryGuide(side))
+      XCTAssertEqual(game.players[side].destination,to)
       XCTAssertFalse(game.followingApproach[side])
       XCTAssertEqual(game.players[side].runPace,0.75)
       game.launch(1-side, aim: game.players[side].pos, kind: .line)
@@ -123,7 +182,7 @@ final class PracticeGestureTests: XCTestCase {
     XCTAssertNil(drag.update(at: feet, screenPoint: .zero, ended: true, timestamp: 0.28))
   }
 
-  func testTappingYellowRunsToContactAndWhiteStillSplits() {
+  func testTappingYellowReceivesAndTappingWhiteResets() {
     for side in 0...1 {
       var engine = PracticeEngine(settings: .init(local: true))
       engine.phase = .live
@@ -132,8 +191,9 @@ final class PracticeGestureTests: XCTestCase {
       engine.tapCourt(side, at: yellow)
       XCTAssertEqual(engine.players[side].destination, yellow)
       engine.launch(side, aim: Vec(x: 2, y: side == 0 ? 2 : 22), kind: .cross)
-      engine.tapCourt(side, at: engine.recoveryGuide(side)!)
-      XCTAssertEqual(engine.players[side].destination, engine.players[side].pos)
+      let white = engine.recoveryGuide(side)!
+      engine.tapCourt(side, at:white)
+      XCTAssertEqual(engine.players[side].destination,white)
     }
   }
 
@@ -441,14 +501,14 @@ final class PracticeGestureTests: XCTestCase {
     }
   }
 
-  func testMisdirectedForwardSwipeAfterABaselineShotStillRecoversToWhite() {
+  func testForwardResetSwipeAfterABaselineShotChoosesItsOwnSpot() {
     var engine = PracticeEngine(settings: .init(allCourtTraining: false))
     engine.phase = .live
     engine.launch(0, aim: Vec(x: 1.5, y: 2), kind: .cross)
     engine.swipeCourt(0, delta: Vec(x: 0, y: -3))
     XCTAssertFalse(engine.followingApproach[0])
     XCTAssertFalse(engine.attacking[0])
-    XCTAssertEqual(engine.players[0].destination,engine.recoveryGuide(0))
+    XCTAssertEqual(engine.players[0].destination,Vec(x:engine.players[0].pos.x,y:engine.players[0].pos.y-3))
     XCTAssertEqual(engine.flight?.kind, .cross)
     XCTAssertFalse(engine.flight!.trainingApproach)
   }

@@ -11,7 +11,7 @@ enum PracticeGestureAction: Equatable {
   case shotSwipe(Vec)
 }
 
-enum CourtTouchIntent { case movement, shot, slice, rally }
+enum CourtTouchIntent { case movement, shot, slice, rally, reset }
 
 /// A short swipe toward an uncommanded guide starts a run. A fresh swipe on a
 /// player already heading there selects a shot; one touch never does both.
@@ -141,6 +141,13 @@ struct PracticeGesture {
     if screenStart == nil { screenStart = screen }
     screenTravelled = max(screenTravelled, screenStart!.distance(to: screen))
     if startedAt == nil { startedAt = timestamp }
+    if intent == .reset {
+      guard ended else { return nil }
+      if screenTravelled < 6 { return .courtTap(point) }
+      let delta = Vec(x:point.x-start.x,y:point.y-start.y)
+      if let guide = targetGuide, guide.acceptsResetFlick(delta,endingAt:point) { return .move(guide.to) }
+      return .move(PracticeEngine.own(side,point))
+    }
     if intent == .rally, let timestamp {
       // The feet can reach yellow between touch-down and release. Recheck
       // before a shot-length flick is interpreted as another run command.
@@ -398,6 +405,14 @@ extension PracticeEngine {
     if dismissAffirmation() { return }
     guard side != 0 || queuedPower == nil else { return }
     guard acceptsCourtMovement else { return }
+    if canReset(side) {
+      let here = players[side].pos
+      let white = recoveryGuide(side)
+      let target = white.flatMap { point.distance(to:$0) <= Self.contactRadius ? $0 : nil } ?? point
+      if here.distance(to:point) <= Self.contactRadius || inSplitWindow(side) { beginSplit(side) }
+      resetPosition(side,to:target)
+      return
+    }
     let readyAtNet = canTapNetShot(side)
     if !readyAtNet, let yellow = contactGuide(side), point.distance(to: yellow) <= Self.contactRadius {
       if outBallChaseTarget(side) == nil { beginSplit(side) }
@@ -471,19 +486,22 @@ extension PracticeEngine {
   }
 
   mutating func swipeCourt(_ side: Int, delta: Vec, pace: Double = 1) {
-    // A deliberate forward court swipe keeps the existing approach command.
-    // Short swipes captured against white use guidedMove(.recover) directly.
-    let forward = delta.y * (side == 0 ? -1 : 1)
-    if offersSwipeApproach(side), forward >= 0.55, abs(delta.x) <= forward * 0.75 {
-      followShot(side)
+    if canReset(side), delta.length >= 0.2 {
+      let feet = players[side].pos, point = Vec(x:feet.x+delta.x,y:feet.y+delta.y)
+      if let guide = swipeMovementGuide(side), guide.acceptsResetFlick(delta,endingAt:point) { recover(side) }
+      else if offersSwipeApproach(side), delta.y*(side == 0 ? -1 : 1) >= 0.55,
+              abs(delta.x) <= abs(delta.y)*0.75 { followShot(side) }
+      else { resetPosition(side,to:point,pace:pace) }
       return
     }
     guard delta.length >= 0.2, acceptsCourtMovement else { return }
-    runToGuide(side,pace:pace)
+    runToContact(side,pace:pace)
   }
 
   func recoveryGuide(_ side: Int) -> Vec? {
     guard phase == .live, let flight, flight.hitter == side, flight.fault == nil else { return nil }
+    if side == 0, demo?.stage == .rallyRecovery, players[side].recoveryFlight == contactSerial,
+       let target = demo?.recoveryTarget { return target }
     return recoveryTarget(side)
   }
 }

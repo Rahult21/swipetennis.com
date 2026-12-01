@@ -115,7 +115,7 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
-  func testFirstAndSecondServePlantAtTheLineThenRecoverWithoutInput() throws {
+  func testFirstAndSecondServeHoldTheLandingUntilReset() throws {
     for side in 0...1 {
       for second in [false,true] {
         var game = PracticeEngine(settings:.init(local:true))
@@ -131,14 +131,14 @@ final class MatchRealismTests: XCTestCase {
         while game.phase == .serving { game.step(tick,interactiveRally:true,random:{0.9}) }
         let landing = try XCTUnwrap(game.serveLanding)
         XCTAssertEqual(inside(landing.to.y),0.3048,accuracy:0.00001)
-        XCTAssertLessThan(inside(game.players[side].destination.y),0)
+        XCTAssertEqual(game.players[side].destination,landing.to)
         var deepest = inside(game.players[side].pos.y)
         for _ in 0..<108 {
           game.step(tick,interactiveRally:true,random:{0.9})
           deepest = max(deepest,inside(game.players[side].pos.y))
         }
         XCTAssertEqual(deepest,0.3048,accuracy:0.001)
-        XCTAssertLessThan(inside(game.players[side].pos.y),0)
+        XCTAssertEqual(game.players[side].pos,landing.to)
         XCTAssertNotNil(game.players[side].servedAndLandedAt)
         XCTAssertEqual(ServeMotion.recoveryHop(after:0),0,accuracy:0.000001)
         XCTAssertEqual(ServeMotion.recoveryHop(after:0.13),0.076,accuracy:0.000001)
@@ -176,7 +176,7 @@ final class MatchRealismTests: XCTestCase {
       XCTAssertEqual(landing.elapsed,0.21)
       XCTAssertEqual(landing.to.y,ServeGeometry.landingDepth(side))
       XCTAssertEqual(game.players[side].pos,landing.position)
-      XCTAssertEqual(game.players[side].destination.y,ServeGeometry.recoveryDepth(side))
+      XCTAssertEqual(game.players[side].destination,landing.to)
       XCTAssertEqual(game.flight?.launchPosition,release)
       XCTAssertEqual(game.flight?.landing,target)
     }

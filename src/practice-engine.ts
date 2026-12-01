@@ -101,6 +101,7 @@ export type Player = {
   aim: Vec | null;
   kind: ShotKind;
   madeNetVolley: boolean;
+  resetRally?: number;
   netEffort?: NetEffort;
   splitForReturn?: number;
   lastReturn?: { split: boolean; base: number; accuracy: number; lesson: string };
@@ -180,25 +181,32 @@ export function redZone(p: Vec) {
     edge < 0.85 || baseline < 0.8 || (Math.abs(p.y - COURT.net) < 5 && edge < 2)
   );
 }
-export function recoverySpot(side: Side, opponentContact: Vec): Vec {
-  // Bisect the two available baseline angles, rather than always chasing centre.
-  const baselineY = side === 0 ? COURT.length : 0;
-  const leftAngle = Math.atan2(
-    -opponentContact.x,
-    Math.abs(baselineY - opponentContact.y),
-  );
-  const rightAngle = Math.atan2(
-    COURT.width - opponentContact.x,
-    Math.abs(baselineY - opponentContact.y),
-  );
-  const x =
-    opponentContact.x +
-    Math.tan((leftAngle + rightAngle) / 2) *
-      Math.abs(baselineY - opponentContact.y);
-  return {
-    x: clamp(x, 2.4, COURT.width - 2.4),
-    y: side === 0 ? COURT.length + 0.8 : -0.8,
-  };
+export function recoverySpot(side: Side, opponent: Vec, speed = 0): Vec {
+  const center = COURT.width / 2;
+  const limit = 3 * 0.3048;
+  const depth = side === 0 ? opponent.y : COURT.length - opponent.y;
+  const offset = clamp(Math.min(depth, limit * (1 - speed / 2.2)), -limit, limit);
+  return { x: center + clamp(center - opponent.x, -limit, limit), y: side === 0 ? COURT.length + offset : -offset };
+}
+
+export function resetGuide(s: Practice, side: Side): Vec {
+  const opponent = s.players[other(side)];
+  return recoverySpot(side, opponent.pos, Math.hypot(opponent.velocity.x, opponent.velocity.y));
+}
+
+/** Commit a tap or completed swipe to a fixed spot on the hitter's half. */
+export function resetPlayer(s: Practice, side: Side, point: Vec, start?: Vec): boolean {
+  if (s.phase !== "live" || s.flight?.hitter !== side || (side === 1 && s.settings.mode !== "local")) return false;
+  const player = s.players[side], white = resetGuide(s, side);
+  let toWhite = distance(point, white) <= 0.85;
+  if (start && distance(start, player.pos) <= 0.85) {
+    const dx = point.x - start.x, dy = point.y - start.y, length = Math.hypot(dx, dy);
+    const wx = white.x - player.pos.x, wy = white.y - player.pos.y, gap = Math.hypot(wx, wy);
+    toWhite ||= length > 0 && length <= Math.min(1.2, gap) && dx * wx + dy * wy >= 0.95 * length * gap;
+  }
+  player.destination = ownPosition(side, toWhite ? white : point);
+  player.resetRally = s.rally;
+  return true;
 }
 export function createPractice(settings: Settings): Practice {
   const player = (y: number): Player => ({
@@ -453,11 +461,12 @@ export function steerPlayer(s: Practice, side: Side, target: Vec) {
   if (s.phase !== "live" || !f || f.fault) return;
   const p = s.players[side];
   const ahead = (p.pos.y - target.y) * (side === 0 ? 1 : -1);
-  if (ahead > 0 && !canApproach(s, side)) {
-    const limit = f.hitter === side ? p.pos.y : interceptPoint(s, side).y;
+  if (ahead > 0 && f.hitter !== side) {
+    const limit = interceptPoint(s, side).y;
     target = { x: target.x, y: side === 0 ? Math.max(target.y, Math.min(limit, p.pos.y)) : Math.min(target.y, Math.max(limit, p.pos.y)) };
   }
   p.destination = ownPosition(side, target);
+  if (f.hitter === side) p.resetRally = s.rally;
 }
 
 /** A short directional swipe commits the full run; stroke selection stays intact. */
@@ -465,11 +474,12 @@ export function swipeTowardGuide(s: Practice, side: Side, delta: Vec): boolean {
   const f = s.flight;
   if (s.phase !== "live" || !f || f.fault) return false;
   const p = s.players[side];
-  const target = f.hitter === side ? recoverySpot(side, f.contact) : interceptPoint(s, side);
+  const target = f.hitter === side ? resetGuide(s, side) : interceptPoint(s, side);
   const path = {x: target.x - p.pos.x, y: target.y - p.pos.y};
   const length = Math.hypot(delta.x, delta.y), gap = Math.hypot(path.x, path.y);
   if (length < 0.001 || gap < 0.15 || (delta.x * path.x + delta.y * path.y) / (length * gap) < 0.65) return false;
   p.destination = ownPosition(side, target);
+  if (f.hitter === side) p.resetRally = s.rally;
   return true;
 }
 
@@ -565,8 +575,11 @@ function launch(
       (s.settings.profile === "allcourt" && from.y > 3);
     s.players[1].destination = s.approach
       ? { x: clamp(aim.x, 2, 6.23), y: 8 }
-      : recoverySpot(1, contact);
+      : resetGuide(s, 1);
     if (s.settings.profile === "retriever") s.players[1].destination.y = -1.7;
+  } else {
+    const player = s.players[hitter];
+    player.destination = { ...(player.netEffort?.landing ?? player.pos) };
   }
 }
 export function startPoint(s: Practice) {
@@ -791,7 +804,7 @@ export function stepPractice(
   if (!f.serve && !f.fault && f.elapsed >= f.duration * 0.8 && f.elapsed - dt < f.duration * 0.8
       && (f.hitter === 0 || s.settings.mode === "local")) {
     const hitter = s.players[f.hitter];
-    if ((hitter.pos.y - hitter.destination.y) * (f.hitter === 0 ? 1 : -1) > 0) {
+    if (hitter.resetRally !== s.rally && (hitter.pos.y - hitter.destination.y) * (f.hitter === 0 ? 1 : -1) > 0) {
       splitStep(s, f.hitter);
     }
   }

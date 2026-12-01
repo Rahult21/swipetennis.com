@@ -89,7 +89,7 @@ extension PracticeEngine {
   }
 
   mutating func plantApproachAtBounce(_ side: Int) {
-    guard (side == 0 || settings.local), advancingToNet(side), inSplitWindow(side) else { return }
+    guard (side == 0 || settings.local), players[side].recoveryFlight != contactSerial, advancingToNet(side), inSplitWindow(side) else { return }
     beginSplit(side)
   }
 

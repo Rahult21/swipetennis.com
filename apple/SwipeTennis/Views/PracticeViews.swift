@@ -89,7 +89,7 @@ struct PracticeSetupView: View {
       } header: { Text("Match") } footer: { Text(settings.scoring.detail) }
       Section {
         Button { showGuide = true } label: { Label("How to play", systemImage: "hand.draw") }
-      } footer: { Text("Tap your half or make a small swipe to run to yellow, then swipe again to aim your return. A longer flick hits deeper and harder. After contact, a movement swipe takes you to white. After a short ball or a change of direction, flick forward to follow your shot to the net.") }
+      } footer: { Text("Tap your half or make a small swipe to run to yellow, then swipe again to aim your return. A longer flick hits deeper and harder. After contact, tap or swipe to your reset spot. White suggests coverage diagonally opposite your opponent. Choose a spot near the net to follow your shot in.") }
     }.navigationTitle("Play & practice")
       .fullScreenCover(item:$training) { TrainingCourtView($0,surface:settings.surface) }
       .safeAreaInset(edge: .bottom) {
