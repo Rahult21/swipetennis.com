@@ -16,6 +16,27 @@ struct CourtFrameClock {
 
 enum CoinFace: String, Codable { case heads = "Heads", tails = "Tails" }
 
+enum RefereeCall: String {
+  case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
+}
+
+struct TossAnnouncer {
+  private var last: RefereeCall?
+
+  mutating func call(for toss: MatchCoinToss, revealing face: CoinFace?) -> RefereeCall? {
+    guard toss.result == face else { return nil }
+    let cue: RefereeCall
+    switch face {
+    case nil: cue = .tossQuestion
+    case .heads: cue = .heads
+    case .tails: cue = .tails
+    }
+    guard cue != last else { return nil }
+    last = cue
+    return cue
+  }
+}
+
 extension TennisVenue {
   /// Horizontal breeze in court coordinates, shared by clothing and arena flags.
   func wind(at seconds: Double, position: Vec) -> (bearing: Float, strength: Float) {

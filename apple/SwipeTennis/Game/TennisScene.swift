@@ -118,6 +118,7 @@ import SwiftUI
   private var missPresentation = CoachMissPresentation()
   private let missedOpportunityRing = SKShapeNode(ellipseOf: CGSize(width: 43, height: 15))
   private let courtReaction = CourtReaction()
+  private var tossAnnouncer = TossAnnouncer()
   var suspended = false
   private let world = SKNode(), marks = SKNode(), dynamic = SKNode()
   private var actors: [PlayerFigure] = []
@@ -666,10 +667,15 @@ import SwiftUI
     missPresentation.restore(from: engine.coach)
   }
 
+  func announceToss(_ face: CoinFace?) {
+    guard let toss = engine.openingToss, let cue = tossAnnouncer.call(for:toss,revealing:face) else { return }
+    Immersion.shared.announce(cue)
+  }
+
   private func soundLineCall(from phase: PracticePhase, to game: PracticeEngine) {
     guard phase.isPlaying, !game.phase.isPlaying, game.demo == nil,
           game.pointResolution?.impact?.isNet == false else { return }
-    Immersion.shared.callOut()
+    Immersion.shared.announce(.out)
   }
 
   func receiveCupSnapshot(_ value: PracticeEngine) {
@@ -710,6 +716,7 @@ import SwiftUI
   func discardReplay() { performance.discardReplay() }
 
   func resetRallyPresentation() {
+    if engine.openingToss == nil { tossAnnouncer = TossAnnouncer() }
     Immersion.shared.endApplause()
     aimPreview = nil
     shotDirection = nil

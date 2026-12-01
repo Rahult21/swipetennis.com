@@ -320,7 +320,7 @@ struct CupMatchView: View {
             if session.error != nil { Button("Return to draw") { dismiss() }.buttonStyle(.bordered) }
           }
         } else if let toss = game.openingToss {
-          MatchTossPanel(game: game, toss: toss, viewer: session.side) { face in
+          MatchTossPanel(game:game,toss:toss,viewer:session.side,announce:session.scene.announceToss) { face in
             session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))

@@ -265,7 +265,7 @@ struct PracticeGameView: View {
       .accessibilityHidden(game.showsPointResult && !session.paused)
       .overlay(alignment: .bottom) {
         if let toss = game.openingToss, !session.paused {
-          MatchTossPanel(game: game, toss: toss, viewer: nil) { face in
+          MatchTossPanel(game:game,toss:toss,viewer:nil,announce:session.scene.announceToss) { face in
             session.scene.engine.callCoin(face, side: 0)
             session.snapshot = session.scene.engine
             checkpoint()
@@ -911,6 +911,7 @@ struct MatchTossPanel: View {
   let toss: MatchCoinToss
   /// A nil viewer shares the device with both players.
   let viewer: Int?
+  let announce: (CoinFace?) -> Void
   let call: (CoinFace) -> Void
   let choose: (Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -948,9 +949,14 @@ struct MatchTossPanel: View {
     .padding(.horizontal).padding(.bottom, 6)
     .task(id: toss.result) {
       landed = false
-      guard toss.result != nil else { return }
+      guard let face = toss.result else {
+        if !Task.isCancelled { announce(nil) }
+        return
+      }
       if !reduceMotion { try? await Task.sleep(for: .milliseconds(950)) }
-      if !Task.isCancelled { landed = true }
+      guard !Task.isCancelled else { return }
+      landed = true
+      announce(face)
     }
   }
 }

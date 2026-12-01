@@ -53,6 +53,27 @@ final class MatchRealismTests: XCTestCase {
       XCTAssertNil(CupFrameTransition(from:host,to:disconnected,previousHostTime:host.time))
     }
   }
+  func testRefereeAnnouncesTheRevealedFaceOnceEvenWhenTheCallerLoses() throws {
+    for result in [CoinFace.heads,.tails] {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.beginCoinToss()
+      var announcer = TossAnnouncer()
+      let opening = try XCTUnwrap(game.openingToss)
+      XCTAssertEqual(announcer.call(for:opening,revealing:nil),.tossQuestion)
+      XCTAssertNil(announcer.call(for:opening,revealing:nil))
+      let guess: CoinFace = result == .heads ? .tails : .heads
+      game.callCoin(guess,side:0,flip:{ result == .heads })
+      let landed = try XCTUnwrap(game.openingToss)
+      XCTAssertEqual(landed.winner,1)
+      XCTAssertNil(announcer.call(for:landed,revealing:nil))
+      XCTAssertNil(announcer.call(for:landed,revealing:guess))
+      XCTAssertEqual(announcer.call(for:landed,revealing:result),result == .heads ? .heads : .tails)
+      XCTAssertNil(announcer.call(for:landed,revealing:result))
+      var reconnect = TossAnnouncer()
+      XCTAssertEqual(reconnect.call(for:landed,revealing:result),result == .heads ? .heads : .tails)
+    }
+  }
+
   func testTossPersistsOneCallAndOnlyTheWinnerCanChooseOnSharedCourt() throws {
     for face in [CoinFace.heads, .tails] {
       for heads in [true,false] {

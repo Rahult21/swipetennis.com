@@ -79,10 +79,10 @@ import UIKit
     if !bounce { playHit(x:x,gain:gain,blocked:blocked) }
   }
 
-  func callOut() {
+  func announce(_ cue: RefereeCall) {
     guard soundEnabled else { return }
     let level = volume
-    playback.queue.async { [playback] in playback.callOut(volume:level) }
+    playback.queue.async { [playback] in playback.announce(cue,volume:level) }
   }
 
   func applaudPoint() {
@@ -222,12 +222,27 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
 
   private static let normalHitGain: Float = 0.5
 
-  func callOut(volume: Float) {
+  private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
+  private var referee: (cue: RefereeCall, player: AVAudioPlayer)?
+
+  func announce(_ cue: RefereeCall, volume: Float) {
+    guard volume > 0 else { return }
     activateAudio()
-    guard let call = texture("out-call") else { return }
-    call.volume = volume * Self.normalHitGain * 0.5
+    guard let call = texture(cue.rawValue) else { return }
+    call.volume = cue == .out ? volume * Self.normalHitGain * 0.5 : volume
     call.currentTime = 0
-    call.play()
+    let started: Bool
+    if cue == .heads || cue == .tails, let previous = referee,
+       previous.cue == .tossQuestion, previous.player.isPlaying {
+      // A quick tap with Reduce Motion can reveal the coin mid-question.
+      let remaining = max(0, previous.player.duration - previous.player.currentTime)
+      started = call.play(atTime: call.deviceCurrentTime + remaining + 0.08)
+    } else {
+      referee?.player.stop()
+      started = call.play()
+    }
+    referee = (cue, call)
+    if started { refereeLog.debug("Playing \(cue.rawValue,privacy:.public)") }
   }
 
   func playHit(x: Double, gain: Double, volume: Float, blocked: Bool) {

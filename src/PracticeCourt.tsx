@@ -96,6 +96,33 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
   }, []);
   const [courtSound, setCourtSound] = useState(true);
   const soundEnabled = useRef(true);
+  const lineAudio = useRef<{ context: AudioContext; gain: GainNode; buffer?: AudioBuffer } | null>(null);
+  function prepareLineAudio() {
+    if (!soundEnabled.current || !window.AudioContext) return;
+    if (!lineAudio.current) {
+      const context = new AudioContext();
+      const gain = context.createGain();
+      gain.gain.value = 0.3;
+      gain.connect(context.destination);
+      lineAudio.current = { context, gain };
+      const recording = new URL("../apple/SwipeTennis/out-call.wav", import.meta.url);
+      void fetch(recording).then(response => response.arrayBuffer())
+        .then(bytes => context.decodeAudioData(bytes)).then(buffer => {
+          if (lineAudio.current?.context === context) lineAudio.current.buffer = buffer;
+        }).catch(() => {
+          if (lineAudio.current?.context === context) {
+            lineAudio.current = null;
+            void context.close();
+          }
+        });
+    }
+    void lineAudio.current.context.resume().catch(() => {});
+  }
+  useEffect(() => () => {
+    const audio = lineAudio.current;
+    lineAudio.current = null;
+    if (audio) void audio.context.close();
+  }, []);
   const [, render] = useState(0);
   const [paused, setPaused] = useState(false);
   const court = useRef<SVGSVGElement>(null);
@@ -148,7 +175,16 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
               });
           }
           const game = state.current, before = game.phase;
+          const fault = game.flight?.fault;
           stepPractice(game, 1 / 60);
+          const audio = lineAudio.current;
+          if (before === "live" && game.phase !== "live" && (fault === "wide" || fault === "long")
+              && soundEnabled.current && audio?.buffer && audio.context.state === "running") {
+            const call = audio.context.createBufferSource();
+            call.buffer = audio.buffer;
+            call.connect(audio.gain);
+            call.start();
+          }
           if (before === "live" && game.phase !== "live" && game.settings.mode === "bot") {
             try { localStorage.setItem(cooldownKey, String(game.reactionCooldown)); } catch { /* session only */ }
             if (game.racketReaction && soundEnabled.current && "speechSynthesis" in window) {
@@ -307,6 +343,7 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
     pointers.current.delete(event.pointerId);
   }
   function nextPoint() {
+    prepareLineAudio();
     keys.current.clear();
     startPoint(state.current);
     serveLead.current = 0.74;
@@ -656,6 +693,8 @@ export default function PracticeCourt({ visible }: { visible: boolean }) {
             <button aria-pressed={courtSound} onClick={() => {
               soundEnabled.current = !courtSound;
               setCourtSound(!courtSound);
+              if (lineAudio.current) lineAudio.current.gain.gain.value = courtSound ? 0 : 0.3;
+              if (!courtSound) prepareLineAudio();
               if (courtSound && "speechSynthesis" in window) window.speechSynthesis.cancel();
             }}>Court sound {courtSound ? "on" : "off"}</button>
             <button onClick={restart} disabled={current.phase === "ready"}>
