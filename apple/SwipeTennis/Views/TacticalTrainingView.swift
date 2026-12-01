@@ -70,7 +70,8 @@ struct DecisionReviewView: View {
   let moment: DecisionSnapshot
   @State private var camera = false
   @State private var rehearse = false
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     VStack(alignment:.leading,spacing:12) {
       Text("At your opponent’s contact").font(.title2.bold())
       Picker("View",selection:$camera) {
@@ -124,7 +125,8 @@ struct TrainingCourtView: View {
     _feed = State(initialValue:original ?? TrainingFeed.net(surface:surface,lob:Bool.random(),right:Bool.random()))
     if let original, exercise == .net { _split = State(initialValue:original.players[0].pos) }
   }
-  var body: some View {
+  var body: some View { screen.playerEntrance(deferPlayback:true) }
+  @ViewBuilder private var screen: some View {
     NavigationStack {
       Group {
         if let run {

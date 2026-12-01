@@ -151,6 +151,20 @@ enum AthleteModel: String, CaseIterable, Codable {
     default: rawValue
     }
   }
+  var specialty: String {
+    switch self {
+    case .bea, .tomas: "Counterpuncher"
+    case .lina, .nico: "All-Court Player"
+    case .tessa, .finn: "Aggressive Baseliner"
+    case .etta, .man: "Serve-and-Volleyer"
+    case .faye, .emil: "Big Server"
+    case .woman, .remy: "Pusher"
+    case .sylvie, .ellis: "Junkballer"
+    case .iconPlayer, .ilan: "Shotmaker"
+    case .zuri, .luca: "Grinder"
+    case .mara, .anton: "Chip-and-Charger"
+    }
+  }
   /// Each group shares a hair rig and a wire-compatible avatar on older Cup builds.
   var template: Self {
     switch self {

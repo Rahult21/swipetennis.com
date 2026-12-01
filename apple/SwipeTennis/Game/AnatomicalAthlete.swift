@@ -24,6 +24,7 @@ import UIKit
     let toe, heel: SIMD3<Float>
   }
   private(set) var soles = Array(repeating: SoleContact(toe: .zero, heel: .zero), count: 2)
+  private(set) var eyeCenter = SIMD3<Float>.zero
   private(set) var palms = [SIMD3<Float>](repeating:.zero,count:2)
   private let walkingHeels: [SIMD3<Float>]
   private let modelScale: Float
@@ -247,6 +248,7 @@ import UIKit
       image = kit.model.meshName+"Skin.jpg"
       if let roughness = texture("SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
+      if surface == "Skin", let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
       mat.specular = .init(floatLiteral:0.35)
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
@@ -579,7 +581,7 @@ import UIKit
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
-      let rest = max(0.05,min(0.28,0.16+gaze.y*0.19+0.050*p.focus))
+      let rest = max(0.025,min(0.24,0.065+gaze.y*0.16+0.050*p.focus))
       let closure = rest+(1-rest)*p.blink
       set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
           rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))
@@ -973,6 +975,7 @@ import UIKit
     // At the apex the feet are free. Carry the whole jumper the final few
     // centimetres to the recorded strings; there is no bone stretch or foot slide.
     let airborneOffset = (p[p.racketHand]-palms[hittingIndex])*p.airborneReach
+    eyeCenter = headCenter + head.act((anchor(.eyeL)+anchor(.eyeR))*0.5-anchor(.head)) + airborneOffset
     entity.position = airborneOffset
     for i in 0..<2 {
       palms[i] += airborneOffset

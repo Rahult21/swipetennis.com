@@ -153,6 +153,35 @@ class Sculpt:
         out[:,0] += side*(spacing*orbit+cheek_width*midface+wings*ala+mouth*lips+angle*mandible)
         out[:,1] += lid*orbit+brow*(abs(x)-a["browR"][0])/.026*brow_zone-length*lower_chin
         out[:,2] -= tip*nose+chin_tip*lower_chin+.45*cheek_width*midface
+        # Sculpt in metres around the orbital and lip landmarks. Use the same
+        # continuous displacement for the skin, eyelids, teeth and facial rig.
+        # The hairline, ears and back of the skull retain their fitted shape.
+        face_surfaces = {"Skin","CrewSkin","TankSkin","Eyes","Teeth","Brows","Lashes","SportsFrames"}
+        face_joint = surface.startswith(("eye","lid","brow","cheek","lipCorner")) or surface in {"jaw","upperLip"}
+        if surface in face_surfaces or face_joint:
+            female = self.profile[0] in ("Woman","Mara","IconPlayer")
+            cheekbone = region(.061, eye-.023, .040, .045)
+            jawline = region(.056, eye-.073, .034, .036)
+            muzzle = region(.010, a["upperLip"][1]+.009, .042, .024)
+            bridge = region(0, eye-.016, .011, .030)
+            smile_corner = region(.022, a["upperLip"][1]-.005, .009, .015)
+            out[:,0] -= side*((.0070 if female else .0030)*cheekbone
+                              + (.0082 if female else .0020)*jawline
+                              + (.0019 if female else .0010)*ala)
+            out[:,1] += .0025*cheekbone + .0050*smile_corner
+            out[:,2] += .0032*muzzle + .0020*smile_corner
+            out[:,2] -= .0026*bridge + (.0015 if female else .0040)*lower_chin
+            # Open the palpebral fissure around the eye centre without
+            # separating the eye and lid surfaces. Compress the lip volume
+            # around its own axis, leaving the philtrum and chin independent.
+            eye_opening = region(abs(a["eyeR"][0]), eye, .023, .018)
+            out[:,1] += (y-eye)*.20*eye_opening
+            out[:,0] += side*(abs(x)-abs(a["eyeR"][0]))*.09*eye_opening
+            lip_y = a["upperLip"][1]-.004
+            lip_shape = region(0, lip_y, .034, .017)
+            out[:,1] -= (y-lip_y)*.29*lip_shape
+            out[:,2] += .0034*lip_shape
+            out[:,0] += side*.0015*smile_corner
         if surface in ("Hair","HairTie","Knot","Waves") or surface.startswith("lock") or surface.startswith("tail"):
             back = smooth(a["head"][2]+.012,a["head"][2]+.080,z)
             below = np.maximum(0,eye+.045-y)

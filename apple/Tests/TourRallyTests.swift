@@ -231,6 +231,7 @@ final class TourRallyTests: XCTestCase {
     let men = AthleteModel.allCases.filter { !$0.isWoman }
     for (roster,height) in [(women,173.0),(men,188.0)] {
       XCTAssertEqual(roster.count,10)
+      XCTAssertEqual(Set(roster.map(\.specialty)).count,10)
       XCTAssertEqual(Double(roster.reduce(0) { $0+$1.heightCM })/10,height,accuracy:0.5)
     }
     XCTAssertEqual(Set(AthleteModel.allCases.map(\.meshName)).count,20)

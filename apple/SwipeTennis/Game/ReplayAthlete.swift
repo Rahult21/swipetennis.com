@@ -29,6 +29,12 @@ import UIKit
     footShadows.forEach { root.addChild($0) }
   }
 
+  var eyeCenter: CourtPoint3D? { athlete?.eyeCenter }
+  func palm(right: Bool, pose: AthletePose) -> CourtPoint3D {
+    athlete?.palms[right ? 1 : 0] ?? pose[right ? .grip : .leftHand]
+  }
+  func setRacketVisible(_ visible: Bool) { racket.isEnabled = visible }
+
   func draw(_ p: AthletePose, handshake: Bool = false) {
     athlete?.pose(p,handshake:handshake)
     fallback?.draw(p,handshake:handshake)

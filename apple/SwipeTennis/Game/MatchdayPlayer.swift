@@ -2,95 +2,70 @@ import Combine
 import RealityKit
 import SwiftUI
 
-enum MatchdayLayout: String, CaseIterable {
-  case centre = "Centre Court", box = "Players’ Box", sideline = "Sideline"
-  case baseline = "Baseline", net = "At the Net"
+private struct Autograph {
+  static let release: Float = 4.58
+  let t: Float
+  init(time: Double) { t = Float(time.truncatingRemainder(dividingBy:7.2)) }
 
-  var model: AthleteModel {
-    switch self {
-    case .centre: .iconPlayer
-    case .box: .mara
-    case .sideline: .man
-    case .baseline: .woman
-    case .net: .nico
-    }
+  func ramp(_ a: Float, _ b: Float) -> Float {
+    let u = max(0,min(1,(t-a)/(b-a)))
+    return u*u*(3-2*u)
+  }
+  var signature: Float { ramp(0.85,2.8) }
+  var contact: Float { ramp(0.28,0.82)*(1-ramp(2.83,3.28)) }
+
+  // A looping initial and a trailing stroke lie on the front of the felt.
+  static func inkPoint(_ u: Float) -> CourtPoint3D {
+    let x = -0.020 + u*0.041 + 0.003*sin(u*5 * .pi)
+    let y = 0.006 + 0.007*sin(u*5 * .pi)*(1-u) + 0.004*u
+    return [x,y,-sqrt(0.0337*0.0337-x*x-y*y)]
   }
 
-  var cameraAngle: Float {
-    switch self {
-    case .centre: 0.24
-    case .box: -0.43
-    case .sideline: 0.46
-    case .baseline: -0.16
-    case .net: 0.12
-    }
-  }
-
-  func readyPose(at seconds: Double) -> AthletePose {
-    let t = Float(seconds), cycle = seconds.truncatingRemainder(dividingBy:11)
-    func glance(_ start: Double, _ hold: Double) -> Float {
-      Float(StrokeAnimation.ease((cycle-start)/0.66)*(1-StrokeAnimation.ease((cycle-start-hold)/0.85)))
-    }
-    let look = 0.63*glance(1.1,2.4)-0.55*glance(6.2,1.8)
-    let sway = sin(t*0.82)*0.012, breath = sin(t*1.62)*0.003
-    let receiving = self == .centre || self == .baseline || self == .net
-    let settle = Float(StrokeAnimation.ease((cycle-3.3)/1.1)*(1-StrokeAnimation.ease((cycle-4.6)/1.7)))
-    let turn = simd_quatf(angle:0.14-0.08*look,axis:[0,1,0])
-    let weight = 0.034*cos(Float(cycle)*2*Float.pi/11)+0.022*settle
-    let hips = CourtPoint3D(sway+weight,(receiving ? 0.908 : 0.947)-0.008*settle,0)
-    let chest = hips+[-weight*0.44,0.49+breath,receiving ? -0.075 : -0.032]
-    var p = AthletePose()
-    p[.head] = chest+[0,0.19,-0.02]
+  func pose(leftHanded: Bool) -> AthletePose {
+    var pose = AthletePose()
+    let load = ramp(3.35,4.08)*(1-ramp(4.08,4.59))
+    let toss = ramp(4.08,4.67)*(1-ramp(4.90,5.84))
+    let lift = ramp(0,0.72)*(1-ramp(3.22,4.05))
+    let hips = CourtPoint3D(0.014*load,0.934-0.022*load,0)
+    let chest = hips+CourtPoint3D(-0.008*load,0.496+0.003*cos(t*2 * .pi/7.2),-0.034)
+    let ballHand = chest+CourtPoint3D(-0.155+0.100*lift,-0.46+0.26*lift+0.44*toss,-0.105-0.17*lift-0.33*toss)
+    let writingRest = chest+CourtPoint3D(0.226,-0.402,-0.115)
+    let writingTarget = ballHand+CourtPoint3D(0.079,0.072,-0.031)+Self.inkPoint(signature)
+    let writingHand = writingRest+(writingTarget-writingRest)*contact
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let arm = LimbGeometry(upper:0.29,lower:0.28)
     for right in [false,true] {
-      let side: Float = right ? 1 : -1
-      let hip = hips+turn.act([0.10*side,0,0])
-      let shoe = CourtPoint3D((receiving ? 0.225 : 0.165)*side,0.060,0.075*side)
-      let shoulder = chest+turn.act([side*0.175,-side*weight*0.16,0])
-      p[right ? .rightHip : .leftHip] = hip
-      p[right ? .rightShoe : .leftShoe] = shoe
-      p[right ? .rightKnee : .leftKnee] = leg.hinge(from:hip,to:shoe,guide:hip+[side*0.12,-0.30,-0.65],fallback:[0,0,-1])
-      p[right ? .rightShoulder : .leftShoulder] = shoulder
+      let sign: Float = right ? 1 : -1
+      let hip = hips+CourtPoint3D(0.10*sign,0,0)
+      let shoe = CourtPoint3D(0.155*sign,0.060,0.054*sign)
+      let shoulder = chest+CourtPoint3D(0.175*sign,0,0.016*sign*toss)
+      let hand = right ? writingHand : ballHand
+      let pole = CourtPoint3D(0.32*sign,-0.23,0.16)
+      pose[right ? .rightHip : .leftHip] = hip
+      pose[right ? .rightShoe : .leftShoe] = shoe
+      pose[right ? .rightKnee : .leftKnee] = leg.hinge(from:hip,to:shoe,guide:hip+[0.12*sign,-0.3,-0.6],fallback:[0,0,-1])
+      pose[right ? .rightShoulder : .leftShoulder] = shoulder
+      pose[right ? .rightElbow : .leftElbow] = arm.hinge(from:shoulder,to:hand,guide:shoulder+pole,fallback:pole)
+      pose[right ? .grip : .leftHand] = hand
     }
-    let restGrip = CourtPoint3D(0.24,-0.37,-0.16)
-    let readyGrip = CourtPoint3D(0.065,-0.33+0.024*settle,-0.30-0.018*settle)
-    let grip = chest+turn.act(receiving ? readyGrip : restGrip)
-    let restShaft = self == .box ? CourtPoint3D(0.10,0.92,-0.35) : CourtPoint3D(0.70,0.57,-0.26)
-    let readyShaft = CourtPoint3D(self == .centre ? -0.70 : -0.54,0.70+0.035*settle,-0.39)
-    let shaft = simd_normalize(turn.act(receiving ? readyShaft : restShaft))
-    let edge = simd_normalize(simd_cross(shaft,turn.act([0.14,0.16,1])))
-    let free = receiving ? grip+shaft*0.19 : hips+turn.act([-0.23,0.055,-0.055])
-    p[.grip] = grip
-    p[.leftHand] = free
-    p[.strings] = grip+shaft*0.49
-    p[.racketEdge] = p[.strings]+edge*0.132
-    for right in [false,true] {
-      let shoulder = p[right ? .rightShoulder : .leftShoulder]
-      let pole = turn.act([right ? 0.35 : -0.35,-0.27,0.25])
-      p[right ? .rightElbow : .leftElbow] = arm.hinge(from:shoulder,to:right ? grip : free,guide:shoulder+pole,fallback:pole)
-    }
-    p.supportGrip = receiving ? 0.8 : 0
-    p.fingerCurl = [receiving ? 0.80 : 0.44,0.92]
-    p.gaze = [look-0.12,0.06+0.03*sin(t*0.67)]
-    p.smile = SIMD2(repeating:0.20)
-    let blink = seconds.truncatingRemainder(dividingBy:4.4)
-    p.blink = Float(StrokeAnimation.ease((blink-2.5)/0.08)*(1-StrokeAnimation.ease((blink-2.59)/0.10)))
-    // Hair follows the turn of the head and settles during the held glance.
-    let prior = max(0,cycle-0.14)
-    func priorGlance(_ start: Double,_ hold: Double) -> Float {
-      Float(StrokeAnimation.ease((prior-start)/0.66)*(1-StrokeAnimation.ease((prior-start-hold)/0.85)))
-    }
-    p.hairSway.x = (0.63*priorGlance(1.1,2.4)-0.55*priorGlance(6.2,1.8)-look)*0.77
-    return model.leftHanded ? p.reflectedForLeftHand(across:0) : p
+    pose[.head] = chest+[0,0.19,-0.02]
+    pose[.strings] = writingHand+[0.32,0.34,0.10]
+    pose[.racketEdge] = pose[.strings]+[0.06,-0.075,0.092]
+    pose.fingerCurl = [0.67-0.51*toss,0.78]
+    pose.supportGrip = 1
+    pose.contactWeight = contact
+    pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
+    pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
+    pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
+    return leftHanded ? pose.reflectedForLeftHand(across:0) : pose
   }
 }
 
 struct MatchdayPlayer: UIViewRepresentable {
-  let layout: MatchdayLayout
+  let model: AthleteModel
   let reduceMotion: Bool
 
-  func makeUIView(context: Context) -> Stage { Stage(layout:layout) }
+  func makeUIView(context: Context) -> Stage { Stage(model:model) }
   func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.animate(false)
@@ -98,17 +73,20 @@ struct MatchdayPlayer: UIViewRepresentable {
   }
 
   @MainActor final class Stage: ARView {
-    let layout: MatchdayLayout
+    let model: AthleteModel
     private let player: ReplayAthlete
     private var updates: Cancellable?
+    private let ball = ModelEntity(mesh:.generateSphere(radius:0.0335),materials:[CourtReplayView.tennisBallFelt()])
+    private let marker = Entity()
+    private var ink: [ModelEntity] = []
+    private var releasePosition: CourtPoint3D?
     private var elapsed = 0.0
     private var lastPose = 0.0
     private let camera = PerspectiveCamera()
 
-    init(layout: MatchdayLayout) {
-      self.layout = layout
-      let current = AthleteKit.current(side:0,localSide:0)
-      let kit = current.model == layout.model ? current : AthleteKit.tour(layout.model)
+    init(model: AthleteModel) {
+      self.model = model
+      let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
       player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:CourtReplayView.shadowStamp(),kitOverride:kit)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
@@ -120,6 +98,25 @@ struct MatchdayPlayer: UIViewRepresentable {
       scene.addAnchor(anchor)
       anchor.addChild(camera)
       anchor.addChild(player.root)
+      player.setRacketVisible(false)
+      anchor.addChild(ball)
+      anchor.addChild(marker)
+      let graphite = SimpleMaterial(color:.darkGray,roughness:0.6,isMetallic:false)
+      let barrel = ModelEntity(mesh:.generateBox(size:[0.011,0.109,0.011],cornerRadius:0.005),materials:[graphite])
+      let tip = ModelEntity(mesh:.generateSphere(radius:0.004),materials:[SimpleMaterial(color:.black,roughness:1,isMetallic:false)])
+      barrel.position.y = 0.0665
+      tip.position.y = 0.006
+      tip.scale = [1,1.5,1]
+      marker.addChild(barrel)
+      marker.addChild(tip)
+      for i in 0..<32 {
+        let a = Autograph.inkPoint(Float(i)/32), b = Autograph.inkPoint(Float(i+1)/32)
+        let stroke = ModelEntity(mesh:.generateBox(size:[0.0013,simd_distance(a,b)+0.0003,0.0013],cornerRadius:0.0005),materials:[graphite])
+        stroke.position = (a+b)*0.5
+        stroke.orientation = simd_quatf(from:[0,1,0],to:simd_normalize(b-a))
+        ball.addChild(stroke)
+        ink.append(stroke)
+      }
       let sun = DirectionalLight()
       sun.light.intensity = 2680
       sun.light.color = UIColor(red:1,green:0.94,blue:0.84,alpha:1)
@@ -140,10 +137,10 @@ struct MatchdayPlayer: UIViewRepresentable {
     override func layoutSubviews() {
       super.layoutSubviews()
       guard !bounds.isEmpty else { return }
-      let target = CourtPoint3D(0,0.89,0)
+      let target = CourtPoint3D(0,0.96,0)
       let aspect = Float(bounds.width/bounds.height)
-      let distance = max(3.10,1.80/max(0.1,aspect))
-      camera.look(at:target,from:target+[sin(layout.cameraAngle)*distance,0.30,-cos(layout.cameraAngle)*distance],relativeTo:nil)
+      let distance = max(3.65,1.80/max(0.1,aspect))
+      camera.look(at:target,from:target+[sin(0.10)*distance,0.30,-cos(0.10)*distance],relativeTo:nil)
     }
 
     func animate(_ moving: Bool) {
@@ -164,9 +161,35 @@ struct MatchdayPlayer: UIViewRepresentable {
     }
 
     private func drawPose(at time: Double, moving: Bool) {
-      var pose = layout.readyPose(at:time)
+      let beat = Autograph(time: moving ? time : 2.6)
+      var pose = beat.pose(leftHanded:model.leftHanded)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose)
+      let writing = player.palm(right:!model.leftHanded,pose:pose)
+      let holding = player.palm(right:model.leftHanded,pose:pose)
+      let held = holding + CourtPoint3D(0,0.026,-0.019)
+      if beat.t < Autograph.release {
+        releasePosition = nil
+        ball.position = held
+        ball.orientation = .init(angle:0,axis:[0,1,0])
+      } else {
+        let dt = beat.t - Autograph.release
+        let origin = releasePosition ?? held
+        releasePosition = origin
+        let side: Float = model.leftHanded ? -1 : 1
+        ball.position = origin + CourtPoint3D(0.52*side*dt,3.4*dt-4.905*dt*dt,-3.9*dt)
+        ball.orientation = .init(angle:dt*6,axis:[1,0,0])
+      }
+      ball.isEnabled = beat.t < Autograph.release+1.0
+      for (i,segment) in ink.enumerated() { segment.isEnabled = Float(i+1)/32 <= beat.signature }
+      let onBall = held + Autograph.inkPoint(beat.signature)
+      let parked = writing + CourtPoint3D(model.leftHanded ? 0.055 : -0.055,-0.032,-0.015)
+      let tip = parked+(onBall-parked)*beat.contact
+      marker.position = tip
+      let direction = writing-tip
+      if simd_length_squared(direction)>0.00001 {
+        marker.orientation = simd_quatf(from:[0,1,0],to:simd_normalize(direction))
+      }
     }
   }
 }

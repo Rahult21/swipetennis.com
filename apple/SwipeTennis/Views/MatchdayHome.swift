@@ -20,9 +20,9 @@ struct HomeView: View {
   @Environment(\.verticalSizeClass) private var heightClass
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage("matchdayLayout") private var layoutName = MatchdayLayout.centre.rawValue
+  @AppStorage("athleteModel") private var selection = AthleteModel.woman.rawValue
   @State private var courtOnscreen = true
-  private var layout: MatchdayLayout { MatchdayLayout(rawValue: layoutName) ?? .centre }
+  private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? .woman }
   private var landscape: Bool { heightClass == .compact && !textSize.isAccessibilitySize }
   @State private var music = false
   @AppStorage("sound") private var sound = true
@@ -41,7 +41,8 @@ struct HomeView: View {
       ? Float(min(volume, 0.1)) : 0
   }
 
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     GeometryReader { screen in
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
@@ -61,7 +62,6 @@ struct HomeView: View {
             HStack(spacing: 18) {
               playerCourt(compact: true)
               VStack(alignment: .leading, spacing: 9) {
-                layoutMenu
                 accessibleTools
                 play
               }.frame(width: min(330, screen.size.width * 0.42))
@@ -70,7 +70,7 @@ struct HomeView: View {
             VStack(spacing: 0) {
               playerCourt(compact: false)
                 .frame(height: max(284, min(540, screen.size.height * 0.58)))
-              if textSize.isAccessibilitySize { accessibleTools.padding() }
+              accessibleTools.padding(.vertical, 6)
               play
             }.clipShape(RoundedRectangle(cornerRadius: 20))
           }
@@ -124,87 +124,38 @@ struct HomeView: View {
     }
   }
 
-  private var layoutMenu: some View {
-    Menu {
-      Picker("Home layout", selection: $layoutName) {
-        ForEach(MatchdayLayout.allCases, id: \.self) { option in
-          Text(account.profile == nil ? "\(option.rawValue) · \(option.model.displayName)" : option.rawValue).tag(option.rawValue)
-        }
-      }
-    } label: {
-      VStack(alignment: .leading, spacing: 1) {
-        Text((account.profile?.displayName ?? layout.model.displayName).uppercased()).lineLimit(1).minimumScaleFactor(0.65).font(.caption2.bold()).tracking(1.5)
-        HStack(spacing: 6) {
-          Text(layout.rawValue).font(.system(.title2, design: .serif, weight: .bold)).italic()
-          Image(systemName: "chevron.down").font(.caption.bold())
-        }
-      }.frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
-    }.accessibilityLabel("Home layout").accessibilityValue("\(layout.rawValue), \(account.profile?.displayName ?? layout.model.displayName)")
-      .accessibilityIdentifier("matchdayLayout")
-  }
-
   private func playerCourt(compact: Bool) -> some View {
     GeometryReader { geo in
-      let w = geo.size.width, h = geo.size.height
-      let toolsOnCourt = !compact && !textSize.isAccessibilitySize
-      let centre: CGFloat = toolsOnCourt && layout == .box ? 0.66 : toolsOnCourt && layout == .sideline ? 0.34 : 0.5
-      let top: CGFloat = compact || textSize.isAccessibilitySize ? 4 : layout == .net ? 111 : 57
-      let bottom: CGFloat = toolsOnCourt && layout == .baseline ? 63 : 5
-      let playerHeight = max(1, h - top - bottom)
       ZStack {
-        Image("MatchdayClay").resizable().scaledToFill().frame(width: w, height: h).clipped()
-          .allowsHitTesting(false).accessibilityHidden(true)
+        Image("MatchdayClay").resizable().scaledToFill()
+          .frame(width: geo.size.width, height: geo.size.height).clipped()
         if visible && phase == .active && courtOnscreen && route == nil && !playingDaily && cups.pendingInvite == nil {
-          MatchdayPlayer(layout: layout, reduceMotion: reduceMotion).id(layout)
-            .frame(width: w, height: playerHeight).position(x: w * centre, y: top + playerHeight / 2)
-            .allowsHitTesting(false).accessibilityHidden(true)
+          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion).id(athlete)
         }
-        if !compact {
-          VStack(alignment: .leading, spacing: 0) {
-            if !textSize.isAccessibilitySize {
-              layoutMenu.padding(.horizontal, 15).padding(.top, 8)
-              if layout == .net { toolRail.padding(.horizontal, 12).padding(.top, 3) }
-            }
-            Spacer()
-            if toolsOnCourt && layout == .baseline { toolRail.padding(12) }
-          }.frame(maxWidth: .infinity, alignment: .leading)
-            .background(alignment: .top) {
-              LinearGradient(colors: [.black.opacity(0.65), .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: textSize.isAccessibilitySize ? 0 : 98).allowsHitTesting(false)
-            }
-          if textSize.isAccessibilitySize {
-            VStack { layoutMenu.padding(8).background(felt, in: RoundedRectangle(cornerRadius: 12)); Spacer() }
-          } else if layout == .centre {
-            HStack {
-              VStack(spacing: 8) { warmup; outfits }
-              Spacer()
-              VStack(spacing: 8) { film; setup }
-            }.padding(.horizontal, 9).offset(y: h * 0.15)
-          } else if layout == .box || layout == .sideline {
-            HStack {
-              if layout == .sideline { Spacer() }
-              VStack(alignment: .leading, spacing: 6) { warmup; outfits; film; setup }
-              if layout == .box { Spacer() }
-            }.padding(.horizontal, 12).offset(y: 20)
-          }
-        }
-      }.frame(width: w, height: h).clipped().contentShape(Rectangle())
+      }.frame(width: geo.size.width, height: geo.size.height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Signing tennis balls")
+        .accessibilityValue(account.profile?.displayName ?? athlete.displayName)
+        .accessibilityIdentifier("homeAthlete")
         .onChange(of: geo.frame(in: .named("lobbyScroll")).maxY > 0, initial: true) { _, value in courtOnscreen = value }
     }.clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 0))
   }
 
-  private var toolRail: some View {
-    HStack(spacing: 4) { warmup; Spacer(minLength: 0); outfits; Spacer(minLength: 0); film; Spacer(minLength: 0); setup }
-  }
-  private var accessibleTools: some View {
-    let columns = Array(repeating: GridItem(.flexible(), alignment: .leading), count: textSize.isAccessibilitySize ? 1 : 2)
-    return LazyVGrid(columns: columns, alignment: .leading, spacing: 6) { warmup; outfits; film; setup }
+  @ViewBuilder private var accessibleTools: some View {
+    if textSize.isAccessibilitySize {
+      VStack(alignment:.leading,spacing:6) { warmup; outfits; film; setup }
+    } else {
+      Grid(alignment:.leading,horizontalSpacing:8,verticalSpacing:4) {
+        GridRow { warmup; outfits }
+        GridRow { film; setup }
+      }.frame(maxWidth:.infinity,alignment:.leading)
+    }
   }
   private func tool(_ title: String, _ symbol: String) -> some View {
     HStack(spacing: 5) {
       Image(systemName: symbol).foregroundStyle(lime)
       Text(title)
-    }.font(.caption.bold()).padding(.horizontal, 9).frame(minHeight: 44)
+    }.font(.caption.bold()).padding(.horizontal, 9).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
       .foregroundStyle(.white).background(felt.opacity(0.92), in: Capsule())
   }
   private var warmup: some View {
@@ -212,8 +163,8 @@ struct HomeView: View {
       .accessibilityIdentifier("matchdayWarmup")
   }
   private var outfits: some View {
-    NavigationLink { LockerRoom() } label: { tool("Outfits", "tshirt") }
-      .accessibilityLabel("Player & outfits").accessibilityIdentifier("playerOutfits")
+    NavigationLink { LockerRoom() } label: { tool("Avatar", "person.crop.rectangle") }
+      .accessibilityLabel("Avatar").accessibilityIdentifier("playerOutfits")
   }
   private var film: some View {
     Button { route = .film } label: { tool("Film", "film") }

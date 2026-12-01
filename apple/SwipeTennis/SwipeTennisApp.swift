@@ -77,7 +77,7 @@ import SwiftUI
   }
   var body: some Scene {
     WindowGroup {
-      RootView().environmentObject(store).environmentObject(coachAccount).environmentObject(demos)
+      RootView().playerEntrance().environmentObject(store).environmentObject(coachAccount).environmentObject(demos)
         .environmentObject(practiceSlot).environmentObject(cups).environmentObject(career)
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
           store.activate(userID: id, profile: coachAccount.profile)
@@ -135,7 +135,8 @@ struct SettingsView: View {
   @AppStorage(CourtVisualAids.blueKey) private var showServePosition = true
   @AppStorage("matchViewpoint") private var matchViewpoint = MatchViewpoint.baseline.rawValue
   @EnvironmentObject private var account: CoachAccountStore
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     Form {
       Section("Player profile") {
         if let name = account.profile?.displayName {

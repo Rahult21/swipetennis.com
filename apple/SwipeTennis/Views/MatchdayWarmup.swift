@@ -30,7 +30,8 @@ struct MatchdayWarmup: View {
   @State private var feed: WarmupFeed = .serve
   @StateObject private var session = PracticeSession(engine: PracticeEngine(settings: .init(surface: .hard)))
   let quickMatch: () -> Void
-  var body: some View {
+  var body: some View { screen.playerEntrance(deferPlayback:true) }
+  @ViewBuilder private var screen: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: session.paused)
         .ignoresSafeArea().accessibilityLabel(feed.cue)

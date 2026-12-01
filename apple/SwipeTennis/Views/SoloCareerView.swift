@@ -27,7 +27,8 @@ private struct SoloCareerView: View {
   @State private var drill: DemoLesson?
   @State private var match: SavedPracticeMatch?
   @State private var error: String?
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     let career = store.progress(for: owner)
     List {
       Section {

@@ -11,7 +11,8 @@ struct HistoryView: View {
       $0.players.contains { $0.ownerID == account.owner }
     }
   }
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     List {
       if let profile = account.profile { Toggle("Only \(profile.displayName)’s matches", isOn: $filter) }
       if matches.isEmpty {
@@ -41,7 +42,8 @@ struct ReportView: View {
   var presented = false
   private let metrics = ["Points won", "Aces", "Winners", "First serve points won", "Second serve points won",
     "Forced errors", "Unforced errors", "Double faults"]
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     List {
       Section { Scoreboard(match: match) }
       Section {
@@ -93,7 +95,8 @@ struct ReplayView: View {
     for point in match.log.prefix(index + 1) { m.advance(point.winner) }
     return m
   }
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     List {
         if let entry {
           Section { Scoreboard(match: frame) }

@@ -171,15 +171,7 @@ enum ReplayAngle: String, CaseIterable {
       : surface == .grass ? UIColor(red:0.35,green:0.40,blue:0.22,alpha:1) : UIColor(white:0.69,alpha:1)
     impression = ModelEntity(mesh:sphere,materials:[SimpleMaterial(color:markColor,roughness:1,isMetallic:false)])
     impression.isEnabled = false
-    if Self.ballMaterial == nil {
-      var felt = SimpleMaterial(color:UIColor(red:0.87,green:0.96,blue:0.21,alpha:1),roughness:1,isMetallic:false)
-      if let image = UIImage(named:"match-ball")?.cgImage,
-         let map = try? TextureResource.generate(from:image,options:.init(semantic:.color)) {
-        felt.color = .init(tint:.white,texture:.init(map))
-      }
-      Self.ballMaterial = felt
-    }
-    ball = ModelEntity(mesh:sphere,materials:[Self.ballMaterial!])
+    ball = ModelEntity(mesh:sphere,materials:[Self.tennisBallFelt()])
     powerTrail = (0..<6).map { index in
       let material = UnlitMaterial(color: UIColor(red: 0.96, green: 0.98, blue: 0.52, alpha: 0.45 - CGFloat(index)*0.055))
       let dot = ModelEntity(mesh: sphere, materials: [material])
@@ -769,7 +761,24 @@ enum ReplayAngle: String, CaseIterable {
       audience?.face(camera:frame.eye,view:audienceView,ovation:ovation,reduceMotion:reduceMotion,longRally:longRally,ball:trackingBall ? ball : nil,clock:time)
     }
   }
-  func portraitCamera(azimuth: Float) {
+  static func tennisBallFelt() -> SimpleMaterial {
+    if let ballMaterial { return ballMaterial }
+    var felt = SimpleMaterial(color:UIColor(red:0.87,green:0.96,blue:0.21,alpha:1),roughness:1,isMetallic:false)
+    if let image = UIImage(named:"match-ball")?.cgImage,
+       let map = try? TextureResource.generate(from:image,options:.init(semantic:.color)) {
+      felt.color = .init(tint:.white,texture:.init(map))
+    }
+    Self.ballMaterial = felt
+    return felt
+  }
+
+  func portraitCamera(azimuth: Float, closeUp: Bool = false) {
+    if closeUp, let eyes = players[0].eyeCenter {
+      let target = eyes + CourtPoint3D(0,-0.036,0)
+      camera.camera.fieldOfViewInDegrees = 17
+      camera.look(at:target,from:target+[1.31*sin(azimuth),0.036,-1.31*cos(azimuth)],relativeTo:nil)
+      return
+    }
     camera.camera.fieldOfViewInDegrees = 35
     let target = CourtPoint3D(4.115, 0.98, 24.6)
     let eye = target + CourtPoint3D(3.42 * sin(azimuth), 0.26, -3.42 * cos(azimuth))

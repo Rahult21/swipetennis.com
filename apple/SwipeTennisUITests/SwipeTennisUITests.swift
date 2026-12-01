@@ -201,24 +201,52 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
-  func testHomeLayoutChangesPlayerAndPersistsAfterRelaunch() {
+  private func waitForHitTarget(_ element: XCUIElement) {
+    let available = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND hittable == true"),object:element)
+    XCTAssertEqual(XCTWaiter.wait(for:[available],timeout:12),.completed)
+  }
+
+  func testAvatarSelectionPortraitAndHomePersistence() {
     let app = XCUIApplication()
     app.launch()
-    let menu = app.buttons["matchdayLayout"]
-    XCTAssertTrue(menu.waitForExistence(timeout: 15))
-    for (layout, avatar) in [("Players’ Box", "Mara"), ("Sideline", "Theo"), ("Baseline", "Asha"), ("At the Net", "Nico"), ("Centre Court", "Icon player")] {
-      menu.tap()
-      app.buttons["\(layout) · \(avatar)"].tap()
-      XCTAssertEqual(menu.value as? String, "\(layout), \(avatar)")
-      XCTAssertTrue(app.buttons["matchdayWarmup"].isHittable)
-      XCTAssertTrue(app.buttons["matchdayQuickMatch"].isHittable)
-      if layout == "Sideline" {
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(menu.waitForExistence(timeout: 15))
-        XCTAssertEqual(menu.value as? String, "Sideline, Theo")
+    let avatar = app.buttons["playerOutfits"]
+    XCTAssertTrue(avatar.waitForExistence(timeout:15))
+    XCTAssertEqual(avatar.label,"Avatar")
+    avatar.tap()
+    let mara = app.buttons["Mara"]
+    XCTAssertTrue(mara.waitForExistence(timeout:10))
+    mara.tap()
+    XCTAssertTrue(app.staticTexts["Chip-and-Charger"].exists || app.descendants(matching:.any)["avatarSpecialty"].firstMatch.label.contains("Chip-and-Charger"))
+    let face = app.buttons["Face"]
+    if !face.isHittable { app.swipeUp() }
+    face.tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let rendered = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@", "Face view"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:20),.completed)
+    if let frame = preview.screenshot().image.cgImage {
+      let center = CGRect(x:CGFloat(frame.width)*0.34,y:CGFloat(frame.height)*0.13,
+                          width:CGFloat(frame.width)*0.32,height:CGFloat(frame.height)*0.72)
+      let crop = frame.cropping(to:center)!
+      var values = [UInt8](repeating:0,count:32*32)
+      values.withUnsafeMutableBytes { bytes in
+        let gray = CGContext(data:bytes.baseAddress,width:32,height:32,bitsPerComponent:8,bytesPerRow:32,
+                             space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue)!
+        gray.draw(crop,in:CGRect(x:0,y:0,width:32,height:32))
       }
-    }
+      XCTAssertGreaterThan(Int(values.max()!)-Int(values.min()!),40,"Face is missing from the portrait")
+    } else { XCTFail("Missing Face preview") }
+    let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    photo.name = "Mara portrait"; photo.lifetime = .keepAlways; add(photo)
+    app.navigationBars.buttons.element(boundBy:0).tap()
+    let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+    XCTAssertTrue(hero.waitForExistence(timeout:15))
+    XCTAssertEqual(hero.value as? String,"Mara")
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(hero.waitForExistence(timeout:15))
+    XCTAssertEqual(hero.value as? String,"Mara")
+    let home = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    home.name = "Autograph court"; home.lifetime = .keepAlways; add(home)
   }
 
   func testMatchdayLandscapeWarmupAndReturn() {
@@ -270,7 +298,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["saveAndLeave"].tap()
     let resume = app.buttons["matchdayResume"]
     XCTAssertTrue(resume.waitForExistence(timeout: 12))
-    XCTAssertTrue(resume.isHittable && app.buttons["matchdayWarmup"].isHittable && app.buttons["matchdayQuickMatch"].isHittable)
+    for control in [resume,app.buttons["matchdayWarmup"],app.buttons["matchdayQuickMatch"]] { waitForHitTarget(control) }
     let returning = XCTAttachment(screenshot: app.screenshot())
     returning.name = "Matchday with saved match"; returning.lifetime = .keepAlways; add(returning)
     app.terminate(); app.launch()
@@ -440,7 +468,9 @@ final class SwipeTennisUITests: XCTestCase {
     photo.lifetime = .keepAlways
     add(photo)
     app.navigationBars.buttons.element(boundBy:0).tap()
-    app.buttons["playerOutfits"].tap()
+    let avatar = app.buttons["playerOutfits"]
+    waitForHitTarget(avatar)
+    avatar.tap()
     XCTAssertTrue(player.isSelected)
     app.buttons["strokeStudio"].tap()
     let court = app.descendants(matching:.any)["motionStudioCourt"].firstMatch
@@ -476,7 +506,10 @@ final class SwipeTennisUITests: XCTestCase {
       app.buttons[names.last!].tap()
     }
     app.navigationBars.buttons.element(boundBy:0).tap()
-    app.buttons["playerOutfits"].tap()
+    let avatar = app.buttons["playerOutfits"]
+    waitForHitTarget(avatar)
+    avatar.tap()
+    waitForHitTarget(app.buttons["Nico"])
     XCTAssertTrue(app.buttons["Nico"].isSelected)
     for (_,names) in choices { XCTAssertTrue(preview.label.contains(names.last!)) }
   }
@@ -499,9 +532,12 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:20),.completed)
     }
     app.navigationBars.buttons.element(boundBy:0).tap()
-    app.buttons["playerOutfits"].tap()
-    XCTAssertTrue(app.buttons["Ellis"].isSelected)
-    XCTAssertTrue(app.buttons["Ellis"].isHittable)
+    let avatar = app.buttons["playerOutfits"]
+    waitForHitTarget(avatar)
+    avatar.tap()
+    let selected = app.buttons["Ellis"]
+    waitForHitTarget(selected)
+    XCTAssertTrue(selected.isSelected)
   }
 
   func testLockerRoomChangesKitAndKeepsItWhenReopened() {
@@ -863,7 +899,7 @@ final class SwipeTennisUITests: XCTestCase {
     first.tap(); first.typeText("River")
     last.tap(); last.typeText("Vale")
     app.buttons["savePlayerProfile"].tap()
-    let layout = app.buttons["matchdayLayout"]
+    let layout = app.descendants(matching:.any)["homeAthlete"].firstMatch
     let containsName = { (name: String) in
       XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", name), object: layout)
     }

@@ -32,7 +32,8 @@ struct StrokeStudioView: View {
     selectedPhase = nil; renderedPhase = nil; anchor = now
   }
 
-  var body: some View {
+  var body: some View { screen.playerEntrance(deferPlayback:true) }
+  @ViewBuilder private var screen: some View {
     GeometryReader { geometry in
       let landscape = geometry.size.width > geometry.size.height
       let width = min(geometry.size.width*0.48,max(130,geometry.size.height-66)*1.06)

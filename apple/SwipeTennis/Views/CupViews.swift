@@ -23,7 +23,8 @@ struct CupHubView: View {
   @State private var leaving = false
   @State private var showingCreate = false
 
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     List {
       if let cup = cups.selected {
         cupDetail(cup)
@@ -281,7 +282,8 @@ struct CupMatchView: View {
     _session = StateObject(wrappedValue: CupMatchSession(cup: cup, match: match, identity: identity, onCup: onCup))
   }
   private var game: PracticeEngine { session.game }
-  var body: some View {
+  var body: some View { screen.playerEntrance(deferPlayback:true) }
+  @ViewBuilder private var screen: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: showCourtMenu && !game.settings.local, reviewing:review != nil).ignoresSafeArea()
         .accessibilityLabel("Tournament court. \(game.scoreSummary)")
@@ -452,7 +454,8 @@ private struct TourCareerView: View {
   @State private var busy = false
   @State private var emblem = "tennisball.fill"
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     List {
       if let c = career {
         Section(c.season) {

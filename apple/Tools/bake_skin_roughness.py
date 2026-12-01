@@ -28,5 +28,27 @@ def bake(path, size=512):
     path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",header)+chunk(b"IDAT",zlib.compress(data,9))+chunk(b"IEND",b""))
 
 
+def bake_pores(path, size=1024):
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    # Mipmapped microrelief modulates the reflected light without altering
+    # the underlying complexion. Taper to flat normals outside the face UV.
+    v, u = np.mgrid[:size,:size] / size
+    cheek = sum(np.exp(-((u-.835)/.077)**2-((v-h)/.075)**2) for h in (.399,.629))
+    nose = np.exp(-((u-.864)/.028)**2-((v-.51)/.057)**2)
+    forehead = np.exp(-((u-.778)/.05)**2-((v-.51)/.134)**2)
+    strength = np.minimum(1, cheek + nose + .65*forehead)
+    rng = np.random.default_rng(8985)
+    pits = Image.fromarray((rng.random((size,size)) < .10).astype("uint8")*255)
+    relief = -np.asarray(pits.filter(ImageFilter.GaussianBlur(.8)),dtype=float)/255
+    dy, dx = np.gradient(relief)
+    normals = np.stack((-dx*strength,dy*strength,np.ones_like(dx)),axis=-1)
+    normals /= np.linalg.norm(normals,axis=-1,keepdims=True)
+    Image.fromarray(np.rint((normals*.5+.5)*255).astype("uint8")).save(path,optimize=True)
+
+
 if __name__ == "__main__":
-    bake(Path(__file__).resolve().parents[1]/"SwipeTennis/Players/SkinRoughness.png")
+    players = Path(__file__).resolve().parents[1]/"SwipeTennis/Players"
+    bake(players/"SkinRoughness.png")
+    bake_pores(players/"SkinPoreNormal.png")

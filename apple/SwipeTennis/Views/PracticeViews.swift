@@ -12,7 +12,8 @@ struct PracticeSetupView: View {
   private var savedMatch: SavedPracticeMatch? { slot.match(for: account.owner, displayName: account.profile?.displayName) }
 
   @State private var showGuide = false
-  var body: some View {
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
     Form {
       if let savedMatch {
         Section {
@@ -73,7 +74,7 @@ struct PracticeSetupView: View {
         })) {
           ForEach(TennisVenue.allCases, id: \.self) { Text("\($0.rawValue) · \($0.surface.rawValue)").tag($0) }
         }.accessibilityIdentifier("chooseArena")
-        NavigationLink("Player & outfits") { LockerRoom() }
+        NavigationLink("Avatar") { LockerRoom() }
         if !settings.local { Toggle("All-court training", isOn: $settings.allCourtTraining) }
       } header: { Text("Court") } footer: {
         Text("Swipe forward after your shot and before the far bounce to approach the net.")
@@ -205,7 +206,8 @@ struct PracticeGameView: View {
         if session.scene.engine.canChooseShot(0) { session.scene.engine.choose(0, .slice) }
       }
   }
-  var body: some View {
+  var body: some View { screen.playerEntrance(deferPlayback:true) }
+  @ViewBuilder private var screen: some View {
     ZStack {
       courtView.ignoresSafeArea()
       if replayReview == nil {

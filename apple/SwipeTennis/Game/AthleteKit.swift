@@ -28,9 +28,9 @@ enum SkinTone: String, CaseIterable {
 }
 
 enum LockerAngle: String, CaseIterable {
-  case front = "Front", side = "Side", back = "Back"
+  case front = "Front", side = "Side", back = "Back", face = "Face"
   var radians: Float {
-    switch self { case .front: return 0; case .side: return .pi / 2; case .back: return .pi }
+    switch self { case .front, .face: return 0; case .side: return .pi / 2; case .back: return .pi }
   }
 }
 
@@ -169,6 +169,7 @@ struct LockerRoom: View {
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
+  @State private var portrait: UIImage?
   @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
@@ -180,8 +181,9 @@ struct LockerRoom: View {
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
-  var body: some View {
-    let selection = appearance
+  var body: some View { screen.playerEntrance() }
+  @ViewBuilder private var screen: some View {
+    let selection = appearance + [angle.rawValue]
     Form {
       Section("Your player") {
         ForEach([true,false],id:\.self) { women in
@@ -208,6 +210,7 @@ struct LockerRoom: View {
         }
       }
       Section {
+        LabeledContent("Specialty", value: tour.model.specialty).accessibilityIdentifier("avatarSpecialty")
         HStack {
           Text(tour.model.displayName)
           Spacer()
@@ -217,10 +220,21 @@ struct LockerRoom: View {
         }
         Group {
           if visible {
-            KitPreview(azimuth:angle.radians+orbit+Float(drag)*0.012) { renderedKit = selection }
+            KitPreview(azimuth:angle == .face ? 0 : angle.radians+orbit+Float(drag)*0.012, closeUp:angle == .face) { image in
+              portrait = angle == .face ? image : nil
+              renderedKit = selection
+            }
+            .overlay {
+              if angle == .face, renderedKit == selection, let portrait {
+                Image(uiImage:portrait).resizable().scaledToFit().accessibilityHidden(true)
+              }
+            }
           } else { Color.clear }
         }
-          .id(selection).frame(height:220)
+          .id(selection)
+          .frame(maxWidth:angle == .face ? 250 : .infinity)
+          .frame(height:angle == .face ? 250 : 220)
+          .frame(maxWidth:.infinity)
           .overlay {
             Rectangle().fill(.clear).contentShape(Rectangle())
               .simultaneousGesture(DragGesture(minimumDistance: 6)
@@ -275,7 +289,7 @@ struct LockerRoom: View {
       Section {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)
       }
-    }.navigationTitle("Player & outfits")
+    }.navigationTitle("Avatar")
       .toolbar {
         ToolbarItem(placement:.topBarTrailing) {
           Button { showingStudio = true } label: { Label("Stroke studio",systemImage:"figure.tennis") }
@@ -284,6 +298,6 @@ struct LockerRoom: View {
       }
       .navigationDestination(isPresented:$showingStudio) { StrokeStudioView() }
       .onAppear { visible = true }
-      .onDisappear { visible = false; renderedKit = nil }
+      .onDisappear { visible = false; renderedKit = nil; portrait = nil }
   }
 }

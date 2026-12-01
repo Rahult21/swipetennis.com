@@ -178,6 +178,16 @@ def eyes(source, target, pigment):
         structure=np.clip(lum/44,.30,1.50)
         colour=structure[:,:,None]*np.array(pigment)
         base+=(colour-base)*mask[:,:,None]
+        # Leave a little more sclera around each iris and catch the studio
+        # light on its corneal surface at close range.
+        sample = Image.fromarray(np.uint8(np.clip(base,0,255)))
+        zoom = 1.13
+        warped = np.array(sample.transform(sample.size,Image.Transform.AFFINE,
+            (zoom,0,cx*(1-zoom),0,zoom,cy*(1-zoom)),Image.Resampling.BILINEAR))
+        inside = 1-smooth(29,40,r)
+        base += (warped-base)*inside[:,:,None]
+        highlight = np.exp(-((xx-cx+5.8)/1.6)**2-((yy-cy+7.8)/1.9)**2)
+        base += (224-base)*highlight[:,:,None]*.72
     Image.fromarray(np.uint8(np.clip(base,0,255))).save(target,quality=92)
 
 
