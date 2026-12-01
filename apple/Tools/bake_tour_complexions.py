@@ -298,6 +298,19 @@ def bake_skin(name, base, xyz, eye, center, output):
     facial_pigment(name,pixels,x,y,az,roots)
     if name in COURT_MAKEUP:
         court_makeup(name,pixels,base[valid].astype(float),x,y,az,roots)
+    elif PROFILES[name][0] in ("Man","Ilan","Nico"):
+        # The diffuse map already contains a wide, baked socket shadow.
+        # Ease it toward adjacent cheek skin so the moving lid supplies
+        # its own shadow. Keep the narrow rim, pores and skin chroma.
+        across = abs(x)-.0294
+        below = -.006+.0025*np.minimum(1,(across/.015)**2)-y
+        lower_lid = np.exp(-(across/.017)**4)*smooth(.001,.005,below)*(1-smooth(.011,.021,below))
+        lower_lid *= (1-smooth(.72,1.08,az))*(1-roots)
+        luminance = pixels @ np.array([.30,.59,.11])
+        cheek = (abs(across)<.012)&(below>.016)&(below<.024)&(az<.80)
+        target = .90*np.median(luminance[cheek])
+        lift = np.clip((target-luminance)*.32,0,14)
+        pixels *= (1+lower_lid*lift/np.maximum(1,luminance))[:,None]
     if name == "Luca":
         # The scalp shows through a shaved cut. Follicles make a gradual edge.
         forehead = (abs(x)<.036)&(y>.032)&(y<.05)&(az<.60)

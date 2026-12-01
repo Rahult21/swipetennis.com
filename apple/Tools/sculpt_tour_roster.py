@@ -269,6 +269,19 @@ class Sculpt:
                     tips = smooth(.0038,.010,y-eye)*smooth(-.014,.002,across)
                     out[:,1] += .0012*tips
                     out[:,0] += side*.0015*tips
+            if not female and surface in ("Skin","Lashes"):
+                # Follow the shallow arc under the iris into the upper cheek.
+                # Keep the wet rim fitted to the globe; soften the crest below
+                # it and fill the adjacent trough instead of hollowing the eye.
+                across = abs(x)-abs(a["eyeR"][0])
+                rim = eye-.006+.0025*np.minimum(1,(across/.015)**2)
+                below = rim-y
+                width = np.exp(-(across/.017)**4)*front
+                crest = np.exp(-((below-.003)/.004)**2)*smooth(0,.0025,below)
+                trough = np.exp(-((below-.011)/.006)**2)
+                relief = {"Man":.87,"Ilan":.62,"Nico":1.0}[self.profile[0]]
+                out[:,2] += relief*width*(.0012*crest-.00135*trough)*smooth(-.001,.003,below)
+                out[:,1] += .00055*width*np.exp(-(below/.007)**2)
             if surface == "Eyes":
                 out[:,2] += .00065
             # A gentle taper from bridge to tip, respecting the player's
