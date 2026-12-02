@@ -329,7 +329,8 @@ final class SwipeTennisUITests: XCTestCase {
     waitForHitTarget(app.buttons["lobbyAudio"])
     XCTAssertFalse(app.tabBars.firstMatch.exists)
     XCTAssertTrue(app.descendants(matching: .any)["homeAthlete"].firstMatch.exists)
-    XCTAssertTrue(app.buttons["matchdayQuickMatch"].exists || app.buttons["matchdayResume"].exists)
+    let play = app.buttons["matchdayResume"].exists ? app.buttons["matchdayResume"] : app.buttons["matchdayQuickMatch"]
+    XCTAssertTrue(play.isHittable)
     let first = ["yourClubs", "playerOutfits", "soloCareer"].map { app.buttons[$0] }
     let second = ["quickCup", "lobbyPractice", "lobbyJournal"].map { app.buttons[$0] }
     for row in [first, second] {
@@ -339,6 +340,8 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertEqual(row[0].frame.midY, row[2].frame.midY, accuracy: 2)
     }
     XCTAssertLessThan(first[0].frame.midY, second[0].frame.midY)
+    XCTAssertGreaterThan(play.frame.minY, second[2].frame.maxY)
+    XCTAssertGreaterThan(play.frame.maxY, app.frame.minY+app.frame.height*0.90)
     let layout = XCTAttachment(screenshot: app.screenshot())
     layout.name = "Court navigation"; layout.lifetime = .keepAlways; add(layout)
 
@@ -444,6 +447,9 @@ final class SwipeTennisUITests: XCTestCase {
     launchReady(app)
     let warm = app.buttons["matchdayWarmup"]
     waitForHitTarget(app.buttons["matchdayQuickMatch"])
+    let play = app.buttons["matchdayQuickMatch"]
+    XCTAssertLessThan(app.buttons["lobbyJournal"].frame.maxY, play.frame.minY)
+    XCTAssertGreaterThan(play.frame.maxY, app.frame.minY+app.frame.height*0.84)
     let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     home.name = "Matchday landscape"; home.lifetime = .keepAlways; add(home)
     openQuickStart(app)

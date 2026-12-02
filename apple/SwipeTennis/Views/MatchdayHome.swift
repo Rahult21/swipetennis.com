@@ -12,9 +12,8 @@ struct HomeView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("athleteModel") private var selection = AthleteModel.woman.rawValue
-  @State private var courtOnscreen = true
   private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? .woman }
-  private var landscape: Bool { heightClass == .compact && !textSize.isAccessibilitySize }
+  private var landscape: Bool { heightClass == .compact }
   @AppStorage("lobbyMusic") private var music = false
   @AppStorage("sound") private var sound = true
   @AppStorage("courtVolume") private var volume = 0.3
@@ -34,33 +33,29 @@ struct HomeView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      header.padding(.horizontal, 16).frame(maxWidth: 850).frame(maxWidth: .infinity)
-        .background(felt)
-      GeometryReader { screen in
-        ScrollView {
-          VStack(spacing: 12) {
-            if landscape {
-              HStack(spacing: 18) {
-                playerCourt(compact: true)
-                VStack(spacing: 10) { play; shortcuts }
-                  .frame(width: min(360, screen.size.width * 0.46))
-              }.frame(height: max(192, screen.size.height-20))
-            } else {
-              VStack(spacing: 0) {
-                playerCourt(compact: false)
-                  .frame(height: max(242, min(540, screen.size.height * 0.61)))
-                play
-              }.clipShape(RoundedRectangle(cornerRadius: 20))
-              shortcuts
-            }
-            if account.profile == nil { confirmProfile }
+    GeometryReader { screen in
+      Group {
+        if textSize.isAccessibilitySize {
+          ScrollView {
+            portraitCourt(artworkHeight: max(260, screen.size.height * 0.55))
+              .frame(minHeight: screen.size.height)
           }
-          .padding(.horizontal, 16).padding(.bottom, 16)
-          .frame(maxWidth: 850).frame(maxWidth: .infinity)
-        }.coordinateSpace(name: "lobbyScroll")
+        } else if landscape {
+          VStack(spacing: 0) {
+            lobbyHeader
+            HStack(alignment: .bottom, spacing: 0) {
+              playerCourt
+              matchControls.frame(width: min(370, screen.size.width * 0.49))
+            }
+          }
+        } else {
+          portraitCourt()
+        }
       }
+      .frame(maxWidth: 850)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .background { courtBackdrop }
     .background(felt.ignoresSafeArea()).foregroundStyle(.white).tint(mint)
     .environment(\.colorScheme, .dark).buttonStyle(.plain)
     .toolbar(.hidden, for: .navigationBar)
@@ -98,10 +93,46 @@ struct HomeView: View {
     }
   }
 
-  private var confirmProfile: some View {
-    Button { editingProfile = true } label: {
-      tool("Confirm your player profile", "person.text.rectangle")
-    }.accessibilityIdentifier("editPlayerProfile").zIndex(1)
+  private func portraitCourt(artworkHeight: CGFloat? = nil) -> some View {
+    VStack(spacing: 0) {
+      lobbyHeader
+      playerCourt.frame(height: artworkHeight)
+      matchControls
+    }
+  }
+
+  private var lobbyHeader: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header
+      if account.profile == nil {
+        Button { editingProfile = true } label: {
+          Label("Confirm your player profile", systemImage: "person.text.rectangle")
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(.black.opacity(0.52), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityIdentifier("editPlayerProfile")
+      }
+    }.padding(.horizontal, 16)
+  }
+
+  private var courtBackdrop: some View {
+    GeometryReader { screen in
+      Image("MatchdayClay").resizable().scaledToFill()
+        .frame(width: screen.size.width, height: screen.size.height).clipped()
+        .overlay {
+          LinearGradient(stops: [
+            .init(color: felt.opacity(0.96), location: 0),
+            .init(color: felt.opacity(0.68), location: 0.09),
+            .init(color: .clear, location: 0.26),
+            .init(color: .clear, location: 0.65),
+            .init(color: felt.opacity(0.28), location: 1),
+          ], startPoint: .top, endPoint: .bottom)
+        }
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
   }
 
   private struct LobbyAppearance: Hashable {
@@ -109,23 +140,26 @@ struct HomeView: View {
     let move: LobbyMove
   }
 
-  private func playerCourt(compact: Bool) -> some View {
-    GeometryReader { geo in
-      ZStack {
-        Image("MatchdayClay").resizable().scaledToFill()
-          .frame(width: geo.size.width, height: geo.size.height).clipped()
-        if visible && phase == .active && courtOnscreen && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
-          MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
-            .id(LobbyAppearance(athlete: athlete, move: lobbyMove))
-            .allowsHitTesting(false)
-        }
-      }.frame(width: geo.size.width, height: geo.size.height)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(lobbyMove.accessibilityLabel)
-        .accessibilityValue(account.profile?.displayName ?? athlete.displayName)
-        .accessibilityIdentifier("homeAthlete")
-        .onChange(of: geo.frame(in: .named("lobbyScroll")).maxY > 0, initial: true) { _, value in courtOnscreen = value }
-    }.clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 0))
+  private var playerCourt: some View {
+    GeometryReader { _ in
+      if visible && phase == .active && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
+        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
+          .id(LobbyAppearance(athlete: athlete, move: lobbyMove))
+      }
+    }
+    .allowsHitTesting(false)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(lobbyMove.accessibilityLabel)
+    .accessibilityValue(account.profile?.displayName ?? athlete.displayName)
+    .accessibilityIdentifier("homeAthlete")
+  }
+
+  private var matchControls: some View {
+    VStack(spacing: 9) {
+      shortcuts
+      play.clipShape(RoundedRectangle(cornerRadius: 15))
+    }
+    .padding(.horizontal, 16).padding(.bottom, 6)
   }
 
   private var header: some View {
@@ -161,10 +195,6 @@ struct HomeView: View {
     }
   }
 
-  private func tool(_ title: String, _ symbol: String) -> some View {
-    Label(title, systemImage: symbol).font(.caption.bold())
-      .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-  }
   private var play: some View {
     HStack(spacing: 5) {
       Button {
@@ -210,7 +240,8 @@ struct LobbyShortcut: View {
     }
     .padding(.horizontal, 3).padding(.vertical, 6)
     .frame(maxWidth: .infinity, minHeight: 51)
-    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10))
+    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.20)) }
     .contentShape(Rectangle())
   }
 }
