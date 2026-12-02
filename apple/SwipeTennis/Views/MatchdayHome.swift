@@ -232,16 +232,16 @@ struct LobbyShortcut: View {
     self.symbol = symbol
   }
   var body: some View {
-    VStack(spacing: 3) {
-      Image(systemName: symbol).font(.body.weight(.medium))
+    HStack(spacing: 5) {
+      Image(systemName: symbol)
         .foregroundStyle(Color(red: 0.84, green: 0.98, blue: 0.33))
         .accessibilityHidden(true)
-      Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+      Text(title).multilineTextAlignment(.center)
     }
-    .padding(.horizontal, 3).padding(.vertical, 6)
-    .frame(maxWidth: .infinity, minHeight: 51)
-    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 10))
-    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.20)) }
+    .font(.caption.bold())
+    .shadow(color: .black.opacity(0.85), radius: 2, y: 1)
+    .padding(.horizontal, 3)
+    .frame(maxWidth: .infinity, minHeight: 44)
     .contentShape(Rectangle())
   }
 }
