@@ -59,18 +59,12 @@ private struct LaunchArtwork: View {
       let size = proxy.size
       let landscape = size.width > size.height
       let original = landscape ? "CourtLaunchLandscape.jpg" : "CourtLaunchPortrait.jpg"
-      let name = portrait == .alternate ? "CourtLaunchAlternate.png" : original
-      if let image = UIImage(named: name) ?? UIImage(named: original) {
-        let scale = max(size.width / image.size.width, size.height / image.size.height)
-        let width = image.size.width * scale
-        let height = image.size.height * scale
-        // Keep both eyes in the alternate's crop on tall phones and in landscape.
-        let anchor = portrait == .alternate ? UnitPoint(x: 0.73, y: 0.29) : .center
+      let alternate = portrait == .alternate ? UIImage(named: "CourtLaunchAlternate.png") : nil
+      if let image = alternate ?? UIImage(named: original) {
         Image(uiImage: image)
           .resizable()
-          .frame(width: width, height: height)
-          .position(x: width / 2 + (size.width - width) * anchor.x,
-                    y: height / 2 + (size.height - height) * anchor.y)
+          .aspectRatio(contentMode: alternate == nil ? .fill : .fit)
+          .frame(width: size.width, height: size.height)
       }
     }
     .background(Color(red: 0.035, green: 0.11, blue: 0.085))
