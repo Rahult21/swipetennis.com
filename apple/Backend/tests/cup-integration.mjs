@@ -139,16 +139,27 @@ try {
   const history = await api('career',accounts[0]);
   assert(history.trophies.some(t=>t.code===solo.code));
   assert(history.rivals.length > 0 && history.trend.length > 0);
-  await api('club',accounts[0],{action:'create',name:'Net Rush'});
-  const club = (await api('career',accounts[0])).club;
-  await api('club',accounts[1],{action:'join',code:club.code});
-  assert.equal((await api('career',accounts[1])).ladder.length,2);
-  await api('club',accounts[1],{action:'leave'});
-  assert.equal((await api('career',accounts[1])).club,null);
+  const club = (await api('clubs',accounts[0],{name:'Net Rush',city:'Portland',state:'Oregon',country:'US',visibility:'public'})).id;
+  await api(`clubs/${club}/request`,accounts[1],{});
+  await api(`clubs/${club}/decision`,accounts[0],{player:accounts[1].id,accept:true});
+  let clubCup = await api(`clubs/${club}/draw`,accounts[0],{title:'Club Classic',size:4,requestID:randomUUID()});
+  await api(`cups/${clubCup.code}/start`,accounts[0],{},409);
+  await api(`cups/${clubCup.code}/join`,accounts[1],{});
+  await api(`cups/${clubCup.code}/ready`,accounts[1],{ready:true});
+  clubCup = await api(`cups/${clubCup.code}/start`,accounts[0],{});
+  assert.equal(clubCup.participants.filter(p=>p.kind==='bot').length,2);
+  for (const game of clubCup.matches.filter(game=>game.authorityID)) clubCup = await play(clubCup,game);
+  const clubFinal = clubCup.matches.find(game=>game.id==='final');
+  if (clubFinal.status!=='complete') clubCup = await play(clubCup,clubFinal);
+  const standings = await api(`clubs/${club}`,accounts[0]);
+  assert.equal(standings.history.matches.length,3);
+  assert.equal(standings.board.wins[0].wins,1);
+  assert.equal(standings.board.head[0].matches,1);
+  assert.equal(standings.board.ratio.length,0);
   const weekly = await api('cups/find',accounts[0],{mode:'weekly'});
   assert.equal(weekly.size,8);
   let open = await api(`cups/${weekly.code}/start`, accounts[0], {});
-  assert(open.participants.filter(p=>p.kind==='bot').every(p=>Math.abs(p.botST-beforeBots.points)<0.36));
+  assert(open.participants.filter(p=>p.kind==='bot').every(p=>Math.abs(p.botST-weekly.participants[0].stRating.points)<0.36));
   for (const round of ['quarter-','semi-','final']) {
     const game = open.matches.find(m=>m.id.startsWith(round) && m.playerIDs.includes(accounts[0].id));
     open = await play(open,game);
@@ -170,7 +181,7 @@ try {
   await api('me', accounts[0], undefined, 200, 'DELETE');
   const anonymized = await api(`cups/${cup.code}`, accounts[1]);
   assert.equal(anonymized.participants.find(p => p.id === accounts[0].id).name, 'Deleted player');
-  console.log('PASS: ST matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, clubs and ladder, score consent, four-human and bot cups, ST 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
+  console.log('PASS: ST matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, ST 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
 } finally {
   for (const client of sockets) client.ws.terminate();
   for (const account of accounts.slice(1)) await api('me', account, undefined, 200, 'DELETE').catch(() => {});

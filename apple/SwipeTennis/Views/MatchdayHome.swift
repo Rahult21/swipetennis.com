@@ -16,6 +16,7 @@ struct HomeView: View {
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @EnvironmentObject private var cups: CupStore
+  @EnvironmentObject private var clubs: ClubStore
   @Environment(\.scenePhase) private var phase
   @Environment(\.verticalSizeClass) private var heightClass
   @Environment(\.dynamicTypeSize) private var textSize
@@ -31,6 +32,7 @@ struct HomeView: View {
   @State private var playingDaily = false
   @State private var route: MatchdayRoute?
   @State private var startAfterWarmup = false
+  @State private var editingProfile = false
   private var owner: String { account.identity?.userID ?? DemoProgressArchive.guest }
   private var saved: SavedPracticeMatch? { slot.match(for: owner, displayName: account.profile?.displayName) }
   private let lime = Color(red: 0.84, green: 0.98, blue: 0.33)
@@ -56,7 +58,7 @@ struct HomeView: View {
             NavigationLink { CoachLeaderboardView() } label: { icon("trophy") }.accessibilityLabel("Coachability leaderboard")
             NavigationLink { CoachAccountScreen() } label: { icon("person.crop.circle") }.accessibilityLabel("Apple account")
           }
-          if account.profile == nil && !landscape { ProfileNameLink().font(.subheadline.bold()).foregroundStyle(lime) }
+          if account.profile == nil && !landscape { confirmProfile }
           if landscape {
             HStack(spacing: 18) {
               playerCourt(compact: true)
@@ -73,13 +75,16 @@ struct HomeView: View {
               play
             }.clipShape(RoundedRectangle(cornerRadius: 20))
           }
-          if account.profile == nil && landscape { ProfileNameLink() }
+          if account.profile == nil && landscape { confirmProfile }
           heading("Competition")
           HStack(alignment: .top, spacing: 10) {
             SoloCareerLink()
             NavigationLink { CupHubView() } label: {
               MatchdayCompetitionCard(title: "Quick Cup", subtitle: "Play with friends", symbol: "trophy.fill")
             }.accessibilityIdentifier("quickCup")
+          }
+          if clubs.directory.clubs.isEmpty {
+            NavigationLink { ClubsView() } label: { tool("Find or create a club", "person.3") }
           }
           VStack(alignment: .leading, spacing: 8) {
             DailyPressureSection { playingDaily = $0 }
@@ -109,9 +114,25 @@ struct HomeView: View {
     .toolbar(.hidden, for: .navigationBar)
     .toolbarBackground(felt, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
     .toolbarColorScheme(.dark, for: .tabBar)
+    .task(id: account.owner) {
+      while !Task.isCancelled {
+        if visible || clubs.directory.clubs.isEmpty { try? await clubs.refresh(account) }
+        do { try await Task.sleep(for: .seconds(20)) } catch { return }
+      }
+    }
     .onAppear { visible = true }
     .onDisappear { visible = false; Immersion.shared.setLobbyGain(0) }
     .onChange(of: gain, initial: true) { _, gain in Immersion.shared.setLobbyGain(gain) }
+    .sheet(isPresented: $editingProfile) {
+      NavigationStack {
+        PlayerProfileEditor().id(account.owner)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Cancel") { editingProfile = false }
+            }
+          }
+      }
+    }
     .fullScreenCover(item: $route, onDismiss: {
       if startAfterWarmup { startAfterWarmup = false; quickMatch() }
     }) { item in
@@ -123,13 +144,19 @@ struct HomeView: View {
     }
   }
 
+  private var confirmProfile: some View {
+    Button { editingProfile = true } label: {
+      tool("Confirm your player profile", "person.text.rectangle")
+    }.accessibilityIdentifier("editPlayerProfile").zIndex(1)
+  }
+
   private func playerCourt(compact: Bool) -> some View {
     GeometryReader { geo in
       ZStack {
         Image("MatchdayClay").resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
         if visible && phase == .active && courtOnscreen && route == nil && !playingDaily && cups.pendingInvite == nil {
-          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion).id(athlete)
+          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion).id(athlete).allowsHitTesting(false)
         }
       }.frame(width: geo.size.width, height: geo.size.height)
         .accessibilityElement(children: .ignore)
@@ -141,13 +168,19 @@ struct HomeView: View {
   }
 
   @ViewBuilder private var accessibleTools: some View {
-    if textSize.isAccessibilitySize {
-      VStack(alignment:.leading,spacing:6) { warmup; outfits; film; setup }
-    } else {
-      Grid(alignment:.leading,horizontalSpacing:8,verticalSpacing:4) {
-        GridRow { warmup; outfits }
-        GridRow { film; setup }
-      }.frame(maxWidth:.infinity,alignment:.leading)
+    VStack(alignment: .leading, spacing: 4) {
+      if !clubs.directory.clubs.isEmpty {
+        NavigationLink { ClubsView() } label: { tool("Your Clubs", "person.3.fill") }
+          .accessibilityIdentifier("yourClubs")
+      }
+      if textSize.isAccessibilitySize {
+        VStack(alignment:.leading,spacing:6) { warmup; outfits; film; setup }
+      } else {
+        Grid(alignment:.leading,horizontalSpacing:8,verticalSpacing:4) {
+          GridRow { warmup; outfits }
+          GridRow { film; setup }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+      }
     }
   }
   private func tool(_ title: String, _ symbol: String) -> some View {

@@ -1,0 +1,129 @@
+import Foundation
+import SwiftUI
+
+struct ClubSummary: Decodable, Identifiable {
+  let id, name, city, state, country, visibility: String
+  let adminID: String?
+  let activity: Int?
+  var location: String { [city, state, country].filter { !$0.isEmpty }.joined(separator: ", ") }
+}
+
+struct ClubPerson: Decodable, Identifiable {
+  let id, name: String
+  var rank: Double?
+  var canAdmin: Bool?
+}
+
+struct ClubRecord: Decodable, Identifiable {
+  let id, name: String
+  let wins, losses, matches: Int
+  var record: String { "\(wins)–\(losses) · \(matches) matches" }
+  var percentage: String { (Double(wins) / Double(max(1, matches))).formatted(.percent.precision(.fractionLength(0...1))) }
+}
+
+struct ClubDraw: Decodable, Identifiable {
+  let code, title, kind, status: String
+  let hostID, opponentID: String?
+  let enrolled: Bool
+  var id: String { code }
+}
+
+struct ClubChallenge: Decodable, Identifiable {
+  let code, clubName, clubID, title, challenger: String
+  var id: String { code }
+}
+
+struct ClubHistory: Decodable {
+  struct Match: Decodable, Identifiable, Equatable {
+    let id, code, matchID, title, kind, status, drawStatus, name0, name1: String
+    let player0, player1, reason: String?
+    let score0, score1, bot0, bot1: Int
+    let completedAt: Double?
+    var ongoing: Bool { completedAt == nil && drawStatus == "playing" }
+    var played: Bool { reason == "played" }
+    var vs: String { name0 + " vs " + name1 }
+    var result: String {
+      switch reason {
+      case "simulated": return "\(score0)–\(score1) · Simulated"
+      case "forfeit": return "Forfeit"
+      case "disconnect": return "Disconnected"
+      case "played": return "\(score0)–\(score1)"
+      default: return status == "live" && ongoing ? "On court" : (ongoing ? "Awaiting play" : drawStatus.capitalized)
+      }
+    }
+    func opponent(of id: String?) -> String? {
+      guard let id, played, bot0 == 0, bot1 == 0 else { return nil }
+      if id == player0 { return player1 }
+      return id == player1 ? player0 : nil
+    }
+  }
+  var matches: [Match] = []
+  var more = false
+}
+
+struct ClubBoard: Decodable {
+  struct Rivalry: Decodable, Identifiable {
+    let leftID, rightID: String
+    let leftWins, matches: Int
+    var id: String { leftID + "/" + rightID }
+  }
+  struct Recap: Decodable {
+    struct Match: Decodable {
+      let players: [String]
+      let score: [Int]
+      let winner: Int
+      let upset: Double?
+      var summary: String {
+        players.joined(separator: " vs ") + " · " + score.map(String.init).joined(separator: "–")
+      }
+    }
+    struct Player: Decodable { let name: String; let upsetWins: Int }
+    let week: Double
+    let biggest, closest: Match?
+    let player: Player?
+  }
+  let wins, ratio: [ClubRecord]
+  let head: [Rivalry]
+  let season: Double
+  let seasons: [Double]
+  let minimumMatches: Int
+  let recap: Recap
+}
+
+struct ClubDetails: Decodable {
+  let club: ClubSummary
+  let members, requests: [ClubPerson]
+  let draws: [ClubDraw]
+  let board: ClubBoard
+  let history: ClubHistory
+}
+
+struct ClubDirectory: Decodable {
+  var clubs: [ClubSummary] = []
+  var invitations: [ClubSummary] = []
+  var requests: [String] = []
+  var challenges: [ClubChallenge] = []
+}
+
+@MainActor final class ClubStore: ObservableObject {
+  @Published private(set) var directory = ClubDirectory()
+  private var owner: String?
+
+  func refresh(_ account: CoachAccountStore) async throws {
+    let current = account.identity?.userID
+    if owner != current {
+      directory = ClubDirectory()
+      owner = current
+    }
+    guard let current else { return }
+    let next: ClubDirectory = try await account.request("clubs", authenticated: true)
+    guard current == account.identity?.userID, current == owner, !Task.isCancelled else { return }
+    directory = next
+  }
+}
+
+extension CoachAccountStore {
+  func clubWrite<T: Decodable>(_ path: String, _ fields: [String: Any]) async throws -> T {
+    try await request(path, method: "POST", body: JSONSerialization.data(withJSONObject: fields), authenticated: true)
+  }
+}

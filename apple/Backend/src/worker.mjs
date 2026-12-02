@@ -1,6 +1,7 @@
 import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
 import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntries} from './rules.mjs';
-import {career, clubAction, findDraw, rematchDraw} from './tour.mjs';
+import {career, findDraw, rematchDraw} from './tour.mjs';
+import {clubRoute, checkClubDrawAccess, registerRematch} from './clubs.mjs';
 import {validCode} from './cup-rules.mjs';
 import {ratingFor, tentativeMatches, ratingAlgorithm} from './st-ratings.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
@@ -25,23 +26,23 @@ async function body(request) {
 async function user(request, env) {
   const auth = request.headers.get('Authorization') ?? '';
   if (!/^Bearer [a-f0-9]{64}$/.test(auth)) throw fail(401, 'Sign in with Apple to continue');
-  const row = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name,p.display_name FROM auth_sessions s JOIN users u ON u.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?')
+  const row = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name,p.city,p.state,p.country,p.display_name FROM auth_sessions s JOIN users u ON u.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?')
     .bind(await digest(auth.slice(7)), Date.now()).first();
   if (!row) throw fail(401, 'Please sign in with Apple again');
   return row;
 }
 function profileFields(account) {
-  return account.first_name ? {profile: {firstName: account.first_name, lastName: account.last_name}} : {};
+  return account.first_name ? {profile: {firstName: account.first_name, lastName: account.last_name, city: account.city, state: account.state, country: account.country}} : {};
 }
 // Fetch headers use a byte string. Escape Unicode in the internal room identity.
 function cupUserHeader({id, email_mask, display_name, stRating}) {
   return JSON.stringify({id, email_mask, display_name, stRating})
     .replace(/[^\x20-\x7E]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
-function namePart(value) {
+function profilePart(value, required = false) {
   const text = typeof value === 'string' ? value.trim().normalize('NFC') : '';
-  if (!text || [...text].length > 60 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text)) {
-    throw fail(400, 'Enter a first and last name of 1 to 60 characters each.');
+  if ((required && !text) || (value != null && typeof value !== 'string') || [...text].length > 60 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(text)) {
+    throw fail(400, 'Enter a first name. Each profile field can contain up to 60 characters.');
   }
   return text;
 }
@@ -60,15 +61,12 @@ export default {
           : 'signin:' + (request.headers.get('CF-Connecting-IP') ?? 'local');
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
-      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3});
+      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 1});
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true,
         stRankings: true, stTentativeMatches: tentativeMatches, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
-      if (path === '/club' && request.method === 'POST') {
-        const account = await user(request,env);
-        return json(await clubAction(env.DB, account.id, await body(request)));
-      }
-      if (path === '/cups' || path.startsWith('/cups/')) {
+      if (path === '/club' && request.method === 'POST') throw fail(410, 'Update SwipeTennis to use Clubs.');
+      if (path === '/clubs' || path.startsWith('/clubs/') || path === '/cups' || path.startsWith('/cups/')) {
         const account = await user(request, env);
         account.stRating = await ratingFor(env.DB, account.id);
         const roomRequest = (code, action, payload) => {
@@ -79,6 +77,9 @@ export default {
             method: payload === undefined ? 'GET' : 'POST', headers,
             body: payload === undefined ? undefined : JSON.stringify(payload)}));
         };
+        if (path === '/clubs' || path.startsWith('/clubs/')) {
+          return json(await clubRoute(env.DB, account, url, request.method, () => body(request), roomRequest));
+        }
         const modern = request.headers.get('X-Cup-Version') === '3';
         const index = code => env.DB.prepare('INSERT OR IGNORE INTO cup_memberships VALUES(?,?,?)').bind(account.id, code, Date.now()).run();
         if (path === '/cups/find' && request.method === 'POST') {
@@ -88,12 +89,16 @@ export default {
           return json(cup);
         }
         if (path === '/cups/rematch' && request.method === 'POST') {
-          const cup = await rematchDraw(account, roomRequest, await body(request));
+          const cup = await rematchDraw(account, roomRequest, await body(request), (source, match, code) => registerRematch(env.DB, account.id, source, match, code));
           await index(cup.code);
           return json(cup);
         }
         if (path === '/cups' && request.method === 'GET') {
-          const rows = await env.DB.prepare('SELECT cup_code FROM cup_memberships WHERE user_id=? ORDER BY joined_at DESC LIMIT 20').bind(account.id).all();
+          const rows = await env.DB.prepare(`SELECT i.cup_code FROM cup_memberships i
+            LEFT JOIN club_draws d ON d.code=i.cup_code
+            WHERE i.user_id=? AND (d.code IS NULL OR EXISTS(
+              SELECT 1 FROM club_members m WHERE m.club_id=d.club_id AND m.user_id=i.user_id))
+            ORDER BY i.joined_at DESC LIMIT 20`).bind(account.id).all();
           const cups = await Promise.all(rows.results.map(async row => {
             const response = await roomRequest(row.cup_code, '/');
             return response.ok ? response.json() : null;
@@ -118,9 +123,13 @@ export default {
         const write = ['/join', '/ready', '/start', '/leave'].includes(action);
         if (!write && action !== '/' && !/^\/matches\/(quarter-[1-4]|semi-[12]|final)\/socket$/.test(action)) throw fail(404, 'Not found');
         if ((write && request.method !== 'POST') || (!write && request.method !== 'GET')) throw fail(405, 'Method not allowed');
+        const isClubDraw = await checkClubDrawAccess(env.DB, route[1], account.id);
         const response = await roomRequest(route[1], action, write ? {...await body(request),clientVersion:modern ? 3 : 2} : undefined);
         if (response.ok && action === '/join') {
           await env.DB.prepare('INSERT OR IGNORE INTO cup_memberships VALUES(?,?,?)').bind(account.id, route[1], Date.now()).run();
+        }
+        if (response.ok && isClubDraw && action === '/leave') {
+          await env.DB.prepare('DELETE FROM cup_memberships WHERE user_id=? AND cup_code=?').bind(account.id,route[1]).run();
         }
         return response;
       }
@@ -144,7 +153,7 @@ export default {
         const id = crypto.randomUUID(), emailMask = maskEmail(claims.email);
         await env.DB.prepare('INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(apple_sub) DO UPDATE SET email_mask=excluded.email_mask')
           .bind(id, claims.sub, emailMask, Date.now()).run();
-        const account = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name FROM users u LEFT JOIN player_profiles p ON p.user_id=u.id WHERE apple_sub=?').bind(claims.sub).first();
+        const account = await env.DB.prepare('SELECT u.id,u.email_mask,p.first_name,p.last_name,p.city,p.state,p.country FROM users u LEFT JOIN player_profiles p ON p.user_id=u.id WHERE apple_sub=?').bind(claims.sub).first();
         const token = randomToken();
         await env.DB.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').bind(await digest(token), account.id, Date.now() + 30 * 86400000).run();
         return json({token, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
@@ -155,14 +164,22 @@ export default {
       }
       if (path === '/me/profile' && request.method === 'PUT') {
         const account = await user(request, env), data = await body(request);
-        const firstName = namePart(data?.firstName), lastName = namePart(data?.lastName);
-        await env.DB.prepare(`INSERT INTO player_profiles(user_id,first_name,last_name) VALUES(?,?,?)
-          ON CONFLICT(user_id) DO UPDATE SET first_name=excluded.first_name,last_name=excluded.last_name`)
-          .bind(account.id, firstName, lastName).run();
-        return json({firstName, lastName});
+        const firstName = profilePart(data?.firstName, true), lastName = profilePart(data?.lastName);
+        const city = profilePart(data?.city), state = profilePart(data?.state), country = profilePart(data?.country);
+        await env.DB.prepare(`INSERT INTO player_profiles(user_id,first_name,last_name,city,state,country) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET first_name=excluded.first_name,last_name=excluded.last_name,
+            city=COALESCE(?,player_profiles.city),state=COALESCE(?,player_profiles.state),country=COALESCE(?,player_profiles.country)`)
+          .bind(account.id, firstName, lastName, city, state, country,
+            data.city == null ? null : city, data.state == null ? null : state, data.country == null ? null : country).run();
+        return json(profileFields(await env.DB.prepare('SELECT * FROM player_profiles WHERE user_id=?').bind(account.id).first()).profile);
       }
       if (path === '/me' && request.method === 'DELETE') {
         const account = await user(request, env);
+        const blocked = await env.DB.prepare(`SELECT 1 FROM clubs c
+          WHERE c.admin_id=? AND EXISTS(SELECT 1 FROM club_members m WHERE m.club_id=c.id AND m.user_id<>c.admin_id)
+          AND NOT EXISTS(SELECT 1 FROM club_members m WHERE m.club_id=c.id AND m.user_id<>c.admin_id
+            AND NOT EXISTS(SELECT 1 FROM clubs other WHERE other.admin_id=m.user_id))`).bind(account.id).first();
+        if (blocked) throw fail(409,'Transfer your club to an eligible member before deleting this account.');
         const cups = await env.DB.prepare('SELECT cup_code FROM cup_memberships WHERE user_id=?').bind(account.id).all();
         for (const row of cups.results) {
           const response = await env.CUPS.get(env.CUPS.idFromName(row.cup_code)).fetch(new Request('https://cup/delete-account', {

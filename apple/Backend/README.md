@@ -6,7 +6,14 @@
 
 Private cups have four or eight slots. The host starts the bracket after the human entrants are ready. New clients request adaptive bots, whose target ST is drawn within 0.3 of a human entrant before rounding. Bot ST adjusts reaction time and movement speed. Older cups retain their fixed difficulty. All rounds use seven-point, win-by-two tiebreaks. The server requires an advance from every human before accepting the next score. Optional point replay withholds the viewer’s vote until they dismiss it and tap Next point.
 
-The Tour runs three ST divisions (below 4, 4 to below 7, and 7–10). Find an ST opponent pairs two signed-in players in the same division. Weekly Opens share an eight-slot lobby by division and UTC week, beginning Monday. A finished human match offers a two-seat rematch that opens once both players opt in. Calendar quarters define seasons. Career and club ladders read persisted results and current ST. A separate trophy table survives cup expiry. Migration 0006 also provides the aggregate SQL view `tour_engagement_daily` with UTC active and returning players, completed human matches and practice points. It covers recorded account play. Guest practice remains on-device.
+The Tour runs three ST divisions (below 4, 4 to below 7, and 7–10). Find an ST opponent pairs two signed-in players in the same division. Weekly Opens share an eight-slot lobby by division and UTC week, beginning Monday. A finished human match offers a two-seat rematch that opens once both players opt in. Calendar quarters define seasons. Career reads persisted results and current ST. A separate trophy table survives cup expiry. Migration 0006 also provides the aggregate SQL view `tour_engagement_daily` with UTC active and returning players, completed human matches and practice points. It covers recorded account play. Guest practice remains on-device.
+
+### Clubs
+
+Signed-in players can administer one club and join multiple clubs. Public clubs accept requests, and private clubs use direct invitations. Existing invite-code clubs migrate as private. The migration picks a current member as admin because the old table did not record the creator.
+
+Club draws reuse Quick Cup rooms, add a two-human minimum and keep a permanent match history even after the room expires. Standings and recaps use played human matches. Five matches qualify for the win–loss leaderboard, and calendar quarters (UTC) define seasons. The weekly recap starts on Monday (UTC). Player of the Week uses the sum of squared positive ST gaps for upset wins, with ratings captured when the players start each match.
+
 
 `CUPS` is a SQLite-backed Durable Object binding. The existing Git-connected deployment applies its configuration and class migration. `0003_quick_cups.sql` adds the account/cup index to D1. No new secrets or manual production commands are required. If the provider rejects the binding or migration, correct the existing build token's Worker deployment permissions and rebuild the same GitHub commit; do not deploy locally.
 

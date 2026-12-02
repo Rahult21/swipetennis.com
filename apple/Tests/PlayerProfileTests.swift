@@ -2,9 +2,10 @@ import XCTest
 @testable import TennisCore
 
 final class PlayerProfileTests: XCTestCase {
-  func testNamesPreserveSpellingAndRequireBothParts() {
+  func testNamesPreserveSpellingAndOnlyRequireFirstName() {
     XCTAssertEqual(PlayerProfile(firstName: "  Zoë-Marie", lastName: "de la Cruz ").normalized?.displayName, "Zoë-Marie de la Cruz")
-    XCTAssertNil(PlayerProfile(firstName: "Mara", lastName: " ").normalized)
+    XCTAssertEqual(PlayerProfile(firstName: "Mara", lastName: " ").normalized?.displayName, "Mara")
+    XCTAssertEqual(PlayerProfile(firstName: "Mara", city: " Queens ").normalized?.city, "Queens")
     XCTAssertNil(PlayerProfile(firstName: "A\nB", lastName: "C").normalized)
   }
 

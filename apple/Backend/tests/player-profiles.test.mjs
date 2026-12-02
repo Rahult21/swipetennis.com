@@ -30,7 +30,7 @@ test('confirmed names follow account IDs through renames, duplicate names and ex
         headers: token ? {Authorization:'Bearer '+token} : {}, body: name ? JSON.stringify(name) : undefined});
       return worker.fetch(request,{DB:db});
     }
-    const name = {firstName:'Zoë-Marie',lastName:'de la Cruz'};
+    const name = {city:'',state:'',country:'',firstName:'Zoë-Marie',lastName:'de la Cruz'};
     for (const token of tokens) {
       const result = await api('/me/profile', token, {...name,userID:'b'});
       assert.equal(result.status,200);
@@ -41,12 +41,15 @@ test('confirmed names follow account IDs through renames, duplicate names and ex
       ['a','Zoë-Marie de la Cruz',4],['b','Zoë-Marie de la Cruz',3]]);
     assert.equal((await api('/me/profile', null, name)).status,401);
     assert.equal((await api('/me/profile',tokens[0],{firstName:'   ',lastName:'Smith'})).status,400);
-    const rename = {firstName:'River',lastName:'O’Neill'};
+    const rename = {city:'Queens',state:'NY',country:'United States',firstName:'River',lastName:'O’Neill'};
     await api('/me/profile',tokens[0],rename);
     const me = await (await api('/me',tokens[0])).json();
     assert.equal(me.userID,'a'); assert.deepEqual(me.profile,rename);
     assert.equal((await board())[0].score,4);
     assert.equal((await board())[1].displayName,'Zoë-Marie de la Cruz');
+    const cleared = await (await api('/me/profile',tokens[0],{...rename,lastName:'',city:''})).json();
+    assert.deepEqual(cleared,{...rename,lastName:'',city:''});
+    await api('/me/profile',tokens[0],rename);
     let forwarded;
     const CUPS = {idFromName: code => code, get: () => ({fetch: request => {
       forwarded = JSON.parse(request.headers.get('X-Cup-User'));

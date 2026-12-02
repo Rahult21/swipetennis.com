@@ -22,6 +22,7 @@ struct CupHubView: View {
   @State private var court: CupCourt?
   @State private var leaving = false
   @State private var showingCreate = false
+  var clubOnly = false
 
   var body: some View {
     List {
@@ -54,7 +55,7 @@ struct CupHubView: View {
           Section("Tour") {
             Button("Find an ST opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
-            NavigationLink("Career, trophies and club") { TourCareerView() }
+            NavigationLink("Career and trophies") { TourCareerView() }
           }.disabled(cups.busy)
           Section {
             DisclosureGroup("Create a cup", isExpanded: $showingCreate) {
@@ -105,12 +106,13 @@ struct CupHubView: View {
     .navigationTitle(cups.selected?.title ?? "Quick Cup")
     .listStyle(.insetGrouped)
     .toolbar {
-      if cups.selected != nil {
+      if cups.selected != nil && !clubOnly {
         ToolbarItem(placement: .topBarTrailing) { Button("All cups") { cups.selectedCode = nil } }
       }
     }
     .onAppear {
       level = CupLevel(store.data.practice.difficulty)
+      if !clubOnly && cups.selected?.clubID != nil { cups.selectedCode = nil }
       if let code = cups.pendingInvite { invite = code; cups.selectedCode = nil }
     }
     .onChange(of: cups.pendingInvite) { _, code in if let code { invite = code; cups.selectedCode = nil } }
@@ -123,7 +125,10 @@ struct CupHubView: View {
     }
     .refreshable { await cups.refresh(account) }
     .fullScreenCover(item: $court, onDismiss: { Task { await cups.refresh(account); await account.refreshRanking() } }) { context in
-      CupMatchView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update)
+      CupMatchView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update) {
+        await cups.rematch(account, cup: context.cup, match: context.match)
+        return cups.error
+      }
     }
     .confirmationDialog("Leave this cup?", isPresented: $leaving, titleVisibility: .visible) {
       if let cup = cups.selected {
@@ -144,7 +149,7 @@ struct CupHubView: View {
       Text("First to 7 · Win by 2 · No powers").font(.subheadline).foregroundStyle(.secondary)
     }
     if cup.isLobby {
-      Section("Invite your friends") {
+      if cup.clubID == nil { Section("Invite your friends") {
         LabeledContent("Cup code", value: cup.code).font(.headline).textSelection(.enabled)
         ShareLink(item: cup.inviteURL, subject: Text("Join my SwipeTennis cup"),
           message: Text("Join \(cup.title) with code \(cup.code).")) {
@@ -153,6 +158,7 @@ struct CupHubView: View {
         Text("Friends open the link in SwipeTennis on iPhone or iPad, then tap Ready. You can also share the code.")
           .font(.subheadline).foregroundStyle(.secondary)
       }
+      } else { Text(cup.capacity == 2 ? "Your clubmate can accept under Your Clubs." : "Members can join this draw from the club’s tournament list.") }
       Section("The draw · \(cup.participants.count)/\(cup.capacity) players") {
         ForEach(cup.participants) { player in
           HStack {
@@ -178,7 +184,7 @@ struct CupHubView: View {
           if cup.capacity == 2 { Text("Waiting for your opponent until " + Date(timeIntervalSince1970:cup.expiresAt/1000).formatted(date:.omitted,time:.shortened) + ".") } else if cup.hostID == me.id {
             Button("Start cup\(cup.participants.count < cup.capacity ? " with \(cup.capacity - cup.participants.count) AI" : "")") {
               Task { await cups.action("start", cup: cup, account: account) }
-            }.disabled(cups.busy || cup.participants.contains { !$0.ready })
+            }.disabled(cups.busy || cup.participants.contains { !$0.ready } || (cup.clubID != nil && cup.participants.count < 2))
               .font(.headline).accessibilityIdentifier("startCup")
           } else { Text("The host starts once everyone is ready.").foregroundStyle(.secondary) }
         } footer: { Text("The draw locks when play starts.") }
@@ -276,8 +282,13 @@ struct CupMatchView: View {
   }
   private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
   let title: String
-  init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
+  let requestRematch: (() async -> String?)?
+  @State private var rematching = false
+  @State private var rematchError: String?
+  init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void,
+       onRematch: (() async -> String?)? = nil) {
     title = match.title
+    requestRematch = match.playerIDs.allSatisfy { cup.player($0)?.isBot == false } ? onRematch : nil
     _session = StateObject(wrappedValue: CupMatchSession(cup: cup, match: match, identity: identity, onCup: onCup))
   }
   private var game: PracticeEngine { session.game }
@@ -308,6 +319,17 @@ struct CupMatchView: View {
               Text(change.summary).font(.headline)
             } else if !game.settings.local { Text("AI match · ST unchanged").font(.subheadline) }
             replayButton
+            if result.reason == "played", let requestRematch {
+              Button("Rematch") {
+                rematching = true
+                Task {
+                  defer { rematching = false }
+                  rematchError = await requestRematch()
+                  if rematchError == nil { dismiss() }
+                }
+              }.disabled(rematching).buttonStyle(.bordered)
+              if let rematchError { Text(rematchError).font(.caption) }
+            }
             Button("Return to draw") { dismiss() }.buttonStyle(.borderedProminent)
           }
         } else if !session.ready {
@@ -436,20 +458,15 @@ private struct TourCareer: Decodable {
   struct Trophy: Decodable { let code, title, division: String; let size: Int; let wonAt: Double }
   struct Rival: Decodable, Identifiable { let id, name: String; let wins, losses: Int }
   struct Sample: Decodable { let time, rating: Double }
-  struct Member: Decodable, Identifiable { let id, name: String; let rating: Double }
-  struct Club: Decodable { let code, name: String }
   struct Summary: Decodable { let matches, activeDays, seasonMatches, seasonWins: Int }
-  let trophies: [Trophy], rivals: [Rival], trend: [Sample], ladder: [Member]
-  let summary: Summary, club: Club?, season: String
+  let trophies: [Trophy], rivals: [Rival], trend: [Sample]
+  let summary: Summary, season: String
 }
 
 private struct TourCareerView: View {
   @EnvironmentObject private var account: CoachAccountStore
   @State private var career: TourCareer?
-  @State private var clubName = ""
-  @State private var invite = ""
   @State private var error = ""
-  @State private var busy = false
   @State private var emblem = "tennisball.fill"
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
   var body: some View {
@@ -490,24 +507,12 @@ private struct TourCareerView: View {
             } } icon: { Image(systemName:"trophy.fill").foregroundStyle(.orange) }
           }
         }
-        if let club = c.club {
-          Section(club.name + " · ST ladder") {
-            ShareLink(item:"Join my SwipeTennis club with code " + club.code)
-            Text(club.code).textSelection(.enabled)
-            ForEach(Array(c.ladder.enumerated()),id:\.element.id) { i, member in LabeledContent("\(i+1). " + member.name,value:"ST " + member.rating.formatted()) }
-            Button("Leave club",role:.destructive) { changeClub(["action":"leave"]) }
-          }
-        } else {
-          Section("Clubs") {
-            TextField("Club name",text:$clubName)
-            Button("Create club") { changeClub(["action":"create","name":clubName]) }.disabled(clubName.trimmingCharacters(in:.whitespaces).isEmpty)
-            TextField("Club invite code",text:$invite).textInputAutocapitalization(.characters).autocorrectionDisabled()
-            Button("Join club") { changeClub(["action":"join","code":invite]) }.disabled(QuickCup.inviteCode(from:invite) == nil)
-          }
+        Section("Clubs") {
+          NavigationLink("Clubs") { ClubsView() }
         }
       } else if error.isEmpty { ProgressView() }
       if !error.isEmpty { Text(error); Button("Refresh") { Task { await reload() } } }
-    }.disabled(busy).navigationTitle("Tour career").task(id:account.identity?.userID) {
+    }.navigationTitle("Tour career").task(id:account.identity?.userID) {
       career = nil; emblem = UserDefaults.standard.string(forKey:preference) ?? "tennisball.fill"
       await reload()
     }.refreshable { await reload() }
@@ -519,16 +524,5 @@ private struct TourCareerView: View {
       guard account.identity?.userID == owner else { return }
       career = value; error = ""
     } catch { self.error = error.localizedDescription }
-  }
-  private func changeClub(_ payload: [String:String]) {
-    guard !busy else { return }
-    busy = true
-    Task {
-      defer { busy = false }
-      do {
-        let _: [String:Bool] = try await account.request("club",method:"POST",body:JSONEncoder().encode(payload),authenticated:true)
-        await reload()
-      } catch { self.error = error.localizedDescription }
-    }
   }
 }

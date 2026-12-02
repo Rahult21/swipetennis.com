@@ -8,6 +8,7 @@ import SwiftUI
   @StateObject private var career = SoloCareerStore()
   @StateObject private var practiceSlot = makePracticeSlot()
   @StateObject private var cups = CupStore()
+  @StateObject private var clubs = ClubStore()
   init() { CourtVisualAids.register() }
   @MainActor private static func makePracticeSlot() -> PracticeMatchSlot {
     #if targetEnvironment(simulator)
@@ -84,7 +85,7 @@ import SwiftUI
           if isLaunching { AppLaunchScreen { isLaunching = false } }
         }
         .environmentObject(store).environmentObject(coachAccount).environmentObject(demos)
-        .environmentObject(practiceSlot).environmentObject(cups).environmentObject(career)
+        .environmentObject(practiceSlot).environmentObject(cups).environmentObject(clubs).environmentObject(career)
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
           store.activate(userID: id, profile: coachAccount.profile)
           demos.activate(userID: id)
@@ -149,6 +150,9 @@ struct SettingsView: View {
             .accessibilityLabel("Player name").accessibilityValue(name).accessibilityIdentifier("settingsPlayerName")
         }
         ProfileNameLink()
+        if let playerID = account.identity?.userID {
+          ShareLink(item: playerID) { Label("Share player ID for club invitations", systemImage: "square.and.arrow.up") }
+        }
       }
       Section("Feel the game") {
         Toggle("Racket & bounce haptics", isOn: $haptics)

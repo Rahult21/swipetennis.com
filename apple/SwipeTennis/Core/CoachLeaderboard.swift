@@ -3,12 +3,37 @@ import Foundation
 struct PlayerProfile: Codable, Equatable {
   var firstName = ""
   var lastName = ""
-  var displayName: String { firstName + " " + lastName }
+  var city = ""
+  var state = ""
+  var country = ""
+  var displayName: String { [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") }
+
+  private enum CodingKeys: String, CodingKey { case firstName, lastName, city, state, country }
+
+  init(firstName: String = "", lastName: String = "", city: String = "", state: String = "", country: String = "") {
+    self.firstName = firstName
+    self.lastName = lastName
+    self.city = city
+    self.state = state
+    self.country = country
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    firstName = try values.decode(String.self, forKey: .firstName)
+    lastName = try values.decodeIfPresent(String.self, forKey: .lastName) ?? ""
+    city = try values.decodeIfPresent(String.self, forKey: .city) ?? ""
+    state = try values.decodeIfPresent(String.self, forKey: .state) ?? ""
+    country = try values.decodeIfPresent(String.self, forKey: .country) ?? ""
+  }
+
   var normalized: Self? {
-    let parts = [firstName, lastName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping }
-    guard parts.allSatisfy({ !$0.isEmpty && $0.unicodeScalars.count <= 60 &&
+    let parts = [firstName, lastName, city, state, country].map {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+    }
+    guard !parts[0].isEmpty, parts.allSatisfy({ $0.unicodeScalars.count <= 60 &&
       $0.unicodeScalars.allSatisfy { ![.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) } }) else { return nil }
-    return Self(firstName: parts[0], lastName: parts[1])
+    return Self(firstName: parts[0], lastName: parts[1], city: parts[2], state: parts[3], country: parts[4])
   }
 }
 

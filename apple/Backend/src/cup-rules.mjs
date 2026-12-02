@@ -14,7 +14,7 @@ export function createCup(code, user, data, now = Date.now()) {
     throw cupError(400, 'Choose a cup level and court surface.');
   }
   const size = [2, 8].includes(data.size) ? data.size : 4;
-  return {code, size, adaptive: data.adaptive === true, division: division(user.stRating?.points ?? 4),
+  return {code, size, clubID: data.clubID, adaptive: data.adaptive === true, division: division(user.stRating?.points ?? 4),
     divisionLocked: data.divisionLocked === true, restrictedTo: data.restrictedTo, eventWeek: data.eventWeek, title: displayName(data.title || 'Quick Cup'), hostID: user.id, status: 'lobby',
     level: data.level, surface: data.surface, createdAt: now, expiresAt: now + (size === 2 && data.divisionLocked ? 300000 : 86400000),
     participants: [{id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating}],
@@ -37,6 +37,9 @@ function match(id, players) {
 export function startCup(cup, userID, random = Math.random) {
   if (cup.hostID !== userID) throw cupError(403, 'Only the host can start the cup.');
   if (cup.status !== 'lobby') return; // Safe to retry a start whose response was lost.
+  if (cup.clubID && cup.participants.filter(p => p.kind === 'human').length < 2) {
+    throw cupError(409, 'At least two club members must join before the draw starts.');
+  }
   if (cup.size === 2 && cup.participants.length !== 2) throw cupError(409, 'Waiting for your opponent.');
   if (cup.participants.some(p => !p.ready)) throw cupError(409, 'Wait for your friends to tap Ready.');
   const size = cup.size ?? 4;
@@ -65,7 +68,7 @@ export function advanceCup(cup, random = Math.random) {
       const withdrawn = game.playerIDs.filter(id => cup.participants.find(p => p.id === id)?.withdrawn);
       if (withdrawn.length === 2) { cup.status = 'cancelled'; return; }
       if (withdrawn.length === 1) {
-        game.winnerID = game.playerIDs.find(id => id !== withdrawn[0]); game.status = 'complete'; game.reason = 'forfeit';
+        game.winnerID = game.playerIDs.find(id => id !== withdrawn[0]); game.status = 'complete'; game.completedAt = Date.now(); game.reason = 'forfeit';
       }
     }
     if (!game.authorityID && game.status === 'waiting') {
@@ -76,7 +79,7 @@ export function advanceCup(cup, random = Math.random) {
       if (!completedScore(score)) score[score[0] > score[1] ? 0 : 1]++;
       game.score = score;
       const winner = score[0] > score[1] ? 0 : 1;
-      game.winnerID = game.playerIDs[winner]; game.status = 'complete'; game.reason = 'simulated';
+      game.winnerID = game.playerIDs[winner]; game.status = 'complete'; game.completedAt = Date.now(); game.reason = 'simulated';
     }
   }
   const lastRound = cup.matches.filter(m => m.id.startsWith(cup.matches.some(m => m.id.startsWith('semi-')) ? 'semi-' : 'quarter-'));
@@ -105,12 +108,12 @@ export function recordResult(cup, matchID, userID, score) {
   }
   if (cup.status !== 'playing') throw cupError(409, 'This cup is not in progress.');
   game.score = score; game.winnerID = game.playerIDs[score[0] > score[1] ? 0 : 1];
-  game.status = 'complete'; game.reason = 'played'; delete game.snapshot;
+  game.status = 'complete'; game.completedAt = Date.now(); game.reason = 'played'; delete game.snapshot;
   advanceCup(cup);
 }
 export function forfeitMatch(cup, game, userID, reason = 'forfeit') {
   if (game.status === 'complete' || !game.playerIDs.includes(userID)) return;
-  game.winnerID = game.playerIDs.find(id => id !== userID); game.status = 'complete'; game.reason = reason;
+  game.winnerID = game.playerIDs.find(id => id !== userID); game.status = 'complete'; game.completedAt = Date.now(); game.reason = reason;
   delete game.snapshot; advanceCup(cup);
 }
 export function publicCup(cup) {

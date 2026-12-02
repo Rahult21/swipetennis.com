@@ -162,7 +162,7 @@ struct ProfileNameLink: View {
     NavigationLink {
       PlayerProfileEditor().id(account.owner)
     } label: {
-      Label(account.profile == nil ? "Confirm your first and last name" : "Edit player name", systemImage: "person.text.rectangle")
+      Label(account.profile == nil ? "Confirm your player profile" : "Edit player profile", systemImage: "person.text.rectangle")
     }.accessibilityIdentifier("editPlayerProfile")
   }
 }
@@ -179,19 +179,30 @@ struct PlayerProfileEditor: View {
       Section {
         TextField("First name", text: $draft.firstName).textContentType(.givenName).accessibilityIdentifier("profileFirstName")
         TextField("Last name", text: $draft.lastName).textContentType(.familyName).accessibilityIdentifier("profileLastName")
+        TextField("City", text: $draft.city).textContentType(.addressCity)
+        TextField("State or region", text: $draft.state).textContentType(.addressState)
+        TextField("Country", text: $draft.country).textContentType(.countryName)
       } footer: {
+        Text("Only your first name is required.")
         Text(account.isSignedIn ? "This name appears on scoreboards, leaderboards, and cup draws. Changing it keeps your stats with your account." : "This name appears on your scoreboards on this device. Sign in with Apple for account records.")
       }
       if let error { Text(error).foregroundStyle(.red) }
-      Button(account.profile == nil ? "Confirm name" : "Save name") {
-        saving = true
-        Task {
-          defer { saving = false }
-          do { try await account.confirmName(draft); dismiss() }
-          catch { self.error = error.localizedDescription }
-        }
-      }.disabled(draft.normalized == nil || saving).accessibilityIdentifier("savePlayerProfile")
-    }.navigationTitle("Player profile")
+    }
+    .navigationTitle("Player profile")
+    .navigationBarTitleDisplayMode(.inline)
+    .scrollDismissesKeyboard(.interactively)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Save") {
+          saving = true
+          Task {
+            defer { saving = false }
+            do { try await account.confirmName(draft); dismiss() }
+            catch { self.error = error.localizedDescription }
+          }
+        }.disabled(draft.normalized == nil || saving).accessibilityIdentifier("savePlayerProfile")
+      }
+    }
       .onAppear { draft = account.profile ?? account.suggestedName }
       .onChange(of: account.owner) { _, _ in dismiss() }
   }

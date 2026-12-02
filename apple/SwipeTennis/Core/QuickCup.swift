@@ -73,6 +73,7 @@ struct QuickCup: Codable, Identifiable {
   var division: String?
   var adaptive: Bool?
   var eventWeek: Double?
+  var clubID: String?
   var capacity: Int { size ?? 4 }
   let hostID: String
   let status: String

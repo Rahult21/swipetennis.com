@@ -36,7 +36,7 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
   var displayName: String { profile?.displayName ?? (identity == nil ? "You" : "Player") }
 
   func confirmName(_ draft: PlayerProfile) async throws {
-    guard let name = draft.normalized else { throw accountError("Enter both names, up to 60 characters each.") }
+    guard let name = draft.normalized else { throw accountError("Enter your first name. Each field can contain up to 60 characters.") }
     guard let signedIn = identity else {
       UserDefaults.standard.set(try JSONEncoder().encode(name), forKey: guestProfileKey)
       guestProfile = name
@@ -46,7 +46,7 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
     let revision = profileRevision
     let saved: PlayerProfile = try await request("/me/profile", method: "PUT", body: JSONEncoder().encode(name), authenticated: true)
     guard var current = identity, current.token == signedIn.token, revision == profileRevision else {
-      throw accountError("The account changed. Reopen your profile to edit its name.")
+      throw accountError("The account changed. Reopen your profile to edit it.")
     }
     profileRevision += 1
     current.profile = saved

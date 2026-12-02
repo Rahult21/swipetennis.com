@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {digest} from '../src/apple-auth.mjs';
+import worker from '../src/worker.mjs';
+import {CupRoom} from '../src/cup-room.mjs';
+import {startCup, recordResult} from '../src/cup-rules.mjs';
+
+async function fixture() {
+  const sql = new DatabaseSync(':memory:');
+  const migrations = new URL('../migrations/', import.meta.url);
+  for (const file of readdirSync(migrations).sort()) sql.exec(readFileSync(new URL(file,migrations),'utf8'));
+  const db = {prepare(query) {
+    const stmt = sql.prepare(query);
+    // SQLite's native test driver binds numbered placeholders by name.
+    const numbered = [...new Set(query.match(/\?\d+/g) ?? [])];
+    const bound = (values = []) => {
+      const params = numbered.length ? [Object.fromEntries(numbered.map(n=>[n,values[Number(n.slice(1))-1]]))] : values;
+      return {bind: (...args) => bound(args), run: () => ({meta:stmt.run(...params)}),
+        first: () => stmt.get(...params), all: () => ({results:stmt.all(...params)})};
+    };
+    return bound();
+  }, async batch(commands) {
+    sql.exec('BEGIN');
+    try { const results = commands.map(cmd=>cmd.run()); sql.exec('COMMIT'); return results; }
+    catch (error) { sql.exec('ROLLBACK'); throw error; }
+  }};
+  const tokens = {};
+  for (const [i,id] of ['a','b','c','d','e'].entries()) {
+    const token = (i+1).toString().repeat(64); tokens[id] = token;
+    sql.prepare('INSERT INTO users VALUES(?,?,?,1)').run(id,'apple-'+id,'alias');
+    sql.prepare('INSERT INTO player_profiles(user_id,first_name,last_name) VALUES(?,?,?)').run(id,id.toUpperCase(),'Player');
+    sql.prepare('INSERT INTO auth_sessions VALUES(?,?,?)').run(await digest(token),id,Date.now()+60000);
+  }
+  const rooms = new Map();
+  const env = {DB:db,CUPS:{idFromName:code=>code,get:code=>{
+    if (!rooms.has(code)) {
+      const storage = {get:async()=>null,put:async()=>{},setAlarm:async()=>{}};
+      rooms.set(code,new CupRoom({storage,blockConcurrencyWhile:fn=>fn(),getWebSockets:()=>[]},env));
+    }
+    return rooms.get(code);
+  }}};
+  async function api(id,path,data,status=200) {
+    const headers = id ? {Authorization:'Bearer '+tokens[id], 'X-Cup-Version':'3'} : {};
+    const response = await worker.fetch(new Request('https://local.test'+path,
+      {method:data===undefined?'GET':'POST',headers,body:data===undefined?undefined:JSON.stringify(data)}),env);
+    const result = await response.json();
+    assert.equal(response.status,status,JSON.stringify({path,result}));
+    return result;
+  }
+  return {sql,api,rooms};
+}
+const clubFields = (name,visibility='public') => ({name,city:'Portland',state:'Oregon',country:'United States',visibility});
+const create = (api,player,name,visibility) => api(player,'/clubs',clubFields(name,visibility));
+const join = async (api,club,player,admin) => {
+  await api(player,`/clubs/${club}/request`,{});
+  await api(admin,`/clubs/${club}/decision`,{player,accept:true});
+};
+
+test('public discovery, private invitation, multiple memberships, and one admin per account', async () => {
+  const {sql,api} = await fixture();
+  try {
+    await api(null,'/clubs',undefined,401);
+    await api('a','/clubs',{name:'Incomplete'},400);
+    const {id:open} = await create(api,'a','Net Rush Élite');
+    const {id:privateClub} = await create(api,'b','Portland Private','private');
+    for (const q of ['Net','élite','Portland','Oregon','United States']) {
+      assert.deepEqual((await api('c','/clubs/search?q='+encodeURIComponent(q))).map(c=>c.id),[open]);
+    }
+    assert.deepEqual(await api('c','/clubs/search?q=Private'),[]);
+    await api('c',`/clubs/${privateClub}`,undefined,404);
+    await api('c',`/clubs/${privateClub}/request`,{},404);
+    await api('a','/clubs',clubFields('Second club'),409);
+    await api('c',`/clubs/${open}/request`,{});
+    await api('d',`/clubs/${open}/decision`,{player:'c',accept:true},404);
+    await api('a',`/clubs/${open}/decision`,{player:'c',accept:false});
+    assert.deepEqual((await api('c','/clubs')).requests,[]);
+    await join(api,open,'c','a');
+    await join(api,open,'b','a');
+    await api('a',`/clubs/${open}/transfer`,{player:'b'},409);
+    await api('b',`/clubs/${privateClub}/invite`,{player:'c'});
+    assert.deepEqual((await api('c','/clubs')).invitations.map(c=>c.id),[privateClub]);
+    await api('d',`/clubs/${privateClub}/invitation`,{accept:true},404);
+    await api('c',`/clubs/${privateClub}/invitation`,{accept:true});
+    assert.deepEqual(new Set((await api('c','/clubs')).clubs.map(c=>c.id)),new Set([open,privateClub]));
+    await api('a',`/clubs/${open}/transfer`,{player:'c'});
+    const detail = await api('a',`/clubs/${open}`);
+    assert.equal(detail.club.adminID,'c');
+    assert.ok(detail.members.some(p=>p.id==='a'));
+    await api('a',`/clubs/${open}/invite`,{player:'d'},403);
+    await api('c','/clubs',clubFields('Not a second club'),409);
+    await create(api,'a','Now available');
+    assert.throws(() => sql.exec("DELETE FROM users WHERE id='c'"), /Transfer club administration/);
+    await join(api,open,'e','c');
+    sql.exec("DELETE FROM users WHERE id='c'");
+    assert.equal((await api('e',`/clubs/${open}`)).club.adminID,'e');
+    assert.equal((await api('a',`/clubs/${privateClub}`,undefined,404)).error,'Club membership required.');
+  } finally { sql.close(); }
+});
+
+test('club draw minimum, bot progression, membership, history, awards, rematches and activity', async () => {
+  const {sql,api,rooms} = await fixture();
+  try {
+    const {id:club} = await create(api,'a','Active club');
+    const {id:another} = await create(api,'d','Other club');
+    await join(api,club,'b','a'); await join(api,club,'c','a'); await join(api,another,'a','d');
+    const path = `/clubs/${club}`;
+    const tournament = await api('b',path+'/draw',{title:'Saturday Cup',size:4,requestID:crypto.randomUUID()});
+    const cups = '/cups/'+tournament.code;
+    await api('d',cups+'/join',{},404);
+    await api('b',cups+'/start',{},409);
+    await api('a',cups+'/join',{});
+    await api('a',cups+'/ready',{ready:true});
+    const room = rooms.get(tournament.code);
+    // Fixed draw pairs the two humans in one semifinal and both bots in the other.
+    startCup(room.cup,'b',()=>0.999);
+    await room.announce();
+    const bot = room.cup.matches.find(m=>m.reason==='simulated'), human = room.cup.matches.find(m=>m.authorityID);
+    assert.ok(bot); assert.equal(room.cup.participants.filter(p=>p.kind==='bot').length,2);
+    let d = await api('a',path);
+    assert.deepEqual(d.history.matches.map(m=>m.reason),[null,'simulated']);
+    assert.equal(d.board.wins.length,0);
+    sql.exec("INSERT INTO st_ratings(user_id,points) VALUES('b',4),('a',7) ON CONFLICT(user_id) DO UPDATE SET points=excluded.points");
+    const sockets = human.playerIDs.map(userID => ({
+      readyState:1, meta:{userID,matchID:human.id,expiresAt:Date.now()+60000,window:Date.now(),count:0},
+      deserializeAttachment() { return this.meta; }, serializeAttachment(value) { this.meta=value; }, send() {}
+    }));
+    room.ctx.getWebSockets = () => sockets;
+    for (const socket of sockets) await room.webSocketMessage(socket,JSON.stringify({type:'next',point:0}));
+    assert.deepEqual(human.clubRanks,[4,7]);
+    sql.exec("UPDATE st_ratings SET points=5 WHERE user_id IN ('a','b')");
+    recordResult(room.cup,human.id,human.authorityID,[7,5]); await room.announce();
+    const final = room.cup.matches.find(m=>m.id==='final');
+    assert.ok(final.playerIDs.includes(bot.winnerID));
+    d = await api('a',path);
+    assert.equal(d.history.matches[0].matchID,'final');
+    assert.equal(d.board.wins[0].id,'b');
+    assert.equal(d.board.recap.biggest.upset,3);
+    assert.equal(d.board.recap.player.name,'B Player');
+    assert.equal(d.board.ratio.length,0);
+    assert.equal(d.board.head[0].leftWins,0);
+    recordResult(room.cup,'final',final.authorityID,[7,1]); await room.announce();
+    assert.equal((await api('a',path)).board.wins[0].wins,1);
+    assert.equal((await api('a','/clubs')).clubs[0].id,club);
+    assert.equal((await api('a','/clubs')).clubs[0].activity,3);
+    assert.equal((await api('a',path+'?week=previous')).board.recap.player,null);
+    const challenge = await api('b',path+'/draw',{opponent:'a',requestID:crypto.randomUUID()});
+    assert.ok((await api('a','/clubs')).challenges.find(c=>c.code===challenge.code));
+    await api('c','/cups/'+challenge.code+'/join',{},404);
+    const duel = await api('a','/cups/'+challenge.code+'/join',{});
+    assert.equal(duel.status,'playing');
+    const rematch = await api('a','/cups/rematch',{code:tournament.code,match:human.id});
+    assert.equal(rematch.clubID,club);
+    assert.ok((await api('b','/clubs')).challenges.find(c=>c.code===rematch.code));
+    const accepted = await api('b','/cups/rematch',{code:tournament.code,match:human.id});
+    assert.equal(accepted.code,rematch.code);
+    assert.equal(accepted.status,'playing');
+
+    // Keep five human matches in the preceding season and the played
+    // Saturday semifinal in the current quarter.
+    const now=new Date(), start=Date.UTC(now.getUTCFullYear(),3*Math.floor(now.getUTCMonth()/3),1);
+    const insert=sql.prepare(`INSERT INTO club_matches(code,match_id,player0,player1,name0,name1,bot0,bot1,
+      score0,score1,winner,status,reason,completed_at,rank0,rank1,recorded_at) VALUES(?,?,'a','b','A','B',0,0,7,0,0,'complete','played',?,7,4,?)`);
+    for(let i=0;i<5;i++) insert.run(duel.code,'historical-'+i,start-86400000-i,start-86400000-i);
+    d=await api('a',path);
+    assert.equal(d.board.ratio[0].id,'a'); assert.equal(d.board.ratio[0].matches,6);
+    const current=await api('a',path+'?season='+start);
+    assert.equal(current.board.ratio.length,0);
+    assert.equal(current.board.wins[0].id,'b');
+    const older=await api('a',path+'?season='+d.board.seasons[1]);
+    assert.equal(older.board.ratio[0].wins,5);
+    assert.equal(older.board.ratio[0].losses,0);
+  } finally { sql.close(); }
+});

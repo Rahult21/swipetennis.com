@@ -1,4 +1,4 @@
-import {cupError, division, displayName, validCode} from './cup-rules.mjs';
+import {cupError, division, validCode} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
 import {digest} from './apple-auth.mjs';
 
@@ -45,38 +45,20 @@ export async function findDraw(db, account, room, data) {
   }
   throw cupError(409,'The draw just filled. Find another opponent.');
 }
-export async function rematchDraw(account,room,data) {
+export async function rematchDraw(account,room,data,register = async () => {}) {
   if (!validCode(data.code)) throw cupError(400,'Unknown draw.');
   const source = await read(await room(data.code,'/'));
   const match = source.matches.find(m => m.id === data.match && m.status === 'complete' && m.playerIDs.includes(account.id));
   if (!match || !match.playerIDs.every(id => source.participants.some(p=>p.id===id && p.kind==='human'))) throw cupError(403,'Choose a completed human match.');
   const code = await codeFor('rematch/'+source.code+'/'+match.id);
-  const response = await room(code,'/create',{code,size:2,title:'Rematch',surface:source.surface,level:source.level,
+  await register(source,match,code);
+  const response = await room(code,'/create',{code,size:2,clubID:source.clubID,title:'Rematch',surface:source.surface,level:source.level,
     adaptive:true,restrictedTo:match.playerIDs,name:source.participants.find(p=>p.id===account.id).name});
   const cup = response.status === 409
     ? await read(await room(code,'/join',{clientVersion:3}))
     : await read(response);
   await read(await room(source.code,'/rematch-offer',{match:match.id}));
   return cup;
-}
-export async function clubAction(db,id,data) {
-  if (data.action === 'leave') {
-    await db.prepare('DELETE FROM tour_members WHERE user_id=?').bind(id).run();
-    return {ok:true};
-  }
-  if (!['join','create'].includes(data.action)) throw cupError(400,'Unknown club action.');
-  if (await db.prepare('SELECT 1 FROM tour_members WHERE user_id=?').bind(id).first()) throw cupError(409,'Leave your current club first.');
-  if (data.action === 'create') {
-    if (!String(data.name ?? '').trim()) throw cupError(400,'Enter a club name.');
-    const code = await codeFor(crypto.randomUUID());
-    await db.batch([db.prepare('INSERT INTO tour_clubs VALUES(?,?)').bind(code,displayName(data.name)),
-      db.prepare('INSERT INTO tour_members VALUES(?,?)').bind(id,code)]);
-  } else {
-    const code = String(data.code ?? '').trim().toUpperCase();
-    if (!validCode(code) || !await db.prepare('SELECT 1 FROM tour_clubs WHERE code=?').bind(code).first()) throw cupError(404,'Check the club invite code.');
-    await db.prepare('INSERT INTO tour_members VALUES(?,?)').bind(id,code).run();
-  }
-  return {ok:true};
 }
 export async function career(db,id,now=Date.now()) {
   const rows = async (sql,...args) => (await db.prepare(sql).bind(...args).all()).results;
@@ -85,16 +67,13 @@ export async function career(db,id,now=Date.now()) {
     CASE WHEN player0=?1 THEN after0 ELSE after1 END rating FROM st_results WHERE applied=1 AND (player0=?1 OR player1=?1)) `;
   const date = new Date(now), quarter = Math.floor(date.getUTCMonth()/3);
   const seasonStart = Date.UTC(date.getUTCFullYear(),3*quarter,1);
-  const [trophies,rivals,trend,summary,club] = await Promise.all([
+  const [trophies,rivals,trend,summary] = await Promise.all([
     rows('SELECT code,title,division,size,won_at AS wonAt FROM tour_trophies WHERE owner=? ORDER BY won_at DESC',id),
     rows(history+'SELECT opponent AS id,u.email_mask AS name,p.display_name AS displayName, SUM(win) wins,COUNT(*)-SUM(win) losses FROM mine JOIN users u ON u.id=opponent LEFT JOIN player_profiles p ON p.user_id=u.id GROUP BY opponent ORDER BY COUNT(*) DESC,opponent',id),
     rows(history+'SELECT created_at AS time,rating FROM mine ORDER BY created_at DESC LIMIT 30',id),
     db.prepare(history+`SELECT COUNT(*) matches, COUNT(DISTINCT CAST(created_at/86400000 AS INTEGER)) activeDays,
-      COUNT(CASE WHEN created_at>=?2 THEN 1 END) seasonMatches, COALESCE(SUM(CASE WHEN created_at>=?2 THEN win ELSE 0 END),0) seasonWins FROM mine`).bind(id,seasonStart).first(),
-    db.prepare('SELECT c.* FROM tour_clubs c JOIN tour_members m ON m.club=c.code WHERE m.user_id=?').bind(id).first()
+      COUNT(CASE WHEN created_at>=?2 THEN 1 END) seasonMatches, COALESCE(SUM(CASE WHEN created_at>=?2 THEN win ELSE 0 END),0) seasonWins FROM mine`).bind(id,seasonStart).first()
   ]);
-  const ladder = club ? await rows(`SELECT u.id,u.email_mask name,p.display_name AS displayName,COALESCE(r.points,4) rating FROM tour_members m JOIN users u ON m.user_id=u.id
-    LEFT JOIN player_profiles p ON p.user_id=u.id LEFT JOIN st_ratings r ON r.user_id=u.id WHERE m.club=? ORDER BY rating DESC,u.id`,club.code) : [];
-  for (const player of [...rivals,...ladder]) player.name = player.displayName ?? publicPlayerName(player.name);
-  return {trophies,rivals,trend:trend.reverse(),summary,club,ladder,season:date.getUTCFullYear()+' · Season '+(quarter+1)};
+  for (const player of rivals) player.name = player.displayName ?? publicPlayerName(player.name);
+  return {trophies,rivals,trend:trend.reverse(),summary,club:null,ladder:[],season:date.getUTCFullYear()+' · Season '+(quarter+1)};
 }

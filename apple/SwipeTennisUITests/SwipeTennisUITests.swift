@@ -940,24 +940,32 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL": "http://127.0.0.1:8788/api/",
       "SWIPETENNIS_LOCAL_TEST_USER": user, "SWIPETENNIS_LOCAL_TEST_TOKEN": token]
     app.launch()
+    let settings = app.tabBars.buttons["Settings"]
+    waitForHitTarget(settings)
+    settings.tap()
     let edit = app.buttons["editPlayerProfile"].firstMatch
-    XCTAssertTrue(edit.waitForExistence(timeout: 12))
+    waitForHitTarget(edit)
     edit.tap()
-    XCTAssertFalse(app.buttons["savePlayerProfile"].isEnabled)
+    let save = app.buttons["savePlayerProfile"]
     let first = app.textFields["profileFirstName"], last = app.textFields["profileLastName"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(save.exists)
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertTrue(app.textFields["City"].exists)
+    XCTAssertTrue(app.textFields["State or region"].exists)
+    XCTAssertTrue(app.textFields["Country"].exists)
     first.tap(); first.typeText("River")
-    last.tap(); last.typeText("Vale")
-    app.buttons["savePlayerProfile"].tap()
+    save.tap()
     let layout = app.descendants(matching:.any)["homeAthlete"].firstMatch
     let containsName = { (name: String) in
-      XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", name), object: layout)
+      XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", name), object: layout)
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [containsName("River Vale")], timeout: 10), .completed)
-    app.tabBars.buttons["Settings"].tap()
+    let current = app.descendants(matching: .any)["settingsPlayerName"].firstMatch
+    XCTAssertTrue(current.waitForExistence(timeout: 10))
+    XCTAssertEqual(current.value as? String, "River")
     edit.tap()
-    XCTAssertEqual(last.value as? String, "Vale")
-    last.tap()
-    last.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "Park")
+    XCTAssertTrue(last.waitForExistence(timeout: 8))
+    last.tap(); last.typeText("Park")
     app.buttons["savePlayerProfile"].tap()
     let saved = app.descendants(matching: .any)["settingsPlayerName"].firstMatch
     XCTAssertTrue(saved.waitForExistence(timeout: 10))
@@ -976,6 +984,42 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(board.waitForExistence(timeout: 35))
     XCTAssertTrue(board.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "River Park, 3 games, 15 points")).firstMatch.exists)
     XCTAssertTrue(board.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Morgan, 2 games, 40 points")).firstMatch.exists)
+  }
+
+  func testYourClubsAppearsFirstAndSortsMatches() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["CLUB_TEST_USER"], let token = env["CLUB_TEST_TOKEN"] else {
+      throw XCTSkip("Requires a local Worker clubs fixture.")
+    }
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL": "http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER": user, "SWIPETENNIS_LOCAL_TEST_TOKEN": token]
+    app.launch()
+    let clubs = app.buttons["yourClubs"]
+    XCTAssertTrue(clubs.waitForExistence(timeout: 15))
+    XCTAssertLessThan(clubs.frame.minY, app.buttons["matchdayWarmup"].frame.minY)
+    clubs.tap()
+    let first = app.staticTexts["Flight Club"].firstMatch
+    let second = app.staticTexts["Quiet Courts"].firstMatch
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    XCTAssertTrue(second.exists)
+    XCTAssertLessThan(first.frame.minY, second.frame.minY)
+    first.tap()
+    let stats = app.buttons["Player Stats"].firstMatch
+    XCTAssertTrue(stats.waitForExistence(timeout: 10))
+    stats.tap()
+    XCTAssertTrue(app.staticTexts["Top 10 by wins"].firstMatch.waitForExistence(timeout: 10))
+    let ongoing = app.staticTexts["River vs Casey · AI"].firstMatch
+    let newest = app.staticTexts["River vs Jules · AI"].firstMatch
+    let oldest = app.staticTexts["Alex · AI vs Casey · AI"].firstMatch
+    for _ in 0..<7 {
+      if ongoing.isHittable && oldest.isHittable { break }
+      app.swipeUp()
+    }
+    XCTAssertTrue(ongoing.exists && newest.exists && oldest.exists)
+    XCTAssertLessThan(ongoing.frame.minY, newest.frame.minY)
+    XCTAssertLessThan(newest.frame.minY, oldest.frame.minY)
   }
 
   func testTournamentPointReplay() throws {

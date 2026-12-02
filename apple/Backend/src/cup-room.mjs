@@ -1,4 +1,5 @@
 import {completedScore, cupError, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
+import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
 
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store'}});
@@ -24,6 +25,7 @@ export class CupRoom {
   async announce() {
     // Persist the finished match before the external transaction, so a room restart
     // can retry safely even if D1 committed and its response was lost.
+    if (this.cup.clubID) this.cup.clubSyncPending = true;
     await this.save();
     await this.settleRatings();
     this.broadcast({type: 'cup', cup: publicCup(this.cup)});
@@ -49,6 +51,16 @@ export class CupRoom {
             this.cup.finishedAt ?? Date.now(),this.cup.championID).run();
         this.cup.archived = true; changed = true;
       } catch { await this.ctx.storage.setAlarm(Date.now() + 30000); }
+    }
+    if (this.cup.clubSyncPending) {
+      try {
+        await writeClubMatches(this.env.DB, this.cup);
+        this.cup.clubSyncPending = false;
+        changed = true;
+      } catch (error) {
+        console.error('Club history sync failed', error.message);
+        await this.ctx.storage.setAlarm(Date.now() + 30000);
+      }
     }
     if (changed) await this.save();
   }
@@ -81,7 +93,7 @@ export class CupRoom {
   async schedule() {
     const deadlines = this.cup.matches.flatMap(m => this.cup.status === 'playing' && m.status === 'live'
       ? Object.values(m.missingSince ?? {}).map(time => time + reconnectWindow) : []);
-    if (this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))) deadlines.push(Date.now() + 30000);
+    if (this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))) deadlines.push(Date.now() + 30000);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(this.cup.expiresAt, ...deadlines)));
   }
   setCourtNames(game, state) {
@@ -114,10 +126,13 @@ export class CupRoom {
         const path = new URL(request.url).pathname;
         const data = request.method === 'POST' ? await request.json() : {};
         if (path === '/create') {
-          if (this.cup?.hostID === user.id) return json(publicCup(this.cup));
+          if (this.cup?.hostID === user.id && this.cup.clubID === data.clubID) {
+            await this.settleRatings();
+            return json(publicCup(this.cup));
+          }
           if (this.cup) throw cupError(409, 'This invite code is already in use. Please retry.');
           this.cup = createCup(data.code, user, data);
-          await this.save(); await this.schedule();
+          await this.announce(); await this.schedule();
           return json(publicCup(this.cup));
         }
         if (!this.cup) throw cupError(404, 'Cup not found. Check the eight-character invite code.');
@@ -172,7 +187,10 @@ export class CupRoom {
           this.ctx.acceptWebSocket(server);
           server.serializeAttachment({userID: user.id, matchID: game.id, expiresAt: Date.now() + 1800000,
             window: Date.now(), count: 0});
-          game.status = 'live'; game.startedAt ??= Date.now();
+          if (game.status !== 'live') {
+            game.status = 'live'; game.startedAt = Date.now();
+            await this.announce();
+          }
           this.send(server, {type: 'welcome', cup: publicCup(this.cup), matchID: game.id,
             side: game.playerIDs.indexOf(user.id), authority: game.authorityID === user.id, snapshot: game.snapshot ?? null});
           await this.presence(game);
@@ -211,7 +229,14 @@ export class CupRoom {
           game.nextReady ??= [];
           if (!game.nextReady.includes(meta.userID)) game.nextReady.push(meta.userID);
           if (this.humans(game).every(id => game.nextReady.includes(id))) {
-            if (this.humans(game).length === 2) game.ratedPlayStarted = true;
+            if (this.humans(game).length === 2) {
+              if (this.cup.clubID && !game.clubRanks) {
+                const rows = await this.env.DB.prepare('SELECT user_id,points FROM st_ratings WHERE user_id IN (?,?)')
+                  .bind(...game.playerIDs).all();
+                game.clubRanks = game.playerIDs.map(id => rows.results.find(row => row.user_id === id)?.points ?? 4);
+              }
+              game.ratedPlayStarted = true;
+            }
             game.nextReady = []; game.advancePoint = point;
             this.broadcast({type: 'advance', point}, game.id); await this.save();
           }
@@ -273,10 +298,10 @@ export class CupRoom {
         await this.announce();
         for (const ws of this.sockets()) ws.close(1000, 'Cup closed');
         // Retain results for 30 days, then remove the room and its account index.
-        if (Date.now() >= this.cup.expiresAt + 30 * 86400000 && !this.pendingTrophy() && !this.cup.matches.some(g => !g.stSettled && eligibleSTMatch(this.cup,g))) {
+        if (Date.now() >= this.cup.expiresAt + 30 * 86400000 && !this.cup.clubSyncPending && !this.pendingTrophy() && !this.cup.matches.some(g => !g.stSettled && eligibleSTMatch(this.cup,g))) {
           await this.env.DB.prepare('DELETE FROM cup_memberships WHERE cup_code=?').bind(this.cup.code).run();
           await this.ctx.storage.deleteAll(); this.cup = null;
-        } else await this.ctx.storage.setAlarm(this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))
+        } else await this.ctx.storage.setAlarm(this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))
           ? Date.now() + 30000 : this.cup.expiresAt + 30 * 86400000);
         return;
       }
