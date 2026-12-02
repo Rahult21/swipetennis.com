@@ -1,15 +1,5 @@
 import SwiftUI
 
-private enum MatchdayRoute: Identifiable {
-  case warmup, court(SavedPracticeMatch)
-  var id: String {
-    switch self {
-    case .warmup: "warmup"
-    case .court(let match): match.id.uuidString
-    }
-  }
-}
-
 struct HomeView: View {
   let lobbyMove: LobbyMove
   @EnvironmentObject private var store: AppStore
@@ -25,12 +15,11 @@ struct HomeView: View {
   @State private var courtOnscreen = true
   private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? .woman }
   private var landscape: Bool { heightClass == .compact && !textSize.isAccessibilitySize }
-  @State private var music = false
+  @AppStorage("lobbyMusic") private var music = false
   @AppStorage("sound") private var sound = true
   @AppStorage("courtVolume") private var volume = 0.3
   @State private var visible = false
-  @State private var playingDaily = false
-  @State private var route: MatchdayRoute?
+  @State private var route: SavedPracticeMatch?
   @State private var configuringMatch = false
   @State private var plannedMatch: SavedPracticeMatch?
   @State private var editingProfile = false
@@ -40,80 +29,41 @@ struct HomeView: View {
   private let mint = Color(red: 0.61, green: 0.91, blue: 0.77)
   private let felt = Color(red: 0.035, green: 0.11, blue: 0.085)
   private var gain: Float {
-    visible && phase == .active && route == nil && !configuringMatch && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil && music && sound
+    visible && phase == .active && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil && music && sound
       ? Float(min(volume, 0.1)) : 0
   }
 
   var body: some View {
-    GeometryReader { screen in
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          HStack(spacing: 4) {
-            Image(systemName: "tennisball.fill").foregroundStyle(lime)
-            Text("SwipeTennis").font(.title3.bold().italic())
-            Spacer()
-            Button { music.toggle() } label: {
-              icon(music && sound ? "speaker.wave.2" : "speaker.slash")
-            }.accessibilityLabel("Lobby beat").accessibilityValue(music && sound ? "On" : "Off")
-              .accessibilityIdentifier("lobbyBeat")
-            NavigationLink { CoachLeaderboardView() } label: { icon("trophy") }.accessibilityLabel("Coachability leaderboard")
-            NavigationLink { CoachAccountScreen() } label: { icon("person.crop.circle") }.accessibilityLabel("Apple account")
-          }
-          if account.profile == nil && !landscape { confirmProfile }
-          if landscape {
-            HStack(spacing: 18) {
-              playerCourt(compact: true)
-              VStack(alignment: .leading, spacing: 9) {
-                accessibleTools
+    VStack(spacing: 0) {
+      header.padding(.horizontal, 16).frame(maxWidth: 850).frame(maxWidth: .infinity)
+        .background(felt)
+      GeometryReader { screen in
+        ScrollView {
+          VStack(spacing: 12) {
+            if landscape {
+              HStack(spacing: 18) {
+                playerCourt(compact: true)
+                VStack(spacing: 10) { play; shortcuts }
+                  .frame(width: min(360, screen.size.width * 0.46))
+              }.frame(height: max(192, screen.size.height-20))
+            } else {
+              VStack(spacing: 0) {
+                playerCourt(compact: false)
+                  .frame(height: max(242, min(540, screen.size.height * 0.61)))
                 play
-              }.frame(width: min(330, screen.size.width * 0.42))
-            }.frame(height: max(190, screen.size.height - 74))
-          } else {
-            VStack(spacing: 0) {
-              playerCourt(compact: false)
-                .frame(height: max(284, min(540, screen.size.height * 0.58)))
-              accessibleTools.padding(.vertical, 6)
-              play
-            }.clipShape(RoundedRectangle(cornerRadius: 20))
+              }.clipShape(RoundedRectangle(cornerRadius: 20))
+              shortcuts
+            }
+            if account.profile == nil { confirmProfile }
           }
-          if account.profile == nil && landscape { confirmProfile }
-          heading("Competition")
-          HStack(alignment: .top, spacing: 10) {
-            SoloCareerLink()
-            NavigationLink { CupHubView() } label: {
-              MatchdayCompetitionCard(title: "Quick Cup", subtitle: "Play with friends", symbol: "trophy.fill")
-            }.accessibilityIdentifier("quickCup")
-          }
-          VStack(alignment: .leading, spacing: 8) {
-            DailyPressureSection { playingDaily = $0 }
-          }.panel()
-          heading("Learn & improve")
-          VStack(alignment: .leading, spacing: 14) {
-            ShotDemoLink()
-            Divider()
-            warmup
-            Divider()
-            CourtGuideCard()
-            Divider()
-            CoachRulesCard()
-          }.panel()
-          heading("Your progress")
-          VStack(alignment: .leading, spacing: 14) {
-            CoachLeaderboardCard()
-            Divider()
-            NavigationLink { HistoryView() } label: { Label("Journal", systemImage: "book.closed") }
-            Divider()
-            NavigationLink { MatchHub() } label: { Label("Score a match", systemImage: "list.number") }
-          }.panel()
-        }.padding(.horizontal, 16).padding(.bottom, 22)
+          .padding(.horizontal, 16).padding(.bottom, 16)
           .frame(maxWidth: 850).frame(maxWidth: .infinity)
-      }.coordinateSpace(name: "lobbyScroll")
+        }.coordinateSpace(name: "lobbyScroll")
+      }
     }
     .background(felt.ignoresSafeArea()).foregroundStyle(.white).tint(mint)
     .environment(\.colorScheme, .dark).buttonStyle(.plain)
     .toolbar(.hidden, for: .navigationBar)
-    .toolbarBackground(felt, for: .tabBar).toolbarBackground(.visible, for: .tabBar)
-    .toolbarColorScheme(.dark, for: .tabBar)
     .task(id: account.owner) {
       while !Task.isCancelled {
         if visible || clubs.directory.clubs.isEmpty { try? await clubs.refresh(account) }
@@ -134,7 +84,7 @@ struct HomeView: View {
       }
     }
     .sheet(isPresented: $configuringMatch, onDismiss: {
-      if let plannedMatch { route = .court(plannedMatch) }
+      if let plannedMatch { route = plannedMatch }
       plannedMatch = nil
     }) {
       MatchdayOpponentPicker(player: athlete) { difficulty, opponent in
@@ -143,11 +93,8 @@ struct HomeView: View {
         configuringMatch = false
       }
     }
-    .fullScreenCover(item: $route) { item in
-      switch item {
-      case .warmup: MatchdayWarmup { route = nil }
-      case .court(let match): PracticeGameView(match: match, startImmediately: true)
-      }
+    .fullScreenCover(item: $route) { match in
+      PracticeGameView(match: match, startImmediately: true)
     }
   }
 
@@ -167,7 +114,7 @@ struct HomeView: View {
       ZStack {
         Image("MatchdayClay").resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
-        if visible && phase == .active && courtOnscreen && route == nil && !configuringMatch && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
+        if visible && phase == .active && courtOnscreen && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
           MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
             .id(LobbyAppearance(athlete: athlete, move: lobbyMove))
             .allowsHitTesting(false)
@@ -181,32 +128,47 @@ struct HomeView: View {
     }.clipShape(RoundedRectangle(cornerRadius: compact ? 16 : 0))
   }
 
-  @ViewBuilder private var accessibleTools: some View {
-    HStack(spacing: 8) {
-      NavigationLink { ClubsView() } label: { tool("Your Clubs", "person.3.fill") }
-        .accessibilityIdentifier("yourClubs")
-      outfits
+  private var header: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "tennisball.fill").foregroundStyle(lime)
+        .accessibilityHidden(true)
+      Text("SwipeTennis").font(.title3.bold().italic()).lineLimit(1).minimumScaleFactor(0.65)
+      Spacer(minLength: 0)
+      NavigationLink { CourtAudioSettings() } label: { icon("speaker.wave.2") }
+        .accessibilityLabel("Audio").accessibilityIdentifier("lobbyAudio")
+      NavigationLink { TourCareerView(trophiesOnly: true) } label: { icon("trophy") }
+        .accessibilityLabel("Trophies won").accessibilityIdentifier("lobbyTrophies")
+      NavigationLink { MatchHub() } label: { icon("list.number") }
+        .accessibilityLabel("Score").accessibilityIdentifier("lobbyScore")
+      NavigationLink { SettingsView() } label: { icon("person.crop.circle") }
+        .accessibilityLabel("Profile").accessibilityIdentifier("lobbyProfile")
     }
   }
+
+  private var shortcuts: some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
+      NavigationLink { ClubsView() } label: { LobbyShortcut("Your Clubs", symbol: "person.3.fill") }
+        .accessibilityIdentifier("yourClubs")
+      NavigationLink { LockerRoom() } label: { LobbyShortcut("Avatars", symbol: "person.crop.rectangle") }
+        .accessibilityIdentifier("playerOutfits")
+      SoloCareerLink()
+      NavigationLink { CupHubView() } label: { LobbyShortcut("Quick Cup", symbol: "trophy.fill") }
+        .accessibilityIdentifier("quickCup")
+      NavigationLink { MatchdayPracticeView() } label: { LobbyShortcut("Practice", symbol: "tennis.racket") }
+        .accessibilityIdentifier("lobbyPractice")
+      NavigationLink { HistoryView() } label: { LobbyShortcut("Journal", symbol: "book.closed") }
+        .accessibilityIdentifier("lobbyJournal")
+    }
+  }
+
   private func tool(_ title: String, _ symbol: String) -> some View {
-    HStack(spacing: 5) {
-      Image(systemName: symbol).foregroundStyle(lime)
-      Text(title).lineLimit(1).minimumScaleFactor(0.8)
-    }.font(.caption.bold()).padding(.horizontal, 9).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-      .foregroundStyle(.white).background(felt.opacity(0.92), in: Capsule())
-  }
-  private var warmup: some View {
-    Button { route = .warmup } label: { tool("Quick Start", "tennis.racket") }
-      .accessibilityIdentifier("matchdayWarmup")
-  }
-  private var outfits: some View {
-    NavigationLink { LockerRoom() } label: { tool("Avatars", "person.crop.rectangle") }
-      .accessibilityLabel("Avatars").accessibilityIdentifier("playerOutfits")
+    Label(title, systemImage: symbol).font(.caption.bold())
+      .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
   }
   private var play: some View {
     HStack(spacing: 5) {
       Button {
-        if let saved { route = .court(saved) } else { configuringMatch = true }
+        if let saved { route = saved } else { configuringMatch = true }
       } label: {
         HStack {
           VStack(alignment: .leading, spacing: 2) {
@@ -225,13 +187,53 @@ struct HomeView: View {
     }.foregroundStyle(felt).background(lime)
   }
 
-  private func heading(_ text: String) -> some View {
-    Text(text).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-  }
   private func icon(_ name: String) -> some View {
-    Image(systemName: name).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    Image(systemName: name).font(.body.weight(.medium))
+      .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      .foregroundStyle(mint)
   }
+}
 
+struct LobbyShortcut: View {
+  let title: String
+  let symbol: String
+  init(_ title: String, symbol: String) {
+    self.title = title
+    self.symbol = symbol
+  }
+  var body: some View {
+    VStack(spacing: 3) {
+      Image(systemName: symbol).font(.body.weight(.medium))
+        .foregroundStyle(Color(red: 0.84, green: 0.98, blue: 0.33))
+        .accessibilityHidden(true)
+      Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+    }
+    .padding(.horizontal, 3).padding(.vertical, 6)
+    .frame(maxWidth: .infinity, minHeight: 51)
+    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+    .contentShape(Rectangle())
+  }
+}
+
+private struct MatchdayPracticeView: View {
+  @State private var quickStart = false
+  var body: some View {
+    List {
+      Section {
+        Button { quickStart = true } label: { Label("Quick Start", systemImage: "tennis.racket") }
+          .accessibilityIdentifier("matchdayWarmup")
+        CourtGuideCard()
+        CoachRulesCard()
+        ShotDemoLink()
+        NavigationLink { PracticeSetupView() } label: {
+          Label("Practice setup", systemImage: "slider.horizontal.3")
+        }.accessibilityIdentifier("playPractice")
+      }
+      DailyPressureSection()
+    }
+    .navigationTitle("Practice")
+    .fullScreenCover(isPresented: $quickStart) { MatchdayWarmup { quickStart = false } }
+  }
 }
 
 private struct MatchdayOpponentPicker: View {
@@ -267,23 +269,5 @@ private struct MatchdayOpponentPicker: View {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
       }
     }
-  }
-}
-
-private extension View {
-  func panel() -> some View {
-    padding(14).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 14))
-  }
-}
-
-struct MatchdayCompetitionCard: View {
-  let title: String, subtitle: String, symbol: String
-  var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Image(systemName: symbol).foregroundStyle(.mint)
-      Text(title).font(.headline)
-      Text(subtitle).font(.caption).foregroundStyle(.secondary)
-    }.frame(maxHeight: .infinity, alignment: .topLeading).panel()
   }
 }

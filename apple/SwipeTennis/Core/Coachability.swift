@@ -56,6 +56,50 @@ struct CoachPointRecord: Codable, Identifiable {
   var points: Int { events.reduce(0) { $0 + $1.points } }
 }
 
+struct CoachJournalStats: Codable {
+  struct RuleResult: Codable, Identifiable {
+    let rule: CoachRule
+    var followed = 0
+    var missed = 0
+    var id: CoachRule { rule }
+    var total: Int { followed + missed }
+    var rate: Double { total == 0 ? 0 : Double(followed) / Double(total) }
+  }
+
+  var highestPoint: Int?
+  var highestMatch: Int?
+  var rules: [RuleResult] = []
+
+  init(points: [CoachPointRecord]) {
+    highestPoint = points.map(\.points).max()
+    highestMatch = points.isEmpty ? nil : points.reduce(0) { $0 + $1.points }
+    let byRule = Dictionary(grouping: points.flatMap(\.events), by: \.rule)
+    rules = CoachRule.allCases.map { rule in
+      let chances = byRule[rule] ?? []
+      let followed = chances.filter(\.success).count
+      return RuleResult(rule: rule, followed: followed, missed: chances.count-followed)
+    }.filter { $0.total > 0 }
+  }
+
+  mutating func include(_ other: Self) {
+    highestPoint = [highestPoint, other.highestPoint].compactMap { $0 }.max()
+    highestMatch = [highestMatch, other.highestMatch].compactMap { $0 }.max()
+    for result in other.rules {
+      if let i = rules.firstIndex(where: { $0.rule == result.rule }) {
+        rules[i].followed += result.followed
+        rules[i].missed += result.missed
+      } else { rules.append(result) }
+    }
+  }
+
+  var strongestFirst: [RuleResult] {
+    rules.sorted {
+      if $0.rate != $1.rate { return $0.rate > $1.rate }
+      if $0.total != $1.total { return $0.total > $1.total }
+      return $0.rule.rawValue < $1.rule.rawValue
+    }
+  }
+}
 struct CoachReceiving: Codable {
   let opportunity: Int
   let shortBall: Bool

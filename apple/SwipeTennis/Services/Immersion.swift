@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreHaptics
 import CoreMotion
 import GameController
 import OSLog
@@ -8,6 +9,7 @@ import UIKit
   static let shared = Immersion()
   private let playback = CourtFeedbackPlayback()
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
+  private var hapticEngine: CHHapticEngine?
   private var speech: AVSpeechSynthesizer?
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
@@ -45,9 +47,9 @@ import UIKit
     }
     let pair: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)
     if #available(iOS 17.5, *), let host {
-      pair = (.init(style:.heavy,view:host), .init(style:.light,view:host))
+      pair = (.init(style:.light,view:host), .init(style:.light,view:host))
     } else {
-      pair = (.init(style:.heavy), .init(style:.light))
+      pair = (.init(style:.light), .init(style:.light))
     }
     impacts = pair
     return pair
@@ -56,6 +58,9 @@ import UIKit
   func prepareCourtFeedback(in view: UIView) {
     if hapticsEnabled {
       let impacts = impactGenerators(in:view)
+      if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+        do { try courtHapticEngine().start() } catch { hapticEngine = nil }
+      }
       impacts.racket.prepare()
       impacts.bounce.prepare()
     }
@@ -69,12 +74,44 @@ import UIKit
     playback.queue.async { [playback] in playback.playHit(x:x,gain:gain,volume:level,blocked:blocked) }
   }
 
-  func hit(bounce: Bool = false, x: Double = 4.115, gain: Double = 1, blocked: Bool = false, in view: UIView? = nil) {
+  private func courtHapticEngine() throws -> CHHapticEngine {
+    if let hapticEngine { return hapticEngine }
+    let engine = try CHHapticEngine()
+    engine.playsHapticsOnly = true
+    engine.isAutoShutdownEnabled = true
+    hapticEngine = engine
+    return engine
+  }
+
+  private func racketImpact(_ intensity: Double, in view: UIView?) {
+    if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+      do {
+        let engine = try courtHapticEngine()
+        try engine.start()
+        let event = CHHapticEvent(eventType: .hapticTransient, parameters: [
+          .init(parameterID: .hapticIntensity, value: Float(intensity)),
+          .init(parameterID: .hapticSharpness, value: 0.48),
+        ], relativeTime: 0)
+        let pattern = try CHHapticPattern(events: [event], parameters: [])
+        try engine.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)
+        return
+      } catch { hapticEngine = nil }
+    }
+    let generator = impactGenerators(in: view).racket
+    generator.impactOccurred(intensity: intensity)
+    generator.prepare()
+  }
+
+  func hit(bounce: Bool = false, x: Double = 4.115, gain: Double = 1, blocked: Bool = false,
+           hapticIntensity: Double? = nil, in view: UIView? = nil) {
     if hapticsEnabled {
-      let impacts = impactGenerators(in:view)
-      let generator = bounce ? impacts.bounce : impacts.racket
-      generator.impactOccurred()
-      generator.prepare()
+      if bounce {
+        let generator = impactGenerators(in: view).bounce
+        generator.impactOccurred(intensity: 0.14)
+        generator.prepare()
+      } else if let hapticIntensity {
+        racketImpact(hapticIntensity, in: view)
+      }
     }
     if !bounce { playHit(x:x,gain:gain,blocked:blocked) }
   }

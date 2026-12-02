@@ -130,6 +130,9 @@ struct ShotDemoLessonView: View {
         }
         Text(run?.instruction ?? session.lesson.instruction).font(.subheadline)
           .fixedSize(horizontal: false, vertical: true)
+        if !watching && session.snapshot.humanServing && session.snapshot.servePreparation?.pickedBlue == true {
+          Text(session.snapshot.instruction.title).font(.caption.weight(.semibold))
+        }
         if session.lesson.isFootwork {
           Text("\(run?.completedExchanges ?? 0)/\(ShotDemoRun.exchangesPerAttempt) exchanges · \(ShotDemoRun.exchangesPerAttempt) exchanges = one clean attempt")
             .font(.caption.weight(.semibold)).monospacedDigit()

@@ -20,11 +20,7 @@ final class MatchRealismTests: XCTestCase {
   func testGuestSamplesTheHostServeAndBallAtMatchSpeedBetweenPackets() throws {
     var host = PracticeEngine(settings:.init(local:true,scoring:.tiebreak))
     host.start()
-    host.requestServe(host.scoring.server)
-    for _ in 0..<110 {
-      host.step(PointReplay.tick)
-      if host.servePreparation?.isTossing == true { break }
-    }
+    host.setUpTestServe(host.scoring.server)
     for rally in [false,true] {
       if rally {
         host.phase = .live

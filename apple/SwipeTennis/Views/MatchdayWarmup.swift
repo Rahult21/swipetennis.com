@@ -7,7 +7,7 @@ private enum WarmupFeed: Int, CaseIterable {
   }
   var cue: String {
     switch self {
-    case .serve: "Drag blue until at least half of it is inside mint. Lift your finger, then swipe toward blue during the toss."
+    case .serve: "Drag blue until at least half of it is inside mint. Lift your finger. When prompted, swipe forward to serve."
     case .forehand: "Swipe toward yellow on your right. As you move, swipe long and diagonally left across the net."
     case .backhand: "Swipe toward yellow on your left. As you move, swipe diagonally right across the net."
     }
@@ -38,7 +38,7 @@ struct MatchdayWarmup: View {
         .accessibilityAction(named: "Aim serve wide") {
           if let target = session.scene.engine.demo?.target { session.scene.engine.aimServe(at: target, side: 0) }
         }
-        .accessibilityAction(named: "Start serve toss") { session.scene.engine.requestServe(0) }
+        .accessibilityAction(named: "Set blue target") { session.scene.engine.requestServe(0) }
         .accessibilityAction(named: "Swing toward blue") {
           let id = session.scene.engine.servePreparation?.tossID
           session.scene.engine.swingServe(Vec(x: 0, y: 82), side: 0, tossID: id)
@@ -52,7 +52,12 @@ struct MatchdayWarmup: View {
           VStack(alignment: .leading, spacing: 2) {
             Text("Quick Start · \(feed.rawValue + 1) of \(WarmupFeed.allCases.count)").font(.caption.bold())
             Text(feed.title).font(.caption.bold()).accessibilityIdentifier("warmupFeed")
-            Text(feed.cue).font(.caption2).fixedSize(horizontal: false, vertical: true)
+            if feed == .serve && session.snapshot.servePreparation?.pickedBlue == true {
+              Text(session.snapshot.instruction.title).font(.caption2.bold())
+                .accessibilityIdentifier("serveControlStatus")
+            } else {
+              Text(feed.cue).font(.caption2).fixedSize(horizontal: false, vertical: true)
+            }
           }.frame(maxWidth: 230, alignment: .leading)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .foregroundStyle(.white).background(.black.opacity(0.43), in: RoundedRectangle(cornerRadius: 10))

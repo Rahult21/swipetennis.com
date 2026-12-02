@@ -1,22 +1,12 @@
 import SwiftUI
 
 struct SoloCareerLink: View {
-  @EnvironmentObject private var store: SoloCareerStore
   @EnvironmentObject private var account: CoachAccountStore
-  @State private var error: String?
-  private var owner: String { account.identity?.userID ?? DemoProgressArchive.guest }
+  private var owner: String { account.owner }
   var body: some View {
-    let career = store.progress(for: owner)
-    VStack(alignment: .leading) {
-      NavigationLink { SoloCareerView(owner: owner) } label: {
-        MatchdayCompetitionCard(title: career.next == nil ? "Chapter recap" : career.started ? "Continue Career" : "Start Career",
-                                subtitle: "Road to the Grass Major", symbol: "flag.checkered")
-      }.accessibilityIdentifier("soloCareer")
-      if let message = error ?? store.loadError { Text(message).foregroundStyle(.red) }
-    }.onChange(of: owner, initial: true) { _, id in
-      do { try store.claimGuest(for: id); error = nil }
-      catch { self.error = error.localizedDescription }
-    }
+    NavigationLink { SoloCareerView(owner: owner) } label: {
+      LobbyShortcut("Career", symbol: "flag.checkered")
+    }.accessibilityIdentifier("soloCareer")
   }
 }
 
@@ -93,6 +83,10 @@ private struct SoloCareerView: View {
       }
       if let message = error ?? store.loadError { Text(message).foregroundStyle(.red) }
     }.navigationTitle("Road to the Grass Major").navigationBarTitleDisplayMode(.inline)
+      .onChange(of: owner, initial: true) { _, id in
+        do { try store.claimGuest(for: id) }
+        catch { self.error = error.localizedDescription }
+      }
       .fullScreenCover(item: $match) { match in PracticeGameView(match: match) }
       .fullScreenCover(item: $drill) { lesson in ShotDemoFlowView(first: lesson) }
   }

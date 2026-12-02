@@ -139,6 +139,13 @@ try {
   const history = await api('career',accounts[0]);
   assert(history.trophies.some(t=>t.code===solo.code));
   assert(history.rivals.length > 0 && history.trend.length > 0);
+  const journal = await api('journal', accounts[0]);
+  assert.equal(journal.matches.length, beforeBots.humanMatches);
+  assert(journal.matches.every(row => row.id.startsWith(cup.code + ':') && row.ownScore + row.otherScore >= 7));
+  assert(journal.matches.every((row, index, all) => index === 0 || row.playedAt <= all[index-1].playedAt));
+  const settled = cup.matches.find(match => match.id === journal.matches[0].id.split(':')[1]);
+  const adjustment = settled.ratingChanges.find(change => change.userID === accounts[0].id);
+  assert.equal(journal.matches[0].after-journal.matches[0].before, adjustment.after-adjustment.before);
   const club = (await api('clubs',accounts[0],{name:'Net Rush',city:'Portland',state:'Oregon',country:'US',visibility:'public'})).id;
   await api(`clubs/${club}/request`,accounts[1],{});
   await api(`clubs/${club}/decision`,accounts[0],{player:accounts[1].id,accept:true});

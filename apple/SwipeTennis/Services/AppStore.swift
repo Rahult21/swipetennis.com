@@ -1,8 +1,19 @@
 import SwiftUI
 
+struct PracticeJournalEntry: Codable, Identifiable {
+  let id: UUID
+  let playedAt: Date
+  let opponent: String
+  let score: String
+  let won: Bool
+  let kind: String
+  let coaching: CoachJournalStats?
+}
+
 struct SavedData: Codable {
   var match: TennisMatch?
   var history: [TennisMatch] = []
+  var practiceHistory: [PracticeJournalEntry]?
   var player: TennisPlayer?
   var practice: PracticeSettings = .init()
 }
@@ -49,6 +60,24 @@ struct SavedData: Codable {
         "Could not load saved matches. Your existing file has been kept. \(error.localizedDescription)"
     }
   }
+  func recordPractice(_ match: PracticeEngine, owner: String) throws {
+    guard owner == (self.owner ?? DemoProgressArchive.guest), let winner = match.scoring.winner,
+          match.demo == nil, !match.settings.tournament else { return }
+    let id = match.coach.sessionID
+    var entries = data.practiceHistory ?? []
+    guard !entries.contains(where: { $0.id == id }) else { return }
+    let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
+    let kind = match.settings.clubEncounter != nil ? "Career" : match.settings.pressureDay != nil ? "Daily challenge" : "Practice"
+    let coaching = match.settings.local ? nil : CoachJournalStats(points: match.coach.records)
+    entries.append(.init(id: id, playedAt: .now, opponent: match.name(1),
+      score: "\(scoreboard[0])–\(scoreboard[1])", won: winner == 0, kind: kind, coaching: coaching))
+    if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
+    var next = data
+    next.practiceHistory = entries
+    try JSONEncoder().encode(next).write(to: url, options: .atomic)
+    data = next
+  }
+
   func save() {
     // Do not overwrite an unreadable archive until the user has recovered it.
     guard storageError == nil else { return }

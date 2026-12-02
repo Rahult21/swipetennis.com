@@ -34,8 +34,9 @@ function point(sessionID, index, negative = false) {
     points: 99999}; // A forged client total must be ignored.
 }
 try {
-  assert.deepEqual(await api('/health'), {ok: true, rulesVersion: 3, clubsVersion: 2});
+  assert.deepEqual(await api('/health'), {ok: true, rulesVersion: 3, clubsVersion: 2, journalVersion: 1});
   await api('/points', {method: 'POST', body: {points: []}, status: 401});
+  await api('/journal', {status: 401});
   const challenge = await api('/auth/challenge', {method: 'POST'});
   assert.equal(challenge.nonce.length, 64);
   await api('/auth/apple', {method: 'POST', body: {challengeId: challenge.id, identityToken: 'forged'}, status: 401});
@@ -66,10 +67,20 @@ try {
   await api('/points', {method: 'POST', token, body: {points: [{...point(randomUUID(), 0), events: [points[0].events[0], points[0].events[0]]}]}, status: 400});
   const lowerSession = randomUUID();
   await submit(Array.from({length: 24}, (_, i) => point(lowerSession, i, true)));
+  const journal = await api('/journal', {token});
+  assert.equal(journal.coachability.highestPoint, 4);
+  assert.equal(journal.coachability.highestMatch, 50);
+  assert.deepEqual(journal.coachability.rules.find(row => row.rule === 2), {rule: 2, followed: 24, missed: 24});
+  assert.equal((await api('/journal', {token: accounts[1].token})).coachability.highestPoint, null);
   for (const [metric, expected] of [['point', 4], ['game', 10], ['set', 50]]) {
     board = await api(`/leaderboard?metric=${metric}`);
     assert.equal(board.entries.find(p => p.id === accounts[0].id).score, expected, 'Personal best must be retained');
   }
+  const tiebreak = randomUUID();
+  await submit(Array.from({length: 7}, (_, i) => ({...point(tiebreak, i), format: 'tiebreak',
+    gameIndex: 1, gameCompleted: false, setCompleted: false,
+    events: Array.from({length: 5}, (_, j) => ({rule: 2, opportunity: j, success: true}))})));
+  assert.equal((await api('/journal', {token})).coachability.highestMatch, 70);
   await api('/auth/logout', {method: 'POST', token: accounts[1].token});
   await api('/me', {token: accounts[1].token, status: 401});
   assert.deepEqual(await api('/me', {method: 'DELETE', token}), {deleted: true});

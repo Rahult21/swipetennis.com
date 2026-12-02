@@ -56,7 +56,7 @@ enum DemoLesson: String, Codable, CaseIterable, Identifiable {
     case .overhead: return "Swipe a little toward yellow to get under the lob. Once there, tap to prepare the overhead smash."
     case .firstReturn: return "Swipe toward yellow early. Swipe up from your player to return straight back at the server."
     case .secondReturn: return "Take two steps in to yellow, one metre inside your baseline. Swipe diagonally from your player and meet the second serve early."
-    default: return "Drag blue into the mint target, then swipe toward blue during the toss."
+    default: return "Drag blue into the mint target. When the swipe prompt appears, swipe forward to serve."
     }
   }
   var shot: ShotKind {

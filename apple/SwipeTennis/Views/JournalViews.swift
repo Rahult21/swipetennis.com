@@ -2,37 +2,156 @@ import Combine
 import SwiftUI
 
 struct HistoryView: View {
-  @EnvironmentObject var store: AppStore
+  @EnvironmentObject private var store: AppStore
   @EnvironmentObject private var account: CoachAccountStore
-  @State private var filter = false
-  var matches: [TennisMatch] {
-    guard filter else { return store.data.history }
-    return store.data.history.filter {
-      $0.players.contains { $0.ownerID == account.owner }
+  @EnvironmentObject private var cups: CupStore
+  @State private var online: OnlineJournal?
+  @State private var loadFailed = false
+
+  private struct OnlineJournal: Decodable {
+    struct RankedMatch: Decodable {
+      let id, opponent: String
+      let playedAt, before, after: Double
+      let ownScore, otherScore: Int
+      let won: Bool
     }
+    let matches: [RankedMatch]
+    let coachability: CoachJournalStats
   }
-  var body: some View {
-    List {
-      if let profile = account.profile { Toggle("Only \(profile.displayName)’s matches", isOn: $filter) }
-      if matches.isEmpty {
-        ContentUnavailableView(
-          "Your story starts here", systemImage: "tennisball",
-          description: Text("Saved matches, point-by-point replays, and reports will appear here."))
-      }
-      ForEach(matches) { match in
-        NavigationLink {
-          ReportView(match: match)
-        } label: {
-          VStack(alignment: .leading, spacing: 8) {
-            Text("\(match.players[0].name) vs \(match.players[1].name)").font(.headline)
-            Text(match.score).font(.title3.weight(.semibold).monospacedDigit())
-            Text(
-              "\(match.createdAt.formatted(date:.abbreviated,time:.omitted)) · \(match.winner == nil ? "Unfinished":"Completed")"
-            ).font(.caption).foregroundStyle(.secondary)
-          }.padding(.vertical, 8)
+
+  private struct Entry: Identifiable {
+    let id: String
+    let date: Date
+    let opponent, score, kind: String
+    let won: Bool
+    var change: Double?
+    var manual: TennisMatch?
+  }
+
+  private var entries: [Entry] {
+    let personal = (store.data.practiceHistory ?? []).map { match in
+      Entry(id:"practice:"+match.id.uuidString, date:match.playedAt, opponent:match.opponent,
+        score:match.score, kind:match.kind, won:match.won)
+    }
+    let manual = store.data.history.compactMap { match -> Entry? in
+      guard match.players.count == 2, let winner = match.winner else { return nil }
+      let side = match.players.firstIndex { $0.ownerID == account.owner }
+      guard side != nil || (account.identity == nil && match.players[0].ownerID == nil) else { return nil }
+      let own = side ?? 0
+      return Entry(id:"manual:"+match.id.uuidString, date:match.log.last?.date ?? match.createdAt,
+        opponent:match.players[1-own].name, score:match.score, kind:"Recorded", won:own == winner, manual:match)
+    }
+    let ranked = (online?.matches ?? []).map { match in
+      Entry(id:match.id, date:Date(timeIntervalSince1970:match.playedAt/1000), opponent:match.opponent,
+        score:"\(match.ownScore)–\(match.otherScore)", kind:"Ranked", won:match.won, change:match.after-match.before)
+    }
+    var result = personal + manual + ranked
+    if let owner = account.identity?.userID {
+      let saved = Set(ranked.map(\.id))
+      for cup in cups.cups {
+        for match in cup.matches where match.complete && match.playerIDs.count == 2 && match.score.count == 2 {
+          let key = cup.code+":"+match.id
+          guard !saved.contains(key), let side = match.playerIDs.firstIndex(of: owner),
+                let opponent = cup.player(match.playerIDs[1-side]) else { continue }
+          let change = match.ratingChanges?.first { $0.userID == owner }.map { $0.after-$0.before }
+          let score = match.reason == "forfeit" || match.reason == "disconnect"
+            ? "Forfeit" : "\(match.score[side])–\(match.score[1-side])"
+          result.append(.init(id:key, date:Date(timeIntervalSince1970:(match.completedAt ?? cup.createdAt)/1000),
+            opponent:opponent.name, score:score, kind:change == nil ? cup.title : "Ranked",
+            won:match.winnerID == owner, change:change))
         }
       }
+    }
+    return result.sorted { $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id }
+  }
+
+  private var coaching: CoachJournalStats {
+    let local = (store.data.practiceHistory ?? []).compactMap(\.coaching)
+      .reduce(into: CoachJournalStats(points: [])) { $0.include($1) }
+    guard var synced = online?.coachability, synced.highestPoint != nil else { return local }
+    // The same practice points can arrive from this device and the account.
+    // Compare personal bests, but use the account's rule counts when available.
+    synced.highestPoint = [synced.highestPoint, local.highestPoint].compactMap { $0 }.max()
+    synced.highestMatch = [synced.highestMatch, local.highestMatch].compactMap { $0 }.max()
+    if synced.rules.isEmpty { synced.rules = local.rules }
+    return synced
+  }
+
+  var body: some View {
+    let stats = coaching
+    let matches = entries
+    List {
+      Section("Swipe Tennis Ranking") {
+        STRankingSummary(rating: account.identity?.stRating ?? STRating())
+        if !account.isSignedIn { Text("Sign in from Profile to save your ranked results.").font(.caption) }
+      }
+      Section("Coachability bests") {
+        LabeledContent("Highest points in a point", value: cp(stats.highestPoint))
+        LabeledContent("Highest points in a match", value: cp(stats.highestMatch))
+        NavigationLink("Coachability leaderboard") { CoachLeaderboardView() }
+      }
+      Section {
+        if stats.rules.isEmpty { Text("Play practice points to see which habits are strongest.").foregroundStyle(.secondary) }
+        ForEach(stats.strongestFirst) { result in
+          VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(result.rule.title, value: result.rate.formatted(.percent.precision(.fractionLength(0))))
+            Text("\(result.followed) of \(result.total) opportunities").font(.caption).foregroundStyle(.secondary)
+            if result.missed > 0 { Text(result.rule.missedCorrection).font(.caption).foregroundStyle(.secondary) }
+          }
+        }
+      } header: { Text("Strengths and areas to improve") }
+      footer: { if !stats.rules.isEmpty { Text("Ordered by how often you followed each rule.") } }
+
+      Section("Match history") {
+        if matches.isEmpty { Text("Completed matches will appear here.").foregroundStyle(.secondary) }
+        ForEach(matches) { entry in
+          if let match = entry.manual {
+            NavigationLink { ReportView(match: match) } label: { row(entry) }
+          } else { row(entry) }
+        }
+        if loadFailed { Button("Refresh online results") { Task { await reload() } } }
+      }
     }.navigationTitle("Journal").listStyle(.insetGrouped)
+      .task(id:account.owner) {
+        online = nil
+        loadFailed = false
+        await reload()
+      }.refreshable { await reload() }
+  }
+
+  private func cp(_ score: Int?) -> String { score.map { "\($0) CP" } ?? "—" }
+
+  private func row(_ entry: Entry) -> some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text("vs. "+entry.opponent).font(.headline)
+      HStack {
+        Text((entry.won ? "Won " : "Lost ")+entry.score).monospacedDigit()
+        Spacer()
+        if let change = entry.change {
+          Text("STR " + change.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(2))))
+            .foregroundStyle(change > 0 ? Color.green : change < 0 ? Color.orange : Color.secondary)
+            .monospacedDigit()
+        } else { Text("Unranked").foregroundStyle(.secondary) }
+      }.font(.subheadline)
+      Text(entry.date.formatted(date: .abbreviated, time: .omitted)+" · "+entry.kind)
+        .font(.caption).foregroundStyle(.secondary)
+    }.padding(.vertical, 4).accessibilityElement(children: .combine)
+  }
+
+  private func reload() async {
+    guard let owner = account.identity?.userID else { return }
+    async let ranking: Void = account.refreshRanking()
+    async let recent: Void = cups.refresh(account)
+    do {
+      let data: OnlineJournal = try await account.request("journal", authenticated: true)
+      if account.identity?.userID == owner && !Task.isCancelled {
+        online = data
+        loadFailed = false
+      }
+    } catch {
+      if account.identity?.userID == owner && !Task.isCancelled { loadFailed = true }
+    }
+    _ = await (ranking, recent)
   }
 }
 struct ReportView: View {

@@ -15,7 +15,7 @@ enum CourtPower: String, Codable, CaseIterable {
     switch self {
     case .overhead: return "Tap once to set up and finish a jumping smash."
     case .rally: return "Tap once to play a power forehand or backhand on the next return."
-    case .ace: return "Arm the ace, then swipe toward blue during your toss."
+    case .ace: return "Arm the ace, then swipe forward when the serve prompt appears."
     }
   }
   var contactGain: Double { self == .overhead ? 2 : self == .rally ? 1.5 : 1 }

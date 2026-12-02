@@ -12,6 +12,21 @@ struct CourtControlIcon: View {
   }
 }
 
+struct ServeControlStatus: View {
+  let game: PracticeEngine
+
+  var body: some View {
+    let instruction = game.instruction
+    Label(instruction.title, systemImage: instruction.symbol)
+      .font(.caption.bold()).foregroundStyle(.white)
+      .padding(.horizontal, 10).padding(.vertical, 6)
+      .background(.black.opacity(0.72), in: Capsule())
+      .accessibilityHint(instruction.detail)
+      .accessibilityIdentifier("serveControlStatus")
+      .allowsHitTesting(false)
+  }
+}
+
 struct PausedCourtCoach: View {
   let game: PracticeEngine
   let miss: CoachMiss?

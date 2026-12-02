@@ -78,6 +78,7 @@ struct CupMatch: Codable, Identifiable {
   let score: [Int]
   let winnerID: String?
   let reason: String?
+  var completedAt: Double?
   var rematchRequestedBy: String?
   var ratingChanges: [STRatingChange]?
   static func title(for id: String) -> String {
@@ -185,6 +186,7 @@ struct CupInput: Codable {
   static let tossCapability = "canChooseOpeningServe"
   var avatar: AthleteModel?
   var tourAvatar: AthleteModel?
+  var gestureFirstServe: Bool?
   var kind: String
   var point: Vec?
   var shot: ShotKind?

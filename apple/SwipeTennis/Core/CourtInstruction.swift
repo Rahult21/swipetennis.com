@@ -35,18 +35,26 @@ extension PracticeEngine {
         detail: feedback.reason, symbol: "flag.checkered")
     }
     if phase == .serving, let serve = servePreparation {
-      if humanServing && serve.acceptsSwing {
-        return CourtInstruction(title: "Swipe toward blue", detail: "Swipe farther to land deeper. The speed meter sets the pace.", symbol: "hand.draw.fill")
+      if humanServing {
+        if serve.acceptsSwing {
+          return CourtInstruction(title: "Swipe forward to serve",
+            detail: "A forward swipe starts the serve. Drag the blue circle to change your aim.", symbol: "hand.draw.fill")
+        }
+        if serve.isTossing {
+          return CourtInstruction(title: "Serving", detail: "Your racket will meet the toss automatically.", symbol: "tennisball")
+        }
+        if serve.pickedBlue && serve.aimingBlue != true {
+          return CourtInstruction(title: "Aim set", detail: "Wait for the swipe prompt, or drag blue to reposition.", symbol: "scope")
+        }
+        return CourtInstruction(title: "Set the blue target",
+          detail: "Drag to aim, then lift your finger. Swipe forward when the serving prompt appears.", symbol: "scope")
       }
-      if serve.requested || serve.isTossing {
+      if serve.isTossing {
         return CourtInstruction(title: "\(name(serve.server)) serving",
-          detail: "Watch the toss. Receiver: tap to split step as the racket meets the ball.", symbol: "hand.tap")
+          detail: "Tap to split step as the racket meets the ball.", symbol: "hand.tap")
       }
-      return CourtInstruction(title: humanServing ? "Set the blue target" : "Read the opponent's serve",
-        detail: humanServing
-          ? "Set speed and spin, then aim blue. After half a second the toss starts. Swipe toward blue to strike."
-          : "The blue bounce target is moving into place. Make a short swipe toward yellow to prepare your return.",
-        symbol: "scope")
+      return CourtInstruction(title: "Read the opponent’s serve",
+        detail: "The blue bounce target is moving into place. Swipe toward yellow to prepare your return.", symbol: "scope")
     }
     if promptsReturnSwipe {
       return CourtInstruction(title: "Swipe to hit", detail: "Swipe by the bounce for clean contact. Swipe farther for a deeper, harder return.", symbol: "hand.draw.fill")

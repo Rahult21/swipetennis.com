@@ -144,6 +144,7 @@ private struct CupMessage: Decodable {
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
     isAuthority = match.authorityID == identity.userID
     var engine = cup.engine(for: match)
+    if isAuthority && engine.settings.local { engine.legacyGuestServe = true }
     var roster = AthleteModel.roster(localSide: side, selected: .selected)
     if let opponent = cup.player(match.playerIDs[1-side]), let model = cup.avatar(for: opponent) {
       roster[1-side] = model
@@ -244,6 +245,11 @@ private struct CupMessage: Decodable {
       if isAuthority, ready, let input = message.input, let side = message.side, side != self.side {
         if input.kind == CupInput.tossCapability {
           guestHasTossControls = true
+          if input.gestureFirstServe == true {
+            scene.engine.legacyGuestServe = false
+            game = scene.engine
+            sendSnapshot(scene.engine)
+          }
           if scene.engine.phase == .ready, let avatar = input.tourAvatar ?? input.avatar, avatar != scene.engine.athleteModel(side) {
             var roster = [scene.engine.athleteModel(0),scene.engine.athleteModel(1)]
             roster[side] = avatar
@@ -291,8 +297,8 @@ private struct CupMessage: Decodable {
     game = scene.engine
   }
   private func announceTossControls() {
-    if !isAuthority, game.phase == .ready {
-      send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.template.rawValue,"tourAvatar":AthleteModel.selected.rawValue]])
+    if !isAuthority {
+      send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.template.rawValue,"tourAvatar":AthleteModel.selected.rawValue,"gestureFirstServe":true]])
     }
   }
   func next() {

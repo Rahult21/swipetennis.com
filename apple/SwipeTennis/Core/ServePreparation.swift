@@ -35,6 +35,7 @@ enum ServeDepth: String, Codable {
 struct ServePreparation: Codable {
   static let faultChance = 0.10
   static let tossDuration = 0.95
+  static let placementPause = 1.0
   static let opponentAimDuration = 3.0
   let server: Int
   var number = 1
@@ -48,6 +49,7 @@ struct ServePreparation: Codable {
   var pickedBlue = false
   // Optional fields allow a serve saved before meters existed to resume with its defaults.
   var tuningDeadline: Double?
+  var aimingBlue: Bool?
   var tossID: UUID?
   var swingCommitted: Bool?
   var swipeStrength: Double?
@@ -57,7 +59,11 @@ struct ServePreparation: Codable {
   var customProfile: ServeProfile?
   var profile: ServeProfile { customProfile ?? .standard(number) }
   var canTune: Bool { !isTossing }
-  var acceptsSwing: Bool { isTossing && catching != true && swingCommitted != true }
+  var acceptsSwing: Bool {
+    guard swingCommitted != true, catching != true, aimingBlue != true, tossID != nil else { return false }
+    // Legacy online hosts still authorize the swing once their toss begins.
+    return isTossing || (pickedBlue && elapsed + 0.000001 >= (tuningDeadline ?? .infinity))
+  }
   var isTossing: Bool { tossElapsed != nil }
   var tossProgress: Double? { tossElapsed.map { clamp($0 / Self.tossDuration, 0, 1) } }
 }
@@ -203,10 +209,20 @@ extension PracticeEngine {
     let target = ServeGeometry.bounded(point, from: players[side].pos,
       server: side, fromRight: scoring.serveFromRight,leftHanded:athleteModel(side).leftHanded)
     let moved = target.distance(to: serve.destination) > 0.001
-    if moved || !serve.pickedBlue || serve.tuningDeadline == nil {
-      servePreparation?.tuningDeadline = serve.elapsed + 0.5
+    if usesLegacyServeTiming(side) {
+      if moved || !serve.pickedBlue || serve.tuningDeadline == nil {
+        servePreparation?.tuningDeadline = serve.elapsed + 0.5
+      }
+      servePreparation?.pickedBlue = finished || demo?.quickStart != true
+    } else if finished {
+      servePreparation?.aimingBlue = nil
+      servePreparation?.pickedBlue = true
+      servePreparation?.tossID = UUID()
+      servePreparation?.tuningDeadline = serve.elapsed + ServePreparation.placementPause
+    } else {
+      servePreparation?.aimingBlue = true
+      servePreparation?.tossID = nil
     }
-    servePreparation?.pickedBlue = demo?.quickStart != true || finished
     if moved {
       if side == 0 { demo?.serveAdjusted = true }
       servePreparation?.requested = false
@@ -221,7 +237,7 @@ extension PracticeEngine {
     let profile = ServeProfile(speed: speed ?? serve.profile.speed, spin: spin ?? serve.profile.spin)
     guard profile != serve.profile else { return }
     servePreparation?.customProfile = profile
-    if serve.pickedBlue { servePreparation?.tuningDeadline = serve.elapsed + 0.5 }
+    if serve.pickedBlue && usesLegacyServeTiming(side) { servePreparation?.tuningDeadline = serve.elapsed + 0.5 }
   }
 
   mutating func nudgeServe(_ delta: Vec, side: Int) {
@@ -231,20 +247,27 @@ extension PracticeEngine {
       y: servePreparation.destination.y + delta.y * direction * 0.025), side: side)
   }
 
-  /// Confirm the current blue placement without authorizing racket contact.
+  func usesLegacyServeTiming(_ side: Int) -> Bool { side == 1 && legacyGuestServe == true }
+
+  /// Confirm the current blue placement without starting the toss.
   mutating func requestServe(_ side: Int) {
-    guard canAimServe(side), let serve = servePreparation else { return }
+    guard canAimServe(side), let serve = servePreparation, !serve.pickedBlue, serve.aimingBlue != true else { return }
     servePreparation?.pickedBlue = true
-    if serve.tuningDeadline == nil { servePreparation?.tuningDeadline = serve.elapsed + 0.5 }
+    if usesLegacyServeTiming(side) {
+      servePreparation?.tuningDeadline = serve.elapsed + 0.5
+    } else {
+      servePreparation?.tossID = UUID()
+      servePreparation?.tuningDeadline = serve.elapsed + ServePreparation.placementPause
+    }
   }
 
   /// Screen points in a frame whose positive y-axis points along the projected blue line.
   private func serveSwingCue(_ swipe: Vec, side: Int, tossID: UUID?) -> ShotDirection? {
     guard humanServing, let serve = servePreparation, serve.server == side, serve.acceptsSwing,
           let tossID, tossID == serve.tossID, swipe.length.isFinite, swipe.length >= 16,
-          swipe.y >= swipe.length * 0.8660254 else { return nil }
+          swipe.y >= swipe.length * 0.5 else { return nil }
     let origin = serviceImpact(at: players[side].pos, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
-    let bounce = ServeGeometry.swipeLanding(through: serve.target, from: origin.courtPosition,
+    let bounce = ServeGeometry.swipeLanding(through: serve.destination, from: origin.courtPosition,
       server: side, length: swipe.length)
     return ShotDirection(serveTarget: bounce, origin: origin.courtPosition,
       strength: ShotSwipe.strength(swipe.length), side: side, serial: contactSerial, time: time)
@@ -252,6 +275,10 @@ extension PracticeEngine {
 
   mutating func swingServe(_ swipe: Vec, side: Int, tossID: UUID?) {
     guard let cue = serveSwingCue(swipe, side: side, tossID: tossID) else { return }
+    let placement = servePreparation?.destination ?? cue.landing
+    servePreparation?.target = placement
+    if servePreparation?.isTossing == false { servePreparation?.tossElapsed = 0 }
+    servePreparation?.requested = true
     servePreparation?.swipeLanding = cue.landing
     servePreparation?.swipeStrength = cue.strength
     servePreparation?.swingCommitted = true
@@ -285,6 +312,13 @@ extension PracticeEngine {
   mutating func stepServe(_ dt: Double, random: () -> Double = { Double.random(in: 0..<1) }) {
     guard var serve = servePreparation else { return }
     serve.elapsed += dt
+    let legacyTiming = usesLegacyServeTiming(serve.server)
+    if humanServing && !legacyTiming && !serve.isTossing && serve.pickedBlue
+        && serve.aimingBlue != true && serve.tossID == nil {
+      // Upgrade a saved placement that predates the gesture-first serve.
+      serve.tossID = UUID()
+      serve.tuningDeadline = serve.elapsed + ServePreparation.placementPause
+    }
     if let toss = serve.tossElapsed {
       if humanServing && serve.tossID == nil { serve.tossID = UUID() }
       let next = toss + dt * (queuedPower == .ace ? 1.25 : 1)
@@ -293,9 +327,9 @@ extension PracticeEngine {
         if serve.tossElapsed == 0 {
           serve.tossElapsed = nil
           serve.catching = nil
-          serve.tossID = nil
+          serve.tossID = legacyTiming ? nil : UUID()
           serve.requested = false
-          serve.tuningDeadline = serve.elapsed + 0.5
+          serve.tuningDeadline = serve.elapsed + (legacyTiming ? 0.5 : ServePreparation.placementPause)
         }
       } else if humanServing && serve.swingCommitted != true && next >= ServePreparation.tossDuration * 0.82 {
         // Catch an unstruck toss before the racket accelerates. Play the
@@ -313,7 +347,7 @@ extension PracticeEngine {
       serve.settled = serve.target.distance(to: serve.destination) < 0.001 ? serve.settled + dt : 0
       if !humanServing && serve.elapsed >= ServePreparation.opponentAimDuration && serve.settled >= 0.7 {
         serve.tossElapsed = 0
-      } else if humanServing && (serve.pickedBlue || serve.requested),
+      } else if humanServing && legacyTiming && (serve.pickedBlue || serve.requested),
                 serve.elapsed + 0.000001 >= (serve.tuningDeadline ?? 0.5) {
         serve.target = serve.destination
         serve.tossID = UUID()

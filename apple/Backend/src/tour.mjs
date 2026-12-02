@@ -77,3 +77,37 @@ export async function career(db,id,now=Date.now()) {
   for (const player of rivals) player.name = player.displayName ?? publicPlayerName(player.name);
   return {trophies,rivals,trend:trend.reverse(),summary,club:null,ladder:[],season:date.getUTCFullYear()+' · Season '+(quarter+1)};
 }
+
+export async function playerJournal(db,id) {
+  const rows = async (sql,...args) => (await db.prepare(sql).bind(...args).all()).results;
+  const [matches,point,match,rules] = await Promise.all([
+    rows(`WITH played AS (
+      SELECT id,created_at,player1 AS opponent,score0 AS ownScore,score1 AS otherScore,winner=0 AS won,before0 AS before,after0 AS after
+        FROM st_results WHERE player0=?1 AND applied=1
+      UNION ALL
+      SELECT id,created_at,player0,score1,score0,winner=1,before1,after1 FROM st_results WHERE player1=?1 AND applied=1
+    ) SELECT m.id,m.created_at AS playedAt,m.ownScore,m.otherScore,m.won,m.before,m.after,
+      u.email_mask AS name,p.display_name AS displayName
+      FROM played m JOIN users u ON u.id=m.opponent LEFT JOIN player_profiles p ON p.user_id=m.opponent
+      ORDER BY m.created_at DESC,m.id`,id),
+    db.prepare('SELECT MAX(cp) AS best FROM coach_points WHERE user_id=?').bind(id).first(),
+    db.prepare(`SELECT MAX(total) AS best FROM (
+      SELECT SUM(c.cp) AS total FROM coach_points c JOIN play_sessions p ON p.id=c.session_id
+      WHERE c.user_id=? GROUP BY c.session_id,p.format
+      HAVING MAX(c.set_complete)=1 OR (p.format='tiebreak'
+        AND MAX(SUM(c.winner=0),SUM(c.winner=1))>=7
+        AND ABS(SUM(c.winner=0)-SUM(c.winner=1))>=2)
+    )`).bind(id).first(),
+    rows(`SELECT json_extract(event.value,'$.rule') AS rule,
+      SUM(json_extract(event.value,'$.success')=1) AS followed,
+      SUM(json_extract(event.value,'$.success')=0) AS missed
+      FROM coach_points c,json_each(c.events) event WHERE c.user_id=? GROUP BY rule`,id)
+  ]);
+  for (const result of matches) {
+    result.opponent = result.displayName ?? publicPlayerName(result.name);
+    result.won = Boolean(result.won);
+    delete result.displayName;
+    delete result.name;
+  }
+  return {matches,coachability:{highestPoint:point.best,highestMatch:match.best,rules}};
+}

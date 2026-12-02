@@ -102,6 +102,22 @@ final class CourtOnlyControlsTests: XCTestCase {
     XCTAssertFalse(engine.followingApproach[0])
   }
 
+  func testHapticsDistinguishDrivesSmashesAndTouchShots() {
+    var game = PracticeEngine(settings: .init())
+    for (kind, stroke, strength): (ShotKind, TennisStrokeStyle, Double) in [
+      (.line,.groundstroke,0.32), (.cross,.volley,0.16), (.slice,.groundstroke,0.16),
+      (.drop,.groundstroke,0.16), (.cross,.overhead,0.60),
+    ] {
+      game.launch(0, aim:Vec(x:4,y:4), kind:kind, stroke:stroke)
+      XCTAssertEqual(game.flight?.racketImpactIntensity, strength)
+    }
+    game.launch(0, aim:Vec(x:4,y:4), kind:.line)
+    game.flight?.tappedShot = true
+    XCTAssertEqual(game.flight?.racketImpactIntensity,0.16)
+    game.flight?.power = .rally
+    XCTAssertEqual(game.flight?.racketImpactIntensity,0.60)
+  }
+
   func testTapConfirmsAimAndNeedsASwipeToStrike() {
     var engine = PracticeEngine(settings: .init(local: true))
     engine.start()

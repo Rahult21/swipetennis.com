@@ -134,6 +134,7 @@ struct PracticeSetupView: View {
   }
 }
 struct PracticeGameView: View {
+  @EnvironmentObject private var journal: AppStore
   @AppStorage("showPointResults") private var showPointResults = true
   @EnvironmentObject var account: CoachAccountStore
   @Environment(\.dismiss) var dismiss
@@ -209,6 +210,11 @@ struct PracticeGameView: View {
     ZStack {
       courtView.ignoresSafeArea()
       if replayReview == nil {
+        if !session.paused && !session.scene.isIntroducingCourt && game.humanServing {
+          ServeControlStatus(game: game)
+            .padding(.leading, 9).padding(.top, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
         if !session.paused, !session.scene.isIntroducingCourt, game.humanServing,
            let serve = game.displayedServeGauges, serve.canTune {
           GeometryReader { geometry in
@@ -357,10 +363,11 @@ struct PracticeGameView: View {
           checkpoint(duringPlay:true)
         }
       }
-      .onChange(of: game.scoring.winner) { _, winner in
+      .onChange(of: game.scoring.winner, initial: true) { _, winner in
         if let day = game.settings.pressureDay, let winner {
           DailyRival.record(day:day, won:winner == 0, owner:owner)
         }
+        if winner != nil { checkpoint(duringPlay: true) }
       }
       .onChange(of: session.paused) { _, paused in
         if paused && game.settings.clubEncounter != nil && saveError == nil { checkpoint() }
@@ -408,6 +415,7 @@ struct PracticeGameView: View {
   }
   private func persistCheckpoint(duringPlay: Bool) throws {
     let engine = session.scene.engine
+    if engine.scoring.winner != nil { try journal.recordPractice(engine, owner: owner) }
     let backgroundFailure: ((Error) -> Void)? = duringPlay && engine.phase != .finished ? showSaveError : nil
     if engine.settings.clubEncounter != nil {
       try career.checkpoint(engine, owner: owner, onBackgroundFailure:backgroundFailure)

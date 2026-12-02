@@ -67,7 +67,7 @@ final class ReceiverAndSwingTests: XCTestCase {
         game.servePreparation?.elapsed = 1.5
         game.servePreparation?.settled = 1.5
         if power { game.queuedPower = .ace }
-        game.requestServe(server)
+        game.setUpTestServe(server)
         let receiver = 1 - server
         let split = game.splitStarted[receiver]
         var motion = CourtPerformance(game: game)

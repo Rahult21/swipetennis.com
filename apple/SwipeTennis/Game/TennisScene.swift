@@ -205,8 +205,8 @@ import SwiftUI
     let initialTarget: Vec
     let relative: Bool
     var dragging = false
-    var tossID: UUID?
-    var lastAimPoint: CGPoint
+    let tossID: UUID?
+    let canPlace: Bool
     var swing: Vec?
   }
   private var serveTouches: [UITouch: ServeTouch] = [:]
@@ -560,7 +560,7 @@ import SwiftUI
         engine.step(PointReplay.tick, interactiveRally: interactiveRally)
         if performance.update(game: engine, dt: PointReplay.tick, reduceMotion: reduceMotion) {
           racketContact = true
-          Immersion.shared.hit(x: Double(engine.worldBall.x), gain: engine.flight?.power?.contactGain ?? 1, blocked:engine.flight?.contactQuality == .stretched || engine.flight?.contactQuality == .diving, in:view)
+          if let flight = engine.flight { playRacketContact(flight) }
           trails.removeAll(keepingCapacity:true)
           if let strike = engine.flight?.launchPoint { trails.append(strike) }
         } else if !reduceMotion && previousBounce != engine.bounceSerial, let flight = engine.flight {
@@ -699,12 +699,18 @@ import SwiftUI
     }
     if old.contactSerial != value.contactSerial || !value.phase.isPlaying && !value.isResolvingPoint { trails.removeAll() }
     if old.contactSerial != value.contactSerial, let flight = value.flight {
-      Immersion.shared.hit(x:CupPerspective.court(flight.launchPosition,side:perspectiveSide).x,
-        gain:flight.power?.contactGain ?? 1, blocked:flight.contactQuality == .stretched || flight.contactQuality == .diving, in:view)
+      if old.coach.sessionID == value.coach.sessionID { playRacketContact(flight) }
     } else if old.bounceSerial != value.bounceSerial {
       Immersion.shared.hit(bounce:true,x:value.ball.x,in:view)
     }
     publish?(value)
+  }
+
+  private func playRacketContact(_ flight: BallFlight) {
+    let localHit = flight.hitter == (controlledSide ?? 0) || (controlledSide == nil && engine.settings.local)
+    Immersion.shared.hit(x: CupPerspective.court(flight.launchPosition, side: perspectiveSide).x,
+      gain: flight.power?.contactGain ?? 1, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving,
+      hapticIntensity: localHit ? flight.racketImpactIntensity : nil, in: view)
   }
 
   private func cupInput(_ input: CupInput, side: Int) {
@@ -1026,13 +1032,14 @@ import SwiftUI
     var tap = false, circle = false
     if engine.phase == .serving, let goal = demo.target, let serve = engine.servePreparation {
       guard visualAids.blue else { return }
-      if serve.isTossing {
-        guard serve.acceptsSwing || (demo.demonstration && serve.catching != true) else { return }
+      if serve.acceptsSwing || (demo.demonstration && serve.isTossing) {
         let blue = project(serve.target)
         let distance = max(1, hypot(blue.x - from.x, blue.y - from.y))
         to = CGPoint(x: from.x + 56 * (blue.x - from.x) / distance,
                      y: from.y + 56 * (blue.y - from.y) / distance)
-        progress = reduceMotion ? 0.55 : min(1, (serve.tossProgress ?? 0) * 1.6)
+        if demo.demonstration && serve.isTossing {
+          progress = reduceMotion ? 0.55 : min(1, (serve.tossProgress ?? 0) * 4)
+        }
       } else if serve.pickedBlue {
         return
       } else {
@@ -1165,42 +1172,34 @@ import SwiftUI
     guard engine.acceptsCourtMovement && !suspended && engine.demo?.demonstration != true else { return }
     if var serveTouch = serveTouches[touch] {
       let point = touch.location(in: self)
-      if let serve = engine.servePreparation, serve.isTossing {
-        let id = serveTouch.tossID ?? serve.tossID
-        serveTouch.tossID = id
-        if serve.acceptsSwing, id == serve.tossID {
-          let feet = project(engine.players[serve.server].pos), blue = project(serve.target)
-          let dx = blue.x - feet.x, dy = blue.y - feet.y
-          let length = hypot(dx, dy)
-          if length > 0 {
-            let x = point.x - serveTouch.lastAimPoint.x, y = point.y - serveTouch.lastAimPoint.y
-            let swipe = Vec(x: (x * dy - y * dx) / length, y: (x * dx + y * dy) / length)
-            serveTouch.swing = swipe
-            if ended {
-              var input = CupInput(kind: "serveSwing", point: swipe)
-              input.tossID = id
-              cupInput(input, side: serve.server)
-            }
-          }
-        }
+      guard let serve = engine.servePreparation, serve.server == engine.scoring.server else { return }
+      if let id = serveTouch.tossID {
+        guard serve.acceptsSwing, id == serve.tossID else { return }
+        let feet = project(engine.players[serve.server].pos), blue = project(serve.destination)
+        let dx = blue.x - feet.x, dy = blue.y - feet.y
+        let length = max(1, hypot(dx, dy))
+        let x = point.x - serveTouch.start.x, y = point.y - serveTouch.start.y
+        let swipe = Vec(x: (x * dy - y * dx) / length, y: (x * dx + y * dy) / length)
+        serveTouch.swing = swipe
         serveTouches[touch] = serveTouch
+        if ended {
+          var input = CupInput(kind: "serveSwing", point: swipe)
+          input.tossID = id
+          cupInput(input, side: serve.server)
+          publish?(engine)
+        }
         return
       }
-      guard serveTouch.tossID == nil else { return }
-      serveTouch.lastAimPoint = point
+      guard serveTouch.canPlace, !serve.isTossing else { return }
       if hypot(point.x - serveTouch.start.x, point.y - serveTouch.start.y) >= 8 { serveTouch.dragging = true }
       serveTouches[touch] = serveTouch
       if serveTouch.dragging {
         let cursor = unproject(point)
         let target = serveTouch.relative ? Vec(x:serveTouch.initialTarget.x+cursor.x-serveTouch.startCourt.x,
           y:serveTouch.initialTarget.y+cursor.y-serveTouch.startCourt.y) : cursor
-        cupInput(CupInput(kind:"serveAim", point:target, finished:ended),side:engine.scoring.server)
-      } else if ended {
-        if !serveTouch.relative && engine.demo == nil, let target = engine.servePreparation?.target {
-          cupInput(CupInput(kind: "serveAim", point: target), side: engine.scoring.server)
-        } else {
-          cupInput(CupInput(kind: "serve"), side: engine.scoring.server)
-        }
+        cupInput(CupInput(kind:"serveAim", point:target, finished:ended),side:serve.server)
+      } else if ended && !serve.pickedBlue {
+        cupInput(CupInput(kind:"serve"), side:serve.server)
       }
       if ended { publish?(engine) }
       return
@@ -1258,11 +1257,20 @@ import SwiftUI
     guard engine.acceptsCourtMovement else { return }
     for touch in touches {
       let p = unproject(touch.location(in: self))
-      if (controlledSide == nil || controlledSide == engine.scoring.server), engine.humanServing, let serve = engine.servePreparation,
-        (!serve.isTossing && engine.demo?.quickStart == true)
-          || p.distance(to: serve.target) <= 1.1 || (serve.server == 0 ? p.y > PracticeEngine.net : p.y < PracticeEngine.net) {
-        serveTouches[touch] = ServeTouch(start:touch.location(in:self),startCourt:p,initialTarget:serve.destination,relative:p.distance(to:serve.target)>1.1, tossID:serve.tossID, lastAimPoint:touch.location(in:self))
-        continue
+      let finger = touch.location(in: self)
+      if (controlledSide == nil || controlledSide == engine.scoring.server), engine.humanServing,
+         let serve = engine.servePreparation {
+        let mark = project(serve.target)
+        let onMark = hypot(finger.x-mark.x, finger.y-mark.y) <= 22
+        let serverEnd = serve.server == 0 ? p.y > PracticeEngine.net : p.y < PracticeEngine.net
+        if onMark || controlledSide != nil || !engine.settings.local || serverEnd || (!serve.pickedBlue && engine.demo != nil) {
+          guard serveTouches.isEmpty else { continue }
+          let canPlace = !serve.isTossing && (!serve.pickedBlue || onMark)
+          let swingID = !canPlace && serve.acceptsSwing ? serve.tossID : nil
+          serveTouches[touch] = ServeTouch(start:finger,startCourt:p,initialTarget:serve.destination,
+            relative:!onMark, tossID:swingID, canPlace:canPlace)
+          continue
+        }
       }
       var side = controlledSide ?? (engine.settings.local && p.y < 11.885 ? 1 : 0)
       if SlicePath.isNetPost(p), let receiver = (0...1).first(where: { (controlledSide == nil || controlledSide == $0) && engine.canChooseShot($0) }) {
@@ -1273,7 +1281,6 @@ import SwiftUI
         continue
       }
       swipeCoach.dismiss()
-      let finger = touch.location(in: self)
       var onPlayer = false
       // A figure at the net can extend into the other half on screen. Its receiving owner wins.
       for candidate in 0...(engine.settings.local ? 1 : 0) where (controlledSide == nil || controlledSide == candidate) && engine.canChooseShot(candidate) {
@@ -1327,6 +1334,7 @@ import SwiftUI
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
     aimPreview = nil
     for touch in touches {
+      if serveTouches[touch]?.dragging == true { applyTouch(touch, ended: true) }
       touchGestures.removeValue(forKey: touch)
       serveTouches.removeValue(forKey: touch)
       affirmationTouches.removeValue(forKey: touch)

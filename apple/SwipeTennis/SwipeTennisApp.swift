@@ -147,14 +147,7 @@ struct RootView: View {
   }
 
   var body: some View {
-    TabView {
-      NavigationStack { HomeView(lobbyMove: lobbyMove) }.tabItem { Label("Court", systemImage: "tennisball") }
-      NavigationStack { MatchHub() }.tabItem { Label("Score", systemImage: "list.number") }
-      NavigationStack { HistoryView() }.tabItem { Label("Journal", systemImage: "book.closed") }
-      NavigationStack { SettingsView() }.tabItem {
-        Label("Settings", systemImage: "gearshape")
-      }
-    }
+    NavigationStack { HomeView(lobbyMove: lobbyMove) }
     .sheet(item: invitation) { selection in
       NavigationStack {
         switch selection {
@@ -179,8 +172,6 @@ struct RootView: View {
 struct SettingsView: View {
   @AppStorage("showPointResults") private var showPointResults = true
   @AppStorage("haptics") var haptics = true
-  @AppStorage("sound") var sound = true
-  @AppStorage("courtVolume") var courtVolume = 0.3
   @AppStorage("voice") var voice = false
   @AppStorage("tilt") var tilt = false
   @AppStorage(CourtVisualAids.yellowKey) private var showHittingZone = true
@@ -206,12 +197,8 @@ struct SettingsView: View {
         }.accessibilityIdentifier("playPractice")
       }
       Section("Feel the game") {
-        Toggle("Racket & bounce haptics", isOn: $haptics)
-        Toggle("Court sounds", isOn: $sound)
-        LabeledContent("Court volume", value: "\(Int((courtVolume * 10).rounded())) / 10")
-        Slider(value: $courtVolume, in: 0...1, step: 0.1).accessibilityLabel("Court volume")
-        Text("Racket contact during play, applause after each point, and a standing ovation at the handshake. Starts at 3 / 10. Your device volume buttons also control loudness.")
-          .font(.caption).foregroundStyle(.secondary)
+        Toggle("Haptics", isOn: $haptics).accessibilityIdentifier("racketHaptics")
+        CourtAudioControls()
         Toggle("Spoken scores for manual scoring", isOn: $voice)
       }
       Section {
@@ -242,5 +229,26 @@ struct SettingsView: View {
         )
       }
     }.navigationTitle("Settings")
+  }
+}
+
+
+struct CourtAudioSettings: View {
+  var body: some View {
+    Form { Section("Sound") { CourtAudioControls() } }
+      .navigationTitle("Audio").navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct CourtAudioControls: View {
+  @AppStorage("sound") private var sound = true
+  @AppStorage("lobbyMusic") private var lobbyMusic = false
+  @AppStorage("courtVolume") private var volume = 0.3
+
+  var body: some View {
+    Toggle("Court sounds", isOn: $sound).accessibilityIdentifier("courtSounds")
+    Toggle("Lobby music", isOn: $lobbyMusic).accessibilityIdentifier("lobbyBeat")
+    LabeledContent("Court volume", value: "\(Int((volume * 10).rounded())) / 10")
+    Slider(value: $volume, in: 0...1, step: 0.1).accessibilityLabel("Court volume")
   }
 }

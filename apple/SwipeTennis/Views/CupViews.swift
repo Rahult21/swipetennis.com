@@ -425,6 +425,12 @@ struct CupMatchView: View {
           }
         }
         if session.ready && session.result == nil && !showCourtMenu,
+           game.humanServing && game.scoring.server == session.side {
+          ServeControlStatus(game: game)
+            .padding(.leading, 9).padding(.top, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        if session.ready && session.result == nil && !showCourtMenu,
            game.phase == .serving && game.scoring.server == session.side, let serve = game.servePreparation, serve.canTune {
           HStack {
             ServeGauge(title: "Speed", level: serve.profile.speed, tint: TennisTheme.lime, editable: true) {
@@ -515,7 +521,8 @@ private struct TourCareer: Decodable {
   let summary: Summary, season: String
 }
 
-private struct TourCareerView: View {
+struct TourCareerView: View {
+  var trophiesOnly = false
   @EnvironmentObject private var account: CoachAccountStore
   @State private var career: TourCareer?
   @State private var error = ""
@@ -523,32 +530,38 @@ private struct TourCareerView: View {
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
   var body: some View {
     List {
-      if let c = career {
-        Section(c.season) {
-          Label("Season record  \(c.summary.seasonWins)–\(c.summary.seasonMatches - c.summary.seasonWins)", systemImage:emblem)
-          Text("\(c.summary.matches) career human matches on \(c.summary.activeDays) match days")
-          Picker("Player emblem",selection:$emblem) {
-            Label("Tennis ball",systemImage:"tennisball.fill").tag("tennisball.fill")
-            if c.summary.matches >= 3 { Label("Established",systemImage:"star.fill").tag("star.fill") }
-            if !c.trophies.isEmpty { Label("Cup winner",systemImage:"trophy.fill").tag("trophy.fill") }
-          }.onChange(of:emblem) { _, value in UserDefaults.standard.set(value,forKey:preference) }
-          Text("Earn the star after three human matches and the trophy emblem with your first cup.").font(.caption)
-        }
-        Section("Recent STR results") {
-          if c.trend.count >= 2 {
-            Chart(Array(c.trend.enumerated()),id:\.offset) { i, sample in
-              LineMark(x:.value("Match",i+1),y:.value("STR",sample.rating))
-                .symbol(.circle)
-            }.chartYScale(domain:1...10).frame(height:140).accessibilityLabel("STR over the last \(c.trend.count) ranked matches")
+      if !account.isSignedIn {
+        ContentUnavailableView("Your trophy cabinet", systemImage: "trophy",
+          description: Text("Sign in and win a Quick Cup to add a trophy."))
+        NavigationLink("Go to Quick Cup") { CupHubView() }
+      } else if let c = career {
+        if !trophiesOnly {
+          Section(c.season) {
+            Label("Season record  \(c.summary.seasonWins)–\(c.summary.seasonMatches - c.summary.seasonWins)", systemImage:emblem)
+            Text("\(c.summary.matches) career human matches on \(c.summary.activeDays) match days")
+            Picker("Player emblem",selection:$emblem) {
+              Label("Tennis ball",systemImage:"tennisball.fill").tag("tennisball.fill")
+              if c.summary.matches >= 3 { Label("Established",systemImage:"star.fill").tag("star.fill") }
+              if !c.trophies.isEmpty { Label("Cup winner",systemImage:"trophy.fill").tag("trophy.fill") }
+            }.onChange(of:emblem) { _, value in UserDefaults.standard.set(value,forKey:preference) }
+            Text("Earn the star after three human matches and the trophy emblem with your first cup.").font(.caption)
           }
-          if c.trend.isEmpty { Text("Complete a human match to see your first result.") }
-          ForEach(Array(c.trend.suffix(10).reversed().enumerated()),id:\.offset) { _, sample in
-            LabeledContent(Date(timeIntervalSince1970:sample.time/1000).formatted(date:.abbreviated,time:.shortened),value:"STR " + sample.rating.formatted())
+          Section("Recent STR results") {
+            if c.trend.count >= 2 {
+              Chart(Array(c.trend.enumerated()),id:\.offset) { i, sample in
+                LineMark(x:.value("Match",i+1),y:.value("STR",sample.rating))
+                  .symbol(.circle)
+              }.chartYScale(domain:1...10).frame(height:140).accessibilityLabel("STR over the last \(c.trend.count) ranked matches")
+            }
+            if c.trend.isEmpty { Text("Complete a human match to see your first result.") }
+            ForEach(Array(c.trend.suffix(10).reversed().enumerated()),id:\.offset) { _, sample in
+              LabeledContent(Date(timeIntervalSince1970:sample.time/1000).formatted(date:.abbreviated,time:.shortened),value:"STR " + sample.rating.formatted())
+            }
           }
-        }
-        Section("Head to head") {
-          if c.rivals.isEmpty { Text("Your human opponents appear here after a ranked match.") }
-          ForEach(c.rivals) { rival in LabeledContent(rival.name,value:"\(rival.wins) W · \(rival.losses) L") }
+          Section("Head to head") {
+            if c.rivals.isEmpty { Text("Your human opponents appear here after a ranked match.") }
+            ForEach(c.rivals) { rival in LabeledContent(rival.name,value:"\(rival.wins) W · \(rival.losses) L") }
+          }
         }
         Section("Trophy cabinet") {
           if c.trophies.isEmpty { Text("Win a cup to add your first trophy.") }
@@ -559,22 +572,24 @@ private struct TourCareerView: View {
             } } icon: { Image(systemName:"trophy.fill").foregroundStyle(.orange) }
           }
         }
-        Section("Clubs") {
-          NavigationLink("Clubs") { ClubsView() }
+        if !trophiesOnly {
+          Section("Clubs") { NavigationLink("Clubs") { ClubsView() } }
         }
       } else if error.isEmpty { ProgressView() }
       if !error.isEmpty { Text(error); Button("Refresh") { Task { await reload() } } }
-    }.navigationTitle("Tour career").task(id:account.identity?.userID) {
-      career = nil; emblem = UserDefaults.standard.string(forKey:preference) ?? "tennisball.fill"
+    }.navigationTitle(trophiesOnly ? "Trophies won" : "Tour career").task(id:account.identity?.userID) {
+      career = nil; error = ""; emblem = UserDefaults.standard.string(forKey:preference) ?? "tennisball.fill"
       await reload()
     }.refreshable { await reload() }
   }
   private func reload() async {
-    let owner = account.identity?.userID
+    guard let owner = account.identity?.userID else { return }
     do {
       let value: TourCareer = try await account.request("career",authenticated:true)
       guard account.identity?.userID == owner else { return }
       career = value; error = ""
-    } catch { self.error = error.localizedDescription }
+    } catch {
+      if account.identity?.userID == owner && !Task.isCancelled { self.error = error.localizedDescription }
+    }
   }
 }

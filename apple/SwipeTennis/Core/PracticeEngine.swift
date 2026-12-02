@@ -242,6 +242,14 @@ struct BallFlight: Codable {
   var receiverWrongFooted: Bool?
   var kind: ShotKind = .cross
   var stroke: TennisStrokeStyle = .groundstroke
+  var tappedShot: Bool?
+  var racketImpactIntensity: Double {
+    if stroke == .overhead || power == .overhead || power == .rally { return 0.60 }
+    if tappedShot == true || stroke == .volley || kind == .slice || kind == .drop || stroke == .slice || stroke == .drop {
+      return 0.16
+    }
+    return 0.32
+  }
   var trainingApproach = false
   var trainingReply = false
   var rallyDive: RallyDive?
@@ -311,6 +319,7 @@ struct PracticeEngine: Codable {
   var diveRotation: DiveRotation?
   var pointResolution: PointResolution?
   var servePreparation: ServePreparation?
+  var legacyGuestServe: Bool?
   var serveExplanation: String?
   var serveLanding: ServeLanding?
   var landingSerial = 0
@@ -1202,6 +1211,7 @@ struct PracticeEngine: Codable {
       explanation: reason,
       stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
       trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false)
+    if p.tappedLanding != nil { flight?.tappedShot = true }
     if jumpLob {
       flight?.jumpLob = true
       flight!.loft = 3.3

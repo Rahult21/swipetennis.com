@@ -128,21 +128,56 @@ final class ShotRiskAndServeTests: XCTestCase {
     XCTAssertTrue(farther.lesson.contains("lower-percentage"))
   }
 
-  func testAimAndMeterChangesRestartHalfSecondClockEvenWithFingerHeld() throws {
+  func testAimingIsSeparateFromTheSwipeAndRequiresOneSecondAfterRelease() throws {
     var game = serving()
-    let blue = try XCTUnwrap(game.servePreparation?.target)
-    game.aimServe(at: blue, side: 0, finished: false)
-    for _ in 0..<48 { game.step(1/120) }
-    game.aimServe(at: Vec(x: blue.x, y: 8.4), side: 0, finished: false)
-    for _ in 0..<48 { game.step(1/120) }
-    game.adjustServe(speed: .low, spin: .high, side: 0)
-    for _ in 0..<59 { game.step(1/120) }
+    let initial = try XCTUnwrap(game.servePreparation?.target)
+    game.aimServe(at: initial, side: 0, finished: false)
+    for _ in 0..<240 { game.step(1/120) }
+    XCTAssertFalse(game.servePreparation!.acceptsSwing)
     XCTAssertFalse(game.servePreparation!.isTossing)
+
+    let next = Vec(x: initial.x, y: 8.4)
+    game.aimServe(at: next, side: 0)
+    let id = try XCTUnwrap(game.servePreparation?.tossID)
+    game.adjustServe(speed: .low, spin: .high, side: 0)
+    for _ in 0..<119 { game.step(1/120) }
+    game.swingServe(Vec(x: 0, y: 82), side: 0, tossID: id)
+    XCTAssertFalse(game.servePreparation!.isTossing)
+    XCTAssertFalse(game.servePreparation!.acceptsSwing)
     game.step(1/120)
-    XCTAssertTrue(game.servePreparation!.isTossing)
-    XCTAssertFalse(game.servePreparation!.canTune)
+    XCTAssertTrue(game.servePreparation!.acceptsSwing)
+    XCTAssertTrue(game.servePreparation!.canTune)
+    for _ in 0..<240 { game.step(1/120) }
+    XCTAssertFalse(game.servePreparation!.isTossing)
+    XCTAssertNil(game.flight)
+
+    game.aimServe(at: initial, side: 0, finished: false)
+    XCTAssertFalse(game.servePreparation!.acceptsSwing)
+    game.aimServe(at: initial, side: 0)
+    for _ in 0..<120 { game.step(1/120) }
     let copy = try JSONDecoder().decode(PracticeEngine.self, from: JSONEncoder().encode(game))
     XCTAssertEqual(copy.servePreparation?.tossID, game.servePreparation?.tossID)
+    game.swingServe(Vec(x: 0, y: 82), side: 0, tossID: id)
+    XCTAssertFalse(game.servePreparation!.isTossing)
+    game.swingAtTestToss(0)
+    XCTAssertTrue(game.servePreparation!.isTossing)
+    XCTAssertFalse(game.servePreparation!.canTune)
+    for _ in 0..<120 where game.flight == nil { game.step(1/120, random: { 0.9 }) }
+    XCTAssertEqual(game.flight?.hitter, 0)
+  }
+
+  func testLegacyCupGuestCanStillSwingDuringAnAutomaticToss() {
+    var game = PracticeEngine(settings: .init(local: true))
+    game.legacyGuestServe = true
+    game.scoring = PracticeScore(format: .tennis, firstServer: 1)
+    game.start()
+    game.requestServe(1)
+    for _ in 0..<61 { game.step(1/120) }
+    XCTAssertTrue(game.servePreparation!.isTossing)
+    XCTAssertTrue(game.servePreparation!.acceptsSwing)
+    game.swingAtTestToss(1)
+    for _ in 0..<120 where game.flight == nil { game.step(1/120, random: { 0.9 }) }
+    XCTAssertEqual(game.flight?.hitter, 1)
   }
 
   func testTossLocksBlueWhileTheSwipeAnimatesAndSetsServeDepthOnBothEnds() throws {
@@ -152,7 +187,7 @@ final class ShotRiskAndServeTests: XCTestCase {
       setup.scoring = PracticeScore(format: .tennis, firstServer: side)
       setup.start()
       setup.aimServe(at: Vec(x:4,y:side == 0 ? 8 : PracticeEngine.length-8), side:side)
-      for _ in 0..<60 { setup.step(1/120) }
+      for _ in 0..<120 { setup.step(1/120) }
       XCTAssertNil(setup.serveDirection(viewer: side))
       setup.swingServe(Vec(x: 120, y: 0), side: side, tossID: setup.servePreparation?.tossID)
       XCTAssertNil(setup.serveDirection(viewer: side))
@@ -213,7 +248,7 @@ final class ShotRiskAndServeTests: XCTestCase {
         let depth = safe ? 4.0 : 5.8
         setup.aimServe(at: Vec(x: 3, y: PracticeEngine.net + (side == 0 ? -depth : depth)), side: side)
         setup.adjustServe(speed: safe ? .low : .high, spin: safe ? .high : .low, side: side)
-        for _ in 0..<60 { setup.step(1/120) }
+        for _ in 0..<120 { setup.step(1/120) }
         let id = try XCTUnwrap(setup.servePreparation?.tossID)
         var swiped = setup
         swiped.swingServe(Vec(x: 130, y: 1), side: side, tossID: id)
@@ -224,8 +259,9 @@ final class ShotRiskAndServeTests: XCTestCase {
         for _ in 0..<310 { swiped.step(1/120) }
         XCTAssertNil(swiped.flight)
         XCTAssertEqual(swiped.contactSerial, 0)
+        XCTAssertEqual(swiped.servePreparation?.tossID, id)
         swiped.swingServe(Vec(x: 0, y: 120), side: side, tossID: id)
-        XCTAssertNil(swiped.servePreparation?.swingCommitted)
+        XCTAssertEqual(swiped.servePreparation?.swingCommitted, true)
 
         var faults = 0
         for bin in 0..<30 {
@@ -473,9 +509,12 @@ final class ShotRiskAndServeTests: XCTestCase {
         XCTAssertEqual(game.displayedServeGauges?.server, server)
         if game.humanServing {
           game.requestServe(server)
-          for _ in 0..<60 { game.step(1/120) }
-          XCTAssertEqual(game.servePreparation?.isTossing, true)
+          for _ in 0..<120 { game.step(1/120) }
+          XCTAssertEqual(game.servePreparation?.isTossing, false)
+          XCTAssertEqual(game.displayedServeGauges?.server, server)
           if server == 0 { XCTAssertEqual(game.coachCue, .hitServe) }
+          game.swingAtTestToss(server)
+          XCTAssertEqual(game.servePreparation?.isTossing, true)
         } else {
           for _ in 0..<600 where game.servePreparation?.isTossing == false {
             game.step(1 / 120)
