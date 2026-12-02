@@ -81,6 +81,20 @@ final class ShotDemoTests: XCTestCase {
     XCTAssertEqual(archive.guestClaimedBy, one)
   }
 
+  func testQuickStartServeForehandAndBackhandCanBeCompleted() throws {
+    for (lesson, attempt) in [(DemoLesson.serveWide, 0), (.crosscourt, 1), (.crosscourt, 0)] {
+      var game = PracticeEngine(settings: .init())
+      game.beginShotDemo(lesson, attempt: attempt, demonstration: false)
+      for _ in 0..<1200 where game.demo?.result == nil {
+        game.performDemoScript()
+        game.step(1/120, random: { 0.5 })
+      }
+      let outcome = try XCTUnwrap(game.demo?.result)
+      XCTAssertFalse(outcome.demonstration)
+      XCTAssertTrue(outcome.success, outcome.message)
+    }
+  }
+
   func testWrongGestureDirectionAndMissingFollowThroughCannotPass() throws {
     for lesson in [DemoLesson.crosscourt, .centerLob, .approachVolley] {
       var engine = PracticeEngine(settings: .init())

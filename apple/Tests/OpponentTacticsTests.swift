@@ -18,6 +18,90 @@ final class OpponentTacticsTests: XCTestCase {
     engine.ball = engine.players[1].pos
     return engine
   }
+  func testSpecialtyOpponentSelectionAndSaveRoundTrip() throws {
+    XCTAssertEqual(AthleteSpecialty.allCases.count, 10)
+    for style in AthleteSpecialty.allCases {
+      let roster = AthleteModel.allCases.filter { $0.playStyle == style }
+      XCTAssertEqual(roster.count, 2)
+      XCTAssertEqual(roster.filter(\.isWoman).count, 1)
+      for player in AthleteModel.allCases {
+        let opponent = try XCTUnwrap(style.singlesOpponent(for: player))
+        XCTAssertEqual(opponent.playStyle, style)
+        if !player.isWoman { XCTAssertFalse(opponent.isWoman) }
+      }
+    }
+    let selected = SavedPracticeMatch.quickPlay(owner: "test", name: "Kai",
+      preferences: .init(surface: .clay), difficulty: .tough, player: .man, opponent: .emil)
+    let engine = try JSONDecoder().decode(SavedPracticeMatch.self, from: JSONEncoder().encode(selected)).engine
+    XCTAssertEqual(engine.athleteModel(1), .emil)
+    XCTAssertEqual(engine.settings.opponentSpecialty, .bigServer)
+    XCTAssertEqual(engine.settings.opponentName, "Emil")
+    XCTAssertEqual(engine.settings.difficulty, .tough)
+    XCTAssertEqual(engine.settings.surface, .clay)
+  }
+
+  func testServeAndVolleyRushesAfterLandingAndUsesOneDifficultySpecificMissRoll() {
+    for (level, chance) in [(Difficulty.easy, 0.50), (.medium, 0.30), (.tough, 0.10)] {
+      var serve = PracticeEngine(settings: .init(difficulty: level, style: .volley))
+      serve.settings.opponentSpecialty = .serveAndVolley
+      serve.phase = .live
+      serve.launch(1, aim: Vec(x: 2.1, y: 17), kind: .cross, serve: true)
+      XCTAssertTrue(serve.attacking[1])
+      XCTAssertGreaterThan(serve.players[1].destination.y, PracticeEngine.net - 3)
+      let away = serve.players[1].pos.y
+      for _ in 0..<170 { serve.updateFootwork(1/120) }
+      XCTAssertGreaterThan(serve.players[1].pos.y, away + 1.5)
+
+      for (roll, miss) in [(chance - 0.001, true), (chance, false), (chance + 0.001, false)] {
+        var game = incoming(level)
+        game.settings.opponentSpecialty = .serveAndVolley
+        game.players[1].pos.y = PracticeEngine.net - 2
+        game.players[1].destination = game.players[1].pos
+        game.flight?.opponentReplyPrepared = true
+        game.ball = game.players[1].pos
+        game.returnBall(1, volley: true, random: { roll })
+        XCTAssertEqual(game.flight?.fault != nil, miss, level.title)
+      }
+    }
+  }
+
+  func testLobsVaryInsideBothServiceBoxesAndClearTheNetAtLowerHeight() throws {
+    for side in 0...1 {
+      var game = incoming(.medium)
+      game.settings.local = true
+      var targets: [Vec] = []
+      for _ in 0..<2 {
+        for roll in [0.01, 0.01, 0.27, 0.52, 0.78] {
+          game.players[side].pos = Vec(x: 4.1, y: side == 0 ? 22 : 1.77)
+          game.players[side].destination = game.players[side].pos
+          game.players[side].kind = .lob
+          game.players[side].swipeDepth = 1
+          game.players[side].aim = PracticeEngine.preset(side, .lob, game.players[side].pos)
+          game.flight = nil
+          game.launch(1-side, aim: game.players[side].pos, kind: .cross)
+          let bounce = game.flight!.time(at: 0.8)
+          game.flight?.elapsed = bounce
+          game.flight?.contact = game.players[side].pos
+          game.returnBall(side, volley: false, random: { roll })
+          let lob = try XCTUnwrap(game.flight)
+          XCTAssertEqual(lob.kind, .lob)
+          XCTAssertNil(lob.fault)
+          let depth = side == 0 ? lob.landing.y : PracticeEngine.length - lob.landing.y
+          XCTAssertTrue((ServeGeometry.serviceLine..<PracticeEngine.net).contains(depth))
+          XCTAssertLessThan(abs(lob.landing.x - PracticeEngine.width / 2), 1.5)
+          XCTAssertNotEqual(lob.landing, targets.last)
+          targets.append(lob.landing)
+          let heights = (0...80).map { lob.altitude(at: Double($0) / 100) }
+          XCTAssertLessThan(heights.max()!, 3.5)
+          let atNet = 0.8 * (PracticeEngine.net - lob.launchPosition.y) / (lob.landing.y - lob.launchPosition.y)
+          XCTAssertGreaterThan(lob.altitude(at: atNet), 1.0)
+        }
+      }
+      let unique = targets.enumerated().filter { index, point in !targets.prefix(index).contains(point) }
+      XCTAssertEqual(unique.count, 5)
+    }
+  }
+
   func testShortBallAndGoldUseBounceDepthOnBothCourtEnds() {
     for side in 0...1 {
       for depth in [4.99, 5.0, 5.01, 8] {
@@ -85,7 +169,11 @@ final class OpponentTacticsTests: XCTestCase {
       XCTAssertNil(engine.flight?.fault)
       XCTAssertEqual(engine.flight?.hitter, 1)
       if reply == .volley { XCTAssertTrue((64...81).contains(engine.flight!.launchSpeedKPH)); XCTAssertLessThan(engine.flight!.loft, 1) }
-      if reply == .lob { XCTAssertEqual(engine.flight?.kind, .lob); XCTAssertGreaterThan(engine.flight!.landing.y, 22.5) }
+      if reply == .lob {
+        XCTAssertEqual(engine.flight?.kind, .lob)
+        XCTAssertGreaterThan(engine.flight!.landing.y, PracticeEngine.net)
+        XCTAssertLessThan(engine.flight!.landing.y, PracticeEngine.length - ServeGeometry.serviceLine)
+      }
       if reply == .passing { XCTAssertGreaterThan(engine.flight!.landing.x, 7); XCTAssertLessThan(engine.flight!.loft, 1) }
     }
   }

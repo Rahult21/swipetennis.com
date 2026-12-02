@@ -152,18 +152,19 @@ enum AthleteModel: String, CaseIterable, Codable {
     default: rawValue
     }
   }
-  var specialty: String {
+  var specialty: String { playStyle.title }
+  var playStyle: AthleteSpecialty {
     switch self {
-    case .bea, .tomas: "Counterpuncher"
-    case .lina, .nico: "All-Court Player"
-    case .tessa, .finn: "Aggressive Baseliner"
-    case .etta, .man: "Serve-and-Volleyer"
-    case .faye, .emil: "Big Server"
-    case .woman, .remy: "Pusher"
-    case .sylvie, .ellis: "Junkballer"
-    case .iconPlayer, .ilan: "Shotmaker"
-    case .zuri, .luca: "Grinder"
-    case .mara, .anton: "Chip-and-Charger"
+    case .bea, .tomas: .counterpuncher
+    case .lina, .nico: .allCourt
+    case .tessa, .finn: .aggressiveBaseliner
+    case .etta, .man: .serveAndVolley
+    case .faye, .emil: .bigServer
+    case .woman, .remy: .pusher
+    case .sylvie, .ellis: .junkballer
+    case .iconPlayer, .ilan: .shotmaker
+    case .zuri, .luca: .grinder
+    case .mara, .anton: .chipAndCharger
     }
   }
   /// Each group shares a hair rig and a wire-compatible avatar on older Cup builds.

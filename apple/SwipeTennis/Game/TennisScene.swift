@@ -49,6 +49,7 @@ import SwiftUI
     var next = scene.engine
     if next.phase == .finished {
       next = PracticeEngine(settings: next.settings)
+      next.playerModels = scene.engine.playerModels
       next.inventory = scene.engine.inventory
       next.momentum.gamesUntilReaction = scene.engine.momentum.gamesUntilReaction
     }
@@ -579,7 +580,7 @@ import SwiftUI
     let oldMiss = missPresentation.current
     missPresentation.update(coach: engine.coach, delta: dt)
     if oldMiss != missPresentation.current { publishCoachMiss?(missPresentation.current) }
-    visualAids = CourtVisualAids()
+    visualAids = CourtVisualAids(showAll: engine.demo != nil)
     let hint = controlledSide == nil ? engine.movementGuide(0) : nil
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
     if !racketContact && engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x, in:view) }

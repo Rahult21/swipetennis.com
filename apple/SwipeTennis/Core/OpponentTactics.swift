@@ -1,5 +1,124 @@
 import Foundation
 
+enum AthleteSpecialty: String, CaseIterable, Codable {
+  case counterpuncher, allCourt, aggressiveBaseliner, serveAndVolley, bigServer
+  case pusher, junkballer, shotmaker, grinder, chipAndCharger
+
+  var title: String {
+    switch self {
+    case .counterpuncher: "Counterpuncher"
+    case .allCourt: "All-Court Player"
+    case .aggressiveBaseliner: "Aggressive Baseliner"
+    case .serveAndVolley: "Serve-and-Volleyer"
+    case .bigServer: "Big Server"
+    case .pusher: "Pusher"
+    case .junkballer: "Junkballer"
+    case .shotmaker: "Shotmaker"
+    case .grinder: "Grinder (Retriever)"
+    case .chipAndCharger: "Chip-and-Charger"
+    }
+  }
+
+  var detail: String {
+    switch self {
+    case .counterpuncher: "Absorbs pace and redirects when the court opens."
+    case .allCourt: "Builds from the baseline and follows short balls to the net."
+    case .aggressiveBaseliner: "Drives deep and attacks the open corners."
+    case .serveAndVolley: "Follows the serve to the net and looks for the first volley."
+    case .bigServer: "Hits fast serves and looks for a big first groundstroke."
+    case .pusher: "Uses slow, high-margin balls and waits for an error."
+    case .junkballer: "Changes the rhythm with slices, drop shots and lobs."
+    case .shotmaker: "Looks for sharp angles and down-the-line winners."
+    case .grinder: "Retrieves wide balls and stays patient through long rallies."
+    case .chipAndCharger: "Slices the return low and follows it forward."
+    }
+  }
+
+  var baseStyle: BotStyle {
+    switch self {
+    case .counterpuncher, .pusher: .baseline
+    case .allCourt, .junkballer: .allcourt
+    case .aggressiveBaseliner, .bigServer, .shotmaker: .aggressive
+    case .serveAndVolley, .chipAndCharger: .volley
+    case .grinder: .retriever
+    }
+  }
+
+  func singlesOpponent(for player: AthleteModel) -> AthleteModel? {
+    let candidates = AthleteModel.allCases.filter { $0.playStyle == self && (player.isWoman || !$0.isWoman) }
+    return candidates.first(where: { $0 != player }) ?? candidates.first
+  }
+
+  func serveProfile(number: Int) -> ServeProfile {
+    if number == 2 {
+      return self == .bigServer ? .init(speed: .medium, spin: .high) : .standard(number)
+    }
+    switch self {
+    case .bigServer, .aggressiveBaseliner, .shotmaker: return .standard(1)
+    case .serveAndVolley, .allCourt, .chipAndCharger: return .init(speed: .medium, spin: .medium)
+    case .counterpuncher, .pusher, .junkballer, .grinder: return .init(speed: .medium, spin: .high)
+    }
+  }
+
+  func followsToNet(serve: Bool, returningServe: Bool, shortBall: Bool, atNet: Bool) -> Bool {
+    switch self {
+    case .serveAndVolley: serve || shortBall || atNet
+    case .chipAndCharger: returningServe || shortBall || atNet
+    case .allCourt: shortBall || atNet
+    default: false
+    }
+  }
+
+  func reply(incoming: BallFlight, contact: Vec, opponent: Vec, volley: Bool,
+             difficulty: Difficulty, random: () -> Double) -> (Vec, ShotKind) {
+    let width = PracticeEngine.width, end = PracticeEngine.length, net = PracticeEngine.net
+    let center = width / 2
+    let openX = opponent.x < center ? width - 0.85 : 0.85
+    let diagonalX = contact.x < center ? width - 1.5 : 1.5
+    let roll = random()
+    let risk = difficulty == .easy ? 0.68 : difficulty == .medium ? 0.87 : 1.0
+    let driveX = roll < baseStyle.risk * risk ? openX : diagonalX
+    func drive(_ x: Double, depth: Double) -> (Vec, ShotKind) {
+      let kind: ShotKind = (contact.x - center) * (x - center) > 0 ? .line : .cross
+      return (Vec(x: x, y: end - depth), kind)
+    }
+    if volley { return drive(openX, depth: opponent.y > end - 2.5 ? 5.8 : 1.9) }
+    switch self {
+    case .counterpuncher:
+      if opponent.y < net + 4, roll < 0.45 { return (Vec(x: center, y: net + 4.5), .lob) }
+      return drive(abs(opponent.x - center) > 1.5 ? openX : diagonalX, depth: 2.2)
+    case .allCourt:
+      return drive(driveX, depth: contact.y > net - 5 ? 1.8 : 2.8)
+    case .aggressiveBaseliner:
+      return drive(driveX, depth: 1.1)
+    case .serveAndVolley:
+      return drive(driveX, depth: 2.3)
+    case .bigServer:
+      return drive(abs(opponent.x - center) > 1.0 ? openX : driveX, depth: 1.6)
+    case .pusher:
+      return drive(center + (diagonalX - center) * 0.42, depth: 4.0 + roll)
+    case .junkballer:
+      if roll < 0.26 { return (Vec(x: center, y: net + 4.5), .lob) }
+      if roll < 0.48, contact.y > 3, opponent.y > net + 6 {
+        return (Vec(x: openX, y: net + 2.1), .drop)
+      }
+      return roll < 0.82 ? (Vec(x: diagonalX, y: end - 3.2), .slice) : drive(driveX, depth: 2.5)
+    case .shotmaker:
+      if roll < 0.38 * risk {
+        return (Vec(x: openX < center ? 0.68 : width - 0.68, y: net + 5.4), .angle)
+      }
+      return drive(roll < 0.72 * risk ? openX : diagonalX, depth: 1.35)
+    case .grinder:
+      if opponent.y < net + 4.5, roll < 0.56 { return (Vec(x: center, y: net + 4.5), .lob) }
+      return drive(center + (diagonalX - center) * 0.65, depth: 2.75)
+    case .chipAndCharger:
+      if incoming.serve { return (Vec(x: diagonalX, y: end - 2.8), .slice) }
+      return drive(driveX, depth: 2.6)
+    }
+  }
+}
+
+
 enum ApproachReply: String, Codable { case volley, miss, lob, passing }
 
 /// One draw for the whole run at net, carried with the ball through saves and replays.

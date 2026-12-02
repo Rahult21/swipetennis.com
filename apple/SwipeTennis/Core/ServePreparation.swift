@@ -365,6 +365,9 @@ extension PracticeEngine {
     let target = ServeGeometry.target(.body, from: players[server].pos,
       receiver: players[1 - server].pos, server: server, fromRight: scoring.serveFromRight, number: 2,leftHanded:athleteModel(server).leftHanded)
     servePreparation = ServePreparation(server: server, number: 2, target: target, destination: target, placement: .body)
+    if server == 1 && !settings.local {
+      servePreparation?.customProfile = settings.opponentSpecialty?.serveProfile(number: 2)
+    }
     phase = .serving
     flight = nil
     serveLanding = nil

@@ -140,7 +140,17 @@ private struct CupMessage: Decodable {
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
     isAuthority = match.authorityID == identity.userID
     var engine = cup.engine(for: match)
-    engine.playerModels = AthleteModel.roster(localSide:side,selected:.selected)
+    var roster = AthleteModel.roster(localSide: side, selected: .selected)
+    if side == 0, let bot = cup.player(match.playerIDs.last), bot.isBot {
+      let candidates = AthleteModel.allCases.filter { $0.playStyle.baseStyle == bot.botStyle }
+      if !candidates.isEmpty {
+        let index = bot.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % candidates.count }
+        let opponent = candidates[index]
+        roster[1] = opponent
+        engine.settings.opponentSpecialty = opponent.playStyle
+      }
+    }
+    engine.playerModels = roster
     game = engine
     scene = TennisScene(settings: engine.settings)
     scene.engine = engine; scene.controlledSide = side; scene.perspectiveSide = side

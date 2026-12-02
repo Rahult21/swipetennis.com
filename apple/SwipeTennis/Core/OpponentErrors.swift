@@ -6,6 +6,13 @@ enum OpponentError: String, Codable, CaseIterable {
 
 extension Difficulty {
   var title: String { self == .tough ? "Hard" : rawValue }
+  var serveAndVolleyNetMissChance: Double {
+    switch self {
+    case .easy: 0.50
+    case .medium: 0.30
+    case .tough: 0.10
+    }
+  }
   var errorInterval: ClosedRange<Int> {
     switch self {
     case .easy: return 4...8

@@ -14,10 +14,10 @@ struct CourtVisualAids {
     defaults.register(defaults:[yellowKey:previous, whiteKey:previous, blueKey:true])
   }
 
-  init(_ defaults: UserDefaults = .standard) {
-    yellow = defaults.object(forKey:Self.yellowKey) as? Bool ?? true
-    white = defaults.object(forKey:Self.whiteKey) as? Bool ?? true
-    blue = defaults.object(forKey:Self.blueKey) as? Bool ?? true
+  init(_ defaults: UserDefaults = .standard, showAll: Bool = false) {
+    yellow = showAll || (defaults.object(forKey:Self.yellowKey) as? Bool ?? true)
+    white = showAll || (defaults.object(forKey:Self.whiteKey) as? Bool ?? true)
+    blue = showAll || (defaults.object(forKey:Self.blueKey) as? Bool ?? true)
   }
 
   func shows(_ kind: MovementGuideKind) -> Bool { kind == .recover ? white : yellow }

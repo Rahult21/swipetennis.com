@@ -45,11 +45,17 @@ import Combine
 struct SavedPracticeMatch: Codable, Identifiable {
   let owner: String
   let engine: PracticeEngine
-  static func quickPlay(owner: String, name: String, preferences: PracticeSettings) -> Self {
-    var settings = PracticeSettings(surface: preferences.surface, allCourtTraining: false,
-                                    scoring: .tiebreak, playerName: name)
+  static func quickPlay(owner: String, name: String, preferences: PracticeSettings,
+                        difficulty: Difficulty = .easy, player: AthleteModel = .selected,
+                        opponent: AthleteModel? = nil) -> Self {
+    var settings = PracticeSettings(difficulty: difficulty, style: opponent?.playStyle.baseStyle ?? .baseline,
+                                    surface: preferences.surface, allCourtTraining: false, scoring: .tiebreak,
+                                    playerName: name, opponentName: opponent?.displayName ?? "")
+    settings.opponentSpecialty = opponent?.playStyle
     settings.venue = preferences.matchVenue
-    return Self(owner: owner, engine: PracticeEngine(settings: settings))
+    var engine = PracticeEngine(settings: settings)
+    if let opponent { engine.playerModels = [player, opponent] }
+    return Self(owner: owner, engine: engine)
   }
 
   var id: UUID { engine.coach.sessionID }

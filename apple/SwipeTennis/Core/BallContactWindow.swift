@@ -179,33 +179,38 @@ struct BallContactWindow {
       let segment = intersection(from: flight.launchPosition, to: flight.landing, player: player, radius: 0.9)
     else { return nil }
     let ownSide = ((side == 0 ? 12.685 : 11.085) - flight.launchPosition.y) / dy
-    let lowBall =
-      flight.loft >= 2
-      ? 1 - asin(min(1, 1.7 / (flight.loft * 1.7))) / .pi : 0
+    let lowBall: Double
+    if flight.ballisticLob == true {
+      lowBall = descendingLobProgress(flight, height: 1.7) / 0.8
+    } else {
+      lowBall = flight.loft >= 2 ? 1 - asin(min(1, 1.7 / (flight.loft * 1.7))) / .pi : 0
+    }
     let entry = max(segment.lowerBound, ownSide, lowBall) * 0.8
     let exit = min(segment.upperBound * 0.8, 0.76)
     guard entry < exit else { return nil }
     return BallContactWindow(entry: entry, exit: exit, volley: true)
   }
 
+  private static func descendingLobProgress(_ flight: BallFlight, height: Double) -> Double {
+    var high = 0.4, low = 0.8
+    for _ in 0..<12 {
+      let t = (high + low) / 2
+      if flight.altitude(at: t) > height { high = t } else { low = t }
+    }
+    return low
+  }
+
   static func overheadTarget(flight: BallFlight, side: Int) -> (point: Vec, progress: Double)? {
     guard !flight.serve, flight.kind != .drop, flight.kind != .slice,
-      flight.loft >= 2, flight.fault == nil, flight.hitter != side else {
-      return nil
-    }
-    if flight.isDefensiveLob {
-      // Use the descending flight from the diving player's actual racket face.
-      var high = 0.4, low = 0.8
-      guard flight.worldBall(at: high).y >= 2.55 else { return nil }
-      for _ in 0..<11 {
-        let t = (high + low) / 2
-        if flight.worldBall(at: t).y > 2.55 { high = t } else { low = t }
-      }
-      let ball = flight.worldBall(at: low)
-      let point = Vec(x: Double(ball.x), y: Double(ball.z))
+      flight.fault == nil, flight.hitter != side else { return nil }
+    if flight.ballisticLob == true || flight.isDefensiveLob {
+      guard flight.altitude(at: 0.4) >= 2.55 else { return nil }
+      let progress = descendingLobProgress(flight, height: 2.55)
+      let point = flight.courtPosition(at: progress)
       guard (point.y - PracticeEngine.net) * (side == 0 ? 1 : -1) > 0.7 else { return nil }
-      return (point, low)
+      return (point, progress)
     }
+    guard flight.loft >= 2 else { return nil }
     let fraction = 1 - asin(min(1, 2.65 / (flight.loft * 1.7))) / .pi
     let point = Vec(
       x: flight.launchPosition.x + (flight.landing.x - flight.launchPosition.x) * fraction,
@@ -219,7 +224,7 @@ struct BallContactWindow {
   static func overhead(flight: BallFlight, player: Vec, side: Int) -> BallContactWindow? {
     guard let target = overheadTarget(flight: flight, side: side),
       player.distance(to: target.point) <= PracticeEngine.contactRadius + 0.000001 else { return nil }
-    if flight.isDefensiveLob {
+    if flight.ballisticLob == true || flight.isDefensiveLob {
       return Self(entry: target.progress, exit: target.progress, volley: true, overhead: true, netStroke: .overhead)
     }
     guard let segment = intersection(

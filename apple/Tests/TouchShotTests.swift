@@ -125,7 +125,7 @@ final class TouchShotTests: XCTestCase {
     }
   }
 
-  func testEveryOpponentChasesDropsWithRequestedRatioAndReturnsDeepLob() throws {
+  func testEveryOpponentChasesDropsWithRequestedRatioAndReturnsServiceBoxLob() throws {
     for difficulty in Difficulty.allCases {
       for style in BotStyle.allCases {
         var engine = PracticeEngine(settings: .init(difficulty: difficulty, style: style))
@@ -150,7 +150,8 @@ final class TouchShotTests: XCTestCase {
             reached += 1
             XCTAssertEqual(engine.flight?.kind, .lob)
             XCTAssertNil(engine.flight?.fault)
-            XCTAssertGreaterThan(engine.flight!.landing.y, PracticeEngine.length - 1)
+            XCTAssertGreaterThan(engine.flight!.landing.y, PracticeEngine.net)
+            XCTAssertLessThan(engine.flight!.landing.y, PracticeEngine.length - ServeGeometry.serviceLine)
           } else {
             XCTAssertEqual(engine.phase, .point)
             XCTAssertEqual(engine.flight?.dropReachable, false, "Unexpected missed chase: \(difficulty)/\(style)")

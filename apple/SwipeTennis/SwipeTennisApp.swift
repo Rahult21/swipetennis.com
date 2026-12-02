@@ -2,6 +2,7 @@ import SwiftUI
 
 @main struct SwipeTennisApp: App {
   @State private var isLaunching = true
+  @AppStorage("completedQuickStartV1") private var completedQuickStart = false
   @StateObject private var store = AppStore()
   @StateObject private var coachAccount = CoachAccountStore()
   @StateObject private var demos = ShotDemoStore()
@@ -79,7 +80,11 @@ import SwiftUI
   }
   var body: some Scene {
     WindowGroup {
-      RootView()
+      Group {
+        if isLaunching { Color.black.ignoresSafeArea() }
+        else if completedQuickStart { RootView() }
+        else { MatchdayWarmup(required: true) { completedQuickStart = true } }
+      }
         .accessibilityHidden(isLaunching)
         .overlay {
           if isLaunching { AppLaunchScreen { isLaunching = false } }
@@ -189,6 +194,11 @@ struct SettingsView: View {
         if let playerID = account.identity?.userID {
           ShareLink(item: playerID) { Label("Share player ID for club invitations", systemImage: "square.and.arrow.up") }
         }
+      }
+      Section("Play & practice") {
+        NavigationLink { PracticeSetupView() } label: {
+          Label("Practice setup", systemImage: "slider.horizontal.3")
+        }.accessibilityIdentifier("playPractice")
       }
       Section("Feel the game") {
         Toggle("Racket & bounce haptics", isOn: $haptics)

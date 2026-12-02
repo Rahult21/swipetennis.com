@@ -3,13 +3,13 @@ import SwiftUI
 private enum WarmupFeed: Int, CaseIterable {
   case serve, forehand, backhand
   var title: String {
-    switch self { case .serve: "Place your serve"; case .forehand: "Deep forehand"; case .backhand: "Short backhand" }
+    switch self { case .serve: "Place your serve"; case .forehand: "Deep forehand"; case .backhand: "Backhand" }
   }
   var cue: String {
     switch self {
     case .serve: "Drag on your half to aim blue at the wide target, then swipe toward blue during the toss."
     case .forehand: "Swipe toward yellow on your right. As you move, swipe long and diagonally left across the net."
-    case .backhand: "Swipe toward yellow on your left. As you move, swipe a short diagonal right across the net."
+    case .backhand: "Swipe toward yellow on your left. As you move, swipe diagonally right across the net."
     }
   }
   @MainActor func load(into session: PracticeSession) {
@@ -29,14 +29,28 @@ struct MatchdayWarmup: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var feed: WarmupFeed = .serve
   @StateObject private var session = PracticeSession(engine: PracticeEngine(settings: .init(surface: .hard)))
-  let quickMatch: () -> Void
+  var required = false
+  let finish: () -> Void
   var body: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: session.paused)
         .ignoresSafeArea().accessibilityLabel(feed.cue)
+        .accessibilityAction(named: "Aim serve wide") {
+          if let target = session.scene.engine.demo?.target { session.scene.engine.aimServe(at: target, side: 0) }
+        }
+        .accessibilityAction(named: "Start serve toss") { session.scene.engine.requestServe(0) }
+        .accessibilityAction(named: "Swing toward blue") {
+          let id = session.scene.engine.servePreparation?.tossID
+          session.scene.engine.swingServe(Vec(x: 0, y: 82), side: 0, tossID: id)
+        }
+        .accessibilityAction(named: "Move toward yellow") { session.scene.engine.receiveAtGuide(0) }
+        .accessibilityAction(named: "Swing crosscourt") {
+          session.scene.engine.selectShotSwipe(Vec(x: feed == .forehand ? -44 : 44, y: -44), side: 0)
+        }
       if !session.paused {
         HStack(alignment: .top) {
           VStack(alignment: .leading, spacing: 2) {
+            Text("Quick Start · \(feed.rawValue + 1) of \(WarmupFeed.allCases.count)").font(.caption.bold())
             Text(feed.title).font(.caption.bold()).accessibilityIdentifier("warmupFeed")
             Text(feed.cue).font(.caption2).fixedSize(horizontal: false, vertical: true)
           }.frame(maxWidth: 230, alignment: .leading)
@@ -45,7 +59,7 @@ struct MatchdayWarmup: View {
             .padding(.top, 8).allowsHitTesting(false)
           Spacer()
           Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
-            .buttonStyle(.plain).accessibilityLabel("Pause warm up")
+            .buttonStyle(.plain).accessibilityLabel("Pause Quick Start")
         }.padding(.horizontal, 7).frame(maxHeight: .infinity, alignment: .top)
       }
       if session.paused || session.snapshot.demo?.result != nil {
@@ -72,18 +86,21 @@ struct MatchdayWarmup: View {
       Text(session.snapshot.demo?.result?.message ?? feed.title).font(.headline)
       Text(feed.cue).font(.subheadline)
       if session.paused && session.snapshot.demo?.result == nil {
-        Button("Resume warm up", systemImage: "play.fill") { session.resume() }
+        Button("Resume Quick Start", systemImage: "play.fill") { session.resume() }
           .buttonStyle(.borderedProminent)
       }
       HStack {
         Button("Try again") { feed.load(into: session) }.buttonStyle(.bordered)
-        Button(feed == .backhand ? "Quick match" : "Next shot") {
-          if let next = WarmupFeed(rawValue: feed.rawValue + 1) {
-            feed = next; next.load(into: session)
-          } else { quickMatch() }
-        }.buttonStyle(.borderedProminent).accessibilityIdentifier("warmupNext")
+        if session.snapshot.demo?.result?.success == true {
+          Button(feed == .backhand ? "Finish Quick Start" : "Next shot") {
+            if let next = WarmupFeed(rawValue: feed.rawValue + 1) {
+              feed = next
+              next.load(into: session)
+            } else { finish() }
+          }.buttonStyle(.borderedProminent).accessibilityIdentifier("warmupNext")
+        }
       }
-      Button("Close warm up") { dismiss() }
+      if !required { Button("Close Quick Start") { dismiss() } }
     }.frame(maxWidth: .infinity).multilineTextAlignment(.center)
   }
 }

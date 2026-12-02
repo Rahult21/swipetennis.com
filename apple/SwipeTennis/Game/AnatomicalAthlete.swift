@@ -179,11 +179,16 @@ import UIKit
     courses = rings.values.map { ring in
       let centerZ = ring.reduce(Float(0)) { $0+joints[$1.1].z }/Float(ring.count)
       let t = max(0,min(1,(pelvis.y+0.083-joints[ring[0].1].y)/0.16))
+      let release = t*t*(3-2*t)
       let panels = ring.map { _,i in
-        let at = joints[i], radial = simd_normalize(SIMD3<Float>(at.x-pelvis.x,0,at.z-centerZ))
+        let center = SIMD3<Float>(pelvis.x,joints[i].y,centerZ)
+        let offset = joints[i]-center
+        // Preserve the waistband and take in the loose lower courses.
+        let at = center+offset*(1-0.20*release)
+        let radial = simd_normalize(offset)
         return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth))
       }
-      return SkirtCourse(panels:panels,release:t*t*(3-2*t))
+      return SkirtCourse(panels:panels,release:release)
     }
     let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
@@ -454,8 +459,8 @@ import UIKit
     let thighs = [left,right]
     for course in courses {
       let q = course.release
-      let l = simd_slerp(hips,left.swing,q*0.94), r = simd_slerp(hips,right.swing,q*0.94)
-      let turn = simd_quatf(angle:twist*q,axis:up)
+      let l = simd_slerp(hips,left.swing,q*0.68), r = simd_slerp(hips,right.swing,q*0.68)
+      let turn = simd_quatf(angle:twist*q*0.57,axis:up)
       for panel in course.panels {
         let out = hips.act(panel.outward)
         let a = left.at+l.act(panel.point-left.bind), b = right.at+r.act(panel.point-right.bind)
@@ -467,8 +472,8 @@ import UIKit
         var at = hip+turn.act(a+(b-a)*w-hip)
         let pressure = max(0,simd_dot(normal,wind))
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
-        at += wind*(0.73*q)+normal*((pressure*0.45+0.12*abs(wave))*q)
-        at += up*((wave*0.17+pressure*0.58)*q*q)
+        at += wind*(0.39*q)+normal*((pressure*0.25+0.075*abs(wave))*q)
+        at += up*((wave*0.11+pressure*0.32)*q*q)
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)

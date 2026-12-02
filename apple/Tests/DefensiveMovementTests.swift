@@ -108,7 +108,9 @@ final class DefensiveMovementTests: XCTestCase {
       }
       XCTAssertTrue(game.flight?.isDefensiveLob == true)
       XCTAssertEqual(game.flight?.hitter,side)
-      XCTAssertGreaterThan(game.flight?.loft ?? 0,3)
+      let rescue = try XCTUnwrap(game.flight)
+      let peak = (0...80).map { rescue.altitude(at: Double($0) / 100) }.max()!
+      XCTAssertTrue((3.8...4.2).contains(peak))
       XCTAssertGreaterThan(ball.y,0.23)
       let hit = try XCTUnwrap(hitPose)
       XCTAssertLessThan(simd_distance(hit[.strings],ball),0.003)
@@ -312,7 +314,10 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertEqual(reply.kind,.lob)
           XCTAssertNil(reply.fault)
           XCTAssertEqual(reply.ballisticLob,true)
-          XCTAssertTrue((40*1.609344-0.5...50*1.609344+0.5).contains(Double(reply.launchSpeedKPH)))
+          let apex = (0...80).map { reply.altitude(at: Double($0) / 100) }.max()!
+          XCTAssertTrue((3.8...4.35).contains(apex))
+          XCTAssertLessThan(reply.launchSpeedKPH, 81)
+          XCTAssertTrue((PracticeEngine.net...(PracticeEngine.length - ServeGeometry.serviceLine)).contains(reply.landing.y))
           let t = reply.time(at:0.8)/4
           func height(at seconds:Double) -> Double {
             var sample = reply
