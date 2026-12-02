@@ -62,11 +62,23 @@ private struct Autograph {
   }
 }
 
-private enum LobbyMove: CaseIterable {
+enum LobbyMove: CaseIterable {
   case autograph, racketTaps, interview
 
   var duration: Double {
     switch self { case .autograph: 7.2; case .racketTaps: 5.6; case .interview: 6.5 }
+  }
+
+  var stillTime: Double {
+    switch self { case .autograph: 2.6; case .racketTaps: 2.4; case .interview: 2.05 }
+  }
+
+  var accessibilityLabel: String {
+    switch self {
+    case .autograph: "Player signing a tennis ball"
+    case .racketTaps: "Player tapping a tennis ball with a racket"
+    case .interview: "Player giving a courtside interview"
+    }
   }
 }
 
@@ -108,49 +120,62 @@ private enum LobbyPose {
 private struct RacketTapSequence {
   // Two ground bounces followed by three airborne lifts.
   static let hits: [Float] = [0.86, 1.60, 2.40, 3.15, 3.90]
+  private static let catchTime: Float = 4.81
   let t: Float
-  var lift: Float {
-    let u = min(1,max(0,(t-1.89)/0.51))
-    return u*u*(3-2*u)
-  }
 
   init(_ t: Float) { self.t = t }
 
+  private func ramp(_ a: Float, _ b: Float) -> Float {
+    let u = min(1,max(0,(t-a)/(b-a)))
+    return u*u*(3-2*u)
+  }
+
   func pose() -> AthletePose {
-    let nearest = Self.hits.min(by: { abs($0-t) < abs($1-t) }) ?? 0
-    let load = max(0,1-abs(t-nearest)/0.32)
-    var pose = LobbyPose.standing(dip: 0.031 + (0.085-0.038*lift)*load)
-    let handY: Float = 0.91 + 0.05*lift + (-0.035+0.079*lift)*load
-    let hand: CourtPoint3D = [0.27,handY,-0.19]
+    let lift = ramp(1.83,2.30)
+    // The downstroke passes through contact and follows through while the
+    // feet, hips and shoulders stay planted.
+    let downstroke = Self.hits.prefix(2).reduce(Float.zero) { height, hit in
+      height + 0.145*(ramp(hit-0.35,hit-0.15)-ramp(hit-0.15,hit+0.12))
+        - 0.085*(ramp(hit-0.15,hit+0.12)-ramp(hit+0.12,hit+0.34))
+    }
+    let upstroke = Self.hits.dropFirst(2).reduce(Float.zero) { height, hit in
+      height + 0.055*(ramp(hit-0.20,hit+0.05)-ramp(hit+0.05,hit+0.30))
+    }
+    var pose = LobbyPose.standing()
+    let hand: CourtPoint3D = [0.27,1.02+0.034*lift+0.68*downstroke+0.62*upstroke,-0.20]
     LobbyPose.reach(&pose,right:true,hand:hand)
-    let holdY: Float = 1.12-0.14*min(1,t/0.8)+0.13*max(0,min(1,(t-4.44)/0.4))
+    let holdY = 1.12-0.14*ramp(0.24,0.84)+0.13*ramp(4.29,Self.catchTime)
     LobbyPose.reach(&pose,right:false,hand:[-0.08,holdY,-0.34])
-    pose[.strings] = hand+[0.06,-0.13+0.095*lift,-0.475]
+    pose[.strings] = hand+[0.06,-0.13+0.095*lift+0.47*downstroke+0.38*upstroke,-0.475]
     pose[.racketEdge] = pose[.strings]+[0.14,0.006,0.015]
-    pose.fingerCurl = [0.31,0.80]
-    pose.gaze = [0.12,-0.22+0.14*lift*load]
+    pose.fingerCurl = [0.29+0.15*ramp(4.52,Self.catchTime),0.80]
+    pose.gaze = [0.12,-0.26+0.24*lift]
     pose.blink = max(0,1-abs(t-2.23)*14)
     return pose
   }
 
-  func ball(strings: CourtPoint3D, held: CourtPoint3D) -> CourtPoint3D {
+  func ball(contacts: [CourtPoint3D], held: CourtPoint3D) -> CourtPoint3D {
     let hits = Self.hits
     if t < hits[0] {
-      let u = min(1,t/hits[0])
-      return held+(strings-held)*u+[0,0.05*sin(u * .pi),0]
+      let u = max(0,(t-0.24)/(hits[0]-0.24))
+      return held+(contacts[0]-held)*u+[0,0.06*sin(u * .pi),0]
     }
     let index = hits.lastIndex(where: { $0 <= t }) ?? 0
-    let end = index+1 < hits.count ? hits[index+1] : 4.81
+    let next = index+1
+    let end = next < hits.count ? hits[next] : Self.catchTime
     let u = min(1,(t-hits[index])/(end-hits[index]))
-    var ball = strings
+    let from = contacts[index]
+    let to = next < contacts.count ? contacts[next] : held
+    var ball = from+(to-from)*u
     if index < 2 {
-      // Meet the floor midway through the interval and rebound to the strings.
-      let half = abs(2*u-1)
-      ball.y = 0.034+(strings.y-0.034)*half*(1.41-0.41*half)
+      // The bounce reaches the court between two fixed string contacts.
+      let radius: Float = 0.0335
+      let distance = u < 0.5 ? u : 1-u
+      let height = u < 0.5 ? from.y : to.y
+      ball.y = radius+(height-radius)*(1-4*distance*distance)
     } else {
       let peak: Float = index == 3 ? 0.33 : 0.43
       ball.y += 4*peak*u*(1-u)
-      if index == 4 { ball += (held-strings)*u*u }
     }
     return ball
   }
@@ -170,10 +195,11 @@ private struct RacketTapSequence {
 
 struct MatchdayPlayer: UIViewRepresentable {
   let model: AthleteModel
+  let move: LobbyMove
   let reduceMotion: Bool
   var interviewVolume: Float = 0
 
-  func makeUIView(context: Context) -> Stage { Stage(model:model) }
+  func makeUIView(context: Context) -> Stage { Stage(model:model,move:move) }
   func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion, volume: interviewVolume) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.animate(false)
@@ -190,9 +216,8 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var speech: AVSpeechSynthesizer?
     private var interviewVolume: Float = 0
     private var interviewStarted = false
-    private var order = LobbyMove.allCases.shuffled()
-    private var moveIndex = 0
-    private var move: LobbyMove { order[moveIndex] }
+    private let move: LobbyMove
+    private var tapContacts: [CourtPoint3D] = []
     private var moveTime = 0.0
     private var ink: [ModelEntity] = []
     private var releasePosition: CourtPoint3D?
@@ -200,8 +225,9 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var lastPose = 0.0
     private let camera = PerspectiveCamera()
 
-    init(model: AthleteModel) {
+    init(model: AthleteModel, move: LobbyMove) {
       self.model = model
+      self.move = move
       let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
       player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:CourtReplayView.shadowStamp(),kitOverride:kit)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
@@ -240,10 +266,17 @@ struct MatchdayPlayer: UIViewRepresentable {
       grille.scale = [1,1.15,1]
       microphone.addChild(handle)
       microphone.addChild(grille)
+      microphone.scale = [2,2,2]
       anchor.addChild(microphone)
       lightPortrait(anchor)
       camera.camera.fieldOfViewInDegrees = 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
+      if move == .racketTaps {
+        tapContacts = RacketTapSequence.hits.enumerated().map { index, hit in
+          draw(RacketTapSequence(hit).pose(), time: 0, moving: false)
+          return player.stringContact(above:index >= 2)
+        }
+      }
       drawPose(at:0,moving:false)
     }
 
@@ -266,7 +299,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         updates?.cancel()
         updates = nil
         speech?.stopSpeaking(at:.immediate)
-        drawAutograph(time:2.6, moving:false)
+        drawPose(at:elapsed, moving:false)
       } else if updates == nil {
         updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
           guard let self else { return }
@@ -275,13 +308,6 @@ struct MatchdayPlayer: UIViewRepresentable {
           moveTime += step
           if moveTime >= move.duration {
             moveTime -= move.duration
-            moveIndex += 1
-            if moveIndex == order.count {
-              let last = order[moveIndex-1]
-              order.shuffle()
-              if order[0] == last { order.swapAt(0,1) }
-              moveIndex = 0
-            }
             releasePosition = nil
             interviewStarted = false
             speech?.stopSpeaking(at:.immediate)
@@ -295,40 +321,45 @@ struct MatchdayPlayer: UIViewRepresentable {
     }
 
     private func drawPose(at time: Double, moving: Bool) {
-      guard moving else { drawAutograph(time:2.6,moving:false); return }
-      if move == .autograph { drawAutograph(time:moveTime,moving:true); return }
+      let clipTime = moving ? moveTime : move.stillTime
+      if move == .autograph { drawAutograph(time:clipTime,moving:moving); return }
 
       marker.isEnabled = false
       microphone.isEnabled = move == .interview
       for segment in ink { segment.isEnabled = false }
       player.setRacketVisible(move == .racketTaps)
-      let t = Float(moveTime)
+      let t = Float(clipTime)
       if move == .racketTaps {
         let taps = RacketTapSequence(t)
-        let pose = draw(taps.pose(), time: time)
+        let pose = draw(taps.pose(), time: time, moving: moving)
         let palm = player.palm(right:model.leftHanded,pose:pose)
         ball.isEnabled = true
-        let underside = player.stringContact(above:false), top = player.stringContact(above:true)
-        ball.position = taps.ball(strings:underside+(top-underside)*taps.lift,held:palm+[0,0.04,-0.021])
+        ball.position = taps.ball(contacts:tapContacts,held:palm+[0,0.04,-0.021])
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
       } else {
         ball.isEnabled = false
         let lift = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
         var pose = LobbyPose.standing(dip:0.01)
-        let hand: CourtPoint3D = [0.20-0.07*lift,1.04+0.32*lift,-0.19-0.09*lift]
+        let hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
+        let mouth: CourtPoint3D = [0,-0.074,-0.073]
+        let axis = simd_normalize(pose[.head]+mouth-hand)
         LobbyPose.reach(&pose,right:true,hand:hand)
+        // Face the gripping hand along the handle of the visible prop.
+        pose[.strings] = hand+axis*0.49
+        pose[.racketEdge] = pose[.strings]+[0.14,0,0]
+        pose.fingerCurl = [0.23,0.73]
         let emphasis = 0.5+0.5*sin(4.1*t)
         LobbyPose.reach(&pose,right:false,hand:[-0.25-0.045*emphasis,1.06+0.13*lift*emphasis,-0.21-0.07*lift])
         pose.jawOpen = lift*max(0,0.25+0.22*sin(18*t)+0.12*sin(29*t))
         pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
         pose.gaze = [0.19+0.08*sin(1.8*t),0.055]
         pose.blink = max(0,1-abs(t-3.1)*9)
-        let posed = draw(pose,time:time)
+        let posed = draw(pose,time:time,moving:moving)
         let palm = player.palm(right:!model.leftHanded,pose:posed)
         microphone.position = palm
-        let mouth = posed[.head]+[0,-0.074,-0.073]
-        microphone.orientation = simd_quatf(from:[0,1,0],to:simd_normalize(mouth-palm))
-        if !interviewStarted && t >= 0.7 {
+        let handleAxis = simd_normalize(posed[.strings]-posed[posed.racketHand])
+        microphone.orientation = simd_quatf(from:[0,1,0],to:handleAxis)
+        if moving && !interviewStarted && t >= 0.7 {
           interviewStarted = true
           if interviewVolume > 0 {
             let voice = speech ?? AVSpeechSynthesizer()
@@ -342,9 +373,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
     }
 
-    @discardableResult private func draw(_ original: AthletePose, time: Double) -> AthletePose {
+    @discardableResult private func draw(_ original: AthletePose, time: Double, moving: Bool) -> AthletePose {
       var pose = model.leftHanded ? original.reflectedForLeftHand(across:0) : original
-      pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:false)
+      pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose)
       return pose
     }

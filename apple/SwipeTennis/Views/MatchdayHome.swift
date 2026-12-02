@@ -11,6 +11,7 @@ private enum MatchdayRoute: Identifiable {
 }
 
 struct HomeView: View {
+  let lobbyMove: LobbyMove
   @EnvironmentObject private var store: AppStore
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var slot: PracticeMatchSlot
@@ -156,17 +157,24 @@ struct HomeView: View {
     }.accessibilityIdentifier("editPlayerProfile").zIndex(1)
   }
 
+  private struct LobbyAppearance: Hashable {
+    let athlete: AthleteModel
+    let move: LobbyMove
+  }
+
   private func playerCourt(compact: Bool) -> some View {
     GeometryReader { geo in
       ZStack {
         Image("MatchdayClay").resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
         if visible && phase == .active && courtOnscreen && route == nil && !configuringMatch && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
-          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0).id(athlete).allowsHitTesting(false)
+          MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
+            .id(LobbyAppearance(athlete: athlete, move: lobbyMove))
+            .allowsHitTesting(false)
         }
       }.frame(width: geo.size.width, height: geo.size.height)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Clubhouse player animation")
+        .accessibilityLabel(lobbyMove.accessibilityLabel)
         .accessibilityValue(account.profile?.displayName ?? athlete.displayName)
         .accessibilityIdentifier("homeAthlete")
         .onChange(of: geo.frame(in: .named("lobbyScroll")).maxY > 0, initial: true) { _, value in courtOnscreen = value }

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main struct SwipeTennisApp: App {
   @State private var isLaunching = true
+  @State private var lobbyMove = LobbyMove.allCases.randomElement() ?? .autograph
   @AppStorage("completedQuickStartV1") private var completedQuickStart = false
   @StateObject private var store = AppStore()
   @StateObject private var coachAccount = CoachAccountStore()
@@ -82,7 +83,7 @@ import SwiftUI
     WindowGroup {
       Group {
         if isLaunching { Color.black.ignoresSafeArea() }
-        else if completedQuickStart { RootView() }
+        else if completedQuickStart { RootView(lobbyMove: lobbyMove) }
         else { MatchdayWarmup(required: true) { completedQuickStart = true } }
       }
         .accessibilityHidden(isLaunching)
@@ -94,6 +95,9 @@ import SwiftUI
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
           store.activate(userID: id, profile: coachAccount.profile)
           demos.activate(userID: id)
+        }
+        .onChange(of: coachAccount.identity?.userID) { _, _ in
+          lobbyMove = LobbyMove.allCases.randomElement() ?? .autograph
         }
         .onChange(of: coachAccount.profile) { _, profile in store.activate(userID: coachAccount.identity?.userID, profile: profile) }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in cups.reset(owner: id) }
@@ -115,6 +119,7 @@ import SwiftUI
   }
 }
 struct RootView: View {
+  let lobbyMove: LobbyMove
   @State private var dismissedStorageError = false
   @EnvironmentObject var store: AppStore
   @EnvironmentObject private var cups: CupStore
@@ -143,7 +148,7 @@ struct RootView: View {
 
   var body: some View {
     TabView {
-      NavigationStack { HomeView() }.tabItem { Label("Court", systemImage: "tennisball") }
+      NavigationStack { HomeView(lobbyMove: lobbyMove) }.tabItem { Label("Court", systemImage: "tennisball") }
       NavigationStack { MatchHub() }.tabItem { Label("Score", systemImage: "list.number") }
       NavigationStack { HistoryView() }.tabItem { Label("Journal", systemImage: "book.closed") }
       NavigationStack { SettingsView() }.tabItem {

@@ -67,7 +67,8 @@ private struct LaunchArtwork: View {
         let imageAspect = image.size.width / image.size.height
         // In tablet and split-screen windows, extend the artwork behind the
         // composition when filling the window would cut away a court.
-        let extendEdges = alternate != nil && min(aspect / imageAspect, imageAspect / aspect) < 0.90
+        let fillRatio = min(aspect / imageAspect, imageAspect / aspect)
+        let extendEdges = fillRatio < (alternate == nil ? 0.89 : 0.90)
         ZStack {
           if extendEdges {
             Image(uiImage: image)
