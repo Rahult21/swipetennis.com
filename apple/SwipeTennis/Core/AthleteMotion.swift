@@ -881,7 +881,9 @@ struct AthleteMotion {
       let distance = simd_dot(pose[lead]-pelvis,reachDirection)
       pelvis += reachDirection * min(0.16,max(0,distance-0.10))*outsideLoad
     }
-    pelvis.y -= model.readyDrop*readiness*(1-drive)*(1-rush)
+    if game.phase == .live, game.flight?.hitter == 1-side {
+      pelvis.y -= model.readyDrop*readiness*(1-drive)*(1-rush)
+    }
     var plantLoad = CourtPoint3D.zero
     if feet.plantedSide != 0 {
       // Carry the belt over the outside knee as the shot loads, then send it

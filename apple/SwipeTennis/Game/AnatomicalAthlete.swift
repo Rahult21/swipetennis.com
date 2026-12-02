@@ -383,7 +383,7 @@ import UIKit
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
     case "SleeveEdge":
-      color = kit.color == .white ? UIColor(red:0.12,green:0.30,blue:0.25,alpha:1) : UIColor(white:0.92,alpha:1)
+      color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
     case "Headband":
       image = "TourWeave.jpg"
@@ -400,6 +400,10 @@ import UIKit
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge","Placket"].contains(name) { mat.faceCulling = .none }
     if ["Shirt","SidePanel","Sleeves","Shorts","Liner"].contains(name), let normal = texture("CourtKitNormal.jpg") {
       mat.normal = .init(texture:normal)
+    }
+    if ["Shirt","SidePanel","Sleeves","Skort","Shorts","Liner"].contains(name) {
+      mat.roughness = .init(floatLiteral:0.91)
+      mat.specular = .init(floatLiteral:0.24)
     }
     if hidden {
       mat.blending = .transparent(opacity:.init(floatLiteral:0))
@@ -715,7 +719,7 @@ import UIKit
       let t = max(0,min(1,depth))
       let waist = sin(.pi*t)
       // Clearance includes the hand outside the fitted waist.
-      let inset: SIMD2<Float> = hairStyle.isWoman ? [0.042,0.031] : [0.045,0.049]
+      let inset: SIMD2<Float> = hairStyle.isWoman ? [0.032,0.024] : [0.045,0.049]
       return SIMD2(0.203+0.014*t,0.182+0.015*t)-inset*(waist*waist)
     }
     func outsideTorso(_ target: SIMD3<Float>, right: Bool) -> SIMD3<Float> {
@@ -1046,6 +1050,6 @@ private extension UIColor {
   var sidePanelTint: UIColor {
     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
     getRed(&r, green:&g, blue:&b, alpha:&a)
-    return UIColor(red:r*0.65,green:g*0.75,blue:b*0.81,alpha:a)
+    return UIColor(red:r*0.91,green:g*0.92,blue:b*0.93,alpha:a)
   }
 }

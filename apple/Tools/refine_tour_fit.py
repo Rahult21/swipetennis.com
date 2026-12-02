@@ -1,0 +1,139 @@
+"""Refine the clothed silhouettes of the sculpted tour roster in bind space.
+
+Run with NumPy and usd-core: python refine_tour_fit.py SCULPTED_DIR PLAYER_DIR
+Use separate source and destination directories.
+"""
+import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from pxr import Sdf, Usd, UsdGeom, UsdSkel, UsdUtils, Vt
+
+from sculpt_tour_roster import PROFILES, WAIST_GAIN
+
+TOP = {"Tank", "TankBinding", "Shirt", "SidePanel", "Sleeves", "SleeveEdge",
+       "Collar", "CollarEdge", "Placket", "PoloButtons"}
+BOTTOM = {"Shorts", "Skort", "Liner"}
+SKIN = {"Skin", "TankSkin", "CrewSkin"}
+
+
+def smooth(start, end, value):
+    t = np.clip((value - start) / (end - start), 0, 1)
+    return t**3 * (t * (6 * t - 15) + 10)
+
+
+def waist_center(stage, woman):
+    skeleton = next(UsdSkel.Skeleton(prim) for prim in stage.Traverse()
+                    if prim.IsA(UsdSkel.Skeleton))
+    joints = skeleton.GetJointsAttr().Get()
+    waist_index = next(i for i, joint in enumerate(joints) if joint.rsplit("/", 1)[-1] == "waist")
+    waist = np.array(skeleton.GetBindTransformsAttr().Get()[waist_index].ExtractTranslation())
+    # The visible narrowest part of the shirt is just above its waist joint.
+    waist[1] += 0.055 if woman else 0.035
+    # Center the depth expansion between the abdominal wall and the lumbar curve.
+    waist[2] -= 0.040 if woman else 0.045
+    return waist
+
+
+def deform(points, center, woman, piece, hem):
+    x, y, z = (points - center).T
+    waist = smooth(-0.202, -0.020, y) * (1 - smooth(0.024, 0.155, y))
+    torso = (1 - smooth(0.18, 0.24, np.abs(x))) * smooth(-0.23, -0.16, z)
+    waist *= torso
+    fit = (0.20 if woman else 0.047) * waist
+    result = points.copy()
+    result[:, 0] += x * fit
+    result[:, 2] += z * fit * 0.70
+
+    # Fabric follows the body near seams. Give the loose panels and hems slight
+    # three-dimensional ease so they hang and break like woven sportswear.
+    if piece in TOP:
+        below_ribs = (1 - smooth(-0.037, 0.100, y)) * torso
+        fabric = below_ribs * (0.0030 * np.sin(32 * y + 15 * x)
+                              + 0.0014 * np.sin(56 * y - 12 * x + 0.7))
+        # Keep the requested waist width exact where the uniform fit peaks.
+        side_fold = below_ribs * (1 - waist) * (0.0018 + 0.0015 * np.cos(38 * y - 13 * x))
+        result[:, 2] += (fabric + 0.003) * below_ribs * np.tanh(z / 0.032)
+        result[:, 0] += side_fold * np.tanh(x / 0.075)
+        # A slight curved hem offsets the edge across the front and back.
+        result[:, 1] += (1 - smooth(hem + 0.014, hem + 0.065, points[:, 1])) * torso * (
+            0.004 * np.tanh(z / 0.05) - 0.002 * np.cos(18 * x))
+    elif piece in BOTTOM:
+        # Ease grows away from the waistband, so its fitted edge and the top
+        # stay registered during motion. The lining has its own quiet outline.
+        hem_weight = 1 - smooth(hem + 0.015, hem + 0.225, points[:, 1])
+        angle = np.arctan2(z, x)
+        ease = hem_weight * (0.0032 + 0.0020 * np.cos(5 * angle + 12 * y))
+        result[:, 0] += ease * np.cos(angle)
+        result[:, 2] += ease * np.sin(angle)
+        result[:, 1] += hem_weight * 0.0035 * np.sin(3 * angle + 0.6)
+    return result
+
+
+def fit_mesh(mesh, center, woman, top_hems):
+    piece = mesh.GetPrim().GetName()
+    points = np.array(mesh.GetPointsAttr().Get(), dtype=np.float64)
+    hem = top_hems[piece in {"Tank", "TankBinding"}] if piece in TOP else float(points[:, 1].min())
+    fitted = deform(points, center, woman, piece, hem)
+    if np.array_equal(fitted, points):
+        return
+
+    mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(fitted.astype(np.float32)))
+    extent = np.stack((fitted.min(axis=0), fitted.max(axis=0)))
+    mesh.GetExtentAttr().Set(Vt.Vec3fArray.FromNumpy(extent.astype(np.float32)))
+
+    normals = np.array(mesh.GetNormalsAttr().Get(), dtype=np.float64)
+    if mesh.GetNormalsInterpolation() != UsdGeom.Tokens.vertex or normals.shape != points.shape:
+        raise ValueError(f"{mesh.GetPath()} needs one normal per vertex.")
+    # Apply the inverse-transpose of the local deformation to the authored
+    # normals, preserving the smooth shading across UV and material splits.
+    step = 0.00005
+    derivatives = [(deform(points + step * axis, center, woman, piece, hem)
+                   - deform(points - step * axis, center, woman, piece, hem)) / (2 * step)
+                   for axis in np.eye(3)]
+    fitted_normals = sum(normals[:, i, None] * np.cross(derivatives[(i + 1) % 3], derivatives[(i + 2) % 3])
+                         for i in range(3))
+    fitted_normals /= np.linalg.norm(fitted_normals, axis=1, keepdims=True)
+    mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(fitted_normals.astype(np.float32)))
+
+
+def fit_asset(source, destination, woman):
+    original = Usd.Stage.Open(str(source))
+    stage = Usd.Stage.Open(original.Flatten())
+    rig = stage.GetDefaultPrim()
+    if not rig.GetCustomDataByKey("tourFitRevision"):
+        center = waist_center(stage, woman)
+        meshes = {prim.GetName(): UsdGeom.Mesh(prim) for prim in stage.Traverse()
+                  if prim.IsA(UsdGeom.Mesh) and prim.GetName() in TOP | BOTTOM | SKIN}
+        # The panels and trim are parts of the same garment and share its hem.
+        top_hems = {
+            True: min(p[1] for p in meshes["Tank"].GetPointsAttr().Get()),
+            False: min(p[1] for name in ("Shirt", "SidePanel")
+                       for p in meshes[name].GetPointsAttr().Get()),
+        }
+        for mesh in meshes.values():
+            fit_mesh(mesh, center, woman, top_hems)
+        rig.SetCustomDataByKey("tourFitRevision", 1)
+
+    with TemporaryDirectory() as temporary:
+        contents = Path(temporary) / "athlete.usdc"
+        package = Path(temporary) / destination.name
+        stage.GetRootLayer().Export(str(contents))
+        if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(contents)), str(package)):
+            raise RuntimeError(f"Unable to package {destination.name}")
+        destination.write_bytes(package.read_bytes())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    if args.source.resolve() == args.destination.resolve():
+        parser.error("Use separate directories for the sculpted source and refined models.")
+    args.destination.mkdir(parents=True, exist_ok=True)
+    for athlete in PROFILES:
+        filename = f"Court{athlete}.usdz"
+        fit_asset(args.source / filename, args.destination / filename, athlete in WAIST_GAIN)
+        print(filename, flush=True)

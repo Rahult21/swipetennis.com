@@ -111,7 +111,7 @@ struct AthleteKit {
     }
     return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,
                 racket:RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic,
-                outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? ""),
+                outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? kit.outfit?.rawValue ?? ""),
                 bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
                 wristband:Wristband(rawValue:d.string(forKey:"kitWrist") ?? "") ?? kit.wristband,
                 preferredSkort:d.object(forKey:"kitSkort") == nil ? nil : d.bool(forKey:"kitSkort"),
@@ -123,7 +123,9 @@ struct AthleteKit {
 
   static func tour(_ model: AthleteModel) -> Self {
     if model == .iconPlayer {
-      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.sleeveless,color:.white,prop:.plain)
+      let outfit = MatchOutfit.saltline
+      return Self(outfit:outfit,bottomColor:outfit.bottom,skinTone:.honey,model:model,
+                  shirt:outfit.cut,color:outfit.color,prop:.plain)
     }
     let dress = model.isWoman
     let tone: SkinTone
@@ -157,7 +159,7 @@ private extension Optional where Wrapped: Hashable {
   }
 }
 struct LockerRoom: View {
-  @AppStorage("athleteModel") private var model = AthleteModel.woman.rawValue
+  @AppStorage("athleteModel") private var model = AthleteModel.defaultSelection.rawValue
   @AppStorage("kitSkort") private var savedSkort: Bool?
   @AppStorage("kitShirt") private var savedShirt: String?
   @AppStorage("kitColor") private var savedColor: String?
@@ -178,14 +180,15 @@ struct LockerRoom: View {
   @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
-  private var tour: AthleteKit { .tour(AthleteModel(rawValue:model) ?? .woman) }
+  private var tour: AthleteKit { .tour(AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection) }
+  private var outfitSelection: String { outfit ?? tour.outfit?.rawValue ?? "" }
   private var prop: String { savedProp ?? tour.prop.rawValue }
   private var skin: String { savedSkin ?? tour.skinTone.rawValue }
   private var color: String { savedColor ?? tour.color.rawValue }
   private var skort: Bool { tour.model.wearsSkort(preference:savedSkort) }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
-  private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
+  private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection] }
   @ViewBuilder private func preview(_ selection: [String]) -> some View {
     if visible {
       let face = angle == .face
@@ -257,7 +260,7 @@ struct LockerRoom: View {
                 })
           }
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel("\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfit ?? "individual pieces"), \(racket), \(shoe)")
+          .accessibilityLabel("\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)")
           .accessibilityValue(renderedKit == selection ? angle.rawValue + " view" : "Loading")
           .accessibilityIdentifier("kitPreview")
         Picker("Preview angle", selection: $angle) {
@@ -267,7 +270,7 @@ struct LockerRoom: View {
       }.listRowInsets(EdgeInsets())
       Section("Match kit") {
         Picker("Dress & outfit", selection:Binding(
-          get: { outfit ?? "" },
+          get: { outfitSelection },
           set: { value in
             outfit = value
             guard let look = MatchOutfit(rawValue:value) else { return }

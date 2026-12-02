@@ -213,7 +213,10 @@ enum AthleteModel: String, CaseIterable, Codable {
     let other = opponents[index < 3 ? 0 : index]
     return localSide == 0 ? [selected,other] : [other,selected]
   }
-  static var selected: AthleteModel { .init(rawValue:UserDefaults.standard.string(forKey:"athleteModel") ?? "") ?? .woman }
+  static let defaultSelection: Self = .iconPlayer
+  static var selected: Self {
+    Self(rawValue: UserDefaults.standard.string(forKey: "athleteModel") ?? "") ?? defaultSelection
+  }
   // Ready height is a playing habit independent of body shape.
   var readyDrop: Float {
     switch template {

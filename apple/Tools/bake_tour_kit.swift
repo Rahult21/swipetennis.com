@@ -12,7 +12,8 @@ for name in ["Saltline Club", "Cay Current", "Clay Finch", "Iris Relay", "Vesper
   ctx.setStrokeColor(CGColor(gray:0.74,alpha:1))
   switch name {
   case "Saltline Club":
-    // Fine paired club pinstripes.
+    // Fine paired club pinstripes with a low contrast on white cloth.
+    ctx.setStrokeColor(CGColor(gray:0.91,alpha:1))
     for x in stride(from:0,through:size,by:32) {
       for d in [0,4] { ctx.move(to:CGPoint(x:x+d,y:0)); ctx.addLine(to:CGPoint(x:x+d,y:size)) }
     }

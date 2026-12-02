@@ -11,8 +11,8 @@ struct HomeView: View {
   @Environment(\.verticalSizeClass) private var heightClass
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage("athleteModel") private var selection = AthleteModel.woman.rawValue
-  private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? .woman }
+  @AppStorage("athleteModel") private var selection = AthleteModel.defaultSelection.rawValue
+  private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? AthleteModel.defaultSelection }
   private var landscape: Bool { heightClass == .compact }
   @AppStorage("lobbyMusic") private var music = false
   @AppStorage("sound") private var sound = true
@@ -37,7 +37,7 @@ struct HomeView: View {
       Group {
         if textSize.isAccessibilitySize {
           ScrollView {
-            portraitCourt(artworkHeight: max(260, screen.size.height * 0.55))
+            portraitCourt(width: min(850, screen.size.width), artworkHeight: max(260, screen.size.height * 0.55))
               .frame(minHeight: screen.size.height)
           }
         } else if landscape {
@@ -45,11 +45,12 @@ struct HomeView: View {
             lobbyHeader
             HStack(alignment: .bottom, spacing: 0) {
               playerCourt
-              matchControls.frame(width: min(370, screen.size.width * 0.49))
+              let controlsWidth = min(420, min(850, screen.size.width) * 0.53)
+              matchControls(width: controlsWidth).frame(width: controlsWidth)
             }
           }
         } else {
-          portraitCourt()
+          portraitCourt(width: min(850, screen.size.width))
         }
       }
       .frame(maxWidth: 850)
@@ -93,11 +94,11 @@ struct HomeView: View {
     }
   }
 
-  private func portraitCourt(artworkHeight: CGFloat? = nil) -> some View {
+  private func portraitCourt(width: CGFloat, artworkHeight: CGFloat? = nil) -> some View {
     VStack(spacing: 0) {
       lobbyHeader
       playerCourt.frame(height: artworkHeight)
-      matchControls
+      matchControls(width: width)
     }
   }
 
@@ -154,12 +155,14 @@ struct HomeView: View {
     .accessibilityIdentifier("homeAthlete")
   }
 
-  private var matchControls: some View {
-    VStack(spacing: 9) {
-      shortcuts
-      play.clipShape(RoundedRectangle(cornerRadius: 15))
+  private func matchControls(width: CGFloat) -> some View {
+    let playWidth = max(0, min((width - 32) * 1.3, width - 8))
+    return VStack(spacing: 9) {
+      shortcuts.padding(.horizontal, 16)
+      play.frame(width: playWidth)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
     }
-    .padding(.horizontal, 16).padding(.bottom, 6)
+    .padding(.bottom, 6)
   }
 
   private var header: some View {
@@ -206,7 +209,9 @@ struct HomeView: View {
             Text(saved?.engine.scoreSummary ?? "Seven-point tiebreak").font(.caption.weight(.medium))
           }
           Spacer()
-          Image(systemName: "arrow.right").font(.headline).padding(9).background(felt, in: Circle()).foregroundStyle(lime)
+          Image(systemName: "arrow.right").font(.headline)
+            .frame(width: 45, height: 34)
+            .background(felt, in: Capsule()).foregroundStyle(lime)
         }.padding(.horizontal, 15).padding(.vertical, 8).contentShape(Rectangle())
       }.accessibilityIdentifier(saved == nil ? "matchdayQuickMatch" : "matchdayResume")
       if saved != nil {
@@ -225,6 +230,7 @@ struct HomeView: View {
 }
 
 struct LobbyShortcut: View {
+  @ScaledMetric(relativeTo: .caption) private var captionSize = 12.0
   let title: String
   let symbol: String
   init(_ title: String, symbol: String) {
@@ -236,9 +242,9 @@ struct LobbyShortcut: View {
       Image(systemName: symbol)
         .foregroundStyle(Color(red: 0.84, green: 0.98, blue: 0.33))
         .accessibilityHidden(true)
-      Text(title).multilineTextAlignment(.center)
+      Text(title).multilineTextAlignment(.center).layoutPriority(1)
     }
-    .font(.caption.bold())
+    .font(.system(size: captionSize * 1.3, weight: .bold))
     .shadow(color: .black.opacity(0.85), radius: 2, y: 1)
     .padding(.horizontal, 3)
     .frame(maxWidth: .infinity, minHeight: 44)

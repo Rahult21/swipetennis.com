@@ -346,6 +346,9 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertLessThan(first[0].frame.midY, second[0].frame.midY)
     XCTAssertGreaterThan(play.frame.minY, second[2].frame.maxY)
     XCTAssertGreaterThan(play.frame.maxY, app.frame.minY+app.frame.height*0.90)
+    let playArea = app.buttons["matchdayResume"].exists
+      ? play.frame.union(app.buttons["matchdayQuickMatch"].frame) : play.frame
+    XCTAssertGreaterThan(playArea.width, app.frame.width * 0.95)
     let layout = XCTAttachment(screenshot: app.screenshot())
     layout.name = "Court navigation"; layout.lifetime = .keepAlways; add(layout)
 

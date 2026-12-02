@@ -55,7 +55,9 @@ python3 apple/Tools/build_tour_players.py /path/to/source /path/to/system-assets
 fitted=$(mktemp -d)
 python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players "$fitted"
 cp "$fitted/MaraKnot.jpg" "$fitted/IconWaves.png" apple/SwipeTennis/Players/
-python3 apple/Tools/sculpt_tour_roster.py "$fitted" apple/SwipeTennis/Players
+sculpted=$(mktemp -d)
+python3 apple/Tools/sculpt_tour_roster.py "$fitted" "$sculpted"
+python3 apple/Tools/refine_tour_fit.py "$sculpted" apple/SwipeTennis/Players
 python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
 python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
