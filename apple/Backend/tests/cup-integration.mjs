@@ -178,10 +178,27 @@ try {
   await api(`cups/${repeat.code}/join`,accounts.find(a=>a.id!==peer.id && a.id!==firstPlayer.id),{},403);
   const accepted = await api('cups/rematch',firstPlayer,rematch);
   assert.equal(accepted.code,repeat.code); assert.equal(accepted.status,'playing');
+  let league = await api('cups', accounts[0], {
+    requestID: randomUUID(), title:'Round Robin',level:'medium',surface:'hard',size:4,format:'roundRobin'
+  });
+  for (const player of accounts.slice(1,4)) {
+    await api(`cups/${league.code}/join`,player,{});
+    await api(`cups/${league.code}/ready`,player,{ready:true});
+  }
+  league = await api(`cups/${league.code}/start`,accounts[0],{});
+  for (let i=0; i<8; i++) {
+    const game = league.matches.find(match => match.status === 'waiting');
+    assert(game);
+    league = await play(league,game);
+  }
+  assert.equal(league.status,'complete');
+  assert.deepEqual(new Set(league.podium),new Set(accounts.slice(0,4).map(a => a.id)));
+  assert.equal(league.standings.reduce((wins,p) => wins+p.wins,0),6);
+  assert.equal(league.matches.filter(game => game.id.startsWith('round-')).length,6);
   await api('me', accounts[0], undefined, 200, 'DELETE');
   const anonymized = await api(`cups/${cup.code}`, accounts[1]);
   assert.equal(anonymized.participants.find(p => p.id === accounts[0].id).name, 'Deleted player');
-  console.log('PASS: ST matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, ST 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
+  console.log('PASS: round robin and medal matches, STR matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, STR 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
 } finally {
   for (const client of sockets) client.ws.terminate();
   for (const account of accounts.slice(1)) await api('me', account, undefined, 200, 'DELETE').catch(() => {});

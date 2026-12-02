@@ -139,20 +139,45 @@ struct CoachAccountView: View {
 
 struct STRankingSummary: View {
   let rating: STRating
+  @State private var showingInformation = false
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Text(rating.label).font(.title2.bold()).accessibilityIdentifier("stRating")
+    VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 4) {
+        Text(rating.label).font(.title2.bold()).accessibilityIdentifier("stRating")
+        Button { showingInformation = true } label: {
+          Image(systemName: "info.circle").frame(width: 44, height: 44)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("About Swipe Tennis Ranking")
+        .accessibilityIdentifier("strInformation")
+      }
       Text("\(rating.wins) wins · \(rating.humanMatches - rating.wins) losses against human players")
         .font(.subheadline)
       Text(rating.tentative
-        ? "Tentative · \(max(0, STRating.tentativeMatchCount - rating.humanMatches)) more completed human matches to establish your ranking."
-        : "Established SwipeTennis ranking")
-        .font(.caption).foregroundStyle(.secondary)
-      Text("ST ranges from 1 to 10. New players start at 4t. Only completed online matches against humans change ST; bots, practice, manual scoring and forfeits do not.")
-        .font(.caption).foregroundStyle(.secondary)
-      Text("Every point counts. ST compares your share of points won with the expected share against your opponent. A bigger win helps more; a close loss to a stronger player can also raise ST. A narrow win over a weaker player can lower it.")
+        ? "Tentative · \(STRating.tentativeMatchCount - rating.humanMatches) ranked matches to go"
+        : "Established Swipe Tennis Ranking")
         .font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical, 4)
+      .sheet(isPresented: $showingInformation) {
+        NavigationStack {
+          List {
+            Section("How STR is calculated") {
+              Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t.")
+              Text("After a ranked match, STR compares your share of the points won with the share expected from the difference between your two ratings. Beating that expectation raises your rating. Falling short lowers it.")
+              Text("Each rating point of difference shifts the expected share by 10 percentage points, within 10% to 90%. The rating adjustment is 0.4 times the gap between actual and expected share, or 0.8 while tentative.")
+              Text("At equal ratings, you’re expected to win half the points. Winning 7–3 gives you 70% of the points and adds 0.08 to an established STR. A close loss to a stronger player can also raise your rating.")
+            }
+            Section("What t means") {
+              Text("The t stands for tentative. It disappears after your third completed ranked match against a human opponent. STR changes twice as quickly during those first three matches.")
+              Text("Only completed online ranked matches against humans count. Bot matches, solo practice, manual scores and forfeits leave your STR and match count unchanged.")
+            }
+          }
+          .navigationTitle("Swipe Tennis Ranking")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingInformation = false } } }
+        }
+      }
   }
 }
 

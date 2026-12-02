@@ -8,9 +8,17 @@ final class SwipeTennisUITests: XCTestCase {
     app.launch()
   }
 
+  private func openQuickStart(_ app: XCUIApplication) {
+    let lesson = app.buttons["matchdayWarmup"]
+    for _ in 0..<4 where !lesson.isHittable { app.swipeUp() }
+    waitForHitTarget(lesson)
+    lesson.tap()
+  }
+
   private func startConfiguredMatch(_ app: XCUIApplication) {
     let play = app.buttons["matchdayQuickMatch"]
     XCTAssertTrue(play.waitForExistence(timeout: 20))
+    for _ in 0..<4 where !play.isHittable { app.swipeDown() }
     play.tap()
     let start = app.buttons["startConfiguredMatch"]
     XCTAssertTrue(start.waitForExistence(timeout: 10))
@@ -265,7 +273,7 @@ final class SwipeTennisUITests: XCTestCase {
     launchReady(app)
     let avatar = app.buttons["playerOutfits"]
     XCTAssertTrue(avatar.waitForExistence(timeout:15))
-    XCTAssertEqual(avatar.label,"Avatar")
+    XCTAssertEqual(avatar.label,"Avatars")
     avatar.tap()
     let mara = app.buttons["Mara"]
     XCTAssertTrue(mara.waitForExistence(timeout:10))
@@ -330,11 +338,10 @@ final class SwipeTennisUITests: XCTestCase {
     defer { XCUIDevice.shared.orientation = .portrait }
     launchReady(app)
     let warm = app.buttons["matchdayWarmup"]
-    XCTAssertTrue(warm.waitForExistence(timeout: 15))
-    XCTAssertTrue(warm.isHittable && app.buttons["matchdayQuickMatch"].isHittable)
+    waitForHitTarget(app.buttons["matchdayQuickMatch"])
     let home = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     home.name = "Matchday landscape"; home.lifetime = .keepAlways; add(home)
-    warm.tap()
+    openQuickStart(app)
     app.buttons["Pause Quick Start"].tap()
     let close = app.buttons["Close Quick Start"]
     XCTAssertTrue(close.waitForExistence(timeout: 12))
@@ -352,7 +359,7 @@ final class SwipeTennisUITests: XCTestCase {
     music.tap()
     XCTAssertEqual(music.value as? String, "On")
     XCTAssertTrue(app.buttons["matchdayQuickMatch"].isHittable)
-    app.buttons["matchdayWarmup"].tap()
+    openQuickStart(app)
     let feed = app.staticTexts["warmupFeed"]
     XCTAssertTrue(feed.waitForExistence(timeout: 12))
     XCTAssertEqual(feed.label, "Place your serve")
@@ -369,7 +376,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["saveAndLeave"].tap()
     let resume = app.buttons["matchdayResume"]
     XCTAssertTrue(resume.waitForExistence(timeout: 12))
-    for control in [resume,app.buttons["matchdayWarmup"],app.buttons["matchdayQuickMatch"]] { waitForHitTarget(control) }
+    for control in [resume,app.buttons["matchdayQuickMatch"]] { waitForHitTarget(control) }
     let returning = XCTAttachment(screenshot: app.screenshot())
     returning.name = "Matchday with saved match"; returning.lifetime = .keepAlways; add(returning)
     app.terminate(); launchReady(app)
@@ -921,8 +928,10 @@ final class SwipeTennisUITests: XCTestCase {
     let avatar = app.buttons["playerOutfits"]
     let lesson = app.buttons["matchdayWarmup"]
     XCTAssertTrue(clubs.waitForExistence(timeout: 20))
-    XCTAssertLessThan(clubs.frame.minY, avatar.frame.minY)
+    XCTAssertEqual(clubs.frame.midY, avatar.frame.midY, accuracy: 2)
+    XCTAssertLessThan(clubs.frame.maxX, avatar.frame.minX)
     XCTAssertLessThan(avatar.frame.minY, lesson.frame.minY)
+    XCTAssertLessThan(lesson.frame.midY, app.buttons["How to play"].frame.midY)
     XCTAssertFalse(app.buttons["matchdayFilm"].exists)
     XCTAssertFalse(app.buttons["playPractice"].exists)
     app.buttons["matchdayQuickMatch"].tap()

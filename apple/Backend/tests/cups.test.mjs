@@ -90,3 +90,68 @@ test('Reconnect alarm awards a missing player a loss, while two missing players 
     else { assert.equal(game.winnerID, game.playerIDs[1]); assert.equal(game.reason, 'disconnect'); }
   }
 });
+
+test('New four-player elimination ranks the semifinal losers through a third-place match', () => {
+  const cup = createCup('ABCDEFGH', host, {level:'medium', surface:'hard', size:4, format:'elimination'});
+  for (let i=1; i<=3; i++) joinCup(cup, {id:'p'+i}, {});
+  cup.participants.forEach(player => { player.ready = true; });
+  startCup(cup, host.id, () => 0.99);
+  for (const game of cup.matches.slice()) recordResult(cup, game.id, game.authorityID, [7,4]);
+  const final = cup.matches.find(game => game.id === 'final');
+  const bronze = cup.matches.find(game => game.id === 'bronze');
+  assert.deepEqual(bronze.playerIDs, [cup.matches[0].playerIDs[1], cup.matches[1].playerIDs[1]]);
+  recordResult(cup, final.id, final.authorityID, [7,2]);
+  assert.equal(cup.status, 'playing');
+  recordResult(cup, bronze.id, bronze.authorityID, [4,7]);
+  assert.equal(cup.status, 'complete');
+  assert.deepEqual(cup.podium, [final.playerIDs[0], final.playerIDs[1], bronze.playerIDs[1], bronze.playerIDs[0]]);
+});
+
+test('Round robin plays every pairing once and seeds medals after the last league result', () => {
+  const cup = createCup('ABCDEFGH', host, {level:'medium', surface:'hard', size:4, format:'roundRobin'});
+  for (let i=1; i<=3; i++) joinCup(cup, {id:'p'+i}, {});
+  cup.participants.forEach(player => { player.ready = true; });
+  startCup(cup, host.id, () => 0.99);
+  const scores = [[7,1],[7,0],[0,7],[7,2],[7,3],[7,5]];
+  for (let i=0; i<6; i++) {
+    const game = cup.matches[i];
+    assert.match(game.id, /^round-[1-3]-[12]$/);
+    recordResult(cup, game.id, game.authorityID, scores[i]);
+    recordResult(cup, game.id, game.authorityID, scores[i]); // A receipt retry cannot create another round.
+    assert.equal(cup.matches.some(m => m.id === 'final'), i === 5);
+  }
+  assert.equal(new Set(cup.matches.slice(0,6).map(game => [...game.playerIDs].sort().join(':'))).size, 6);
+  const standings = publicCup(cup).standings;
+  assert.deepEqual(standings.map(player => [player.id,player.wins]), [['p2',2],['host',2],['p1',2],['p3',0]]);
+  assert(!('leagueOrder' in publicCup(cup)));
+  const final = cup.matches.find(game => game.id === 'final');
+  const bronze = cup.matches.find(game => game.id === 'bronze');
+  assert.deepEqual(final.playerIDs, ['p2','host']);
+  assert.deepEqual(bronze.playerIDs, ['p1','p3']);
+  recordResult(cup, bronze.id, bronze.authorityID, [7,1]);
+  recordResult(cup, final.id, final.authorityID, [4,7]);
+  assert.deepEqual(publicCup(cup).podium, ['host','p2','p1','p3']);
+});
+
+test('Club round robin advances agent results and a withdrawal without issuing another invite', () => {
+  const cup = createCup('ABCDEFGH', host, {level:'medium', surface:'hard', size:4, clubID:'club', format:'roundRobin'});
+  assert.throws(() => startCup(cup, host.id), {status:409});
+  joinCup(cup, {id:'visitor'}, {avatar:'Icon player'});
+  cup.participants[1].ready = true;
+  startCup(cup, host.id, () => 0.99);
+  assert.equal(cup.participants[1].avatar,'Icon player');
+  const opening = cup.matches[0];
+  cup.participants[1].withdrawn = true;
+  forfeitMatch(cup, opening, 'visitor');
+  for (let i=0; i<8 && cup.status==='playing'; i++) {
+    const next = cup.matches.find(game => game.status === 'waiting');
+    assert(next.authorityID);
+    assert(!next.playerIDs.includes('visitor'));
+    recordResult(cup,next.id,next.authorityID,[7,4]);
+  }
+  assert.equal(cup.matches.length, 8);
+  assert.equal(cup.status, 'complete');
+  assert.equal(cup.podium.length,4);
+  assert(cup.matches.some(m => m.reason === 'simulated'));
+  assert.throws(() => createCup('ABCDEFGH',host,{level:'easy',surface:'grass',size:8,format:'roundRobin'}),{status:400});
+});

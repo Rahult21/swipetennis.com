@@ -225,3 +225,39 @@ test('share links preview private clubs and accept, decline, expire and revoke o
     assert.equal((await api(null,'/club-invites/'+fresh)).adminName,'C Player');
   } finally { sql.close(); }
 });
+
+test('Club round robin uses the normal draw, history and human-only stats endpoints', async () => {
+  const {sql,api,rooms} = await fixture();
+  try {
+    const {id} = await create(api,'a','Round Robin Club');
+    await join(api,id,'b','a');
+    const club = `/clubs/${id}`;
+    const requestID = crypto.randomUUID();
+    await api('a',club+'/draw',{title:'Wrong size',size:8,format:'roundRobin',requestID},400);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_draws').get().n,0);
+    const draw = await api('a',club+'/draw',{title:'League Night',size:4,format:'roundRobin',requestID});
+    assert.equal(draw.format,'roundRobin');
+    const cups = `/cups/${draw.code}`;
+    await api('b',cups+'/join',{avatar:'Faye'});
+    await api('b',cups+'/ready',{ready:true});
+    await api('a',cups+'/start',{});
+    const room = rooms.get(draw.code);
+    const played = [];
+    while (room.cup.status === 'playing' && played.length < 8) {
+      const game = room.cup.matches.find(candidate => candidate.status==='waiting');
+      played.push(game.id);
+      recordResult(room.cup,game.id,game.authorityID,[7,4]);
+      await room.announce();
+    }
+    const result = await api('a',cups);
+    assert.equal(result.matches.length,8);
+    assert.equal(result.podium.length,4);
+    assert.deepEqual(new Set(result.podium), new Set(result.participants.map(p => p.id)));
+    const detail = await api('a',club);
+    assert.equal(detail.history.matches.length,8);
+    assert(detail.history.matches.find(game => game.matchID==='bronze'));
+    const human = result.matches.filter(game => game.reason==='played' && ['a','b'].every(id => game.playerIDs.includes(id)));
+    assert.equal(detail.board.wins.reduce((total,player) => total+player.wins,0),human.length);
+    assert.equal(detail.board.head.reduce((total,pair) => total+pair.matches,0),human.length);
+  } finally { sql.close(); }
+});

@@ -7,14 +7,14 @@ private enum WarmupFeed: Int, CaseIterable {
   }
   var cue: String {
     switch self {
-    case .serve: "Drag on your half to aim blue at the wide target, then swipe toward blue during the toss."
+    case .serve: "Drag blue until at least half of it is inside mint. Lift your finger, then swipe toward blue during the toss."
     case .forehand: "Swipe toward yellow on your right. As you move, swipe long and diagonally left across the net."
     case .backhand: "Swipe toward yellow on your left. As you move, swipe diagonally right across the net."
     }
   }
   @MainActor func load(into session: PracticeSession) {
     session.scene.engine.beginShotDemo(self == .serve ? .serveWide : .crosscourt,
-      attempt: self == .forehand ? 1 : 0, demonstration: false)
+      attempt: self == .forehand ? 1 : 0, demonstration: false, quickStart: true)
     session.scene.resetRallyPresentation()
     session.snapshot = session.scene.engine
     session.resume()

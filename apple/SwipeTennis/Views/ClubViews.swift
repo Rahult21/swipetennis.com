@@ -367,7 +367,7 @@ private struct ClubView: View {
       }
       if let upset = board.recap.biggest {
         LabeledContent("Biggest upset") {
-          Text(upset.summary + (upset.upset.map { " · ST +" + $0.formatted() } ?? ""))
+          Text(upset.summary + (upset.upset.map { " · STR +" + $0.formatted() } ?? ""))
         }
       }
       if let close = board.recap.closest { LabeledContent("Closest match", value: close.summary) }
@@ -378,13 +378,13 @@ private struct ClubView: View {
       ForEach(matches.matches) { match in
         VStack(alignment: .leading, spacing: 4) {
           Text(match.vs).font(.headline).accessibilityIdentifier("clubMatchRow")
-          Text(match.title + " · " + match.result).font(.subheadline).foregroundStyle(.secondary)
+          Text(match.title + " · " + CupMatch.title(for: match.matchID) + " · " + match.result).font(.subheadline).foregroundStyle(.secondary)
           if let date = match.completedAt {
             Text(Date(timeIntervalSince1970: date / 1000).formatted(date: .abbreviated, time: .shortened))
               .font(.caption).foregroundStyle(.secondary)
           }
-          if match.ongoing && (match.player0 == me || match.player1 == me) {
-            Button("Open draw") { cupCode = match.code }
+          if (match.ongoing || match.drawStatus == "complete") && (match.player0 == me || match.player1 == me) {
+            Button(match.ongoing ? "Open draw" : "Tournament results") { cupCode = match.code }
           }
           if let opponent = match.opponent(of: me), detail.members.contains(where: { $0.id == opponent }) {
             Button("Rematch") { challenge(opponent) }
@@ -500,6 +500,7 @@ private struct ClubTournamentForm: View {
   @Environment(\.dismiss) private var dismiss
   @State private var title = ""
   @State private var size = 4
+  @State private var format: CupFormat = .elimination
   @State private var surface = "hard"
   @State private var saving = false
   let create: ([String: Any]) async -> Void
@@ -511,6 +512,7 @@ private struct ClubTournamentForm: View {
         Text("4").tag(4)
         Text("8").tag(8)
       }
+      if size == 4 { CupFormatPicker(format: $format) }
       Picker("Surface", selection: $surface) {
         Text("Hard").tag("hard")
         Text("Clay").tag("clay")
@@ -522,7 +524,10 @@ private struct ClubTournamentForm: View {
       Button("Create tournament") {
         saving = true
         Task {
-          await create(["title": title, "size": size, "surface": surface])
+          var fields: [String: Any] = ["title": title, "size": size, "surface": surface,
+            "avatar": AthleteModel.selected.rawValue]
+          if size == 4 { fields["format"] = format.rawValue }
+          await create(fields)
           saving = false
         }
       }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || saving)

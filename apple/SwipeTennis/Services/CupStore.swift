@@ -30,14 +30,18 @@ import SwiftUI
       error = nil
     } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
   }
-  func create(_ account: CoachAccountStore, title: String, name: String, level: CupLevel, surface: CourtSurface, size: Int = 4) async {
-    await perform(account, path: "cups", payload: ["requestID": requestID, "title": title,
-      "name": name, "adaptive": true, "size": size, "level": level.rawValue, "surface": surface.rawValue.lowercased()])
+  func create(_ account: CoachAccountStore, title: String, name: String, level: CupLevel,
+              surface: CourtSurface, size: Int = 4, format: CupFormat = .elimination) async {
+    var fields: [String: Any] = ["requestID": requestID, "title": title, "name": name,
+      "adaptive": true, "size": size, "level": level.rawValue, "surface": surface.rawValue.lowercased(),
+      "avatar": AthleteModel.selected.rawValue]
+    if size == 4 { fields["format"] = format.rawValue }
+    await perform(account, path: "cups", payload: fields)
     if error == nil { requestID = UUID().uuidString }
   }
   func join(_ account: CoachAccountStore, text: String, name: String) async {
     guard let code = QuickCup.inviteCode(from: text) else { error = "Enter an eight-character cup code or a SwipeTennis invite link."; return }
-    await perform(account, path: "cups/\(code)/join", payload: ["name": name])
+    await perform(account, path: "cups/\(code)/join", payload: ["name": name, "avatar": AthleteModel.selected.rawValue])
   }
   func action(_ action: String, cup: QuickCup, account: CoachAccountStore, ready: Bool = true) async {
     await perform(account, path: "cups/\(cup.code)/\(action)", payload: ["ready": ready])
@@ -141,14 +145,9 @@ private struct CupMessage: Decodable {
     isAuthority = match.authorityID == identity.userID
     var engine = cup.engine(for: match)
     var roster = AthleteModel.roster(localSide: side, selected: .selected)
-    if side == 0, let bot = cup.player(match.playerIDs.last), bot.isBot {
-      let candidates = AthleteModel.allCases.filter { $0.playStyle.baseStyle == bot.botStyle }
-      if !candidates.isEmpty {
-        let index = bot.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % candidates.count }
-        let opponent = candidates[index]
-        roster[1] = opponent
-        engine.settings.opponentSpecialty = opponent.playStyle
-      }
+    if let opponent = cup.player(match.playerIDs[1-side]), let model = cup.avatar(for: opponent) {
+      roster[1-side] = model
+      if opponent.isBot { engine.settings.opponentSpecialty = model.playStyle }
     }
     engine.playerModels = roster
     game = engine

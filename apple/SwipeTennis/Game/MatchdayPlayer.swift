@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import RealityKit
 import SwiftUI
@@ -61,12 +62,119 @@ private struct Autograph {
   }
 }
 
+private enum LobbyMove: CaseIterable {
+  case autograph, racketTaps, interview
+
+  var duration: Double {
+    switch self { case .autograph: 7.2; case .racketTaps: 5.6; case .interview: 6.5 }
+  }
+}
+
+private enum LobbyPose {
+  static func standing(dip: Float = 0) -> AthletePose {
+    var pose = Autograph(time: 0).pose(leftHanded: false)
+    for joint in [BodyJoint.leftHip, .rightHip, .leftShoulder, .rightShoulder, .head] { pose[joint].y -= dip }
+    let leg = LimbGeometry(upper:0.465,lower:0.445)
+    for (hip, knee, shoe) in [(BodyJoint.leftHip, BodyJoint.leftKnee, BodyJoint.leftShoe), (.rightHip,.rightKnee,.rightShoe)] {
+      pose[knee] = leg.hinge(from:pose[hip], to:pose[shoe], guide:pose[hip]+[0,-0.25,-0.55], fallback:[0,0,-1])
+    }
+    pose.smile = [0.67,0.62]
+    return pose
+  }
+
+  static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
+    let shoulder = pose[right ? .rightShoulder : .leftShoulder]
+    let sign: Float = right ? 1 : -1
+    let pole: CourtPoint3D = [0.31*sign,-0.34,0.11]
+    let arm = LimbGeometry(upper:0.29,lower:0.28)
+    pose[right ? .grip : .leftHand] = hand
+    pose[right ? .rightElbow : .leftElbow] = arm.hinge(from:shoulder, to:hand, guide:shoulder+pole, fallback:pole)
+  }
+
+  static func applauding(time: Float, cheer: Bool) -> AthletePose {
+    let clap = 0.5 + 0.5*cos(time*(cheer ? 16 : 12))
+    var pose = standing(dip: 0.014*(1-clap))
+    let spread = 0.027 + 0.11*pow(1-clap,1.4)
+    let y: Float = cheer ? 1.34 : 1.24
+    reach(&pose,right:false,hand:[-spread,y,-0.29])
+    reach(&pose,right:true,hand:[spread,y+0.005,-0.29])
+    pose.fingerCurl = [0.19,0.19]
+    pose.jawOpen = cheer ? max(0,0.19*sin(time*3.5)) : 0
+    pose.gaze = cheer ? [-0.27,0.11] : [0,0.02]
+    return pose
+  }
+}
+
+private struct RacketTapSequence {
+  // Two ground bounces followed by three airborne lifts.
+  static let hits: [Float] = [0.86, 1.60, 2.40, 3.15, 3.90]
+  let t: Float
+  var lift: Float {
+    let u = min(1,max(0,(t-1.89)/0.51))
+    return u*u*(3-2*u)
+  }
+
+  init(_ t: Float) { self.t = t }
+
+  func pose() -> AthletePose {
+    let nearest = Self.hits.min(by: { abs($0-t) < abs($1-t) }) ?? 0
+    let load = max(0,1-abs(t-nearest)/0.32)
+    var pose = LobbyPose.standing(dip: 0.031 + (0.085-0.038*lift)*load)
+    let handY: Float = 0.91 + 0.05*lift + (-0.035+0.079*lift)*load
+    let hand: CourtPoint3D = [0.27,handY,-0.19]
+    LobbyPose.reach(&pose,right:true,hand:hand)
+    let holdY: Float = 1.12-0.14*min(1,t/0.8)+0.13*max(0,min(1,(t-4.44)/0.4))
+    LobbyPose.reach(&pose,right:false,hand:[-0.08,holdY,-0.34])
+    pose[.strings] = hand+[0.06,-0.13+0.095*lift,-0.475]
+    pose[.racketEdge] = pose[.strings]+[0.14,0.006,0.015]
+    pose.fingerCurl = [0.31,0.80]
+    pose.gaze = [0.12,-0.22+0.14*lift*load]
+    pose.blink = max(0,1-abs(t-2.23)*14)
+    return pose
+  }
+
+  func ball(strings: CourtPoint3D, held: CourtPoint3D) -> CourtPoint3D {
+    let hits = Self.hits
+    if t < hits[0] {
+      let u = min(1,t/hits[0])
+      return held+(strings-held)*u+[0,0.05*sin(u * .pi),0]
+    }
+    let index = hits.lastIndex(where: { $0 <= t }) ?? 0
+    let end = index+1 < hits.count ? hits[index+1] : 4.81
+    let u = min(1,(t-hits[index])/(end-hits[index]))
+    var ball = strings
+    if index < 2 {
+      // Meet the floor midway through the interval and rebound to the strings.
+      let half = abs(2*u-1)
+      ball.y = 0.034+(strings.y-0.034)*half*(1.41-0.41*half)
+    } else {
+      let peak: Float = index == 3 ? 0.33 : 0.43
+      ball.y += 4*peak*u*(1-u)
+      if index == 4 { ball += (held-strings)*u*u }
+    }
+    return ball
+  }
+}
+
+@MainActor private func lightPortrait(_ anchor: AnchorEntity) {
+  let sun = DirectionalLight()
+  sun.light.intensity = 2680
+  sun.light.color = UIColor(red:1,green:0.94,blue:0.84,alpha:1)
+  sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
+  anchor.addChild(sun)
+  let fill = DirectionalLight()
+  fill.light.intensity = 580
+  fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
+  anchor.addChild(fill)
+}
+
 struct MatchdayPlayer: UIViewRepresentable {
   let model: AthleteModel
   let reduceMotion: Bool
+  var interviewVolume: Float = 0
 
   func makeUIView(context: Context) -> Stage { Stage(model:model) }
-  func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion) }
+  func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion, volume: interviewVolume) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.animate(false)
     view.scene.anchors.removeAll()
@@ -78,6 +186,14 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var updates: Cancellable?
     private let ball = ModelEntity(mesh:.generateSphere(radius:0.0335),materials:[CourtReplayView.tennisBallFelt()])
     private let marker = Entity()
+    private let microphone = Entity()
+    private var speech: AVSpeechSynthesizer?
+    private var interviewVolume: Float = 0
+    private var interviewStarted = false
+    private var order = LobbyMove.allCases.shuffled()
+    private var moveIndex = 0
+    private var move: LobbyMove { order[moveIndex] }
+    private var moveTime = 0.0
     private var ink: [ModelEntity] = []
     private var releasePosition: CourtPoint3D?
     private var elapsed = 0.0
@@ -117,15 +233,15 @@ struct MatchdayPlayer: UIViewRepresentable {
         ball.addChild(stroke)
         ink.append(stroke)
       }
-      let sun = DirectionalLight()
-      sun.light.intensity = 2680
-      sun.light.color = UIColor(red:1,green:0.94,blue:0.84,alpha:1)
-      sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
-      anchor.addChild(sun)
-      let fill = DirectionalLight()
-      fill.light.intensity = 580
-      fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
-      anchor.addChild(fill)
+      let handle = ModelEntity(mesh:.generateBox(size:[0.025,0.116,0.025], cornerRadius:0.009),materials:[graphite])
+      handle.position.y = 0.032
+      let grille = ModelEntity(mesh:.generateSphere(radius:0.024),materials:[SimpleMaterial(color:.gray,roughness:0.93,isMetallic:true)])
+      grille.position.y = 0.106
+      grille.scale = [1,1.15,1]
+      microphone.addChild(handle)
+      microphone.addChild(grille)
+      anchor.addChild(microphone)
+      lightPortrait(anchor)
       camera.camera.fieldOfViewInDegrees = 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       drawPose(at:0,moving:false)
@@ -137,21 +253,39 @@ struct MatchdayPlayer: UIViewRepresentable {
     override func layoutSubviews() {
       super.layoutSubviews()
       guard !bounds.isEmpty else { return }
-      let target = CourtPoint3D(0,0.96,0)
+      let target = CourtPoint3D(0,0.92,0)
       let aspect = Float(bounds.width/bounds.height)
-      let distance = max(3.65,1.80/max(0.1,aspect))
+      let distance = max(3.98,1.80/max(0.1,aspect))
       camera.look(at:target,from:target+[sin(0.10)*distance,0.30,-cos(0.10)*distance],relativeTo:nil)
     }
 
-    func animate(_ moving: Bool) {
+    func animate(_ moving: Bool, volume: Float = 0) {
+      interviewVolume = volume
+      if volume == 0 { speech?.stopSpeaking(at:.immediate) }
       if !moving {
         updates?.cancel()
         updates = nil
-        drawPose(at:0,moving:false)
+        speech?.stopSpeaking(at:.immediate)
+        drawAutograph(time:2.6, moving:false)
       } else if updates == nil {
         updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
           guard let self else { return }
-          elapsed += min(event.deltaTime,0.10)
+          let step = min(event.deltaTime,0.10)
+          elapsed += step
+          moveTime += step
+          if moveTime >= move.duration {
+            moveTime -= move.duration
+            moveIndex += 1
+            if moveIndex == order.count {
+              let last = order[moveIndex-1]
+              order.shuffle()
+              if order[0] == last { order.swapAt(0,1) }
+              moveIndex = 0
+            }
+            releasePosition = nil
+            interviewStarted = false
+            speech?.stopSpeaking(at:.immediate)
+          }
           if elapsed-lastPose >= 1.0/30 {
             drawPose(at:elapsed,moving:true)
             lastPose = elapsed
@@ -161,7 +295,65 @@ struct MatchdayPlayer: UIViewRepresentable {
     }
 
     private func drawPose(at time: Double, moving: Bool) {
-      let beat = Autograph(time: moving ? time : 2.6)
+      guard moving else { drawAutograph(time:2.6,moving:false); return }
+      if move == .autograph { drawAutograph(time:moveTime,moving:true); return }
+
+      marker.isEnabled = false
+      microphone.isEnabled = move == .interview
+      for segment in ink { segment.isEnabled = false }
+      player.setRacketVisible(move == .racketTaps)
+      let t = Float(moveTime)
+      if move == .racketTaps {
+        let taps = RacketTapSequence(t)
+        let pose = draw(taps.pose(), time: time)
+        let palm = player.palm(right:model.leftHanded,pose:pose)
+        ball.isEnabled = true
+        let underside = player.stringContact(above:false), top = player.stringContact(above:true)
+        ball.position = taps.ball(strings:underside+(top-underside)*taps.lift,held:palm+[0,0.04,-0.021])
+        ball.orientation = .init(angle: t*8, axis:[1,0,0])
+      } else {
+        ball.isEnabled = false
+        let lift = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
+        var pose = LobbyPose.standing(dip:0.01)
+        let hand: CourtPoint3D = [0.20-0.07*lift,1.04+0.32*lift,-0.19-0.09*lift]
+        LobbyPose.reach(&pose,right:true,hand:hand)
+        let emphasis = 0.5+0.5*sin(4.1*t)
+        LobbyPose.reach(&pose,right:false,hand:[-0.25-0.045*emphasis,1.06+0.13*lift*emphasis,-0.21-0.07*lift])
+        pose.jawOpen = lift*max(0,0.25+0.22*sin(18*t)+0.12*sin(29*t))
+        pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
+        pose.gaze = [0.19+0.08*sin(1.8*t),0.055]
+        pose.blink = max(0,1-abs(t-3.1)*9)
+        let posed = draw(pose,time:time)
+        let palm = player.palm(right:!model.leftHanded,pose:posed)
+        microphone.position = palm
+        let mouth = posed[.head]+[0,-0.074,-0.073]
+        microphone.orientation = simd_quatf(from:[0,1,0],to:simd_normalize(mouth-palm))
+        if !interviewStarted && t >= 0.7 {
+          interviewStarted = true
+          if interviewVolume > 0 {
+            let voice = speech ?? AVSpeechSynthesizer()
+            speech = voice
+            let reply = AVSpeechUtterance(string:"I stayed on my toes and looked for the open court. Thanks for cheering!")
+            reply.rate = 0.49
+            reply.volume = interviewVolume
+            voice.speak(reply)
+          }
+        }
+      }
+    }
+
+    @discardableResult private func draw(_ original: AthletePose, time: Double) -> AthletePose {
+      var pose = model.leftHanded ? original.reflectedForLeftHand(across:0) : original
+      pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:false)
+      player.draw(pose)
+      return pose
+    }
+
+    private func drawAutograph(time: Double, moving: Bool) {
+      marker.isEnabled = true
+      microphone.isEnabled = false
+      player.setRacketVisible(false)
+      let beat = Autograph(time: time)
       var pose = beat.pose(leftHanded:model.leftHanded)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose)
@@ -189,6 +381,132 @@ struct MatchdayPlayer: UIViewRepresentable {
       let direction = writing-tip
       if simd_length_squared(direction)>0.00001 {
         marker.orientation = simd_quatf(from:[0,1,0],to:simd_normalize(direction))
+      }
+    }
+  }
+}
+
+struct CupPodiumView: View {
+  let names: [String]
+  let models: [AthleteModel]
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var phase
+
+  var body: some View {
+    VStack(spacing: 6) {
+      PodiumCourt(models: models, moving: phase == .active && !reduceMotion)
+        .frame(height: 210)
+        .accessibilityHidden(true)
+      HStack(alignment: .top, spacing: 5) {
+        ForEach(PodiumCourt.order, id: \.self) { rank in
+          VStack(spacing: 4) {
+            Text(["1st", "2nd", "3rd", "4th"][rank]).font(.caption.bold())
+              .foregroundStyle(rank == 0 ? TennisTheme.accent : .secondary)
+            Text(names[rank]).font(.caption.weight(.semibold))
+              .multilineTextAlignment(.center).lineLimit(3)
+            if rank == 3 {
+              Image(systemName:"hands.clap.fill").font(.caption)
+                .accessibilityLabel("Applauding the medalists")
+            }
+          }.frame(maxWidth: .infinity)
+        }
+      }
+    }.padding(.bottom, 10)
+  }
+}
+
+private struct PodiumCourt: UIViewRepresentable {
+  static let order = [1, 0, 2, 3]
+  let models: [AthleteModel]
+  let moving: Bool
+
+  func makeUIView(context: Context) -> Stage { Stage(models: models) }
+  func updateUIView(_ view: Stage, context: Context) { view.animate(moving) }
+  static func dismantleUIView(_ view: Stage, coordinator: ()) {
+    view.animate(false)
+    view.scene.anchors.removeAll()
+  }
+
+  @MainActor final class Stage: ARView {
+    private let players: [ReplayAthlete]
+    private let camera = PerspectiveCamera()
+    private var subscription: Cancellable?
+    private var elapsed = 0.0
+    private var renderedAt = 0.0
+
+    init(models: [AthleteModel]) {
+      let ball = MeshResource.generateSphere(radius: 1)
+      players = models.map { ReplayAthlete(side:0, sphere:ball, shadow:CourtReplayView.shadowStamp(),
+                                         kitOverride:AthleteKit.tour($0)) }
+      super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
+      isOpaque = false
+      isUserInteractionEnabled = false
+      backgroundColor = .clear
+      environment.background = .color(.clear)
+      renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])
+      let anchor = AnchorEntity(world:.zero)
+      scene.addAnchor(anchor)
+      anchor.addChild(camera)
+      lightPortrait(anchor)
+      let heights: [Float] = [0.48,0.31,0.19,0]
+      let colors: [UIColor] = [
+        UIColor(red:0.78,green:0.56,blue:0.18,alpha:1),
+        UIColor(red:0.53,green:0.62,blue:0.67,alpha:1),
+        UIColor(red:0.61,green:0.36,blue:0.23,alpha:1)
+      ]
+      for (column, rank) in PodiumCourt.order.enumerated() {
+        let x = 1.44-Float(column)*0.96
+        let y = heights[rank]
+        if rank < 3 {
+          let box = ModelEntity(mesh:.generateBox(size:[0.91,y,0.87],cornerRadius:0.03),
+            materials:[SimpleMaterial(color:colors[rank],roughness:0.50,isMetallic:false)])
+          box.position = [x,y/2,0]
+          anchor.addChild(box)
+        }
+        let player = players[rank]
+        player.root.position = [x,y,0]
+        player.setRacketVisible(false)
+        if rank == 3 { player.root.orientation = simd_quatf(angle:-0.52,axis:[0,1,0]) }
+        anchor.addChild(player.root)
+      }
+      camera.camera.fieldOfViewInDegrees = 33
+      if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
+      pose(moving:false)
+    }
+
+    @available(*, unavailable) required init(frame: CGRect) { fatalError() }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard !bounds.isEmpty else { return }
+      let distance = max(4.65, 7.75/Float(bounds.width/bounds.height))
+      camera.look(at:[0,1.19,0],from:[0,1.43,-distance],relativeTo:nil)
+    }
+
+    func animate(_ moving: Bool) {
+      if moving, subscription == nil {
+        subscription = scene.subscribe(to:SceneEvents.Update.self) { [weak self] frame in
+          guard let self else { return }
+          elapsed += min(0.10,frame.deltaTime)
+          if elapsed-renderedAt >= 1.0/24 {
+            pose(moving:true)
+            renderedAt = elapsed
+          }
+        }
+      } else if !moving {
+        subscription?.cancel()
+        subscription = nil
+        pose(moving:false)
+      }
+    }
+
+    private func pose(moving: Bool) {
+      for (rank,player) in players.enumerated() {
+        let t = Float(elapsed) + Float(rank)*0.57
+        var stance = moving || rank == 3 ? LobbyPose.applauding(time: moving ? t : 0.12, cheer:rank == 3) : LobbyPose.standing()
+        stance.applyBreeze(at:elapsed,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
+        player.draw(stance)
       }
     }
   }

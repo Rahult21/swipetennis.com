@@ -18,6 +18,7 @@ struct CupHubView: View {
   @State private var invite = ""
   @State private var level: CupLevel = .medium
   @State private var size = 4
+  @State private var format: CupFormat = .elimination
   @State private var surface: CourtSurface = .hard
   @State private var court: CupCourt?
   @State private var leaving = false
@@ -53,7 +54,7 @@ struct CupHubView: View {
               .accessibilityIdentifier("joinCup")
           } header: { Text("Got an invite?") }
           Section("Tour") {
-            Button("Find an ST opponent") { Task { await cups.find(account,weekly:false,name:name) } }
+            Button("Find an STR opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
             NavigationLink("Career and trophies") { TourCareerView() }
           }.disabled(cups.busy)
@@ -61,13 +62,14 @@ struct CupHubView: View {
             DisclosureGroup("Create a cup", isExpanded: $showingCreate) {
               TextField("Cup name", text: $title).onChange(of: title) { _, value in title = String(value.prefix(24)) }
               Picker("Draw size", selection: $size) { Text("4 players").tag(4); Text("8 players").tag(8) }
+              if size == 4 { CupFormatPicker(format: $format) }
               Picker("Surface", selection: $surface) {
                 ForEach(CourtSurface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
               }
-              Text("AI opponents play near the entrants’ ST ratings.")
+              Text("AI opponents play near the entrants’ STR ratings.")
                 .font(.subheadline).foregroundStyle(.secondary)
               Button("Create cup") {
-                Task { await cups.create(account, title: title, name: name, level: level, surface: surface, size: size) }
+                Task { await cups.create(account, title: title, name: name, level: level, surface: surface, size: size, format: format) }
               }.disabled(cups.busy).accessibilityIdentifier("createCup")
             }
           }
@@ -94,7 +96,7 @@ struct CupHubView: View {
         }
         Section {
           Text("First to seven points, win by two. Standard tennis, with no match powers. Cups have their own trophies and do not affect Coachability standings.")
-          Text("Human matches update ST ranking. AI matches never change ST. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
+          Text("Human matches update STR ranking. AI matches never change STR. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
           Text("Play together while the cup is open. Join or reconnect within 60 seconds of your opponent entering the court. Cups close after 24 hours.")
         }.font(.subheadline).foregroundStyle(.secondary)
       }
@@ -146,6 +148,7 @@ struct CupHubView: View {
         Spacer()
         Text("\(cup.surface.capitalized) court").foregroundStyle(.secondary)
       }
+      if cup.capacity == 4 { Text((cup.format ?? .elimination).title).font(.headline) }
       Text("First to 7 · Win by 2 · No powers").font(.subheadline).foregroundStyle(.secondary)
     }
     if cup.isLobby {
@@ -198,19 +201,31 @@ struct CupHubView: View {
               .font(.title2.bold()).multilineTextAlignment(.center)
             Text(champion.isBot ? "AI champion · Try another cup" : "Cup champion").foregroundStyle(.secondary)
           }.frame(maxWidth: .infinity).padding(.vertical, 12)
+          if let placement = cup.podium?.compactMap({ cup.player($0) }), placement.count == 4 {
+            podium(placement, in: cup)
+          }
         }
       } else if ["expired", "cancelled"].contains(cup.status) {
         Section { Label("Cup \(cup.status)", systemImage: "clock.badge.xmark") }
       }
-      ForEach(["quarter-", "semi-"], id: \.self) { prefix in
-        let round = cup.matches.filter { $0.id.hasPrefix(prefix) }
-        if !round.isEmpty {
-          Section(prefix == "quarter-" ? "Quarterfinals" : "Semifinals") { ForEach(round) { bracketMatch($0, cup: cup) } }
+      if cup.format == .roundRobin {
+        league(cup)
+      } else {
+        ForEach(["quarter-", "semi-"], id: \.self) { prefix in
+          let round = cup.matches.filter { $0.id.hasPrefix(prefix) }
+          if !round.isEmpty {
+            Section(prefix == "quarter-" ? "Quarterfinals" : "Semifinals") { ForEach(round) { bracketMatch($0, cup: cup) } }
+          }
         }
       }
-      Section("Final") {
-        if let final = cup.matches.first(where: { $0.id == "final" }) { bracketMatch(final, cup: cup) }
-        else { Text("The semifinal winners meet here.").foregroundStyle(.secondary) }
+      Section(cup.format == nil ? "Final" : "Medal matches") {
+        if let final = cup.matches.first(where: { $0.id == "final" }) {
+          bracketMatch(final, cup: cup)
+          if let bronze = cup.matches.first(where: { $0.id == "bronze" }) { bracketMatch(bronze, cup: cup) }
+        } else {
+          Text(cup.format == .roundRobin ? "The standings set the medal matches after Round 3." : "The semifinal winners meet in the final.")
+            .foregroundStyle(.secondary)
+        }
       }
       if let identity = account.identity, let next = cup.nextMatch(for: identity.userID) {
         Section {
@@ -220,7 +235,7 @@ struct CupHubView: View {
         } footer: { Text("Enter the court together. A missing player has 60 seconds to join or reconnect.") }
       } else if cup.status == "playing" {
         Section {
-          Text(cup.matches.contains(where: { $0.complete && $0.playerIDs.contains(account.identity?.userID ?? "") && $0.winnerID != account.identity?.userID })
+          Text(cup.format != nil ? "Waiting for the other matches to finish. The draw updates automatically." : cup.matches.contains(where: { $0.complete && $0.playerIDs.contains(account.identity?.userID ?? "") && $0.winnerID != account.identity?.userID })
             ? "Your run ends here. Follow the draw to see who takes the trophy."
             : "Waiting for the other semifinal to finish. The draw updates automatically.")
             .foregroundStyle(.secondary)
@@ -229,6 +244,32 @@ struct CupHubView: View {
     }
     if !cup.isClosed { Section { Button("Leave cup", role: .destructive) { leaving = true } } }
   }
+  private func league(_ cup: QuickCup) -> some View {
+    Group {
+      if let rows = cup.standings {
+        Section {
+          ForEach(Array(rows.enumerated()), id: \.element.id) { offset, row in
+            if let player = cup.player(row.id) {
+              LabeledContent("\(offset + 1). \(player.name)", value: "\(row.wins)–\(row.losses)")
+            }
+          }
+        } header: { Text("Round-robin standings") }
+        footer: { Text("Ties use head-to-head for two players, then point differential and points won.") }
+      }
+      ForEach(1...3, id: \.self) { round in
+        let games = cup.matches.filter { $0.id.hasPrefix("round-\(round)-") }
+        if !games.isEmpty { Section("Round \(round)") { ForEach(games) { bracketMatch($0, cup: cup) } } }
+      }
+    }
+  }
+
+  private func podium(_ placement: [CupPlayer], in cup: QuickCup) -> some View {
+    let defaults: [AthleteModel] = [.woman, .man, .mara, .ilan]
+    let models = placement.enumerated().map { i, player in cup.avatar(for: player) ?? defaults[i] }
+    return CupPodiumView(names: placement.map(\.name), models: models)
+      .accessibilityIdentifier("cupPodium")
+  }
+
   private func bracketMatch(_ match: CupMatch, cup: QuickCup) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       Text(match.title).font(.subheadline).foregroundStyle(.secondary)
@@ -238,7 +279,7 @@ struct CupHubView: View {
             Image(systemName: player.isBot ? "cpu" : "person.fill").foregroundStyle(TennisTheme.accent)
             VStack(alignment: .leading, spacing: 2) {
               Text(player.name).fontWeight(match.winnerID == id ? .bold : .regular)
-              if player.isBot { Text("\(player.botST.map { "ST " + $0.formatted() } ?? cup.level.title) AI · \(player.botStyle.rawValue)").font(.caption).foregroundStyle(.secondary) }
+              if player.isBot { Text("\(player.botST.map { "STR " + $0.formatted() } ?? cup.level.title) AI · \(player.botStyle.rawValue)").font(.caption).foregroundStyle(.secondary) }
               else {
                 Text(match.ratingChanges?.first(where: { $0.userID == id })?.summary ?? (player.stRating ?? STRating()).label)
                   .font(.caption).foregroundStyle(.secondary)
@@ -257,6 +298,17 @@ struct CupHubView: View {
         Text(reason == "simulated" ? "AI match simulated" : "Won by \(reason)").font(.caption).foregroundStyle(.secondary)
       } else if match.status == "live" { Text("On court").font(.caption).foregroundStyle(TennisTheme.accent) }
     }.padding(.vertical, 5)
+  }
+}
+
+struct CupFormatPicker: View {
+  @Binding var format: CupFormat
+
+  var body: some View {
+    Picker("Tournament format", selection: $format) {
+      ForEach(CupFormat.allCases, id: \.self) { Text($0.title).tag($0) }
+    }.accessibilityIdentifier("cupFormat")
+    Text(format.explanation).font(.footnote).foregroundStyle(.secondary)
   }
 }
 
@@ -317,7 +369,7 @@ struct CupMatchView: View {
             Text("\(result.score[session.side])–\(result.score[1 - session.side])\(result.reason == "disconnect" ? " · Disconnection" : result.reason == "forfeit" ? " · Forfeit" : "")")
             if let change = result.ratingChanges?.first(where: { $0.userID == gamePlayerID }) {
               Text(change.summary).font(.headline)
-            } else if !game.settings.local { Text("AI match · ST unchanged").font(.subheadline) }
+            } else if !game.settings.local { Text("AI match · STR unchanged").font(.subheadline) }
             replayButton
             if result.reason == "played", let requestRematch {
               Button("Rematch") {
@@ -482,16 +534,16 @@ private struct TourCareerView: View {
           }.onChange(of:emblem) { _, value in UserDefaults.standard.set(value,forKey:preference) }
           Text("Earn the star after three human matches and the trophy emblem with your first cup.").font(.caption)
         }
-        Section("Recent ST results") {
+        Section("Recent STR results") {
           if c.trend.count >= 2 {
             Chart(Array(c.trend.enumerated()),id:\.offset) { i, sample in
-              LineMark(x:.value("Match",i+1),y:.value("ST",sample.rating))
+              LineMark(x:.value("Match",i+1),y:.value("STR",sample.rating))
                 .symbol(.circle)
-            }.chartYScale(domain:1...10).frame(height:140).accessibilityLabel("ST over the last \(c.trend.count) ranked matches")
+            }.chartYScale(domain:1...10).frame(height:140).accessibilityLabel("STR over the last \(c.trend.count) ranked matches")
           }
           if c.trend.isEmpty { Text("Complete a human match to see your first result.") }
           ForEach(Array(c.trend.suffix(10).reversed().enumerated()),id:\.offset) { _, sample in
-            LabeledContent(Date(timeIntervalSince1970:sample.time/1000).formatted(date:.abbreviated,time:.shortened),value:"ST " + sample.rating.formatted())
+            LabeledContent(Date(timeIntervalSince1970:sample.time/1000).formatted(date:.abbreviated,time:.shortened),value:"STR " + sample.rating.formatted())
           }
         }
         Section("Head to head") {

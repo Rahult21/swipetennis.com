@@ -1,5 +1,5 @@
 import {digest,randomToken} from './apple-auth.mjs';
-import {cupError} from './cup-rules.mjs';
+import {cupError,tournamentFormat} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
 
 const day = 86400000;
@@ -226,10 +226,11 @@ async function openDraw(db, club, actor, data, now, room) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const code = Array.from({length:8},(_,i)=>alphabet[parseInt(hex.slice(i*2,i*2+2),16)%32]).join('');
   const size = challenge ? 2 : (data.size === 8 ? 8 : 4);
+  const format = tournamentFormat(size, data.format);
   const surface = data.surface ?? 'hard';
   if (!['hard','clay','grass'].includes(surface)) throw cupError(400,'Choose a court surface.');
   await registerDraw(db,{code,clubID:club.id,host:actor,opponent,kind:challenge?'challenge':'tournament',title,now});
-  const response = await room(code,'/create',{code,clubID:club.id,title,size,surface,level:'medium',adaptive:true,
+  const response = await room(code,'/create',{code,clubID:club.id,title,size,format,avatar:data.avatar,surface,level:'medium',adaptive:true,
     restrictedTo:challenge ? [actor,opponent] : undefined});
   const cup = await response.json();
   if (!response.ok) throw cupError(response.status,cup.error ?? 'Could not open the draw.');

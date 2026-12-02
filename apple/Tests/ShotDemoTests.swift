@@ -95,6 +95,24 @@ final class ShotDemoTests: XCTestCase {
     }
   }
 
+  func testQuickStartGradesAimingOverlapAndWaitsUntilTheDragEnds() throws {
+    for (offset, passed) in [(0.70, true), (0.85, false)] {
+      var game = PracticeEngine(settings: .init())
+      game.beginShotDemo(.serveWide, attempt: 0, demonstration: false, quickStart: true)
+      let goal = try XCTUnwrap(game.demo?.target)
+      let aim = Vec(x: goal.x + offset, y: goal.y)
+      XCTAssertEqual(ServeLessonTarget.accepts(blue: aim, mint: goal), passed)
+      game.aimServe(at: aim, side: 0, finished: false)
+      for _ in 0..<240 { game.step(1/120) }
+      XCTAssertNil(game.servePreparation?.tossElapsed)
+      game.aimServe(at: aim, side: 0)
+      for _ in 0..<120 where game.servePreparation?.acceptsSwing != true { game.step(1/120) }
+      game.swingAtTestToss(0, length: 115)
+      finish(&game)
+      XCTAssertEqual(try XCTUnwrap(game.demo?.result).success, passed)
+    }
+  }
+
   func testWrongGestureDirectionAndMissingFollowThroughCannotPass() throws {
     for lesson in [DemoLesson.crosscourt, .centerLob, .approachVolley] {
       var engine = PracticeEngine(settings: .init())

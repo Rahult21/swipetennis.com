@@ -10,7 +10,7 @@ struct STRating: Codable, Equatable {
   var label: String { Self.label(points, tentative: tentative) }
   static func label(_ points: Double, tentative: Bool) -> String {
     let number = points.formatted(.number.precision(.fractionLength(0...2)))
-    return "ST \(number)\(tentative ? "t" : "")"
+    return "STR \(number)\(tentative ? "t" : "")"
   }
 }
 struct STRatingChange: Codable {
@@ -33,6 +33,22 @@ enum CupLevel: String, Codable, CaseIterable, Identifiable {
   var difficulty: Difficulty { self == .easy ? .easy : self == .medium ? .medium : .tough }
   init(_ difficulty: Difficulty) { self = difficulty == .easy ? .easy : difficulty == .medium ? .medium : .hard }
 }
+enum CupFormat: String, Codable, CaseIterable {
+  case elimination, roundRobin
+  var title: String { self == .elimination ? "Elimination" : "Round Robin" }
+  var explanation: String {
+    switch self {
+    case .elimination: "Semifinal winners play for the title. The other two play for third place."
+    case .roundRobin: "Everyone plays everyone once. The top two play for the title and the other two play for third place."
+    }
+  }
+}
+
+struct CupStanding: Codable, Identifiable {
+  let id: String
+  let wins, losses, differential: Int
+}
+
 struct CupPlayer: Codable, Identifiable {
   let id: String
   let name: String
@@ -42,6 +58,7 @@ struct CupPlayer: Codable, Identifiable {
   var botST: Double?
   var style: String?
   var stRating: STRating?
+  var avatar: String?
   var isBot: Bool { kind == "bot" }
   var botStyle: BotStyle {
     switch style {
@@ -63,7 +80,16 @@ struct CupMatch: Codable, Identifiable {
   let reason: String?
   var rematchRequestedBy: String?
   var ratingChanges: [STRatingChange]?
-  var title: String { id == "final" ? "Final" : id.hasPrefix("quarter-") ? "Quarterfinal " + id.suffix(1) : "Semifinal " + id.suffix(1) }
+  static func title(for id: String) -> String {
+    if id == "final" { return "Final" }
+    if id == "bronze" { return "Third-place match" }
+    if id.hasPrefix("round-") {
+      let pieces = id.split(separator: "-")
+      if pieces.count == 3 { return "Round \(pieces[1]) · Match \(pieces[2])" }
+    }
+    return (id.hasPrefix("quarter-") ? "Quarterfinal " : "Semifinal ") + id.suffix(1)
+  }
+  var title: String { Self.title(for: id) }
   var complete: Bool { status == "complete" }
 }
 struct QuickCup: Codable, Identifiable {
@@ -74,6 +100,9 @@ struct QuickCup: Codable, Identifiable {
   var adaptive: Bool?
   var eventWeek: Double?
   var clubID: String?
+  var format: CupFormat?
+  var standings: [CupStanding]?
+  var podium: [String]?
   var capacity: Int { size ?? 4 }
   let hostID: String
   let status: String
@@ -91,6 +120,13 @@ struct QuickCup: Codable, Identifiable {
   var isClosed: Bool { ["complete", "cancelled", "expired"].contains(status) }
   var surfaceValue: CourtSurface { surface == "grass" ? .grass : surface == "clay" ? .clay : .hard }
   func player(_ id: String?) -> CupPlayer? { participants.first { $0.id == id } }
+  func avatar(for player: CupPlayer) -> AthleteModel? {
+    if !player.isBot { return player.avatar.flatMap(AthleteModel.init(rawValue:)) }
+    let candidates = AthleteModel.allCases.filter { $0.playStyle.baseStyle == player.botStyle }
+    guard !candidates.isEmpty else { return nil }
+    let index = player.id.utf8.reduce(0) { ($0 * 31 + Int($1)) % candidates.count }
+    return candidates[index]
+  }
   func nextMatch(for userID: String) -> CupMatch? {
     guard status == "playing" else { return nil }
     return matches.first { !$0.complete && $0.playerIDs.contains(userID) }

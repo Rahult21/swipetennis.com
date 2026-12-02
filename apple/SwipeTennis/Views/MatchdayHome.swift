@@ -90,6 +90,8 @@ struct HomeView: View {
           VStack(alignment: .leading, spacing: 14) {
             ShotDemoLink()
             Divider()
+            warmup
+            Divider()
             CourtGuideCard()
             Divider()
             CoachRulesCard()
@@ -160,11 +162,11 @@ struct HomeView: View {
         Image("MatchdayClay").resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
         if visible && phase == .active && courtOnscreen && route == nil && !configuringMatch && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
-          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion).id(athlete).allowsHitTesting(false)
+          MatchdayPlayer(model: athlete, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0).id(athlete).allowsHitTesting(false)
         }
       }.frame(width: geo.size.width, height: geo.size.height)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Signing tennis balls")
+        .accessibilityLabel("Clubhouse player animation")
         .accessibilityValue(account.profile?.displayName ?? athlete.displayName)
         .accessibilityIdentifier("homeAthlete")
         .onChange(of: geo.frame(in: .named("lobbyScroll")).maxY > 0, initial: true) { _, value in courtOnscreen = value }
@@ -172,17 +174,16 @@ struct HomeView: View {
   }
 
   @ViewBuilder private var accessibleTools: some View {
-    VStack(alignment: .leading, spacing: 4) {
+    HStack(spacing: 8) {
       NavigationLink { ClubsView() } label: { tool("Your Clubs", "person.3.fill") }
         .accessibilityIdentifier("yourClubs")
       outfits
-      warmup
     }
   }
   private func tool(_ title: String, _ symbol: String) -> some View {
     HStack(spacing: 5) {
       Image(systemName: symbol).foregroundStyle(lime)
-      Text(title)
+      Text(title).lineLimit(1).minimumScaleFactor(0.8)
     }.font(.caption.bold()).padding(.horizontal, 9).frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
       .foregroundStyle(.white).background(felt.opacity(0.92), in: Capsule())
   }
@@ -191,8 +192,8 @@ struct HomeView: View {
       .accessibilityIdentifier("matchdayWarmup")
   }
   private var outfits: some View {
-    NavigationLink { LockerRoom() } label: { tool("Avatar", "person.crop.rectangle") }
-      .accessibilityLabel("Avatar").accessibilityIdentifier("playerOutfits")
+    NavigationLink { LockerRoom() } label: { tool("Avatars", "person.crop.rectangle") }
+      .accessibilityLabel("Avatars").accessibilityIdentifier("playerOutfits")
   }
   private var play: some View {
     HStack(spacing: 5) {

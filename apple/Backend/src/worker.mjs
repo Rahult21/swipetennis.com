@@ -2,7 +2,7 @@ import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
 import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntries} from './rules.mjs';
 import {career, findDraw, rematchDraw} from './tour.mjs';
 import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from './clubs.mjs';
-import {validCode} from './cup-rules.mjs';
+import {validCode, matchSocket} from './cup-rules.mjs';
 import {ratingFor, tentativeMatches, ratingAlgorithm} from './st-ratings.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
@@ -62,7 +62,7 @@ export default {
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
       if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 2});
-      if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true,
+      if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
         stRankings: true, stTentativeMatches: tentativeMatches, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
       const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);
@@ -119,7 +119,7 @@ export default {
           const code = Array.from({length: 8}, (_, i) => alphabet[parseInt(seed.slice(i * 2, i * 2 + 2), 16) % alphabet.length]).join('');
           const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM cup_memberships WHERE user_id=? AND joined_at>?').bind(account.id, Date.now() - 86400000).first();
           if (count.n >= 20) throw fail(429, 'You have joined twenty cups today. Try again tomorrow.');
-          const response = await roomRequest(code, '/create', {level:data.level, surface:data.surface, title:data.title, name:data.name, size:modern && data.size === 8 ? 8 : 4, adaptive:data.adaptive === true, code});
+          const response = await roomRequest(code, '/create', {level:data.level, surface:data.surface, title:data.title, name:data.name, format:data.format, avatar:data.avatar, size:modern && data.size === 8 ? 8 : 4, adaptive:data.adaptive === true, code});
           if (response.ok) await env.DB.prepare('INSERT OR IGNORE INTO cup_memberships VALUES(?,?,?)').bind(account.id, code, Date.now()).run();
           return response;
         }
@@ -127,7 +127,7 @@ export default {
         if (!route || !validCode(route[1])) throw fail(404, 'Check the eight-character invite code.');
         const action = route[2] ?? '/';
         const write = ['/join', '/ready', '/start', '/leave'].includes(action);
-        if (!write && action !== '/' && !/^\/matches\/(quarter-[1-4]|semi-[12]|final)\/socket$/.test(action)) throw fail(404, 'Not found');
+        if (!write && action !== '/' && !matchSocket.test(action)) throw fail(404, 'Not found');
         if ((write && request.method !== 'POST') || (!write && request.method !== 'GET')) throw fail(405, 'Method not allowed');
         const isClubDraw = await checkClubDrawAccess(env.DB, route[1], account.id);
         const response = await roomRequest(route[1], action, write ? {...await body(request),clientVersion:modern ? 3 : 2} : undefined);

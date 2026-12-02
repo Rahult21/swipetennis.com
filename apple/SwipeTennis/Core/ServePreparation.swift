@@ -206,7 +206,7 @@ extension PracticeEngine {
     if moved || !serve.pickedBlue || serve.tuningDeadline == nil {
       servePreparation?.tuningDeadline = serve.elapsed + 0.5
     }
-    servePreparation?.pickedBlue = true
+    servePreparation?.pickedBlue = demo?.quickStart != true || finished
     if moved {
       if side == 0 { demo?.serveAdjusted = true }
       servePreparation?.requested = false

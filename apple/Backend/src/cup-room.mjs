@@ -1,4 +1,4 @@
-import {completedScore, cupError, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
+import {completedScore, cupError, matchSocket, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
 
@@ -177,7 +177,7 @@ export class CupRoom {
           for (const ws of this.sockets().filter(ws => ws.deserializeAttachment().userID === user.id)) ws.close(1000, 'Left cup');
           await this.announce();
         } else {
-          const socketRoute = path.match(/^\/matches\/(quarter-[1-4]|semi-[12]|final)\/socket$/);
+          const socketRoute = path.match(matchSocket);
           if (!socketRoute || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw cupError(404, 'Not found');
           const game = this.cup.matches.find(m => m.id === socketRoute[1]);
           if (!game?.playerIDs.includes(user.id)) throw cupError(403, 'This match belongs to other players.');

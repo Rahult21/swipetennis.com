@@ -18,7 +18,7 @@ export function eligibleSTMatch(cup, game) {
 
 // UTR-inspired performance scoring, not the official UTR formula: use the share
 // of tiebreak POINTS won (not tennis games) against the expected share. A close
-// loss to a stronger player can improve ST; an underperforming win can lower it.
+// loss to a stronger player can improve STR; an underperforming win can lower it.
 // Read both ratings and apply both changes inside ONE D1 transaction. No read/modify
 // race between simultaneous cups; an already-applied receipt changes neither player.
 export async function settleSTMatch(db, cup, game) {

@@ -859,11 +859,16 @@ import SwiftUI
     }
     if let goal = engine.demo?.target, engine.phase == .serving {
       targetRing.isHidden = false
+      let placed = engine.demo?.quickStart == true && engine.servePreparation.map {
+        ServeLessonTarget.accepts(blue: $0.target, mint: goal)
+      } == true
       targetRing.strokeColor = .systemMint
-      targetRing.setScale(1.4)
-      placeRing(targetRing, at: goal, radius: 0.6)
+      targetRing.fillColor = placed ? .systemMint.withAlphaComponent(0.24) : .clear
+      targetRing.setScale(1)
+      placeRing(targetRing, at: goal, radius: ServeLessonTarget.mintRadius)
     } else if let demo = engine.demo, demo.lesson == .recoverySplit, demo.stage == .rallyRecovery,
       demo.bounceWindowOpen, demo.result == nil, let landing = engine.flight?.landing {
+      targetRing.fillColor = .clear
       placeRing(targetRing, at: landing, radius: 0.6)
       targetRing.strokeColor = .systemMint
       targetRing.setScale(1.4)
@@ -872,16 +877,17 @@ import SwiftUI
       let side = aimPreview?.cue.side ?? controlledSide ?? (engine.settings.local ? 1-(engine.flight?.hitter ?? 1) : 0)
       let preview = aimPreview.flatMap { $0.epoch == engine.shotGestureEpoch(side) ? $0.cue.landing : nil }
       let aim = preview ?? engine.players[side].aim
+      targetRing.fillColor = .clear
       targetRing.strokeColor = .systemPurple
       targetRing.isHidden = !engine.canChooseShot(side) || aim == nil
       if let aim { targetRing.setScale(1); placeRing(targetRing, at: aim, radius: 0.60) }
     }
     let serveInFlight = engine.phase == .live && engine.flight?.serve == true && (engine.flight?.progress ?? 1) < 0.8
     serveRing.isHidden = !visualAids.blue || (engine.phase != .serving && !serveInFlight)
-    if serveInFlight, let flight = engine.flight { placeRing(serveRing, at: flight.servePlacement ?? flight.serveAim ?? flight.landing, radius: 0.58) }
+    if serveInFlight, let flight = engine.flight { placeRing(serveRing, at: flight.servePlacement ?? flight.serveAim ?? flight.landing, radius: ServeLessonTarget.blueRadius) }
     servePath.isHidden = !visualAids.blue || !visualAids.yellow || engine.phase != .serving || engine.servePreparation?.swingCommitted != true
     if engine.phase == .serving, let serve = engine.servePreparation {
-      placeRing(serveRing, at: serve.target, radius: 0.58)
+      placeRing(serveRing, at: serve.target, radius: ServeLessonTarget.blueRadius)
       serveRing.alpha = serve.isTossing ? 1 : 0.85
       let line = CGMutablePath()
       line.move(to: project(serve.intendedLanding))
@@ -1253,7 +1259,8 @@ import SwiftUI
     for touch in touches {
       let p = unproject(touch.location(in: self))
       if (controlledSide == nil || controlledSide == engine.scoring.server), engine.humanServing, let serve = engine.servePreparation,
-        p.distance(to: serve.target) <= 1.1 || (serve.server == 0 ? p.y > PracticeEngine.net : p.y < PracticeEngine.net) {
+        (!serve.isTossing && engine.demo?.quickStart == true)
+          || p.distance(to: serve.target) <= 1.1 || (serve.server == 0 ? p.y > PracticeEngine.net : p.y < PracticeEngine.net) {
         serveTouches[touch] = ServeTouch(start:touch.location(in:self),startCourt:p,initialTarget:serve.destination,relative:p.distance(to:serve.target)>1.1, tossID:serve.tossID, lastAimPoint:touch.location(in:self))
         continue
       }

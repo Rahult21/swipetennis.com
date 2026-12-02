@@ -186,6 +186,21 @@ enum DemoPace {
   }
 }
 
+enum ServeLessonTarget {
+  static let blueRadius = 0.58
+  static let mintRadius = 0.84
+
+  static func accepts(blue: Vec, mint: Vec) -> Bool {
+    let d = blue.distance(to: mint), r = blueRadius, R = mintRadius
+    if d <= R - r { return true }
+    if d >= R + r { return false }
+    let a = acos(clamp((d*d+r*r-R*R)/(2*d*r), -1, 1))
+    let b = acos(clamp((d*d+R*R-r*r)/(2*d*R), -1, 1))
+    let area = r*r*a + R*R*b - d*r*sin(a)
+    return area >= .pi*r*r/2
+  }
+}
+
 enum DemoStage { case receive, rallyRecovery, approachFlight, volleyReceive, finishFlight }
 struct ShotDemoRun {
   static let exchangesPerAttempt = 4
@@ -193,6 +208,7 @@ struct ShotDemoRun {
   let id = UUID()
   let demonstration: Bool
   let attempt: Int
+  var quickStart = false
   var stage: DemoStage = .receive
   var stageTime = 0.0
   var chosenShot: ShotKind?
@@ -229,17 +245,17 @@ struct ShotDemoRun {
 }
 
 extension PracticeEngine {
-  mutating func beginShotDemo(_ lesson: DemoLesson, attempt: Int, demonstration: Bool) {
+  mutating func beginShotDemo(_ lesson: DemoLesson, attempt: Int, demonstration: Bool, quickStart: Bool = false) {
     self = PracticeEngine(settings: .init(difficulty: .easy, surface: .hard, allCourtTraining: false, playerName: settings.playerName))
-    let run = ShotDemoRun(lesson: lesson, demonstration: demonstration, attempt: attempt)
+    let run = ShotDemoRun(lesson: lesson, demonstration: demonstration, attempt: attempt, quickStart: quickStart)
     if lesson.placement != nil || lesson.isReturn {
       scoring = PracticeScore(format: .tennis, firstServer: lesson.placement == nil ? 1 : 0)
       start(random: { 0.5 })
       demo = run
       if let placement = lesson.placement {
-        let target = ServeGeometry.target(placement, from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true)
+        let target = ServeGeometry.target(placement, from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true, leftHanded: athleteModel(0).leftHanded)
         let initial = ServeGeometry.target(placement == .body ? .wide : .body,
-          from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true)
+          from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true, leftHanded: athleteModel(0).leftHanded)
         servePreparation?.target = initial
         servePreparation?.destination = initial
         demo?.target = target
@@ -298,8 +314,14 @@ extension PracticeEngine {
         demo?.stage = .finishFlight
         demo?.stageTime = 0
         if demo?.serveAdjusted != true { demo?.failure = "Drag blue to choose your serve placement first." }
-        else if let target = demo?.target, flight!.landing.distance(to: target) > 0.5 {
-          demo?.failure = "Bring the center of blue into the mint target before serving."
+        else if let target = demo?.target, let shot = flight {
+          if demo?.quickStart == true {
+            if !ServeLessonTarget.accepts(blue: shot.servePlacement ?? shot.landing, mint: target) {
+              demo?.failure = "Move blue until at least half of it overlaps mint, then serve."
+            }
+          } else if shot.landing.distance(to: target) > 0.5 {
+            demo?.failure = "Bring the center of blue into the mint target before serving."
+          }
         }
       }
       return

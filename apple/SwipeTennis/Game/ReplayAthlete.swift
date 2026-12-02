@@ -35,6 +35,12 @@ import UIKit
   }
   func setRacketVisible(_ visible: Bool) { racket.isEnabled = visible }
 
+  func stringContact(above: Bool) -> CourtPoint3D {
+    let normal = racket.orientation.act([0,0,1])
+    let sign: Float = (normal.y >= 0) == above ? 1 : -1
+    return racket.position + racket.orientation.act([0,0.49,0]) + normal * (sign * 0.034)
+  }
+
   func draw(_ p: AthletePose, handshake: Bool = false) {
     athlete?.pose(p,handshake:handshake)
     fallback?.draw(p,handshake:handshake)
