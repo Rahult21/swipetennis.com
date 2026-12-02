@@ -57,14 +57,33 @@ private struct LaunchArtwork: View {
   var body: some View {
     GeometryReader { proxy in
       let size = proxy.size
-      let landscape = size.width > size.height
+      let aspect = size.width / max(1, size.height)
+      let landscape = aspect > 1
       let original = landscape ? "CourtLaunchLandscape.jpg" : "CourtLaunchPortrait.jpg"
-      let alternate = portrait == .alternate ? UIImage(named: "CourtLaunchAlternate.png") : nil
+      let alternateName = landscape ? "CourtLaunchAlternateLandscape.png"
+        : aspect >= 0.67 ? "CourtLaunchAlternate.png" : "CourtLaunchAlternatePortrait.png"
+      let alternate = portrait == .alternate ? UIImage(named: alternateName) : nil
       if let image = alternate ?? UIImage(named: original) {
-        Image(uiImage: image)
-          .resizable()
-          .aspectRatio(contentMode: alternate == nil ? .fill : .fit)
-          .frame(width: size.width, height: size.height)
+        let imageAspect = image.size.width / image.size.height
+        // In tablet and split-screen windows, extend the artwork behind the
+        // composition when filling the window would cut away a court.
+        let extendEdges = alternate != nil && min(aspect / imageAspect, imageAspect / aspect) < 0.90
+        ZStack {
+          if extendEdges {
+            Image(uiImage: image)
+              .resizable()
+              .scaledToFill()
+              .frame(width: size.width, height: size.height)
+              .scaleEffect(1.2)
+              .blur(radius: min(size.width, size.height) * 0.045)
+              .clipped()
+          }
+          Image(uiImage: image)
+            .resizable()
+            .aspectRatio(contentMode: extendEdges ? .fit : .fill)
+            .frame(width: size.width, height: size.height,
+                   alignment: alternate != nil && landscape && aspect > imageAspect ? .top : .center)
+        }
       }
     }
     .background(Color(red: 0.035, green: 0.11, blue: 0.085))
