@@ -13,10 +13,6 @@
                         <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView userInteractionEnabled="NO" clipsSubviews="YES" contentMode="scaleAspectFill" image="CourtLaunchPortrait.jpg" translatesAutoresizingMaskIntoConstraints="NO" id="Lau-Img-001">
-                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
-                                <variation key="heightClass=compact" image="CourtLaunchLandscape.jpg"/>
-                            </imageView>
                             <progressView opaque="NO" contentMode="scaleToFill" verticalHuggingPriority="750" tag="1" translatesAutoresizingMaskIntoConstraints="NO" id="Lau-Bar-001">
                                 <rect key="frame" x="148.5" y="800" width="96" height="4"/>
                                 <color key="progressTintColor" red="0.83" green="0.96" blue="0.34" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
@@ -24,11 +20,8 @@
                                 <constraints><constraint firstAttribute="width" constant="96" id="Bar-Wid-001"/></constraints>
                             </progressView>
                         </subviews>
+                        <color key="backgroundColor" red="0.035" green="0.11" blue="0.085" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
-                            <constraint firstItem="Lau-Img-001" firstAttribute="leading" secondItem="Lau-VW0-001" secondAttribute="leading" id="Art-Lea-001"/>
-                            <constraint firstItem="Lau-Img-001" firstAttribute="trailing" secondItem="Lau-VW0-001" secondAttribute="trailing" id="Art-Tra-001"/>
-                            <constraint firstItem="Lau-Img-001" firstAttribute="top" secondItem="Lau-VW0-001" secondAttribute="top" id="Art-Top-001"/>
-                            <constraint firstItem="Lau-Img-001" firstAttribute="bottom" secondItem="Lau-VW0-001" secondAttribute="bottom" id="Art-Bot-001"/>
                             <constraint firstItem="Lau-Bar-001" firstAttribute="centerX" secondItem="Lau-VW0-001" secondAttribute="centerX" id="Bar-Cen-001"/>
                             <constraint firstItem="Lau-VW0-001" firstAttribute="bottom" secondItem="Lau-Bar-001" secondAttribute="bottom" constant="48" id="Bar-Bot-001"/>
                         </constraints>
@@ -38,8 +31,4 @@
             </objects>
         </scene>
     </scenes>
-    <resources>
-        <image name="CourtLaunchPortrait.jpg" width="597" height="973"/>
-        <image name="CourtLaunchLandscape.jpg" width="1040" height="480"/>
-    </resources>
 </document>
