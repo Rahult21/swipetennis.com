@@ -1,4 +1,4 @@
-import {digest} from './apple-auth.mjs';
+import {digest,randomToken} from './apple-auth.mjs';
 import {cupError} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
 
@@ -39,7 +39,7 @@ async function directory(db, id, now) {
       FROM club_members m JOIN clubs c ON c.id=m.club_id
       LEFT JOIN club_draws d ON d.club_id=c.id
       LEFT JOIN club_matches h ON h.code=d.code AND h.reason IN ('played','simulated')
-      WHERE m.user_id=? GROUP BY c.id ORDER BY activity DESC,latestMatch DESC,c.name,c.id`, now - 30 * day, id),
+      WHERE m.user_id=? GROUP BY c.id ORDER BY m.joined_at DESC,activity DESC,latestMatch DESC,c.name,c.id`, now - 30 * day, id),
     rows(db, `SELECT ${clubFields} FROM clubs c JOIN club_admissions a ON a.club_id=c.id
       WHERE a.user_id=? AND a.kind='invite' ORDER BY a.created_at DESC`, id),
     rows(db, "SELECT club_id AS id FROM club_admissions WHERE user_id=? AND kind='request'", id),
@@ -84,6 +84,51 @@ async function admit(db, club, actor, target, kind, accept, now) {
   }
   return ok;
 }
+async function makeInviteLink(db, club, actor, now) {
+  const token = randomToken();
+  const expiresAt = now + 7 * day;
+  const results = await db.batch([
+    db.prepare('DELETE FROM club_invite_links WHERE expires_at<=?').bind(now),
+    db.prepare(`INSERT INTO club_invite_links(token_hash,club_id,issued_by,expires_at)
+      SELECT ?,id,admin_id,? FROM clubs WHERE id=? AND admin_id=?`)
+      .bind(await digest(token),expiresAt,club,actor)
+  ]);
+  if (!results[1].meta.changes) throw cupError(403,'Only the club admin can send an invitation link.');
+  return {token,expiresAt};
+}
+
+async function inviteLinkPreview(db, hash, actor, now) {
+  const row = await first(db, `SELECT ${clubFields},l.expires_at AS expiresAt,l.decided_by AS decidedBy,l.decision,
+    p.display_name AS displayName,u.email_mask AS alias,
+    (SELECT COUNT(*) FROM club_members WHERE club_id=c.id) AS memberCount,
+    EXISTS(SELECT 1 FROM club_members WHERE club_id=c.id AND user_id=?) AS isMember
+    FROM club_invite_links l JOIN clubs c ON c.id=l.club_id
+    JOIN users u ON u.id=c.admin_id LEFT JOIN player_profiles p ON p.user_id=c.admin_id
+    WHERE l.token_hash=?`,actor ?? null,hash);
+  if (!row || (row.decision && row.decidedBy!==actor) || (row.expiresAt<=now && !row.decision)) {
+    throw cupError(404,'This club invitation has expired or is no longer available.');
+  }
+  const {expiresAt,decision,isMember,memberCount,displayName,alias,decidedBy,...club} = row;
+  return {club,expiresAt,memberCount,adminName:personName({displayName,alias}),status:isMember?'member':(decision ?? 'pending')};
+}
+
+export async function clubInviteLink(db, token, actor, method, read, now=Date.now()) {
+  const hash = await digest(token);
+  if (method==='GET') return inviteLinkPreview(db,hash,actor,now);
+  if (method!=='POST') throw cupError(405,'Method not allowed.');
+  const body = await read();
+  if (typeof body?.accept!=='boolean') throw cupError(400,'Choose whether to accept or decline.');
+  const decision = body.accept ? 'accepted' : 'declined';
+  await db.prepare(`UPDATE club_invite_links SET decision=?,decided_by=?,decided_at=?
+    WHERE token_hash=? AND decision IS NULL AND expires_at>?
+    AND EXISTS(SELECT 1 FROM clubs WHERE id=club_id AND admin_id=issued_by)
+    AND NOT EXISTS(SELECT 1 FROM club_members WHERE club_id=club_invite_links.club_id AND user_id=?)`)
+    .bind(decision,actor,now,hash,now,actor).run();
+  const reply = await inviteLinkPreview(db,hash,actor,now);
+  if (reply.status !== 'member' && reply.status !== decision) throw cupError(409,'This invitation already has a response.');
+  return reply;
+}
+
 async function stats(db, club, now, start, week) {
   const seasonEnd = start == null ? now + 1 : new Date(start).setUTCMonth(new Date(start).getUTCMonth() + 3);
   const bounds = [club, start ?? 0, seasonEnd];
@@ -265,6 +310,7 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
     return ok;
   }
   if (club.adminID!==id) throw cupError(403,'Only the club admin can do that.');
+  if (method==='POST' && action==='invite-link') return makeInviteLink(db,clubID,id,now);
   if (method==='GET' && action==='players') {
     const term = field(url.searchParams.get('q'),'Search');
     const found = await rows(db,`SELECT ${personFields} FROM users u LEFT JOIN player_profiles p ON u.id=p.user_id

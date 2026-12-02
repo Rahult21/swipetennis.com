@@ -12,6 +12,10 @@ The Tour runs three ST divisions (below 4, 4 to below 7, and 7–10). Find an ST
 
 Signed-in players can administer one club and join multiple clubs. Public clubs accept requests, and private clubs use direct invitations. Existing invite-code clubs migrate as private. The migration picks a current member as admin because the old table did not record the creator.
 
+Club admins can create single-use invite links for public or private clubs. The app previews the club, location, admin and member count before the recipient signs in with Apple and accepts or declines. Links expire after seven days, and an admin transfer revokes pending links. Your Clubs lists the most recent membership first, with activity as a tiebreaker.
+
+For development-signed builds, `https://swipetennis.com/club/invite/TOKEN` offers an Open SwipeTennis button that opens the same invitation through the app’s URL scheme. To enable direct Universal Links in a future release, enable Associated Domains for the App ID, refresh the provisioning profile, and sign with `CODE_SIGN_ENTITLEMENTS=SwipeTennis/SwipeTennisUniversalLinks.entitlements`. The Worker serves the association file. Once direct opening has been verified and the App Store listing is live, set `CLUB_UNIVERSAL_LINKS_ENABLED=true` on the Worker to enable automatic iPhone App Store fallback. The download route looks up the listing by bundle ID, with `APP_STORE_ID` as an optional override for an unlisted release. Recipients reopen the original invitation after installing.
+
 Club draws reuse Quick Cup rooms, add a two-human minimum and keep a permanent match history even after the room expires. Standings and recaps use played human matches. Five matches qualify for the win–loss leaderboard, and calendar quarters (UTC) define seasons. The weekly recap starts on Monday (UTC). Player of the Week uses the sum of squared positive ST gaps for upset wins, with ratings captured when the players start each match.
 
 

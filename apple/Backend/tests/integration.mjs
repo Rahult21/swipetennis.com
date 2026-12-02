@@ -34,7 +34,7 @@ function point(sessionID, index, negative = false) {
     points: 99999}; // A forged client total must be ignored.
 }
 try {
-  assert.deepEqual(await api('/health'), {ok: true, rulesVersion: 3, clubsVersion: 1});
+  assert.deepEqual(await api('/health'), {ok: true, rulesVersion: 3, clubsVersion: 2});
   await api('/points', {method: 'POST', body: {points: []}, status: 401});
   const challenge = await api('/auth/challenge', {method: 'POST'});
   assert.equal(challenge.nonce.length, 64);

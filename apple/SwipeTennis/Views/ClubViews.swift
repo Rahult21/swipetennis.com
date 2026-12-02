@@ -302,6 +302,7 @@ private struct ClubView: View {
         }
       }
       Section("Invite players") {
+        ClubInviteSharing(club: detail.club).id(me)
         TextField("Player name or player ID", text: $query).submitLabel(.search).onSubmit(findPlayers)
         Button("Find players", systemImage: "magnifyingglass", action: findPlayers)
           .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -550,6 +551,135 @@ private struct ClubCupSheet: View {
         cups.error = nil
         await cups.join(account, text: code, name: account.displayName)
         ready = cups.selected?.code == code && cups.error == nil
+      }
+    }
+  }
+}
+
+struct ClubInvitationView: View {
+  let link: ClubInviteLink
+  @EnvironmentObject private var account: CoachAccountStore
+  @EnvironmentObject private var clubs: ClubStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var preview: ClubInvitationPreview?
+  @State private var busy = false
+  @State private var justJoined = false
+  @State private var error: String?
+  private var path: String { "club-invites/" + link.token }
+
+  var body: some View {
+    List {
+      if let preview {
+        Section {
+          ClubNameRow(club: preview.club)
+          LabeledContent("Club admin", value: preview.adminName)
+          LabeledContent("Members", value: preview.memberCount.formatted())
+        }
+        switch preview.status {
+        case .pending:
+          if account.isSignedIn {
+            Section {
+              Button("Accept invitation", systemImage: "person.badge.plus") { decide(accept: true) }
+                .accessibilityIdentifier("acceptClubLink")
+              Button("Decline invitation", role: .destructive) { decide(accept: false) }
+                .accessibilityIdentifier("declineClubLink")
+            }.disabled(busy)
+          } else {
+            Section("Sign in to respond") { CoachAccountView() }
+          }
+        case .member:
+          Section {
+            Label(justJoined ? "You joined the club" : "You’re already a member", systemImage: "checkmark.circle")
+            NavigationLink("Open club") { ClubView(id: preview.club.id, name: preview.club.name) }
+          }
+        case .accepted:
+          Label("Invitation already accepted", systemImage: "checkmark.circle")
+        case .declined:
+          Label("Invitation declined", systemImage: "xmark.circle")
+        }
+      } else if error == nil {
+        ProgressView("Loading invitation…")
+      }
+      if let error {
+        Text(error).foregroundStyle(.red)
+        Button("Refresh invitation") { Task { await load() } }
+      }
+    }
+    .navigationTitle("Club invitation")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+    .task(id: account.owner) {
+      preview = nil
+      justJoined = false
+      await load()
+    }
+  }
+
+  private func load() async {
+    let owner = account.owner
+    do {
+      let result: ClubInvitationPreview = try await account.request(path, authenticated: account.isSignedIn)
+      guard account.owner == owner, !Task.isCancelled else { return }
+      preview = result
+      error = nil
+    } catch {
+      if account.owner == owner && !Task.isCancelled { self.error = error.localizedDescription }
+    }
+  }
+
+  private func decide(accept: Bool) {
+    guard !busy, let owner = account.identity?.userID else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        let result: ClubInvitationPreview = try await account.clubWrite(path, ["accept": accept])
+        guard account.identity?.userID == owner else { return }
+        preview = result
+        justJoined = accept && result.status == .member
+        error = nil
+        if justJoined { try? await clubs.refresh(account) }
+      } catch {
+        if account.identity?.userID == owner { self.error = error.localizedDescription }
+      }
+    }
+  }
+}
+
+private struct ClubInviteSharing: View {
+  let club: ClubSummary
+  @EnvironmentObject private var account: CoachAccountStore
+  @State private var link: ClubInviteLink?
+  @State private var busy = false
+  @State private var error: String?
+
+  var body: some View {
+    if let link {
+      ShareLink(item: link.shareURL, subject: Text("Join " + club.name + " on SwipeTennis")) {
+        Label("Send invite link", systemImage: "square.and.arrow.up")
+      }.accessibilityIdentifier("sendClubInviteLink")
+    }
+    Button(link == nil ? "Create invite link" : "Create another invite link", systemImage: "link") {
+      createLink()
+    }.disabled(busy).accessibilityIdentifier("createClubInviteLink")
+    Text("Each link is for one recipient and expires after seven days.")
+      .font(.caption).foregroundStyle(.secondary)
+    if let error { Text(error).foregroundStyle(.red) }
+  }
+
+  private func createLink() {
+    guard !busy, let owner = account.identity?.userID else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        struct CreatedLink: Decodable { let token: String }
+        let result: CreatedLink = try await account.clubWrite("clubs/" + club.id + "/invite-link", [:])
+        guard account.identity?.userID == owner else { return }
+        link = ClubInviteLink(token: result.token)
+        error = link == nil ? "Could not create an invitation link. Try again." : nil
+      } catch {
+        if account.identity?.userID == owner { self.error = error.localizedDescription }
       }
     }
   }

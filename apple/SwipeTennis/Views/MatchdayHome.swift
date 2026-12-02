@@ -39,7 +39,7 @@ struct HomeView: View {
   private let mint = Color(red: 0.61, green: 0.91, blue: 0.77)
   private let felt = Color(red: 0.035, green: 0.11, blue: 0.085)
   private var gain: Float {
-    visible && phase == .active && route == nil && !startAfterWarmup && !playingDaily && cups.pendingInvite == nil && music && sound
+    visible && phase == .active && route == nil && !startAfterWarmup && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil && music && sound
       ? Float(min(volume, 0.1)) : 0
   }
 
@@ -155,7 +155,7 @@ struct HomeView: View {
       ZStack {
         Image("MatchdayClay").resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
-        if visible && phase == .active && courtOnscreen && route == nil && !playingDaily && cups.pendingInvite == nil {
+        if visible && phase == .active && courtOnscreen && route == nil && !playingDaily && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
           MatchdayPlayer(model: athlete, reduceMotion: reduceMotion).id(athlete).allowsHitTesting(false)
         }
       }.frame(width: geo.size.width, height: geo.size.height)

@@ -138,3 +138,18 @@ final class QuickCupTests: XCTestCase {
     try JSONDecoder().decode(QuickCup.self, from: Data(#"{"code":"ABCDEFGH","title":"Club Cup","hostID":"me","status":"playing","level":"medium","surface":"hard","createdAt":100,"expiresAt":86400100,"version":2,"participants":[{"id":"me","name":"Me","kind":"human","ready":true},{"id":"bot","name":"Alex · AI","kind":"bot","ready":true,"level":"medium","style":"retriever"}],"matches":[{"id":"semi-1","playerIDs":["me","bot"],"authorityID":"me","status":"waiting","score":[0,0]}]}"#.utf8))
   }
 }
+
+extension QuickCupTests {
+  func testClubInvitationAcceptsOnlyTheTwoTrustedRoutes() throws {
+    let token = String(repeating: "ab", count: 32)
+    let link = try XCTUnwrap(ClubInviteLink(token: token))
+    XCTAssertEqual(ClubInviteLink(url: link.shareURL), link)
+    XCTAssertEqual(ClubInviteLink(url: URL(string: "swipetennis://club/invite/\(token)")!), link)
+    for bad in ["https://example.com/club/invite/\(token)",
+                "https://swipetennis.com/cup/\(token)", "http://swipetennis.com/club/invite/\(token)",
+                "https://swipetennis.com/club/invite/\(token)/more",
+                "https://swipetennis.com/club/invite/ABCDEFGH", "swipetennis://club/other/\(token)"] {
+      XCTAssertNil(ClubInviteLink(url: URL(string: bad)!))
+    }
+  }
+}

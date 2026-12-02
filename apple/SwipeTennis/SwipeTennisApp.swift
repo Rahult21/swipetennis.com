@@ -93,8 +93,17 @@ import SwiftUI
         .onChange(of: coachAccount.profile) { _, profile in store.activate(userID: coachAccount.identity?.userID, profile: profile) }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in cups.reset(owner: id) }
         .onOpenURL { url in
-          if let code = QuickCup.inviteCode(from: url.absoluteString) { cups.pendingInvite = code }
-          else if url.scheme == "swipetennis" && url.host == "cups" { cups.pendingInvite = "" }
+          if let invite = ClubInviteLink(url: url) {
+            cups.pendingInvite = nil
+            clubs.pendingInvitation = invite
+          } else if let code = QuickCup.inviteCode(from: url.absoluteString) {
+            clubs.pendingInvitation = nil
+            cups.pendingInvite = code
+          }
+          else if url.scheme == "swipetennis" && url.host == "cups" {
+            clubs.pendingInvitation = nil
+            cups.pendingInvite = ""
+          }
         }
         .task { await coachAccount.restore() }.tint(TennisTheme.accent)
     }
@@ -104,6 +113,29 @@ struct RootView: View {
   @State private var dismissedStorageError = false
   @EnvironmentObject var store: AppStore
   @EnvironmentObject private var cups: CupStore
+  @EnvironmentObject private var clubs: ClubStore
+  private enum Invitation: Identifiable {
+    case club(ClubInviteLink), cup(String)
+    var id: String {
+      switch self {
+      case .club(let invite): "club/" + invite.token
+      case .cup(let code): "cup/" + code
+      }
+    }
+  }
+
+  private var invitation: Binding<Invitation?> {
+    Binding(get: {
+      if let invite = clubs.pendingInvitation { return .club(invite) }
+      return cups.pendingInvite.map(Invitation.cup)
+    }, set: { selection in
+      if selection == nil {
+        clubs.pendingInvitation = nil
+        cups.pendingInvite = nil
+      }
+    })
+  }
+
   var body: some View {
     TabView {
       NavigationStack { HomeView() }.tabItem { Label("Court", systemImage: "tennisball") }
@@ -113,9 +145,13 @@ struct RootView: View {
         Label("Settings", systemImage: "gearshape")
       }
     }
-    .sheet(isPresented: Binding(get: { cups.pendingInvite != nil }, set: { if !$0 { cups.pendingInvite = nil } })) {
+    .sheet(item: invitation) { selection in
       NavigationStack {
-        CupHubView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { cups.pendingInvite = nil } } }
+        switch selection {
+        case .club(let invite): ClubInvitationView(link: invite)
+        case .cup:
+          CupHubView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { cups.pendingInvite = nil } } }
+        }
       }
     }
     .alert(

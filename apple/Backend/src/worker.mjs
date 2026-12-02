@@ -1,7 +1,7 @@
 import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
 import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntries} from './rules.mjs';
 import {career, findDraw, rematchDraw} from './tour.mjs';
-import {clubRoute, checkClubDrawAccess, registerRematch} from './clubs.mjs';
+import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from './clubs.mjs';
 import {validCode} from './cup-rules.mjs';
 import {ratingFor, tentativeMatches, ratingAlgorithm} from './st-ratings.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
@@ -61,10 +61,16 @@ export default {
           : 'signin:' + (request.headers.get('CF-Connecting-IP') ?? 'local');
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
-      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 1});
+      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 2});
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true,
         stRankings: true, stTentativeMatches: tentativeMatches, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
+      const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);
+      if (link) {
+        if (!['GET','POST'].includes(request.method)) throw fail(405,'Method not allowed');
+        const actor = request.method === 'POST' || request.headers.has('Authorization') ? await user(request,env) : null;
+        return json(await clubInviteLink(env.DB,link[1],actor?.id,request.method,() => body(request)));
+      }
       if (path === '/club' && request.method === 'POST') throw fail(410, 'Update SwipeTennis to use Clubs.');
       if (path === '/clubs' || path.startsWith('/clubs/') || path === '/cups' || path.startsWith('/cups/')) {
         const account = await user(request, env);

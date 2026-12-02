@@ -46,7 +46,7 @@ async function fixture() {
     const response = await worker.fetch(new Request('https://local.test'+path,
       {method:data===undefined?'GET':'POST',headers,body:data===undefined?undefined:JSON.stringify(data)}),env);
     const result = await response.json();
-    assert.equal(response.status,status,JSON.stringify({path,result}));
+    assert.ok([status].flat().includes(response.status),JSON.stringify({path,result,expected:status,actual:response.status}));
     return result;
   }
   return {sql,api,rooms};
@@ -142,8 +142,7 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     assert.equal(d.board.head[0].leftWins,0);
     recordResult(room.cup,'final',final.authorityID,[7,1]); await room.announce();
     assert.equal((await api('a',path)).board.wins[0].wins,1);
-    assert.equal((await api('a','/clubs')).clubs[0].id,club);
-    assert.equal((await api('a','/clubs')).clubs[0].activity,3);
+    assert.equal((await api('a','/clubs')).clubs.find(c=>c.id===club).activity,3);
     assert.equal((await api('a',path+'?week=previous')).board.recap.player,null);
     const challenge = await api('b',path+'/draw',{opponent:'a',requestID:crypto.randomUUID()});
     assert.ok((await api('a','/clubs')).challenges.find(c=>c.code===challenge.code));
@@ -171,5 +170,58 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     const older=await api('a',path+'?season='+d.board.seasons[1]);
     assert.equal(older.board.ratio[0].wins,5);
     assert.equal(older.board.ratio[0].losses,0);
+  } finally { sql.close(); }
+});
+
+test('share links preview private clubs and accept, decline, expire and revoke once', async () => {
+  const {sql,api} = await fixture();
+  try {
+    const {id:old} = await create(api,'b','Old club');
+    const {id:club} = await create(api,'a','Courtside Family','private');
+    await join(api,old,'c','b');
+    sql.prepare('UPDATE club_members SET joined_at=1 WHERE club_id=? AND user_id=?').run(old,'c');
+    const path = `/clubs/${club}/invite-link`;
+    await api('c',path,{},404);
+    const {token} = await api('a',path,{});
+    assert.match(token,/^[a-f0-9]{64}$/);
+    assert.equal(sql.prepare('SELECT token_hash FROM club_invite_links').get().token_hash,await digest(token));
+    const link = '/club-invites/'+token;
+    const preview = await api(null,link);
+    assert.equal(preview.club.name,'Courtside Family');
+    assert.equal(preview.club.city,'Portland');
+    assert.equal(preview.adminName,'A Player');
+    assert.equal(preview.memberCount,1);
+    assert.equal(preview.status,'pending');
+    await api(null,link,{accept:true},401);
+    await api('c',link,{},400);
+    assert.equal((await api('a',link,{accept:true})).status,'member');
+    assert.equal((await api('c',link)).status,'pending');
+    const response = await api('c',link,{accept:true});
+    assert.equal(response.status,'member'); assert.equal(response.memberCount,2);
+    assert.deepEqual((await api('c','/clubs')).clubs.map(c=>c.id),[club,old]);
+    assert.equal((await api('c',link,{accept:true})).memberCount,2);
+    await api('d',link,{accept:true},404);
+    await api('c',path,{},403);
+
+    const declined = '/club-invites/'+(await api('a',path,{})).token;
+    assert.equal((await api('d',declined,{accept:false})).status,'declined');
+    assert.equal((await api('d',declined)).status,'declined');
+    assert.equal((await api('d','/clubs')).clubs.length,0);
+    await api('d',declined,{accept:true},409);
+    await api('e',declined,{accept:true},404);
+
+    const racing = '/club-invites/'+(await api('a',path,{})).token;
+    const claims = await Promise.all(['d','e'].map(id=>api(id,racing,{accept:true},[200,404])));
+    assert.equal(claims.filter(result=>result.status==='member').length,1);
+    assert.equal((await api('a','/clubs/'+club)).members.length,3);
+
+    const expired = (await api('a',path,{})).token;
+    sql.prepare('UPDATE club_invite_links SET expires_at=1 WHERE token_hash=?').run(await digest(expired));
+    await api(null,'/club-invites/'+expired,undefined,404);
+    const outstanding = (await api('a',path,{})).token;
+    await api('a','/clubs/'+club+'/transfer',{player:'c'});
+    await api(null,'/club-invites/'+outstanding,undefined,404);
+    const fresh = (await api('c',path,{})).token;
+    assert.equal((await api(null,'/club-invites/'+fresh)).adminName,'C Player');
   } finally { sql.close(); }
 });

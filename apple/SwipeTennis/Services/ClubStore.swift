@@ -105,8 +105,18 @@ struct ClubDirectory: Decodable {
   var challenges: [ClubChallenge] = []
 }
 
+struct ClubInvitationPreview: Decodable {
+  enum Status: String, Decodable { case pending, member, accepted, declined }
+  let club: ClubSummary
+  let memberCount: Int
+  let adminName: String
+  let status: Status
+}
+
 @MainActor final class ClubStore: ObservableObject {
   @Published private(set) var directory = ClubDirectory()
+  @Published var pendingInvitation: ClubInviteLink?
+  private var refreshID = UUID()
   private var owner: String?
 
   func refresh(_ account: CoachAccountStore) async throws {
@@ -116,8 +126,10 @@ struct ClubDirectory: Decodable {
       owner = current
     }
     guard let current else { return }
+    let request = UUID()
+    refreshID = request
     let next: ClubDirectory = try await account.request("clubs", authenticated: true)
-    guard current == account.identity?.userID, current == owner, !Task.isCancelled else { return }
+    guard current == account.identity?.userID, current == owner, refreshID == request, !Task.isCancelled else { return }
     directory = next
   }
 }

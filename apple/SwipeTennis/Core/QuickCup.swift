@@ -118,6 +118,31 @@ struct QuickCup: Codable, Identifiable {
   }
 }
 
+struct ClubInviteLink: Identifiable, Equatable {
+  let token: String
+  var id: String { token }
+  var shareURL: URL { URL(string: "https://swipetennis.com/club/invite/\(token)")! }
+
+  init?(token: String) {
+    guard token.utf8.count == 64,
+      token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+    self.token = token
+  }
+
+  init?(url: URL) {
+    let path = url.pathComponents
+    guard url.user == nil, url.password == nil, url.port == nil else { return nil }
+    switch (url.scheme?.lowercased(), url.host?.lowercased()) {
+    case ("https", "swipetennis.com"):
+      guard path.count == 4, path[1] == "club", path[2] == "invite" else { return nil }
+    case ("swipetennis", "club"):
+      guard path.count == 3, path[1] == "invite" else { return nil }
+    default: return nil
+    }
+    self.init(token: url.lastPathComponent)
+  }
+}
+
 // A small typed command preserves the same gesture epochs used by local play.
 // The room assigns the side; clients can never choose their opponent's side.
 struct CupInput: Codable {

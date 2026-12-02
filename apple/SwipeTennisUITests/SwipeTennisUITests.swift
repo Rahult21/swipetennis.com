@@ -986,6 +986,44 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(board.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Morgan, 2 games, 40 points")).firstMatch.exists)
   }
 
+  func testClubInvitationLinkPreviewsDeclinesAndJoins() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["INVITE_TEST_USER"], let token = env["INVITE_TEST_TOKEN"],
+      let accept = env["INVITE_TEST_ACCEPT"], let decline = env["INVITE_TEST_DECLINE"] else {
+      throw XCTSkip("Requires a local Worker invitation fixture.")
+    }
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL": "http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER": user, "SWIPETENNIS_LOCAL_TEST_TOKEN": token]
+    app.launch()
+    let acceptButton = app.buttons["acceptClubLink"]
+    let declineButton = app.buttons["declineClubLink"]
+    let close = app.buttons["Close"].firstMatch
+    app.open(URL(string: "swipetennis://club/invite/\(decline)")!)
+    XCTAssertTrue(declineButton.waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["Family Rally"].firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["Club admin"].firstMatch.exists)
+    XCTAssertTrue(app.staticTexts["Members"].firstMatch.exists)
+    declineButton.tap()
+    XCTAssertTrue(app.staticTexts["Invitation declined"].waitForExistence(timeout: 8))
+    close.tap()
+    app.open(URL(string: "swipetennis://club/invite/\(accept)")!)
+    XCTAssertTrue(acceptButton.waitForExistence(timeout: 12))
+    acceptButton.tap()
+    XCTAssertTrue(app.staticTexts["You joined the club"].waitForExistence(timeout: 8))
+    close.tap()
+
+    let clubs = app.buttons["yourClubs"]
+    waitForHitTarget(clubs)
+    clubs.tap()
+    let family = app.staticTexts["Family Rally"].firstMatch
+    let older = app.staticTexts["Practice Courts"].firstMatch
+    XCTAssertTrue(family.waitForExistence(timeout: 10))
+    XCTAssertTrue(older.exists)
+    XCTAssertLessThan(family.frame.minY, older.frame.minY)
+  }
+
   func testYourClubsAppearsFirstAndSortsMatches() throws {
     let env = ProcessInfo.processInfo.environment
     guard let user = env["CLUB_TEST_USER"], let token = env["CLUB_TEST_TOKEN"] else {
