@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import numpy as np
-from tour_hair import author
+from tour_hair import author, refresh_hair
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, UsdUtils, Vt
 
 # Template, leg share (metres), shoulder breadth, pelvic breadth, rib depth,
@@ -561,7 +561,7 @@ def bake(name, src, dst):
         stage = Usd.Stage.Open(str(path))
         rig = UsdSkel.Skeleton.Get(stage,"/Athlete/Rig")
         refine_eyes(stage)
-        author(stage,name,anchors,scalp,{tag:i for i,tag in enumerate(tags)})
+        author(stage,name,anchors,{tag:i for i,tag in enumerate(tags)})
         if name in MIDFACE_BLEND:
             neutral = "Woman" if name in WAIST_GAIN else "Man"
             reference = Usd.Stage.Open(str(src.with_name(f"Court{neutral}.usdz")))
@@ -607,6 +607,7 @@ def bake(name, src, dst):
         join_neck_normals(stage,bind[tags.index("eyeR"),3,1])
         if name in WAIST_GAIN:
             join_womens_jaw(stage,bind[tags.index("eyeR"),3,1])
+        refresh_hair(stage,name)
         stage.GetRootLayer().Save()
         package = Path(folder)/dst.name
         if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(path)), str(package)): raise RuntimeError(name)

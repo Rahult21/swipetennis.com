@@ -171,6 +171,9 @@ struct LockerRoom: View {
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var phase
+  @State private var previewStart = Date.now
   @State private var portrait: UIImage?
   @State private var renderedKit: [String]?
   @State private var visible = true
@@ -183,6 +186,25 @@ struct LockerRoom: View {
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfit ?? ""] }
+  @ViewBuilder private func preview(_ selection: [String]) -> some View {
+    if visible {
+      let face = angle == .face
+      let moving = face && !reduceMotion && phase == .active
+      let cameraAngle: Float = face ? 0.34 : angle.radians + orbit + Float(drag) * 0.012
+      TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
+        let windTime: TimeInterval? = moving ? context.date.timeIntervalSince(previewStart) : nil
+        KitPreview(azimuth: cameraAngle, closeUp: face, windTime: windTime) { image in
+          if face { portrait = image }
+          if renderedKit != selection { renderedKit = selection }
+        }
+      }.overlay {
+        if face, renderedKit == selection, let portrait {
+          Image(uiImage: portrait).resizable().scaledToFit().accessibilityHidden(true)
+        }
+      }
+    } else { Color.clear }
+  }
+
   var body: some View {
     let selection = appearance + [angle.rawValue]
     Form {
@@ -219,19 +241,7 @@ struct LockerRoom: View {
                format:.measurement(width:.abbreviated,usage:.personHeight))
             .foregroundStyle(.secondary)
         }
-        Group {
-          if visible {
-            KitPreview(azimuth:angle == .face ? 0.34 : angle.radians+orbit+Float(drag)*0.012, closeUp:angle == .face) { image in
-              portrait = angle == .face ? image : nil
-              renderedKit = selection
-            }
-            .overlay {
-              if angle == .face, renderedKit == selection, let portrait {
-                Image(uiImage:portrait).resizable().scaledToFit().accessibilityHidden(true)
-              }
-            }
-          } else { Color.clear }
-        }
+        preview(selection)
           .id(selection)
           .frame(maxWidth:angle == .face ? 250 : .infinity)
           .frame(height:angle == .face ? 250 : 220)

@@ -792,8 +792,8 @@ enum ReplayAngle: String, CaseIterable {
           portraitBackdrop = plate
         }
       }
-      let target = eyes + CourtPoint3D(0,-0.036,0)
-      camera.camera.fieldOfViewInDegrees = 17
+      let target = eyes + CourtPoint3D(0,-0.025,0)
+      camera.camera.fieldOfViewInDegrees = 18
       camera.look(at:target,from:target+[1.31*sin(azimuth),0.036,-1.31*cos(azimuth)],relativeTo:nil)
       return
     }

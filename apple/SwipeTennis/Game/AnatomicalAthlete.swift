@@ -61,6 +61,7 @@ import UIKit
   }
   private let courses: [SkirtCourse]
   private let bobLocks: [Int]
+  private let groomGuides: [Int?]
   private let seams: [Seam]
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
@@ -111,6 +112,9 @@ import UIKit
       return (String(name),i)
     })
     bobLocks = ["L","R","N"].compactMap { suffix in paths["root/head/lock"+suffix] }
+    groomGuides = ["groomCrownL","groomCrownR","groomLockL","groomLockR","groomNape"].map {
+      paths["root/head/" + $0]
+    }
     seams = paths.compactMap { path,i in
       guard let slash = path.lastIndex(of:"/"), let parent = paths[String(path[..<slash])] else { return nil }
       let name = path[path.index(after:slash)...]
@@ -184,7 +188,7 @@ import UIKit
         let center = SIMD3<Float>(pelvis.x,joints[i].y,centerZ)
         let offset = joints[i]-center
         // Preserve the waistband and take in the loose lower courses.
-        let at = center+offset*(1-0.20*release)
+        let at = center+offset*SIMD3<Float>(1-0.12*release,1,1-0.20*release)
         let radial = simd_normalize(offset)
         return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth))
       }
@@ -284,7 +288,7 @@ import UIKit
       mat.roughness = .init(floatLiteral:0.62)
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.opacityThreshold = 0.28
-    case "GroomBase","PonyCore","GroomStrands","LockBody","LooseLayers","LooseFringe","Braids":
+    case "GroomBase","PonyCore","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe","Braids":
       let rgb: (Int,Int,Int)
       switch kit.model {
       case .woman: rgb = (65,43,34)
@@ -294,23 +298,24 @@ import UIKit
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina, .ilan, .remy: rgb = (69,48,34)
       case .sylvie, .emil: rgb = (129,99,69)
-      case .tessa, .luca: rgb = (106,85,68)
+      case .tessa: rgb = (106,85,68)
+      case .luca: rgb = (66,54,48)
       case .faye, .finn: rgb = (110,62,43)
       case .man, .anton: rgb = (62,50,43)
       case .ellis: rgb = (99,66,47)
       }
       let strands = name == "GroomStrands" || name == "LooseFringe"
       hidden = name == "LooseFringe" && kit.prop != .plain
-      let brightness: CGFloat = strands ? 1.32 : (name == "GroomBase" ? 1.23 : 0.97)
+      let brightness: CGFloat = name == "SweepFibres" ? 1.08 : strands ? 1.18 : (name == "GroomBase" ? 1.11 : 0.95)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
                       blue:CGFloat(rgb.2)*brightness/255,alpha:1)
-      mat.roughness = .init(floatLiteral:strands ? 0.59 : 0.71)
-      mat.specular = .init(floatLiteral:strands ? 0.20 : 0.17)
+      mat.roughness = .init(floatLiteral:strands ? 0.65 : 0.73)
+      mat.specular = .init(floatLiteral:strands ? 0.19 : 0.15)
       mat.faceCulling = .none
       if name == "LockBody" { image = "GroomUndercoat.png" }
       if name == "GroomStrands" || name == "GroomBase" {
         image = strands ? "GroomFibres.png" : "GroomUndercoat.png"
-        let coverage: Float = name == "GroomBase" && kit.model == .luca ? 0.30 : 1
+        let coverage: Float = name == "GroomBase" && kit.model == .luca ? 0.79 : 1
         mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
         mat.opacityThreshold = strands ? 0.23 : 0.10
       }
@@ -477,7 +482,7 @@ import UIKit
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
-          let radius = modelScale*(0.110-0.041*along)*(hairStyle.isWoman ? 0.80 : 1)
+          let radius = modelScale*((0.110-0.034*along)*(hairStyle.isWoman ? 0.80 : 1)+0.016*q)
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
@@ -673,6 +678,23 @@ import UIKit
       let pressure: Float = i == 2 ? 1 : max(0.19,min(1,0.62+0.55*sign*localWind.x))
       let motion = (tipSway+p.hairSway*0.82)*(i == 2 ? 0.38 : 0.32)
       transforms[lock].rotation = bendHair([motion.x*pressure,motion.y*(i == 2 ? 1 : 0.74)])
+    }
+    let seconds = Float(p.sampleTime ?? 0)
+    let breezeStrength = min(1, simd_length(localSway))
+    for (section, index) in groomGuides.enumerated() {
+      guard let index else { continue }
+      // Different guide locks lag the gust by different amounts. Skin
+      // weights leave the roots fixed, even while the loose ends separate.
+      let sign: Float = section.isMultiple(of: 2) ? -1 : 1
+      let phase = seconds * (5.0 + 0.43 * Float(section)) + 1.42 * Float(section)
+      let flutter = SIMD2<Float>(sin(phase), sin(phase * 0.77 + 0.93)) * (0.035 * breezeStrength)
+      let crownSection = section < 2
+      let lee = max(0.32, min(1, 0.72 + sign * 0.45 * localWind.x))
+      let drag = localSway * (crownSection ? 0.65 : 0.32) + tipSway * (crownSection ? 0.35 : 0.68)
+      var drift = drag + p.hairSway * (crownSection ? 0.58 : 1.02)
+      drift *= crownSection ? -crown * 0.92 : (0.18 + 0.61 * tied) * lee
+      let bend = limited(drift + flutter, to: crownSection ? 0.21 : 0.32)
+      transforms[index].rotation = bendHair(bend) * bindRotation[index]
     }
     let eyes = head * simd_quatf(angle:-gaze.x*0.16,axis:[0,1,0]) * simd_quatf(angle:gaze.y*0.12,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {

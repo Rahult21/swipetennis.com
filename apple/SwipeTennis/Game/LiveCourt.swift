@@ -47,11 +47,23 @@ struct LiveCourt: UIViewRepresentable {
 struct KitPreview: UIViewRepresentable {
   let azimuth: Float
   let closeUp: Bool
+  let windTime: TimeInterval?
   let ready: (UIImage) -> Void
+
+  final class Coordinator {
+    var base: RallyFrame?
+    var showingBreeze = false
+    var windTime: TimeInterval?
+    var rendered = false
+    var takingSnapshot = false
+  }
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
   func makeUIView(context: Context) -> CourtReplayView {
     let view = CourtReplayView(surface:.grass, studio:true)
     var game = PracticeEngine(settings:.init())
-    game.players[0].pos = Vec(x:4.115,y:24.6); game.players[0].destination = game.players[0].pos
+    game.players[0].pos = Vec(x:4.115,y:24.6)
+    game.players[0].destination = game.players[0].pos
     var performance = CourtPerformance(game:game)
     performance.update(game:game,dt:0,reduceMotion:true)
     if let frame = performance.frame {
@@ -61,15 +73,49 @@ struct KitPreview: UIViewRepresentable {
       pose.focus = 0
       pose.smile = SIMD2(repeating:0.30)
       pose.gaze = closeUp ? [0.12,0.035] : .zero
-      let portrait = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
-      view.draw(portrait,angle:.neutral,reduceMotion:true,powerBeat:nil)
+      context.coordinator.base = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
+      updatePose(view, in: context.coordinator)
     }
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
-    view.whenFrameIsReady(ready)
+    let holder = context.coordinator
+    view.whenFrameIsReady { [weak holder] image in
+      holder?.rendered = true
+      ready(image)
+    }
     return view
   }
-  func updateUIView(_ view: CourtReplayView, context: Context) { view.portraitCamera(azimuth: azimuth, closeUp: closeUp) }
-  static func dismantleUIView(_ view: CourtReplayView, coordinator: ()) {
+
+  func updateUIView(_ view: CourtReplayView, context: Context) {
+    let holder = context.coordinator
+    view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
+    guard windTime != holder.windTime || (windTime == nil && holder.showingBreeze) else { return }
+    updatePose(view, in: holder)
+    guard closeUp, holder.rendered, !holder.takingSnapshot else { return }
+    holder.takingSnapshot = true
+    // The Face card uses the studio's drawable image, including on
+    // platforms that cannot composite the live Metal surface into a Form.
+    view.snapshot(saveToHDR: false) { [weak holder] image in
+      Task { @MainActor in
+        guard let holder else { return }
+        holder.takingSnapshot = false
+        if let image { ready(image) }
+      }
+    }
+  }
+
+  private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
+    guard let base = holder.base else { return }
+    var pose = base.near
+    if let windTime {
+      pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
+    }
+    holder.windTime = windTime
+    holder.showingBreeze = windTime != nil
+    view.draw(RallyFrame(near:pose,far:base.far,ball:base.ball),angle:.neutral,
+              reduceMotion:windTime == nil,powerBeat:nil)
+  }
+
+  static func dismantleUIView(_ view: CourtReplayView, coordinator: Coordinator) {
     view.finishReview()
     view.scene.anchors.removeAll()
   }

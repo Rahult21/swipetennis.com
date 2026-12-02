@@ -83,7 +83,7 @@ class Scalp:
     def __init__(self, stage, a):
         self.center = np.array([0., a['eyeR'][1]+.015, a['head'][2]+.004])
         triangles = []
-        for name in ('Skin','HairRoots'):
+        for name in ('Skin','HairRoots','TankSkin'):
             mesh = UsdGeom.Mesh.Get(stage, '/Athlete/'+name)
             if not mesh: continue
             pts = np.asarray(mesh.GetPointsAttr().Get())
@@ -154,21 +154,23 @@ def folded_collar(stage, anchors, joint_index):
     collar=Surface();collar.rings(rows,False);collar.write(stage,'Collar',joint_index)
 
 
-def braided_pony(a,scalp,skull):
+def braided_pony(a, sample):
     surface=Surface();eye=a['eyeR'][1];center=a['head'][2]+.003
     # Narrow raised rows follow the curvature of the skull and converge
     # at the gathering point behind the crown.
-    for j in range(-8,9):
-        track=[];radii=[]
-        for t in np.linspace(0,1,33):
-            u=j/9*(.97-.70*max(0,(t-.62)/.38)); angle=.57+2.10*t+.035*abs(j/8)
-            h=sqrt(1-u*u)
-            point=np.array([.085*u,eye+.005+(scalp-eye+.002)*h*sin(angle),center-.108*h*cos(angle)])
-            base,normal=skull.sample(point)
-            radius=(.0019+.0016*sin(pi*t)**.48)*min(1,.18+11*t)*(1+.12*sin(t*66*pi+j))
-            track.append(base+normal*radius*.38)
-            radii.append(radius)
-        surface.tube(track,radii,[{'crown':1}]*len(track))
+    for j in range(-7,8):
+        strand, radii = [], []
+        for t in np.linspace(0,1,28):
+            phi = j*.117*(1+.78*t)+.033*sin(j*.77+4*t)
+            # From the forehead over the crown and down towards the tie.
+            v = 1-.99*t/.51 if t<.51 else (t-.51)/.49*.72+.01
+            if t>=.51:
+                phi = pi-phi
+            p,n = sample(v,phi)
+            radius=(.0012+.0015*sin(pi*t)**.65)*min(1,.12+10*t)
+            strand.append(p+n*(.0004+.66*radius))
+            radii.append(radius*(1+.17*sin(t*60*pi+j)))
+        surface.tube(strand,radii,[{"head":1}]*len(strand),5)
     # Separate three-strand braids bend with the shared tie and tip
     # landmarks. Their varying lengths leave a readable outline in flight.
     start=np.array([.004,eye+.052,center+.104])
@@ -219,8 +221,57 @@ LAYERS = {
 }
 
 
+# Forehead height, signed part from centre, temple recession, and fullness.
+# The first two geometric measures are metres and radians respectively.
+HAIRLINES = {
+    "Woman": (-.004, .22, .002, 1.08), "Mara": (-.001, -.60, -.002, 1.09),
+    "IconPlayer": (-.005, -.42, .000, 1.07), "Etta": (.003, -.22, -.003, 1.12),
+    "Zuri": (-.002, .03, -.004, .98), "Lina": (-.002, -.36, .001, 1.09),
+    "Bea": (.001, -.18, -.002, 1.12), "Sylvie": (-.003, .07, .003, 1.09),
+    "Tessa": (-.005, .58, .001, 1.04), "Faye": (-.002, -.58, .001, 1.15),
+    "Man": (.002, -.56, .010, 1.13), "Ilan": (-.002, .60, .005, 1.10),
+    "Nico": (.003, -.24, .003, 1.22), "Emil": (-.003, .54, .004, 1.21),
+    "Anton": (.005, -.41, .012, 1.15), "Luca": (.004, .06, .008, 1.02),
+    "Finn": (-.004, .47, .006, 1.24), "Remy": (.001, -.30, .010, 1.12),
+    "Tomas": (.005, .19, .014, 1.18), "Ellis": (-.002, -.41, .007, 1.16),
+}
+
+TIED = {"Woman", "Mara", "Lina", "Sylvie", "Tessa", "Zuri"}
+
+
+def groom_guides(stage, joints):
+    rig = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+    paths = list(rig.GetJointsAttr().Get())
+    bind = list(rig.GetBindTransformsAttr().Get())
+    rest = list(rig.GetRestTransformsAttr().Get())
+    head = joints["head"]
+    for name, offset in {
+        "groomCrownL": (-.043,.074,-.032), "groomCrownR": (.043,.074,-.032),
+        "groomLockL": (-.067,.030,-.027), "groomLockR": (.067,.030,-.027),
+        "groomNape": (0,.025,.077),
+    }.items():
+        if name in joints:
+            continue
+        local = Gf.Matrix4d(1)
+        local.SetTranslate(Gf.Vec3d(*offset))
+        joints[name] = len(paths)
+        paths.append(str(paths[head]) + "/" + name)
+        bind.append(local * bind[head])
+        rest.append(local)
+    rig.GetJointsAttr().Set(Vt.TokenArray(paths))
+    rig.GetBindTransformsAttr().Set(Vt.Matrix4dArray(bind))
+    rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray(rest))
+
+
 def court_groom(stage, name, a, scalp, joints):
     length, curl, lift, hand = GROOM[name]
+    front, part_angle, temple, fullness = HAIRLINES[name]
+    lift *= fullness
+    coiled = name in ("Etta","Nico","Finn","Tomas")
+    buzz = name == "Luca"
+    part_strength = 0 if buzz or name == "Zuri" else .72 if name in TIED else .49
+    swept_part = name in (TIED | {"Bea","Emil","Anton","Ilan","Ellis"})
+    tied = name in TIED
     rng = np.random.default_rng(6200 + list(GROOM).index(name))
     skull = Scalp(stage, a)
     eye = a["eyeR"][1]
@@ -231,6 +282,7 @@ def court_groom(stage, name, a, scalp, joints):
     levels = 22
     positions = np.empty((levels+1,counts,3))
     normals = np.empty_like(positions)
+    skin = np.empty_like(positions)
     cap = Surface()
     rows = []
     for i in range(levels+1):
@@ -241,16 +293,32 @@ def court_groom(stage, name, a, scalp, joints):
             az = abs((phi+pi)%(2*pi)-pi)
             edge = np.interp(az,[0,.54,.83,1.08,1.30,1.48,1.72,1.98,2.35,pi],
                              [.049,.055,.053,.030,-.010,.004,.013,-.020,-.050,-.068])
-            edge += .0021*sin(phi*9+.53*hand)+.0014*sin(phi*23)
+            edge += front*max(0,cos(phi))
+            if tied:
+                edge += .011*np.exp(-((az-.54)/.43)**2) - .0014*np.exp(-(phi/.23)**2)
+            edge += temple*np.exp(-((az-.92)/.32)**2)
+            edge += .0041*sin(phi*2+.62*hand)*max(0,cos(phi))
+            edge += .0024*sin(phi*9+.53*hand)+.0011*sin(phi*21+part_angle)
+            edge -= .0042*np.exp(-((phi-.10*hand)/.23)**2)
             theta = (.003+.997*t)*np.arccos(np.clip((eye+edge-skull.center[1])/radius,-.97,.97))
-            heading = phi+hand*.35*sin(pi*t)*(.38+.62*cos(phi))
+            heading = phi+hand*(.17 if name in TIED else .32)*sin(pi*t)*(.38+.62*cos(phi))
             ray = np.array([.088*sin(theta)*sin(heading),radius*cos(theta),-.111*sin(theta)*cos(heading)])
             pos,normal = skull.sample(skull.center+ray)
-            part = 1-.52*np.exp(-(((phi-.46*hand+pi)%(2*pi)-pi)/.14)**2)
-            taper = (.25+.75*max(0,cos(phi))) if not length else .83
-            height = .00025 + lift*part*(1-t**2.5)*taper
+            part = 1-part_strength*np.exp(-(((phi-part_angle+pi)%(2*pi)-pi)/.20)**2)*max(0,cos(phi))
+            taper = (.34+.66*max(0,cos(phi))) if not length else .84
+            height = .0010 + lift*part*(1-t**2.5)*taper
+            if coiled:
+                height += .0027*(1-t)*sin(14*phi+12*t)
+            skin[i,j] = pos
             if not length:
                 height += lift*.22*sin(pi*t)*(.5+.5*sin(7*phi+3*t))
+            if swept_part and name != "Zuri":
+                # A narrow scalp part interrupts the cap, tapering into
+                # the crown rather than cutting a stripe across the head.
+                delta = (phi-part_angle-.105*(1-t)+pi)%(2*pi)-pi
+                line = .25+.75*np.clip((t-.42)/.27,0,1)
+                opening = np.exp(-((delta+sin(t*14)*.012)/.049)**2)*line
+                height = height*(1-opening)-.0010*opening
             pos = pos + normal*height
             positions[i,j],normals[i,j] = pos,normal
             row.append((pos,normal,(j/counts,t),{"head":1}))
@@ -259,7 +327,7 @@ def court_groom(stage, name, a, scalp, joints):
     cap.rings(rows,False)
     cap.write(stage,"GroomBase",joints)
 
-    def sample(t, phi):
+    def sample(t, phi, bare=False):
         y = min(levels-.0001,max(0,t*levels))
         x = (phi%(2*pi))*counts/(2*pi)
         i,j = int(y),int(x)
@@ -267,7 +335,7 @@ def court_groom(stage, name, a, scalp, joints):
         def interpolate(grid):
             v = grid[i:i+2,j]*(1-fx)+grid[i:i+2,(j+1)%counts]*fx
             return v[0]*(1-fy)+v[1]*fy
-        return interpolate(positions),unit(interpolate(normals))
+        return interpolate(skin if bare else positions),unit(interpolate(normals))
 
     cards = Surface()
     clumps = Surface()
@@ -281,15 +349,90 @@ def court_groom(stage, name, a, scalp, joints):
                          for u in (0,.5,1)])
         target.rings(rows,False)
 
-    coiled = name in ("Etta","Nico","Finn","Tomas")
-    buzz = name == "Luca"
+    def crown_bone(phi):
+        if cos(phi)<-.57:
+            return "groomNape"
+        return "groomCrownL" if sin(phi)<0 else "groomCrownR"
+
+    # Fine juvenile hairs feather the fitted cap across the forehead and
+    # temples. Roots follow the scalp and only their tapered tips can move.
+    linework = Surface()
+    count = 174 if buzz else 205
+    for strand in range(count):
+        phi = -1.57+3.14*(strand+rng.uniform(.03,.97))/count
+        start = rng.uniform(.916,.996)
+        reach = rng.uniform(.003,.008) if buzz else rng.uniform(.004,.014)
+        width = rng.uniform(.00023,.00055) if buzz else rng.uniform(.00028,.00080)
+        sign = 1 if phi>=part_angle else -1
+        key = "groomLockL" if phi<0 else "groomLockR"
+        line=[]; sides=[]; widths=[]; weights=[]
+        for t in np.linspace(0,1,8):
+            axis = phi + sign*(.022*t+(.055 if not buzz else .014)*t*t)
+            progress = start + .16*t
+            p,n = sample(progress,axis,bare=True)
+            sidestep = unit(np.cross([0,1,0],n))
+            down = unit(np.cross(sidestep,n))
+            if down[1]>0: down=-down
+            tip = max(0,(progress-1)/.16)
+            bend = (.0023 if not buzz else .0007)*t*t
+            p += n*(.00055+bend) + down*(reach*tip) + sidestep*(sign*bend*.64)
+            line.append(p);sides.append(sidestep)
+            widths.append(width*(.90+.10*sin(pi*t))*(1-.96*t**2))
+            k=(.51 if strand%5==0 and not buzz else .14)*t*t*t
+            weights.append({"head":1-k,key:k})
+        ribbon(line,sides,widths,weights,linework)
+    linework.write(stage,"HairlineFibres",joints)
+
+    if name == "Zuri":
+        braided_pony(a,sample).write(stage,"Braids",joints)
+    if swept_part and name != "Zuri":
+        sweep_lines = Surface()
+        for direction in (-1,1):
+            for j in range(44):
+                offset = rng.uniform(.044,.16)
+                start = .37+.58*(j+rng.random())/44
+                turn = (.38+.71*start)*rng.uniform(.74,1.16)
+                width = rng.uniform(.0007,.0023)
+                line=[]; sides=[]; widths=[]; weights=[]
+                for t in np.linspace(0,1,13):
+                    angle = part_angle+direction*(offset+turn*t**.79)
+                    height = max(.17,start-(.30+.24*start)*t)+.014*sin(t*6+j)
+                    p,n = sample(height,angle)
+                    p += n*(.0008+.0031*sin(pi*t)**1.3)
+                    line.append(p);sides.append(unit(np.cross([0,1,0],n)))
+                    widths.append(width*(.29+.71*sin(t*pi)**.70)*(1-.73*t**2))
+                    k=.38*t*t
+                    weights.append({"head":1-k,crown_bone(angle):k})
+                ribbon(line,sides,widths,weights,sweep_lines)
+        sweep_lines.write(stage,"SweepFibres",joints)
+    if name in ("Woman","Mara","Lina","Sylvie","Tessa"):
+        # A few longer temple strands break away from the tied style.
+        # The lengths and arcs vary so they do not read as a uniform fringe.
+        for j in range(26):
+            direction = (-1 if j%3 else 1) if part_angle>=0 else (1 if j%3 else -1)
+            angle = direction*rng.uniform(.42,1.29)
+            root,n=sample(rng.uniform(.83,.98),angle)
+            side=unit(np.cross([0,1,0],n))
+            down=unit(np.cross(side,n))
+            if down[1]>0: down=-down
+            reach = rng.uniform(.012,.040)*GROOM[name][0]/.183
+            width = rng.uniform(.0007,.0019)
+            line=[];sides=[];widths=[];weights=[]
+            for t in np.linspace(0,1,12):
+                p = root+n*(.001+.0065*sin(t*pi*.96))+down*(reach*t*t)
+                p += side*(direction*(.017+.005*sin(j))*t)
+                line.append(p);sides.append(side)
+                widths.append(width*(1-.91*t*t))
+                k=.69*t*t
+                weights.append({"head":1-k,"groomLockL" if direction<0 else "groomLockR":k})
+            ribbon(line,sides,widths,weights)
     for band in range(6):
         end = .20+.15*band
         count = round(23+54*end)
         for j in range(count):
             phi = 2*pi*(j+rng.uniform(-.35,.35))/count
-            span = rng.uniform(.024,.044) if buzz else rng.uniform(.15,.31)
-            finish = min(1,end+rng.uniform(-.055,.060))
+            span = rng.uniform(.018,.038) if buzz else rng.uniform(.17,.36)
+            finish = min(.993,end+rng.uniform(-.090,.065))
             # At the silhouette a few separated wisps cross the opaque edge.
             loose = band==5 and j%4==0 and not buzz
             width = rng.uniform(.004,.010) if not loose else rng.uniform(.0018,.0036)
@@ -298,7 +441,10 @@ def court_groom(stage, name, a, scalp, joints):
             line,across,widths,bones = [],[],[],[]
             for t in np.linspace(0,1,9):
                 v = finish-span*(1-t)
-                heading = phi+hand*(.22 if length else .40)*t+.045*sin(t*pi*2+j)*curl/.01
+                sweep = 1 if phi>part_angle else -1
+                if name not in TIED:
+                    sweep = hand
+                heading = phi+sweep*(.29 if length else .44)*t+.068*sin(t*pi*2+j)*curl/.01
                 pos,n = sample(v,heading)
                 side = unit(np.cross([0,1,0],n))
                 if coiled:
@@ -314,14 +460,14 @@ def court_groom(stage, name, a, scalp, joints):
                 line.append(pos); across.append(side)
                 widths.append(width*(.65+.35*sin(pi*t))*(1-.90*t**3))
                 movement=(.16 if buzz else .62)*t*t
-                bones.append({"head":1-movement,"crown":movement})
+                bones.append({"head":1-movement,crown_bone(heading):movement})
             ribbon(line,across,widths,bones)
             if not buzz and (not length or coiled) and j%2==0:
                 clumps.lock(line,across,widths,bones,.20)
     # Longer guide locks make a swept fringe or an irregular curly outline.
     # The lower temple slips beneath the visor while the ends move in wind.
     for sign in (-1,1):
-        for j in range(5 if length else (0 if buzz else 16)):
+        for j in range(11 if length else (0 if buzz else 14)):
             angle = sign*(rng.uniform(.99,1.38) if length else rng.uniform(.05,1.52))
             v0 = rng.uniform(.82,.97)
             pos,n = sample(v0,angle)
@@ -341,11 +487,11 @@ def court_groom(stage, name, a, scalp, joints):
                 line.append(pt);sides.append(side)
                 widths.append(width*(.85+.15*arc)*(1-.94*t*t))
                 k=.64*t*t
-                bones.append({"head":1-k,"crown":k})
+                bones.append({"head":1-k,"groomLockL" if sign<0 else "groomLockR":k})
             ribbon(line,sides,widths,bones)
     # Break the crown outline with small lifted locks. The tight crops get
     # shorter tips and the wavier cuts have separated, variable-height ends.
-    for j in range(0 if buzz else 44):
+    for j in range(0 if buzz else 69):
         angle=rng.uniform(-pi,pi)
         start=rng.uniform(.15,.70)
         span=rng.uniform(.065,.21)
@@ -358,7 +504,7 @@ def court_groom(stage, name, a, scalp, joints):
             side=unit(np.cross([0,1,0],n))
             line.append(pos);sides.append(side)
             widths.append((.0015 if length else .0045)*(1-.87*t))
-            bones.append({"head":1-.52*t,"crown":.52*t})
+            bones.append({"head":1-.57*t,crown_bone(angle):.57*t})
         ribbon(line,sides,widths,bones)
     if name in LAYERS:
         drop, wave, cycles, temple = LAYERS[name]
@@ -378,8 +524,7 @@ def court_groom(stage, name, a, scalp, joints):
                 across = unit(np.cross([0,1,0],radial))
                 reach = drop*(.85+.15*cos(phi-pi))*rng.uniform(.84,1.10)*(1-.20*layer)
                 phase = 3*phi+.6*layer+rng.uniform(-.28,.28)
-                bone = ("lockR" if sin(phi)>0 else "lockL") if cos(phi)>-.45 else "lockN"
-                base = bone if bone in joints else "tailBase"
+                base = ("groomLockR" if sin(phi)>0 else "groomLockL") if cos(phi)>-.45 else "groomNape"
                 line=[]; sides=[]; widths=[]; bones=[]
                 for t in np.linspace(0,1,16):
                     bend = wave*(sin(2*pi*cycles*t+phase)-sin(phase))*t
@@ -390,21 +535,22 @@ def court_groom(stage, name, a, scalp, joints):
                     line.append(point); sides.append(across)
                     widths.append((.018 if length else .014)*(1-.97*t**2.8))
                     free=t*t*(3-2*t)
-                    tip=.45*free*t if base=="tailBase" else 0
+                    tip=.29*free*t if name in ("IconPlayer","Etta","Bea","Faye","Emil") else 0
                     bones.append({"head":1-free,base:free-tip,"tailTip":tip})
                 ribbon(line,sides,widths,bones,locks)
                 if layer==0:
                     clumps.lock(line,sides,[w*.88 for w in widths],bones,.19)
         locks.write(stage,"LooseLayers",joints)
-    if name not in ("Luca","Zuri"):
+    if not buzz and name not in TIED:
         # Cover the bare forehead with swept, tapered fringe. Headwear tucks
         # this layer back while the side and nape locks stay visible.
         fringe=Surface()
-        for j in range(42):
-            phi = -1.13+2.26*(j+rng.random())/42
+        for j in range(30):
+            phi = -1.13+2.26*(j+rng.random())/30
             long = name in ("IconPlayer","Emil","Faye","Ilan","Ellis")
-            sweep = (1 if phi>-.31 else -1) if name=="IconPlayer" else hand
-            reach = (.044 if long else .013)*rng.uniform(.68,1.05)*(.64+.36*abs(phi))
+            sweep = (1 if phi>part_angle else -1) if name in ("IconPlayer","Faye") else hand
+            reach = (.035 if long else .011)*rng.uniform(.38,1.1)*(.58+.42*abs(phi))
+            width = rng.uniform(.006,.014)
             line=[]; sides=[]; widths=[]; bones=[]
             for t in np.linspace(0,1,14):
                 arc = (.80 if long else .44)*sin(.50*pi*t)
@@ -414,8 +560,8 @@ def court_groom(stage, name, a, scalp, joints):
                 lift = (.014 if long else .006)*sin(pi*t)
                 pos+=n*(.002+lift)+np.array([sweep*.014*end,-reach*end,0])
                 line.append(pos);sides.append(unit(np.cross([0,1,0],n)))
-                widths.append(.011*(1-.96*t**3))
-                bones.append({"head":1-.58*t*t,"crown":.58*t*t})
+                widths.append(width*(1-.96*t**3))
+                bones.append({"head":1-.62*t*t,crown_bone(angle):.62*t*t})
             ribbon(line,sides,widths,bones,fringe)
         fringe.write(stage,"LooseFringe",joints)
     if length and name not in ("IconPlayer","Etta","Bea","Faye","Zuri"):
@@ -450,9 +596,9 @@ def court_groom(stage, name, a, scalp, joints):
                             (i/28,t),weights(t)))
             rows.append(row)
         tail.rings(rows);tail.write(stage,"PonyCore",joints)
-        for j in range(46):
-            angle=2*pi*j/46;phase=rng.uniform(0,2*pi)
-            reach=rng.uniform(.76,1.12); width=rng.uniform(.004,.010)
+        for j in range(74):
+            angle=2*pi*j/74;phase=rng.uniform(0,2*pi)
+            reach=rng.uniform(.70,1.16); width=rng.uniform(.0014,.0085)
             line=[]; sides=[]; widths=[]; bones=[]
             for t in np.linspace(0,1,15):
                 v=t*reach; phi=angle+.25*sin(6*t+phase)
@@ -601,17 +747,88 @@ def spectacles(a):
     return frame
 
 
-def author(stage,name,anchors,scalp,joint_index):
+GROOM_MESHES = (
+    "GroomBase", "GroomStrands", "HairlineFibres", "SweepFibres", "LockBody", "LooseLayers",
+    "LooseFringe", "Braids", "PonyCore", "PonyElastic", "Knot", "HairTie",
+)
+
+
+def refresh_hair(stage, name):
+    """Fit the hair and headwear directly to a finished athlete's scalp."""
+    rig = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+    paths = list(rig.GetJointsAttr().Get())
+    bind = np.array(rig.GetBindTransformsAttr().Get())
+    tags = [str(path).rsplit("/",1)[-1] for path in paths]
+    anchors = dict(zip(tags, bind[:,3,:3]))
+    joints = {name:i for i,name in enumerate(tags)}
+    skull = [UsdGeom.Mesh.Get(stage, "/Athlete/"+mesh) for mesh in ("Skin","HairRoots","TankSkin")]
+    scalp = max(np.asarray(mesh.GetPointsAttr().Get())[:,1].max() for mesh in skull if mesh)
+
+    keep_icon_layers = name == "IconPlayer"
+    removed = GROOM_MESHES if keep_icon_layers else GROOM_MESHES + ("Hair","Waves")
+    for part in removed:
+        stage.RemovePrim("/Athlete/"+part)
+        stage.RemovePrim("/Athlete/Looks/"+part)
+
+    groom_guides(stage, joints)
+    court_groom(stage, name, anchors, scalp, joints)
+    fit_headband(stage,anchors)
+    visor_brim(stage,joints)
+
+    rest = list(rig.GetRestTransformsAttr().Get())
+    matrices = list(rig.GetBindTransformsAttr().Get())
+    for tag in ("tailBase","tailTip"):
+        i = joints[tag]
+        change = Gf.Matrix4d(matrices[i])
+        change.SetTranslateOnly(Gf.Vec3d(*anchors[tag]))
+        matrices[i] = change
+        parent = str(paths[i]).rpartition("/")[0]
+        rest[i] = change * matrices[paths.index(parent)].GetInverse()
+    rig.GetBindTransformsAttr().Set(Vt.Matrix4dArray(matrices))
+    rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray(rest))
+
+
+def author(stage,name,anchors,joint_index):
     folded_collar(stage,anchors,joint_index)
     polo_placket(stage,anchors,joint_index)
-    # The icon's fitted bob is a full layered cut with its own fibre atlas
-    # and independently rigged temple locks beneath the lighter outer waves.
-    for part in ("Knot","HairTie") if name=="IconPlayer" else ("Hair","Waves","Knot","HairTie"):
-        stage.RemovePrim("/Athlete/"+part)
-    court_groom(stage,name,anchors,scalp,joint_index)
-    fit_headband(stage,anchors)
-    visor_brim(stage,joint_index)
-    if name == "Zuri":
-        braided_pony(anchors,scalp,Scalp(stage,anchors)).write(stage,"Braids",joint_index)
     if name == "Bea":
         spectacles(anchors).write(stage,"SportsFrames",joint_index)
+
+
+def main():
+    from argparse import ArgumentParser
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from zipfile import ZipFile
+    from pxr import Usd, UsdUtils
+
+    parser = ArgumentParser(description="Refresh hair on fitted SwipeTennis assets.")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("avatars", nargs="*", metavar="AVATAR")
+    args = parser.parse_args()
+    if args.source.resolve() == args.output.resolve():
+        parser.error("Use separate source and output directories.")
+    if any(name not in GROOM for name in args.avatars):
+        parser.error("Unrecognized roster avatar.")
+    args.output.mkdir(parents=True,exist_ok=True)
+    for name in args.avatars or GROOM:
+        asset = f"Court{name}.usdz"
+        source = Usd.Stage.Open(str(args.source/asset))
+        with TemporaryDirectory() as folder:
+            archived = Path(folder)/asset
+            path = Path(folder)/"athlete.usdc"
+            source.Flatten().Export(str(path))
+            stage = Usd.Stage.Open(str(path))
+            refresh_hair(stage,name)
+            stage.GetRootLayer().Save()
+            if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(path)),str(archived)):
+                raise RuntimeError(f"Unable to package {asset}")
+            with ZipFile(archived) as contents:
+                assert contents.testzip() is None
+            (args.output/asset).write_bytes(archived.read_bytes())
+            print(asset,flush=True)
+
+
+if __name__ == "__main__":
+    main()
