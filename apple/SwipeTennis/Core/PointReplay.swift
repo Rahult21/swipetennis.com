@@ -113,7 +113,7 @@ struct PointReplay {
       let hitter = flight.hitter == 0 ? frame.near : frame.far
       let jumpingSmash = flight.stroke == .overhead && min(hitter[.leftShoe].y,hitter[.rightShoe].y) > 0.20
       strikes.append(RecordedStrike(time: duration, hitter: flight.hitter, point: frame.ball,
-        gain: flight.power?.contactGain ?? 1, power: flight.power, serve: flight.serve, jumpingSmash: jumpingSmash, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil))
+        gain: flight.racketContactGain, power: flight.power, serve: flight.serve, jumpingSmash: jumpingSmash, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil))
     }
   }
 

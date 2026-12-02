@@ -360,7 +360,7 @@ import UIKit
       case .white: color = UIColor(white:0.97,alpha:1)
       case .match: color = kit.color.tint
       }
-      image = "CourtKit.jpg"
+      image = "TourWeave.jpg"
       hidden = name == "Shorts" ? kit.skort : !kit.skort
     case "Tank","TankBinding":
       hidden = kit.shirt != .sleeveless
@@ -370,9 +370,9 @@ import UIKit
     case "SidePanel":
       hidden = kit.shirt == .sleeveless
       color = kit.color.tint.sidePanelTint
-      image = "CourtKit.jpg"
+      image = "TourWeave.jpg"
     case "Shirt","Sleeves":
-      color = kit.color.tint; image = "CourtKit.jpg"
+      color = kit.color.tint; image = "TourWeave.jpg"
       hidden = kit.shirt == .sleeveless
     case "PoloButtons":
       color = UIColor(white:0.81,alpha:1)
@@ -486,12 +486,16 @@ import UIKit
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
-          let radius = modelScale*((0.110-0.034*along)*(hairStyle.isWoman ? 0.80 : 1)+0.016*q)
+          // The thigh needs extra clearance while the two legs scissor.
+          // Keep the fitted waistband pinned and release the upper pleats
+          // as soon as they are below it.
+          let clearance = min(1, q / 0.58)
+          let radius = modelScale*((0.110-0.034*along)*(hairStyle.isWoman ? 0.96 : 1)+0.021*q)
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
             let offset = simd_dot(delta,normal)
-            at += normal*min(0.085,sqrt(offset*offset+gap)-offset)*q
+            at += normal*min(0.108,sqrt(offset*offset+gap)-offset)*clearance
           }
         }
         // At the end of a slide the free courses puddle against the court.
@@ -1013,13 +1017,13 @@ import UIKit
       let flutter = p.hemRipple[seam.side]
       // Let the leeward panel open, with the waist and neckline attached.
       // Convert the court offset into the rotating parent bone's local space.
-      let across = wind*(seam.hem ? (wearsSkort ? 0.75 : 0.43) : 0.23)
-      let billow = outward*(lee*0.72+abs(flutter)*0.12)
-      let lift = up*(simd_length(wind)*0.16+flutter*0.13)
-      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.53)
+      let across = wind*(seam.hem ? (wearsSkort ? 0.55 : 0.39) : 0.18)
+      let billow = outward*(lee*0.57+abs(flutter)*0.10)
+      let lift = up*(simd_length(wind)*0.13+flutter*0.11)
+      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.42)
       let parent = transforms[seam.parent]
       let lever = parent.translation*modelScale-hip
-      let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 1 : 0.52) : 0.36),axis:up)
+      let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 0.78 : 0.48) : 0.25),axis:up)
       transforms[seam.index].translation = parent.rotation.inverse.act(twist.act(lever)-lever+offset)/modelScale
       transforms[seam.index].rotation = parent.rotation.inverse*twist*parent.rotation
     }

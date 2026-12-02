@@ -243,6 +243,8 @@ struct BallFlight: Codable {
   var kind: ShotKind = .cross
   var stroke: TennisStrokeStyle = .groundstroke
   var tappedShot: Bool?
+  var insideOutForehand: Bool?
+  var racketContactGain: Double { (power?.contactGain ?? 1) * (insideOutForehand == true ? 1.2 : 1) }
   var racketImpactIntensity: Double {
     if stroke == .overhead || power == .overhead || power == .rally { return 0.60 }
     if tappedShot == true || stroke == .volley || kind == .slice || kind == .drop || stroke == .slice || stroke == .drop {
@@ -968,6 +970,16 @@ struct PracticeEngine: Codable {
         ? "Play again to start a new \(scoring.format == .tennis ? "set" : "tiebreak")." : tip)
     history.insert(feedback, at: 0)
   }
+  /// A runaround drive contacts on the backhand half, with the ball on the
+  /// racket side of the body, and crosses to the opposite half of the court.
+  func isInsideOutForehand(side: Int, player: Vec, contact: Vec, aim: Vec) -> Bool {
+    let direction = (side == 0) != athleteModel(side).leftHanded ? 1.0 : -1.0
+    let middle = Self.width / 2
+    return (contact.x - middle) * direction < -0.22
+      && (contact.x - player.x) * direction > 0.16
+      && (aim.x - middle) * direction > 0.26
+  }
+
   mutating func returnBall(_ side: Int, volley: Bool, overhead: Bool = false, timing: ReturnSwipeTiming? = nil, random: () -> Double)
   {
     if side == 1 { prepareOpponentReply(random: random) }
@@ -1212,6 +1224,12 @@ struct PracticeEngine: Codable {
       stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
       trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false)
     if p.tappedLanding != nil { flight?.tappedShot = true }
+    if var outgoing = flight, outgoing.stroke == .groundstroke, kind == .cross || kind == .angle,
+       p.tappedLanding == nil, queuedPower == nil, quality != .stretched, quality != .diving,
+       isInsideOutForehand(side: side, player: p.pos, contact: outgoing.launchPosition, aim: aim) {
+      outgoing.insideOutForehand = true
+      flight = outgoing
+    }
     if jumpLob {
       flight?.jumpLob = true
       flight!.loft = 3.3

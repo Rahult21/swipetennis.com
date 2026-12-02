@@ -697,7 +697,7 @@ import SwiftUI
   private func playRacketContact(_ flight: BallFlight) {
     let localHit = flight.hitter == (controlledSide ?? 0) || (controlledSide == nil && engine.settings.local)
     Immersion.shared.hit(x: CupPerspective.court(flight.launchPosition, side: perspectiveSide).x,
-      gain: flight.power?.contactGain ?? 1, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving,
+      gain: flight.racketContactGain, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving,
       hapticIntensity: localHit ? flight.racketImpactIntensity : nil, in: view)
   }
 

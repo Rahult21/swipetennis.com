@@ -16,6 +16,7 @@ TOP = {"Tank", "TankBinding", "Shirt", "SidePanel", "Sleeves", "SleeveEdge",
        "Collar", "CollarEdge", "Placket", "PoloButtons"}
 BOTTOM = {"Shorts", "Skort", "Liner"}
 SKIN = {"Skin", "TankSkin", "CrewSkin"}
+FIT_REVISION = 2
 
 
 def smooth(start, end, value):
@@ -46,6 +47,14 @@ def deform(points, center, woman, piece, hem):
     result[:, 0] += x * fit
     result[:, 2] += z * fit * 0.70
 
+    # Use the same high-hip envelope on skin and every garment. Keep the
+    # mid-waist and the leg openings at their fitted widths while flattening
+    # the shelf between them in the front, side and back views.
+    hips = (1 - smooth(0.23, 0.30, np.abs(x))) * smooth(-0.26, -0.19, z)
+    hips *= smooth(-0.282, -0.194, y) * (1 - smooth(-0.133, -0.038, y))
+    result[:, 0] -= x * hips * (0.082 if woman else 0.064)
+    result[:, 2] -= z * hips * (0.125 if woman else 0.096)
+
     # Fabric follows the body near seams. Give the loose panels and hems slight
     # three-dimensional ease so they hang and break like woven sportswear.
     if piece in TOP:
@@ -54,8 +63,13 @@ def deform(points, center, woman, piece, hem):
                               + 0.0014 * np.sin(56 * y - 12 * x + 0.7))
         # Keep the requested waist width exact where the uniform fit peaks.
         side_fold = below_ribs * (1 - waist) * (0.0018 + 0.0015 * np.cos(38 * y - 13 * x))
-        result[:, 2] += (fabric + 0.003) * below_ribs * np.tanh(z / 0.032)
+        result[:, 2] += (fabric + 0.002) * below_ribs * np.tanh(z / 0.032)
         result[:, 0] += side_fold * np.tanh(x / 0.075)
+        # A low shirt tail lies over the waistband. Pull its outer corners
+        # in a further few millimetres without tightening the belly.
+        outer_tail = hips * smooth(0.07, 0.15, np.abs(x))
+        result[:, 0] -= 0.037 * x * outer_tail
+        result[:, 2] -= 0.026 * z * hips
         # A slight curved hem offsets the edge across the front and back.
         result[:, 1] += (1 - smooth(hem + 0.014, hem + 0.065, points[:, 1])) * torso * (
             0.004 * np.tanh(z / 0.05) - 0.002 * np.cos(18 * x))
@@ -68,6 +82,11 @@ def deform(points, center, woman, piece, hem):
         result[:, 0] += ease * np.cos(angle)
         result[:, 2] += ease * np.sin(angle)
         result[:, 1] += hem_weight * 0.0035 * np.sin(3 * angle + 0.6)
+        if piece == "Skort":
+            # Flat upper panels roll naturally into free pleats below the hip.
+            skirt_hip = hips * (1 - smooth(-0.175, -0.065, y))
+            result[:, 0] -= 0.028 * x * skirt_hip
+            result[:, 2] -= 0.038 * z * skirt_hip
     return result
 
 
@@ -102,7 +121,10 @@ def fit_asset(source, destination, woman):
     original = Usd.Stage.Open(str(source))
     stage = Usd.Stage.Open(original.Flatten())
     rig = stage.GetDefaultPrim()
-    if not rig.GetCustomDataByKey("tourFitRevision"):
+    revision = rig.GetCustomDataByKey("tourFitRevision")
+    if revision is not None and revision != FIT_REVISION:
+        raise ValueError(f"{source.name} must be rebuilt from the unrefined sculpt.")
+    if revision is None:
         center = waist_center(stage, woman)
         meshes = {prim.GetName(): UsdGeom.Mesh(prim) for prim in stage.Traverse()
                   if prim.IsA(UsdGeom.Mesh) and prim.GetName() in TOP | BOTTOM | SKIN}
@@ -114,7 +136,7 @@ def fit_asset(source, destination, woman):
         }
         for mesh in meshes.values():
             fit_mesh(mesh, center, woman, top_hems)
-        rig.SetCustomDataByKey("tourFitRevision", 1)
+        rig.SetCustomDataByKey("tourFitRevision", FIT_REVISION)
 
     with TemporaryDirectory() as temporary:
         contents = Path(temporary) / "athlete.usdc"

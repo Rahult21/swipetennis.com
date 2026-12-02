@@ -22,6 +22,88 @@ final class PointReplayTests: XCTestCase {
     XCTAssertEqual(performance.replay.strikes.count,4)
   }
 
+  func testInsideOutForehandUsesRunaroundGeometryOnBothEndsAndHands() throws {
+    for side in 0...1 {
+      for model in [AthleteModel.iconPlayer, .mara] {
+        let direction = (side == 0) != model.leftHanded ? 1.0 : -1.0
+        let middle = PracticeEngine.width / 2
+        for (runaround, crosses, racketSide, volley, tap) in [
+          (true, true, true, false, false), (true, false, true, false, false),
+          (true, true, false, false, false), (true, true, true, true, false),
+          (true, true, true, false, true), (false, true, true, false, false),
+        ] {
+          var game = PracticeEngine(settings: .init(local: true, allCourtTraining: false))
+          game.playerModels = [model, model]
+          game.phase = .live
+          let x = middle - direction * (runaround ? 1.42 : -1.42)
+          let y = side == 0 ? 22.2 : PracticeEngine.length - 22.2
+          let landing = Vec(x: x, y: y + (side == 0 ? -1.83 : 1.83))
+          let farX = middle + direction * ((crosses == runaround) ? 2.2 : -2.2)
+          let aim = Vec(x: farX, y: side == 0 ? 2.0 : PracticeEngine.length - 2.0)
+          game.players[1-side].pos.x = x
+          game.players[side].pos = Vec(x: x + (racketSide ? -direction : direction) * 0.48, y: y)
+          game.launch(1-side, aim: landing, kind: .cross)
+          game.flight!.elapsed = game.flight!.time(at: 1)
+          game.players[side].aim = aim
+          game.players[side].swipeDepth = 2
+          if tap { game.players[side].tappedLanding = aim }
+          var motion = CourtPerformance(game: game)
+          game.returnBall(side, volley: volley, timing: .clean, random: { 0.8 })
+          XCTAssertTrue(motion.update(game: game, dt: tick))
+          let flight = try XCTUnwrap(game.flight)
+          let insideOut = runaround && crosses && racketSide && !volley && !tap
+          XCTAssertEqual(flight.insideOutForehand == true, insideOut)
+          XCTAssertEqual(flight.racketContactGain, insideOut ? 1.2 : 1)
+          XCTAssertEqual(motion.replay.strikes.last?.gain, flight.racketContactGain)
+          let reloaded = try JSONDecoder().decode(BallFlight.self, from: JSONEncoder().encode(flight))
+          XCTAssertEqual(reloaded.racketContactGain, flight.racketContactGain)
+        }
+      }
+    }
+  }
+
+  func testInsideOutSwipeAddsHipRotationAndKeepsStringContact() throws {
+    func recording(swipeX: Double) -> PointReplay {
+      var game = PracticeEngine(settings: .init(local: true, surface: .hard, allCourtTraining: false))
+      game.playerModels = [.iconPlayer, .man]
+      game.phase = .live
+      game.players[0].pos = Vec(x: 2.05, y: 22.6)
+      game.players[1].pos = Vec(x: 2.60, y: 1)
+      for side in 0...1 { game.players[side].destination = game.players[side].pos }
+      game.launch(1, aim: Vec(x: 2.60, y: 20.85), kind: .cross)
+      game.selectShotSwipe(Vec(x: swipeX, y: -120), side: 0)
+      var motion = CourtPerformance(game: game)
+      for _ in 0..<300 {
+        game.step(PointReplay.tick, random: { 0.8 })
+        motion.update(game: game, dt: tick)
+        if let impact = motion.replay.strikes.first(where: { $0.hitter == 0 }),
+           motion.replay.duration >= impact.time + 0.45 { break }
+      }
+      return motion.replay
+    }
+
+    let insideOut = recording(swipeX: 76)
+    let insideIn = recording(swipeX: -76)
+    let across = try XCTUnwrap(insideOut.strikes.first(where: { $0.hitter == 0 }))
+    let line = try XCTUnwrap(insideIn.strikes.first(where: { $0.hitter == 0 }))
+    XCTAssertEqual(across.gain, 1.2)
+    XCTAssertEqual(line.gain, 1)
+    let hit = try XCTUnwrap(insideOut.frame(at: across.time))
+    XCTAssertLessThan(simd_distance(hit.near[.strings], hit.ball), 0.002)
+
+    func hipRange(_ recording: PointReplay, contact: Double) throws -> Float {
+      let yaw = try stride(from: -0.34, through: 0.22, by: tick).map { offset in
+        let p = try XCTUnwrap(recording.frame(at: contact + offset)).near
+        let belt = p[.rightHip] - p[.leftHip]
+        return atan2(-belt.z, belt.x)
+      }
+      return yaw.max()! - yaw.min()!
+    }
+    let acrossTurn = try hipRange(insideOut, contact: across.time)
+    let lineTurn = try hipRange(insideIn, contact: line.time)
+    XCTAssertEqual(acrossTurn / lineTurn, 1.2, accuracy: 0.12)
+  }
+
   func testReplayBlendsBentLimbsWithoutShorteningBonesOrMovingTheGrip() {
     var before = AthletePose(), after = AthletePose()
     for (root, middle, end) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe),

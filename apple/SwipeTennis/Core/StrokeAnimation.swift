@@ -99,8 +99,9 @@ struct StrokeAnimation {
     }
   }
 
-  mutating func hit(style: TennisStrokeStyle, elapsed: Double = 0) {
+  mutating func hit(style: TennisStrokeStyle, elapsed: Double = 0, stance: StrokeStance? = nil) {
     self.style = style
+    if let stance { self.stance = stance }
     timeAfterContact = max(0, elapsed)
     timeUntilContact = nil
     preparationStart = nil

@@ -303,6 +303,7 @@ struct AthleteMotion {
     upperArmOffsets[index] = joint-shoulder
     return joint
   }
+  private var insideOutWeight: Float = 0
   private var strokeRead: (serial:Int, compact:Bool)?
   private var transitionStart: CourtPoint3D?
   private var transitionTime: Double = 0
@@ -405,7 +406,7 @@ struct AthleteMotion {
     let oldFollow = swing.timeAfterContact != nil
     if hit, let outgoing = game.flight {
       hitPoint = position(outgoing.strikeOrigin ?? game.worldBall)
-      swing.hit(style: outgoing.stroke)
+      swing.hit(style: outgoing.stroke, stance: outgoing.insideOutForehand == true ? .forehand : nil)
       transitionStart = nil
     }
     let lateral = Double(((target ?? position(game.worldBall)).x - centre.x) * sign)
@@ -448,6 +449,21 @@ struct AthleteMotion {
     let slice = swing.style == .slice
     let forehand = swing.style == .groundstroke && swing.stance == .forehand
     let fullForehand = forehand && !blocked && (arrival != nil || elapsed != nil)
+    var insideOut = false
+    if elapsed != nil {
+      insideOut = game.flight?.hitter == side && game.flight?.insideOutForehand == true
+    } else if fullForehand, activePower == nil, player.kind == .cross || player.kind == .angle,
+              player.tappedLanding == nil, quality != .stretched, quality != .diving,
+              let target, let arrival, arrival < 0.90, let aim = player.aim {
+      let origin = position(target).courtPosition
+      insideOut = game.isInsideOutForehand(side: side, player: player.pos, contact: origin, aim: aim)
+    }
+    let insideOutStep = min(1, Float(max(0, dt)) * 22)
+    insideOutWeight = insideOut ? insideOutWeight + (1 - insideOutWeight) * insideOutStep : 0
+    let insideOutTurn = fullForehand ? insideOutWeight : 0
+    // The runaround plants outside the ball, then releases in a short
+    // sideways scissor. The lead shoe receives weight before the rear shoe.
+    let scissor = reduceMotion ? 0 : insideOutTurn * ramp(time, -0.055, 0.070) * (1 - ramp(time, 0.135, 0.275))
     // The receive guide describes playable ball position. Place the feet
     // beside that line before impact so the hands can extend across the court.
     if hit { plantedOffset = stanceOffset }
@@ -694,6 +710,8 @@ struct AthleteMotion {
     pose[.rightShoe] += right * splitWidth
     pose[.leftShoe] += (up * 0.18 - reachDirection * 0.45) * dive + forward * (0.19 * jump)
     pose[.rightShoe] += (up * 0.29 - reachDirection * 0.51) * dive + (up * 0.17 - forward * 0.24) * jump
+    pose[.leftShoe] += (up * 0.052 - right * 0.115 + forward * 0.042) * scissor
+    pose[.rightShoe] += (up * 0.091 - right * 0.072 - forward * 0.075) * scissor
     if airborneDive > 0 {
       // A scissoring takeoff leaves the outside foot last. Both legs trail
       // the pelvis through contact, then the near knee gathers underneath.
@@ -899,7 +917,7 @@ struct AthleteMotion {
     let loadChange = plantLoad-plantShift
     let transferLimit = Float(max(0,dt))*2.4
     plantShift += loadChange*min(1,transferLimit/max(0.0001,simd_length(loadChange)))
-    pelvis += plantShift
+    pelvis += plantShift + (up * 0.048 - right * 0.087) * scissor
     if fullForehand {
       let grounded = driveSet*(1-ramp(speed,1.7,3.4))
       pelvis += forward*(0.09*pushOff*grounded)
@@ -941,7 +959,8 @@ struct AthleteMotion {
     }
     // Lead the drive with the hips. On the serve, hold the tossing shoulder up until release.
     let powerCoil: Float = activePower == .rally ? (backhand ? 0.18 : -0.24) : activePower == .ace ? -0.35 : 0
-    var hips = axis(hipTurn + runningHips + powerCoil * (1 - 1.6 * ramp(time,-0.20,0)) * coil + moveTurn * (1 - drive))
+    let carriedHipYaw = runningHips + powerCoil * (1 - 1.6 * ramp(time,-0.20,0)) * coil + moveTurn * (1 - drive)
+    var hips = axis(hipTurn + carriedHipYaw)
     let turnRange: Float = blocked ? (slice || volley ? 0.84 : 0.42) : 1
     var shoulders = axis(runningShoulders + chestTurn * turnRange + powerCoil * (1 - 1.8 * ramp(time,-0.12,0.12)) * coil
       + moveTurn * (1 - (backhand ? coil : drive)))
@@ -976,7 +995,11 @@ struct AthleteMotion {
       return axis(previous+min(limit,max(-limit,gap)))
     }
     let shoulderRelease = ramp(time,-0.16,-0.045)*(1-ramp(time,0.13,0.29))
-    hips = continuousAxis(hips,previous:lastHipYaw,speedLimit:6.2+8.5*shoulderRelease)
+    if insideOutTurn > 0 {
+      let hipYaw = atan2(simd_dot(hips,forward),simd_dot(hips,right))
+      hips = axis(hipYaw + (hipYaw - carriedHipYaw) * 0.2 * insideOutTurn)
+    }
+    hips = continuousAxis(hips,previous:lastHipYaw,speedLimit:(6.2+8.5*shoulderRelease)*(1+0.2*insideOutTurn))
     lastHipYaw = atan2(simd_dot(hips,forward),simd_dot(hips,right))
     shoulders = continuousAxis(shoulders,previous:lastShoulderYaw,speedLimit:8.5+16*shoulderRelease)
     if backhand && swing.style == .groundstroke {
