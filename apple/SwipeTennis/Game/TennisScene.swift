@@ -81,18 +81,6 @@ import SwiftUI
     scene.engine.choose(side, kind)
     snapshot = scene.engine
   }
-  func restart() {
-    let inventory = scene.engine.inventory
-    let cooldown = scene.engine.momentum.gamesUntilReaction
-    scene.engine = PracticeEngine(settings: snapshot.settings)
-    scene.engine.inventory = inventory
-    scene.engine.momentum.gamesUntilReaction = cooldown
-    scene.resetRallyPresentation()
-    snapshot = scene.engine
-    paused = false
-    scene.suspended = false
-    scene.resetClock()
-  }
 }
 @MainActor final class TennisScene: SKScene {
   var engine: PracticeEngine

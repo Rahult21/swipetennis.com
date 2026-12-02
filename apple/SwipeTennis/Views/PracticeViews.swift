@@ -155,8 +155,7 @@ struct PracticeGameView: View {
   private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
-  @State private var confirmingExit = false
-  @State private var resumeAfterCancel = false
+  @State private var leaving = false
   @State private var saveError: String?
   let owner: String
   let startImmediately: Bool
@@ -375,13 +374,13 @@ struct PracticeGameView: View {
       .onChange(of: game.inventory) { _, _ in checkpoint(duringPlay:true) }
       .sheet(isPresented: Binding(
         get: { (game.phase == .ready && ((game.openingToss == nil && !startImmediately) || saveError != nil)) || session.paused },
-        set: { shown in if !shown && session.paused && !confirmingExit { session.resume() } }
+        set: { shown in if !shown && session.paused && !leaving { session.resume() } }
       )) {
-        PracticeSessionSheet(session: session, confirmingExit: confirmingExit, saveError: saveError,
-          onStart: advance, onRetrySave: retrySave, onLeave: requestExit, onCancel: cancelExit,
+        PracticeSessionSheet(session: session, saveError: saveError, onStart: advance,
           onSave: { leave(saving: true) }, onDiscard: { leave(saving: false) })
+          .disabled(leaving)
           .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-          .interactiveDismissDisabled(confirmingExit || !session.paused || (game.phase == .ready && game.openingToss == nil))
+          .interactiveDismissDisabled(leaving || !session.paused || (game.phase == .ready && game.openingToss == nil))
       }
   }
   private var retrySeed: PracticeEngine? {
@@ -414,6 +413,7 @@ struct PracticeGameView: View {
     catch { showSaveError(error) }
   }
   private func persistCheckpoint(duringPlay: Bool) throws {
+    guard !leaving else { return }
     let engine = session.scene.engine
     if engine.scoring.winner != nil { try journal.recordPractice(engine, owner: owner) }
     let backgroundFailure: ((Error) -> Void)? = duringPlay && engine.phase != .finished ? showSaveError : nil
@@ -425,33 +425,22 @@ struct PracticeGameView: View {
     if engine.phase == .finished { try slot.discard(engine.coach.sessionID, owner: owner) }
     else { try slot.save(engine, owner: owner, onBackgroundFailure:backgroundFailure) }
   }
-  private func retrySave() {
-    if game.phase == .ready { advance(); return }
-    do {
-      try persistCheckpoint(duringPlay:false)
-      saveError = nil
-      session.resume()
-    } catch { showSaveError(error) }
-  }
   private func showSaveError(_ error: Error) {
     saveError = "Match storage is unavailable. \(error.localizedDescription)"
     session.pause()
   }
-  private func requestExit() {
-    resumeAfterCancel = game.phase != .ready || game.openingToss != nil
-    if resumeAfterCancel { session.pause() }
-    confirmingExit = true
-  }
-  private func cancelExit() {
-    confirmingExit = false
-    if resumeAfterCancel && scenePhase == .active { session.resume() }
-    resumeAfterCancel = false
-  }
   private func leave(saving: Bool) {
+    guard !leaving else { return }
     let engine = session.scene.engine
     do {
-      if engine.settings.clubEncounter != nil || saving { try saveMatch(engine) }
-      else { try slot.discard(engine.coach.sessionID, owner: owner) }
+      if saving {
+        try saveMatch(engine)
+      } else if engine.settings.clubEncounter != nil {
+        try career.discard(engine.coach.sessionID, owner: owner)
+      } else {
+        try slot.discard(engine.coach.sessionID, owner: owner)
+      }
+      leaving = true
       replayReview = nil
       session.scene.discardReplay()
       dismiss()
@@ -522,26 +511,16 @@ struct ServeGauge: View {
 
 struct PracticeSessionSheet: View {
   @ObservedObject var session: PracticeSession
-  let confirmingExit: Bool
   let saveError: String?
   let onStart: () -> Void
-  let onRetrySave: () -> Void
-  let onLeave: () -> Void
-  let onCancel: () -> Void
   let onSave: () -> Void
   let onDiscard: () -> Void
-  @State private var confirmRestart = false
   @State private var showGuide = false
   var game: PracticeEngine { session.snapshot }
   private var beforeOpening: Bool { game.phase == .ready && game.openingToss == nil }
-  private var canSave: Bool { game.settings.pressureDay == nil && !beforeOpening && game.phase != .finished }
+  private var canSave: Bool { !beforeOpening && game.settings.pressureDay == nil && game.phase != .finished }
   private var title: String {
-    confirmingExit ? "Leaving the court" : beforeOpening ? (game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
-  }
-  private var primary: String {
-    if confirmingExit { return canSave ? "Save & leave" : "Leave court" }
-    if saveError != nil { return "Retry save" }
-    return beforeOpening ? "Start match" : "Resume match"
+    beforeOpening ? (game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
   }
   var body: some View {
     NavigationStack {
@@ -567,7 +546,7 @@ struct PracticeSessionSheet: View {
             }
           }
           .padding(16).background(Color(red: 0.08,green: 0.23,blue: 0.19), in: RoundedRectangle(cornerRadius: 18))
-          if let encounter = game.settings.clubEncounter, !confirmingExit {
+          if let encounter = game.settings.clubEncounter, beforeOpening {
             Label(encounter.cue, systemImage: "figure.tennis").font(.subheadline)
             if encounter == .debut && game.phase == .ready {
               Text("Your player runs to the ball. Swipe diagonally for a crosscourt return.")
@@ -575,50 +554,31 @@ struct PracticeSessionSheet: View {
             }
           }
           if let saveError { Label(saveError, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
-          if confirmingExit && canSave {
-            Text(game.settings.clubEncounter == nil ? "Save this match to pick up from here in Play & practice." : "Continue Career will bring you back to this point.").font(.subheadline).foregroundStyle(.secondary)
-          }
           Button {
-            if confirmingExit { if canSave { onSave() } else { onDiscard() } }
-            else if saveError != nil { onRetrySave() }
-            else if beforeOpening { onStart() }
-            else { session.resume() }
+            if beforeOpening { onStart() } else { session.resume() }
           } label: {
-            Label(primary, systemImage: confirmingExit ? (canSave ? "bookmark.fill" : "door.left.hand.open") : "play.fill")
+            Text(beforeOpening ? (saveError == nil ? "Start match" : "Retry save") : "Resume")
               .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
           }.buttonStyle(.borderedProminent).controlSize(.large).tint(Color(red: 0.10,green: 0.38,blue: 0.29))
-            .accessibilityIdentifier(confirmingExit ? (canSave ? "saveAndLeave" : "leaveCourt") : "startPractice")
-          if confirmingExit {
-            Button("Stay on court", action: onCancel).buttonStyle(.bordered).controlSize(.large)
-              .frame(maxWidth: .infinity).accessibilityIdentifier("stayOnCourt")
-            if canSave && game.settings.clubEncounter == nil {
-              Button("Leave without saving", role: .destructive, action: onDiscard)
-                .font(.subheadline).frame(maxWidth: .infinity,minHeight: 44)
-            }
-          } else {
-            HStack {
-              Button("How to play", systemImage: "questionmark.circle") { showGuide = true }
-              Spacer()
-              Button("Leave court", systemImage: "door.left.hand.open", action: onLeave)
-                .accessibilityLabel("Leave practice")
-            }.font(.subheadline.weight(.medium)).buttonStyle(.borderless).frame(minHeight: 44)
+            .accessibilityIdentifier("startPractice")
+          if canSave {
+            Button(action: onSave) {
+              Text("Save and Exit").frame(maxWidth: .infinity, minHeight: 32)
+            }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("saveAndLeave")
           }
-          if session.paused && !confirmingExit && game.phase != .ready {
+          Button(role: .destructive, action: onDiscard) {
+            Text(beforeOpening ? "Leave court" : "Exit Without Saving")
+              .frame(maxWidth: .infinity, minHeight: 44)
+          }.accessibilityIdentifier("discardMatch")
+          if beforeOpening {
+            Button("How to play", systemImage: "questionmark.circle") { showGuide = true }
+              .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+          } else if session.paused && game.phase != .ready {
             PausedCourtCoach(game: game, miss: session.coachMiss)
           }
         }.padding(.horizontal,20).padding(.vertical,10)
       }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          if !confirmingExit && game.phase != .ready && game.settings.clubEncounter == nil {
-            ToolbarItem(placement: .topBarTrailing) {
-              Menu { Button("Restart session", role: .destructive) { confirmRestart = true } }
-                label: { Label("Match options", systemImage: "ellipsis.circle") }
-            }
-          }
-        }.sheet(isPresented: $showGuide) { CourtGuideView() }
-        .confirmationDialog("Restart this practice session?", isPresented: $confirmRestart, titleVisibility: .visible) {
-          Button("Restart", role: .destructive) { session.restart() }
-        }
+        .sheet(isPresented: $showGuide) { CourtGuideView() }
     }
   }
 }

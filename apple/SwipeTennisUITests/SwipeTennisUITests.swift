@@ -171,7 +171,7 @@ final class SwipeTennisUITests: XCTestCase {
     heads.tap()
     XCTAssertTrue(app.buttons["coinReceive"].waitForExistence(timeout:12))
     app.buttons["Pause practice"].tap()
-    app.buttons["Leave practice"].tap()
+    assertPauseActions(in: app)
     app.buttons["saveAndLeave"].tap()
     app.terminate()
     launchReady(app)
@@ -219,12 +219,24 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertEqual(court.frame.height, app.frame.height, accuracy: 4)
       XCTAssertTrue(pause.isHittable)
       pause.tap()
-      XCTAssertTrue(app.buttons["startPractice"].waitForExistence(timeout: 8))
-      XCTAssertTrue(app.navigationBars["Match paused"].exists)
+      assertPauseActions(in: app)
       app.buttons["startPractice"].tap()
       XCTAssertTrue(pause.waitForExistence(timeout: 8))
       app.terminate()
     }
+  }
+
+  private func assertPauseActions(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertTrue(app.navigationBars["Match paused"].waitForExistence(timeout: 8), file: file, line: line)
+    let resume = app.buttons["startPractice"]
+    let save = app.buttons["saveAndLeave"]
+    let discard = app.buttons["discardMatch"]
+    for (button, label) in [(resume, "Resume"), (save, "Save and Exit"), (discard, "Exit Without Saving")] {
+      XCTAssertTrue(button.isHittable, label, file: file, line: line)
+      XCTAssertEqual(button.label, label, file: file, line: line)
+    }
+    XCTAssertLessThan(resume.frame.minY, save.frame.minY, file: file, line: line)
+    XCTAssertLessThan(save.frame.minY, discard.frame.minY, file: file, line: line)
   }
 
   private func waitForHitTarget(_ element: XCUIElement) {
@@ -493,7 +505,6 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 15))
     XCTAssertFalse(app.buttons["startPractice"].exists)
     pauseMatch.tap()
-    app.buttons["Leave practice"].tap()
     app.buttons["saveAndLeave"].tap()
     let resume = app.buttons["matchdayResume"]
     XCTAssertTrue(resume.waitForExistence(timeout: 12))
@@ -505,15 +516,13 @@ final class SwipeTennisUITests: XCTestCase {
     resume.tap()
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 12))
     pauseMatch.tap()
-    app.buttons["Leave practice"].tap()
     app.buttons["saveAndLeave"].tap()
     startConfiguredMatch(app)
     chooseOpeningService(app, receive: false)
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 12))
     XCTAssertFalse(app.buttons["startPractice"].exists)
     pauseMatch.tap()
-    app.buttons["Leave practice"].tap()
-    app.buttons["Leave without saving"].tap()
+    app.buttons["discardMatch"].tap()
     XCTAssertTrue(app.buttons["lobbyPractice"].waitForExistence(timeout: 12))
     XCTAssertFalse(resume.exists)
     let first = XCTAttachment(screenshot: app.screenshot())
@@ -612,8 +621,7 @@ final class SwipeTennisUITests: XCTestCase {
       }
       app.buttons["nextPracticePoint"].tap()
       app.buttons["Pause practice"].tap()
-      app.buttons["Leave practice"].tap()
-      app.buttons["Leave without saving"].tap()
+      app.buttons["discardMatch"].tap()
       XCTAssertTrue(app.navigationBars["Play & practice"].waitForExistence(timeout:12))
     }
   }
@@ -1373,19 +1381,14 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Match paused"].waitForExistence(timeout: 3))
     app.buttons["startPractice"].tap()
     pause.tap()
-    app.buttons["Leave practice"].tap()
     XCTAssertTrue(app.buttons["saveAndLeave"].waitForExistence(timeout: 3))
-    app.buttons["stayOnCourt"].tap()
-    pause.tap()
-    app.buttons["Leave practice"].tap()
     app.buttons["saveAndLeave"].tap()
     XCTAssertTrue(app.buttons["resumeSavedMatch"].waitForExistence(timeout: 5))
     app.buttons["resumeSavedMatch"].tap()
     let pauseMatch = app.buttons["Pause practice"]
     XCTAssertTrue(pauseMatch.waitForExistence(timeout: 5))
     pauseMatch.tap()
-    app.buttons["Leave practice"].tap()
-    app.buttons["Leave without saving"].tap()
+    app.buttons["discardMatch"].tap()
     XCTAssertTrue(app.buttons["takeCourt"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["resumeSavedMatch"].exists)
   }

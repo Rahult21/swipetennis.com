@@ -37,6 +37,28 @@ import XCTest
     XCTAssertEqual(SoloCareerStore(file:careerURL).progress(for:"A").active?.coach.sessionID,game.coach.sessionID)
   }
 
+  func testDiscardingAnActiveCareerMatchKeepsCompletedResults() async throws {
+    let url = try directory().appendingPathComponent("career")
+    let previous = ClubResult(id: UUID(), encounter: .debut, won: true, coachPoints: 4, review: nil)
+    var game = ClubEncounter.returnGame.makeGame()
+    game.scoring = ClubEncounter.returnGame.openingScore
+    game.scoring.award(0)
+    let guest = DemoProgressArchive.guest
+    try JSONEncoder().encode([guest: SoloCareer(results: [previous], active: game)]).write(to: url)
+    let store = SoloCareerStore(file: url)
+    try store.claimGuest(for: "A")
+    try store.discard(game.coach.sessionID, owner: guest)
+    try store.checkpoint(game, owner: guest)
+
+    let relaunched = SoloCareerStore(file: url)
+    XCTAssertNil(relaunched.progress(for: "A").active)
+    XCTAssertEqual(relaunched.progress(for: "A").results.map(\.id), [previous.id])
+    let next = try XCTUnwrap(relaunched.enter(owner: "A")?.engine)
+    XCTAssertNotEqual(next.coach.sessionID, game.coach.sessionID)
+    XCTAssertEqual(next.settings.clubEncounter, game.settings.clubEncounter)
+    XCTAssertEqual(next.scoring.points, [0, 0])
+  }
+
   func testAllThreeRivalsRecurAndOnlySelectionWinsAdvance() async throws {
     let url = try directory().appendingPathComponent("career")
     for encounter in ClubEncounter.allCases {

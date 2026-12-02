@@ -168,14 +168,26 @@ struct SoloCareer: Codable {
     try write(updated)
     return SavedPracticeMatch(owner: owner, engine: game)
   }
-  func checkpoint(_ game: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
-    let sessionID = game.coach.sessionID
-    var saveOwner = owner
+  private func activeOwner(for sessionID: UUID, owner: String) -> String {
     if owner == DemoProgressArchive.guest, saves[owner]?.active?.coach.sessionID != sessionID,
        let claimed = saves.first(where: { $0.value.active?.coach.sessionID == sessionID }) {
-      // The player signed in while this guest match was on court.
-      saveOwner = claimed.key
+      return claimed.key
     }
+    return owner
+  }
+
+  func discard(_ sessionID: UUID, owner: String) throws {
+    let saveOwner = activeOwner(for: sessionID, owner: owner)
+    guard var career = saves[saveOwner], career.active?.coach.sessionID == sessionID else { return }
+    career.active = nil
+    var updated = saves
+    updated[saveOwner] = career
+    try write(updated)
+  }
+
+  func checkpoint(_ game: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
+    let sessionID = game.coach.sessionID
+    let saveOwner = activeOwner(for: sessionID, owner: owner)
     guard var career = saves[saveOwner], career.active?.coach.sessionID == sessionID,
       let encounter = game.settings.clubEncounter, career.next == encounter else { return }
     career.record(game, encounter: encounter)
