@@ -232,9 +232,9 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[available],timeout:12),.completed)
   }
 
-  func testFacePreviewShowsHairMovement() throws {
+  func testIconPlayerLayersMoveInFacePreview() throws {
     let app = XCUIApplication()
-    app.launchArguments = ["-athleteModel", "Faye", "-kitProp", "None"]
+    app.launchArguments = ["-athleteModel", "Icon player", "-kitProp", "None"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     let avatar = app.buttons["playerOutfits"]
@@ -244,12 +244,12 @@ final class SwipeTennisUITests: XCTestCase {
     if !face.isHittable { app.swipeUp() }
     face.tap()
     let preview = app.descendants(matching: .any)["kitPreview"].firstMatch
-    let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Face view"), object: preview)
+    let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Face view", "Icon player"), object: preview)
     XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 20), .completed)
-    func crownPixels() throws -> [UInt8] {
+    func hairPixels() throws -> [UInt8] {
       let frame = try XCTUnwrap(preview.screenshot().image.cgImage)
       let box = CGRect(x: CGFloat(frame.width)*0.15, y: 0,
-                       width: CGFloat(frame.width)*0.71, height: CGFloat(frame.height)*0.44)
+                       width: CGFloat(frame.width)*0.71, height: CGFloat(frame.height)*0.62)
       let crown = try XCTUnwrap(frame.cropping(to: box))
       var values = [UInt8](repeating: 0,count: 96*64)
       values.withUnsafeMutableBytes { data in
@@ -259,14 +259,18 @@ final class SwipeTennisUITests: XCTestCase {
       }
       return values
     }
-    let first = try crownPixels()
+    let first = try hairPixels()
     var differences = 0
     for _ in 0..<4 {
       RunLoop.current.run(until: Date().addingTimeInterval(0.55))
-      let next = try crownPixels()
+      let next = try hairPixels()
       differences = max(differences, zip(first,next).filter { abs(Int($0.0)-Int($0.1)) > 7 }.count)
     }
     XCTAssertGreaterThan(differences, 6, "Expected wind to move the rendered hair in Avatar Face.")
+    let portrait = XCTAttachment(screenshot: preview.screenshot())
+    portrait.name = "Icon Player face and black layers"
+    portrait.lifetime = .keepAlways
+    add(portrait)
   }
 
   func testAvatarSelectionPortraitAndHomePersistence() {

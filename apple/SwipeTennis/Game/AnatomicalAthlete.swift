@@ -293,7 +293,7 @@ import UIKit
       switch kit.model {
       case .woman: rgb = (65,43,34)
       case .mara, .zuri: rgb = (48,35,31)
-      case .iconPlayer: rgb = (56,38,31)
+      case .iconPlayer: rgb = (36,31,33)
       case .bea: rgb = (79,54,41)
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina, .ilan, .remy: rgb = (69,48,34)
@@ -646,7 +646,8 @@ import UIKit
     let crown, tied, tipBend: Float
     switch hairStyle {
     case .mara,.etta,.bea: (crown,tied,tipBend) = (0.15,0.33,0.29)
-    case .iconPlayer,.faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
+    case .iconPlayer: (crown,tied,tipBend) = (0.20,0.49,0.43)
+    case .faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
     case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
     case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
     case .nico,.finn,.tomas: (crown,tied,tipBend) = (0.22,0.17,0.12)

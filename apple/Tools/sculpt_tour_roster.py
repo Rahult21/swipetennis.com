@@ -45,7 +45,7 @@ PROFILES = {
 FEATURES = {
     "Woman":     ( 1, 1, 1,-2,-1, 1, 1,-4, 1,-2),
     "Mara":      ( 4, 1,-2, 4, 3, 0, 3, 2,-1, 4),
-    "IconPlayer":(-1, 0, 2, 1,-1, 2, 1, 1, 1, 0),
+    "IconPlayer":( 0, 0, 1, 1,-1, 2, 2, 2, 1, 0),
     "Etta":      ( 3, 1, 1, 4, 2,-2, 2,-3, 0, 1),
     "Zuri":      ( 2, 2, 2, 0, 3,-1, 3, 4, 1,-2),
     "Lina":      (-2,-1,-2, 2, 1, 3,-2, 0, 2, 3),
@@ -85,7 +85,7 @@ SLEEVED_TOP = {"Shirt", "CrewSkin", "SidePanel", "Placket", "PoloButtons", "Coll
 # chin projection, alar width and tip projection (last six in millimetres).
 FACE_CONTOUR = {
     "Mara":       (-0.038, 0.090, 0,-1, 2,-1, 3, 0),
-    "IconPlayer": (-0.035, 0.100,-1,-1, 1, 1,-1, 2),
+    "IconPlayer": (-0.035, 0.100,-1,-1, 2, 1,-1, 2),
     "Etta":       (-0.061, 0.030,-1,-2,-3, 0, 2,-2),
     "Lina":       (-0.021, 0.130, 0,-2, 0, 2, 1, 3),
     "Bea":        (-0.029, 0.130, 0, 0,-5, 2, 2,-2),
@@ -108,7 +108,7 @@ MIDFACE_BLEND = {"Mara":.88, "Lina":.79, "Tessa":.84, "IconPlayer":.55,
 
 # Nasal dorsum, tip projection, alar half-width, and tip height (mm).
 # These broad fields keep the sidewalls continuous into the midface.
-NOSE_FORM = {"Ilan":(-1.0,-1.5,-0.6,0.4), "Nico":(1.3,1.1,0.8,-0.6),
+NOSE_FORM = {"IconPlayer":(1.4,0.70,-0.4,0.25), "Ilan":(-1.0,-1.5,-0.6,0.4), "Nico":(1.3,1.1,0.8,-0.6),
              "Emil":(-1.6,-1.0,0.4,0.1), "Anton":(-0.5,-1.3,0.3,0.7),
              "Luca":(0.8,0.2,-0.5,-0.6), "Remy":(-0.7,-1.2,-0.5,0.5)}
 
@@ -329,15 +329,15 @@ class Sculpt:
             if surface == "Eyes":
                 out[:,2] += .00065
             if self.name == "IconPlayer":
-                # The portrait has a soft lower cheek, short chin and a
-                # gently lifted outer canthus. Carry the lids, lashes and
-                # their pivots through the same field as the eye surface.
+                # Soften the cheeks and keep a long, gently lifted eye
+                # opening. Carry the lash roots and pivots with the lids.
                 across = abs(x)-abs(a["eyeR"][0])
                 socket_fit = region(abs(a["eyeR"][0]),eye,.025,.017)
                 out[:,0] += side*.055*across*socket_fit
-                out[:,1] += (.095*across+.065*(y-eye))*socket_fit
-                out[:,1] += .0027*lower_chin
-                out[:,2] -= .0018*midface
+                out[:,1] += (.062*across+.065*(y-eye))*socket_fit
+                out[:,1] += .0005*commissure-.0007*lower_chin
+                out[:,0] += side*.00065*commissure
+                out[:,2] -= .0011*midface
             # A gentle taper from bridge to tip, respecting the player's
             # individual alar width and the fold at the base of each nostril.
             sidewall = region(.009,eye-(.031 if female else .037),.008,.013)
@@ -366,17 +366,6 @@ class Sculpt:
                 fringe = smooth(.019,.063,abs(x))*smooth(eye-.07,eye+.035,y)
                 out[:,1] -= (.044 if self.name=="Emil" else .019)*fringe
                 out[:,2] += (.030 if self.name=="Emil" else .012)*back
-            if self.name == "IconPlayer" and surface in {"Hair","Waves"}:
-                layers = smooth(.035,.077,abs(x))*smooth(-.025,.095,eye-y)
-                wave = np.sin((eye-y)*50 + z*14)
-                out[:,0] += np.sign(x)*layers*(.005+.010*wave)
-                out[:,2] += .008*layers*np.cos((eye-y)*50+z*14)
-                # Lift the part and break up the edge of the side-swept
-                # fringe on the fitted bob itself, following its moving locks.
-                fringe = (1-smooth(.028,.072,abs(y-eye-.039)))*front
-                fringe *= 1-smooth(.065,.094,abs(x))
-                out[:,1] += fringe*(.006*np.sin(x*89+.45)-.003*np.cos(x*155))
-                out[:,2] -= fringe*(.003+.0025*np.sin(x*97))
         # Runtime sets physical stature. All rig assets have the same neutral
         # scalp-to-outsole reference length, without including hair or a visor.
         out[:,1] -= self.sole
