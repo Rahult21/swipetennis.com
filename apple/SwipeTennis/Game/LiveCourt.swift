@@ -52,7 +52,6 @@ struct KitPreview: UIViewRepresentable {
 
   final class Coordinator {
     var base: RallyFrame?
-    var showingBreeze = false
     var windTime: TimeInterval?
     var rendered = false
     var takingSnapshot = false
@@ -87,10 +86,12 @@ struct KitPreview: UIViewRepresentable {
 
   func updateUIView(_ view: CourtReplayView, context: Context) {
     let holder = context.coordinator
+    let moved = windTime != holder.windTime
+    if moved { updatePose(view, in: holder) }
+    // Posing the studio resets the replay camera. Frame the close-up
+    // after updating the rig so each captured wind phase uses the same view.
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
-    guard windTime != holder.windTime || (windTime == nil && holder.showingBreeze) else { return }
-    updatePose(view, in: holder)
-    guard closeUp, holder.rendered, !holder.takingSnapshot else { return }
+    guard moved, closeUp, holder.rendered, !holder.takingSnapshot else { return }
     holder.takingSnapshot = true
     // The Face card uses the studio's drawable image, including on
     // platforms that cannot composite the live Metal surface into a Form.
@@ -110,7 +111,6 @@ struct KitPreview: UIViewRepresentable {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }
     holder.windTime = windTime
-    holder.showingBreeze = windTime != nil
     view.draw(RallyFrame(near:pose,far:base.far,ball:base.ball),angle:.neutral,
               reduceMotion:windTime == nil,powerBeat:nil)
   }
