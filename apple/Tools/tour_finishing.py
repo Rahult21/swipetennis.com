@@ -72,11 +72,15 @@ def fit_skort(stage, rig):
     for i in range(len(rows)):
         select = row_id == i
         fitted[select,1] = waist-depth[select]+(pts[select,1]-np.median(pts[select,1]))*free[select]
+    set_skirt_and_guides(skirt, rig, fitted)
+
+
+def set_skirt_and_guides(skirt, rig, fitted):
     set_surface(skirt, fitted)
     # Each drape guide has a vertex with unit weight at the panel centre.
     # Move its bind and rest pivot together so collision uses the fitted hip.
     binding = UsdSkel.BindingAPI(skirt)
-    ids = np.asarray(binding.GetJointIndicesPrimvar().Get()).reshape(len(pts),-1)
+    ids = np.asarray(binding.GetJointIndicesPrimvar().Get()).reshape(len(fitted),-1)
     weights = np.asarray(binding.GetJointWeightsPrimvar().Get()).reshape(ids.shape)
     bind = np.array(rig.GetBindTransformsAttr().Get())
     rest = np.array(rig.GetRestTransformsAttr().Get())
@@ -176,6 +180,52 @@ def fit_womens_hips(stage, rig):
             rest[i] = bind[i] @ np.linalg.inv(bind[lookup[parent]])
     rig.GetBindTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(bind))
     rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
+
+
+def cut_flared_skort(stage, rig):
+    """Shape the fitted hip block into a broad waistband and a flared skirt."""
+    skirt = UsdGeom.Mesh.Get(stage, '/Athlete/Skort')
+    points = np.asarray(skirt.GetPointsAttr().Get(), dtype=float)
+    uv = np.asarray(UsdGeom.PrimvarsAPI(skirt).GetPrimvar('st').Get())
+    rows, row = np.unique(uv[:, 1], return_inverse=True)
+    top = points[row == 0]
+    waist = np.median(top[:, 1])
+    length = waist-np.median(points[row == len(rows)-1, 1])
+    # Three close rings turn the lower edge of the smooth waistband. Two
+    # more at the bottom form the narrow turned hem visible in side light.
+    depth = np.array([0, .035, .145, .169, .179, .193, .35, .56, .77, .98, 1])[row]
+    angle = uv[:, 0].astype(float)*2*np.pi
+    joint_names = [path.split('/')[-1] for path in rig.GetJointsAttr().Get()]
+    hip = np.asarray(rig.GetBindTransformsAttr().Get())[joint_names.index('thighR'), 3, 1]
+    hip_depth = (waist-hip)/length
+    hip_section = horizontal_section(skirt, hip)
+    belt_width = np.ptp(top[:, 0])/2+.010
+    hip_width = np.ptp(hip_section[:, 0])/2
+    flare = np.clip((depth-.18)/.82, 0, 1)
+    # Continue the side seam from the high hip to the hem on one bias.
+    width = np.interp(depth, [0,.18,hip_depth,1],
+                      [belt_width, belt_width+.018, hip_width, hip_width+.057])
+    seam = .0028*np.exp(-((depth-.169)/.012)**2)
+    hem = .0015*smooth(.97,.98,depth)*(1-smooth(.98,1,depth))
+    # Broad alternating folds gather depth toward the free edge. A small
+    # phase shift lets each fold lean and keeps the front from looking pleated.
+    phase = 7*angle+.65*np.sin(2*angle+.4)+.48*flare
+    fold = (.014*np.cos(phase)+.003*np.cos(3*angle-.6))*flare**.85
+    top_front, top_back = top[:, 2].min(), top[:, 2].max()
+    center_z = np.interp(depth, [0,hip_depth,1],
+                         [(top_front+top_back)/2, np.mean([hip_section[:,2].min(),hip_section[:,2].max()]), -.023])
+    radius_z = np.interp(depth, [0,.18,hip_depth,1],
+                         [(top_back-top_front)/2+.005, (top_back-top_front)/2+.017,
+                          np.ptp(hip_section[:,2])/2+.003, np.ptp(hip_section[:,2])/2+.048])
+    fitted = points.copy()
+    fitted[:, 0] = (width+seam+hem+fold)*np.sin(angle)
+    fitted[:, 2] = center_z-(radius_z+seam+hem+fold)*np.cos(angle)
+    fitted[:, 1] = waist-depth*length + .0055*np.cos(phase-.3)*flare**2
+    # The original skirt strip was wound toward the liner. Orient the
+    # triangles outward so the folds catch the court lights on their face.
+    faces = np.asarray(skirt.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+    skirt.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(faces[:, ::-1].flatten()))
+    set_skirt_and_guides(skirt, rig, fitted)
 
 
 def lower_womens_inseams(stage):
