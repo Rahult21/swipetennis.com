@@ -223,6 +223,8 @@ import UIKit
         else if i < parts.count { name = parts[i] }
         else { return material }
         if name == "Shoe" { shoeIndex = i }
+        // Sara's UV atlas is embedded with the mesh, including her clothing.
+        if kit.model == .sara { return material }
         let base = Self.material(name,kit:kit)
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
@@ -334,7 +336,7 @@ import UIKit
       case .woman: rgb = (91,54,37)
       case .mara: rgb = (35,24,23)
       case .zuri: rgb = (60,36,25)
-      case .iconPlayer: rgb = (36,31,33)
+      case .iconPlayer, .sara: rgb = (36,31,33)
       case .bea: rgb = (116,68,42)
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina: rgb = (50,31,23)
@@ -404,7 +406,7 @@ import UIKit
       case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
       case .bea, .finn, .ellis: image = "MossEyes.jpg"
       case .lina, .remy, .ilan: image = "HazelEyes.jpg"
-      case .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue, .raul: image = "UmberEyes.jpg"
+      case .sara, .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue, .raul: image = "UmberEyes.jpg"
       }
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.24)
@@ -754,7 +756,7 @@ import UIKit
     let crown, tied, tipBend: Float
     switch hairStyle {
     case .mara,.etta,.bea: (crown,tied,tipBend) = (0.15,0.33,0.29)
-    case .iconPlayer: (crown,tied,tipBend) = (0.20,0.49,0.43)
+    case .iconPlayer, .sara: (crown,tied,tipBend) = (0.20,0.49,0.43)
     case .faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
     case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
     case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
@@ -1034,14 +1036,42 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
+        // On a cross-body volley the recorded hand can pass behind the
+        // opposite shoulder. Keep Sara's wrist in front of the shirt
+        // before solving the elbow and placing the racquet on the palm.
+        if hairStyle == .sara && hitting && !handshake {
+          let relative = wristPoint - shoulder
+          let across = -simd_dot(relative, lateral) * (right ? 1 : -1)
+          let height = simd_dot(relative, up)
+          let crossing = min(1, max(0, (across + 0.04) / 0.13))
+          let belowHead = min(1, max(0, (0.32 - height) / 0.14))
+          let depth = simd_dot(relative, anterior)
+          let clearance = max(0, 0.19 - depth) * crossing * belowHead
+          wristPoint += anterior * clearance
+          if clearance > 0 && p.contactWeight > 0 {
+            // A low volley needs room for the full shaft below the hand.
+            let delta = wristPoint - handRotation.act(offset) - p[.strings]
+            let lift = sqrt(max(0, 0.49 * 0.49 - delta.x * delta.x - delta.z * delta.z))
+            if delta.y > 0 {
+              wristPoint.y += max(0, lift - delta.y) * p.contactWeight
+            }
+          }
+        }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
         let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
+        var e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
                                         floor:0.047,outward:bend)
+        if hairStyle == .sara && hitting && !handshake,
+           simd_dot(wristPoint - shoulder, lateral) * (right ? 1 : -1) < 0,
+           simd_dot(e - shoulder, anterior) < 0.12 {
+          // The smoothed pole may still trail the wrist behind the collar.
+          // Re-solve on the forward side with both bone lengths fixed.
+          e = arms[index].hinge(from:s, to:wristPoint, guide:s + anterior * 0.25 - up * 0.08, fallback:bend)
+        }
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)

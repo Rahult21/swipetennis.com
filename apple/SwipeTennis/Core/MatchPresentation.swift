@@ -141,7 +141,7 @@ enum TennisVenue: String, Codable, CaseIterable {
 
 enum AthleteModel: String, CaseIterable, Codable {
   case woman = "Woman", mara = "Mara", iconPlayer = "Icon player", etta = "Etta", zuri = "Zuri"
-  case lina = "Lina", bea = "Bea", sylvie = "Sylvie", tessa = "Tessa", faye = "Faye"
+  case lina = "Lina", bea = "Bea", sylvie = "Sylvie", tessa = "Tessa", faye = "Faye", sara = "Sara"
   case man = "Man", ilan = "Ilan", nico = "Nico", emil = "Emil", anton = "Anton"
   case luca = "Luca", finn = "Finn", remy = "Remy", tomas = "Tomas", ellis = "Ellis"
 
@@ -165,7 +165,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .faye, .emil: .bigServer
     case .woman, .remy: .pusher
     case .sylvie, .ellis: .junkballer
-    case .iconPlayer, .ilan, .midnightBlue, .raul: .shotmaker
+    case .sara, .iconPlayer, .ilan, .midnightBlue, .raul: .shotmaker
     case .zuri, .luca: .grinder
     case .mara, .anton: .chipAndCharger
     }
@@ -173,7 +173,7 @@ enum AthleteModel: String, CaseIterable, Codable {
   /// Each group shares a hair rig and a wire-compatible avatar on older Cup builds.
   var template: Self {
     switch self {
-    case .woman, .zuri, .sylvie: .woman
+    case .woman, .zuri, .sylvie, .sara: .woman
     case .mara, .lina, .tessa: .mara
     case .iconPlayer, .etta, .bea, .faye: .iconPlayer
     case .man, .anton, .luca, .ellis: .man
@@ -183,7 +183,7 @@ enum AthleteModel: String, CaseIterable, Codable {
   }
   var heightCM: Int {
     switch self {
-    case .woman: 169
+    case .woman, .sara: 169
     case .mara: 176
     case .iconPlayer: 175
     case .etta: 171

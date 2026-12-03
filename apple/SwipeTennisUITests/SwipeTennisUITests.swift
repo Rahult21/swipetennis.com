@@ -795,6 +795,59 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
+  func testSaraInTheWomensLocker() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    let choices = app.scrollViews["womenRoster"]
+    XCTAssertTrue(choices.waitForExistence(timeout:8))
+    let player = choices.buttons["Sara"]
+    for _ in 0..<5 where !player.isHittable { choices.swipeLeft() }
+    XCTAssertTrue(player.isHittable)
+    player.tap()
+    XCTAssertTrue(player.isSelected)
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let rendered = XCTNSPredicateExpectation(
+      predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@","Sara","Front view"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:30),.completed)
+    // The first snapshot callback can precede presentation of the ARView.
+    let presented = expectation(description:"Locker preview presented")
+    DispatchQueue.main.asyncAfter(deadline:.now()+2) { presented.fulfill() }
+    wait(for:[presented],timeout:5)
+    let screenshot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    screenshot.name = "Sara in the locker"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    app.buttons["Face"].tap()
+    let face = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Face view"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[face],timeout:30),.completed)
+    let portrait = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    portrait.name = "Sara close-up"
+    portrait.lifetime = .keepAlways
+    add(portrait)
+    app.buttons["strokeStudio"].tap()
+    let court = app.descendants(matching:.any)["motionStudioCourt"].firstMatch
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@", "Ready"),object:court)
+    XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:35),.completed)
+    app.buttons["Contact"].tap()
+    XCTAssertTrue(app.buttons["Share pose"].waitForExistence(timeout:15))
+    let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    shot.name = "Sara at contact"
+    shot.lifetime = .keepAlways
+    add(shot)
+    app.buttons["Run"].tap()
+    app.buttons["Contact"].tap()
+    let running = expectation(description:"Run pose presented")
+    DispatchQueue.main.asyncAfter(deadline:.now()+1) { running.fulfill() }
+    wait(for:[running],timeout:4)
+    let run = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    run.name = "Sara running"
+    run.lifetime = .keepAlways
+    add(run)
+  }
+
   func testRaulInTheMensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

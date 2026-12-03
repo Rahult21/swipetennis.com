@@ -18,6 +18,21 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testSaraUsesWomensFootworkAndSurvivesMatchRestore() throws {
+    let sara = AthleteModel.sara
+    XCTAssertTrue(sara.isWoman)
+    XCTAssertFalse(sara.leftHanded)
+    XCTAssertEqual(sara.heightCM, AthleteModel.woman.heightCM)
+    XCTAssertEqual(sara.template, .woman)
+    XCTAssertEqual(sara.meshName, "CourtSara")
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init())
+      game.playerModels = AthleteModel.roster(localSide:side,selected:sara)
+      let data = try JSONEncoder().encode(game)
+      XCTAssertEqual(try JSONDecoder().decode(PracticeEngine.self,from:data).athleteModel(side),sara)
+    }
+  }
+
   func testMidnightBlueIsAvailableOnEitherSideOfTheCourt() {
     let player = AthleteModel.midnightBlue
     XCTAssertFalse(player.isWoman)

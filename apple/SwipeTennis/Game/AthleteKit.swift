@@ -104,7 +104,11 @@ struct AthleteKit {
     let selfModel = AthleteModel.selected
     let local = side == localSide
     let model = modelOverride ?? AthleteModel.roster(localSide:localSide,selected:selfModel)[side]
-    let kit = Self.tour(model)
+    var kit = Self.tour(model)
+    if model == .sara {
+      if local { kit.racket = RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic }
+      return kit
+    }
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
       let otherColor: KitColor = playerColor == kit.color ? (playerColor == .ember ? .navy : .ember) : kit.color
@@ -126,6 +130,9 @@ struct AthleteKit {
   }
 
   static func tour(_ model: AthleteModel) -> Self {
+    if model == .sara {
+      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.polo,color:.white,prop:.plain)
+    }
     if model == .midnightBlue || model == .raul {
       return Self(shoe:.midnight,wristband:.match,skinTone:.honey,model:model,shirt:.crew,color:.navy,prop:.plain)
     }
@@ -206,6 +213,13 @@ struct LockerRoom: View {
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
   private var wristband: String { savedWristband ?? tour.wristband.rawValue }
   private var shoe: String { savedShoe ?? tour.shoe.rawValue }
+  private var previewLabel: String {
+    switch tour.model {
+    case .sara: "Sara, white polo and skort, \(racket)"
+    case .raul: "Raul, midnight blue kit"
+    default: "\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)"
+    }
+  }
   private var appearance: [String] {
     let faceID = media.face?.model == tour.model && media.face?.enabled == true ? media.face?.id.uuidString : nil
     return [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection, faceID ?? ""]
@@ -281,7 +295,7 @@ struct LockerRoom: View {
                 })
           }
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel(tour.model == .raul ? "Raul, midnight blue kit" : "\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)")
+          .accessibilityLabel(previewLabel)
           .accessibilityValue(renderedKit == selection ? angle.rawValue + " view" : "Loading")
           .accessibilityIdentifier("kitPreview")
         Picker("Preview angle", selection: $angle) {
@@ -289,7 +303,14 @@ struct LockerRoom: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
-      if tour.model == .raul {
+      if tour.model == .sara {
+        Section("Match kit") {
+          LabeledContent("Outfit", value: "White polo and skort")
+          Picker("Racquet", selection: $racket) {
+            ForEach(RacketFinish.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
+          }.accessibilityIdentifier("kitRacket")
+        }
+      } else if tour.model == .raul {
         Section("Match kit") { Text("Raul wears a fixed midnight blue kit with his own racquet.") }
       } else {
         Section("Custom avatar") {

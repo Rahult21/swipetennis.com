@@ -61,6 +61,14 @@ import UIKit
     fallback?.draw(p,handshake:handshake)
     racket.position = athlete?.palms[p.leftHanded ? 0 : 1] ?? p[p.racketHand]
     racket.orientation = p.racketOrientation(at:racket.position)
+    if model == .sara && p.contactWeight > 0 && !handshake {
+      let target = p[.strings] - racket.position
+      if simd_length_squared(target) > 0.0001 {
+        let shaft = racket.orientation.act([0,1,0])
+        let aim = simd_quatf(from:shaft, to:simd_normalize(target))
+        racket.orientation = simd_slerp(racket.orientation, aim * racket.orientation, p.contactWeight)
+      }
+    }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]
       let axis = p.handshakeRacketAxis

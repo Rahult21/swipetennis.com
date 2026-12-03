@@ -2,7 +2,9 @@
 
 The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman Community base mesh, anatomical targets, rig weights and system assets. The source identifies Data Collection AB, Joel Palmius and Jonas Hauquier among its contributors. MakeHuman releases its bundled graphical assets under CC0 1.0. [Asset license](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md) · [System asset pack](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
 
-The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
+The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. Players with customizable outfits can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
+
+Sara uses an original sculpt and texture atlas inspired by the SwipeTennis app icon. Her court model uses the women’s skeleton, grip, wristbands and skort liner. She plays in a white polo and pleated skort with a selectable racquet.
 
 The roster groom follows each fitted scalp. Tapered strands, curls and flyaways bend with the crown and ponytail joints. Asha has a long tied style, Mara a shorter curled ponytail, and the Icon player a swept-back ponytail. The men wear individual short cuts ranging from Luca’s buzz to Finn’s copper curls.
 
