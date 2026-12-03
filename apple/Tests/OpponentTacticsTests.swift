@@ -22,7 +22,7 @@ final class OpponentTacticsTests: XCTestCase {
     XCTAssertEqual(AthleteSpecialty.allCases.count, 10)
     for style in AthleteSpecialty.allCases {
       let roster = AthleteModel.allCases.filter { $0.playStyle == style }
-      XCTAssertEqual(roster.count, 2)
+      XCTAssertEqual(roster.count, style == .shotmaker ? 3 : 2)
       XCTAssertEqual(roster.filter(\.isWoman).count, 1)
       for player in AthleteModel.allCases {
         let opponent = try XCTUnwrap(style.singlesOpponent(for: player))

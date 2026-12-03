@@ -43,10 +43,10 @@ def raster_head(stage, size, eye, depth=.138):
     return raster_skin(stage,size,lambda xyz: xyz[:,1].min() >= eye-depth and abs(xyz[:,0]).max() <= .108)
 
 
-def raster_skin(stage, size, include):
+def raster_skin(stage, size, include, surfaces=("Skin", "HairRoots", "CrewSkin", "TankSkin")):
     """3D skin positions per texel for the selected triangles, including UV seams."""
     pos = np.full((size,size,3),np.nan,dtype=np.float32)
-    for surface in ("Skin","HairRoots","CrewSkin","TankSkin"):
+    for surface in surfaces:
         mesh = UsdGeom.Mesh.Get(stage,"/Athlete/"+surface)
         if not mesh: continue
         vertices = np.asarray(mesh.GetPointsAttr().Get())

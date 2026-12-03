@@ -2,7 +2,7 @@
 
 The men’s and women’s USDZ files in `SwipeTennis/Players` use the MakeHuman Community base mesh, anatomical targets, rig weights and system assets. The source identifies Data Collection AB, Joel Palmius and Jonas Hauquier among its contributors. MakeHuman releases its bundled graphical assets under CC0 1.0. [Asset license](https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md) · [System asset pack](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html)
 
-The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All twenty players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
+The two original young-adult athletes use separate face and body recipes. The women’s and men’s builds blend 70 and 96 percent of their respective muscle targets, with additional shaping of the back, hips, legs and face. A fitted scoop-neck tank and a flared skort form the women’s tour outfit. The men’s outfit pairs a midnight-blue panelled polo with longer graphite shorts. All players can wear the five tour outfits, racquets and shoes, and can also choose individual kit pieces.
 
 The roster groom follows each fitted scalp. Tapered strands, curls and flyaways bend with the crown and ponytail joints. Asha has a long tied style, Mara a shorter curled ponytail, and the Icon player a swept-back ponytail. The men wear individual short cuts ranging from Luca’s buzz to Finn’s copper curls.
 
@@ -39,6 +39,7 @@ The two reference reels each feature ten players. For each one, the artists’ b
 | Remy | Jimmy Connors | 182 | Compact lower body, left racket arm and dark cropped hair |
 | Tomas | Pete Sampras | 193 | Broad shoulders, long legs and close dark curls |
 | Ellis | Rod Laver | 186 | Compact build, developed left forearm and chestnut hair |
+| Midnight Blue | Original concept | 188 | Swept chestnut hair, compact jaw and navy crew neck with copper piping |
 
 The women average 173.1 cm and the men 188.0 cm. Each rig has its own leg-to-trunk ratio, rib depth, shoulder and pelvic breadth, and thigh and calf volume. The sculpt moves the clothing and bind joints along with the skin. Stature is measured from the outsole to the scalp in the standing bind pose. A loaded ready stance naturally reads shorter.
 
@@ -73,6 +74,7 @@ python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
 python3 apple/Tools/bake_weave_normal.py
 swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players
+python3 apple/Tools/build_midnight_blue.py apple/SwipeTennis/Players
 python3 apple/generate_project.py
 ```
 

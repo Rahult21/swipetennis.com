@@ -91,6 +91,7 @@ struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
   var outfit: MatchOutfit?
+  var usesMidnightBlueTrim: Bool { model == .midnightBlue && shirt == .crew && color == .navy && outfit == nil }
   var customFace: CustomFaceAsset?
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
@@ -107,11 +108,11 @@ struct AthleteKit {
     if !local {
       let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
       let otherColor: KitColor = playerColor == kit.color ? (playerColor == .ember ? .navy : .ember) : kit.color
-      return Self(bottomColor:kit.bottomColor,skinTone:kit.skinTone,model:model,
+      return Self(shoe:kit.shoe,bottomColor:kit.bottomColor,wristband:kit.wristband,skinTone:kit.skinTone,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
     let face = LocalPlayerMedia.shared.face
-    return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,
+    return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? kit.shoe,
                 racket:RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic,
                 outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? kit.outfit?.rawValue ?? ""),
                 customFace:face?.model == model && face?.enabled == true ? face : nil,
@@ -125,6 +126,9 @@ struct AthleteKit {
   }
 
   static func tour(_ model: AthleteModel) -> Self {
+    if model == .midnightBlue {
+      return Self(shoe:.midnight,wristband:.match,skinTone:.honey,model:model,shirt:.crew,color:.navy,prop:.plain)
+    }
     if model == .iconPlayer {
       let outfit = MatchOutfit.saltline
       return Self(outfit:outfit,bottomColor:outfit.bottom,skinTone:.honey,model:model,
@@ -178,9 +182,9 @@ struct LockerRoom: View {
   @AppStorage("kitProp") private var savedProp: String?
   @AppStorage("kitSkin") private var savedSkin: String?
   @AppStorage("kitBottomColor") private var savedBottoms: String?
-  @AppStorage("kitWrist") private var wristband = Wristband.chalk.rawValue
+  @AppStorage("kitWrist") private var savedWristband: String?
   @AppStorage("kitRacket") private var racket = RacketFinish.classic.rawValue
-  @AppStorage("kitShoes") private var shoe = CourtShoe.chalk.rawValue
+  @AppStorage("kitShoes") private var savedShoe: String?
   @AppStorage("tourOutfit") private var outfit: String?
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
@@ -200,6 +204,8 @@ struct LockerRoom: View {
   private var skort: Bool { tour.model.wearsSkort(preference:savedSkort) }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
+  private var wristband: String { savedWristband ?? tour.wristband.rawValue }
+  private var shoe: String { savedShoe ?? tour.shoe.rawValue }
   private var appearance: [String] {
     let faceID = media.face?.model == tour.model && media.face?.enabled == true ? media.face?.id.uuidString : nil
     return [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection, faceID ?? ""]
@@ -319,7 +325,7 @@ struct LockerRoom: View {
           ForEach(MatchOutfit.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
         }.accessibilityIdentifier("kitOutfit")
         Picker("Racquet",selection:$racket) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitRacket")
-        Picker("Shoes",selection:$shoe) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
+        Picker("Shoes",selection:$savedShoe[tourDefault:tour.shoe.rawValue]) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
       }
       Section("Outfit") {
         Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
@@ -337,7 +343,7 @@ struct LockerRoom: View {
         }
         Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Wristbands", selection:$wristband) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+        Picker("Wristbands", selection:$savedWristband[tourDefault:tour.wristband.rawValue]) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         Picker("Headwear", selection:$savedProp[tourDefault:tour.prop.rawValue]) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
       }
       Section {

@@ -769,6 +769,32 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
   }
 
+  func testMidnightBlueInTheMensLocker() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","MidnightBlue"]
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    let player = app.buttons["MidnightBlue"]
+    XCTAssertTrue(player.waitForExistence(timeout:8))
+    XCTAssertTrue(player.isSelected)
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let rendered = XCTNSPredicateExpectation(
+      predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@","Midnight Blue","Front view"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:30),.completed)
+    let screenshot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    screenshot.name = "Midnight Blue in the locker"
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+    app.buttons["Face"].tap()
+    let face = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Face view"),object:preview)
+    XCTAssertEqual(XCTWaiter.wait(for:[face],timeout:30),.completed)
+    let portrait = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    portrait.name = "Midnight Blue close-up"
+    portrait.lifetime = .keepAlways
+    add(portrait)
+  }
+
   func testTourRosterAndEquipmentPersistIntoTheLockerPreview() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

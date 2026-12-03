@@ -145,8 +145,11 @@ enum AthleteModel: String, CaseIterable, Codable {
   case man = "Man", ilan = "Ilan", nico = "Nico", emil = "Emil", anton = "Anton"
   case luca = "Luca", finn = "Finn", remy = "Remy", tomas = "Tomas", ellis = "Ellis"
 
+  case midnightBlue = "MidnightBlue"
+
   var displayName: String {
     switch self {
+    case .midnightBlue: "Midnight Blue"
     case .woman: "Asha"
     case .man: "Theo"
     default: rawValue
@@ -162,7 +165,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .faye, .emil: .bigServer
     case .woman, .remy: .pusher
     case .sylvie, .ellis: .junkballer
-    case .iconPlayer, .ilan: .shotmaker
+    case .iconPlayer, .ilan, .midnightBlue: .shotmaker
     case .zuri, .luca: .grinder
     case .mara, .anton: .chipAndCharger
     }
@@ -174,7 +177,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .mara, .lina, .tessa: .mara
     case .iconPlayer, .etta, .bea, .faye: .iconPlayer
     case .man, .anton, .luca, .ellis: .man
-    case .ilan, .emil, .remy: .ilan
+    case .ilan, .emil, .remy, .midnightBlue: .ilan
     case .nico, .finn, .tomas: .nico
     }
   }
@@ -191,7 +194,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .tessa: 173
     case .faye: 174
     case .man: 190
-    case .ilan: 188
+    case .ilan, .midnightBlue: 188
     case .nico: 187
     case .emil: 185
     case .anton: 195
@@ -209,7 +212,8 @@ enum AthleteModel: String, CaseIterable, Codable {
     let category = allCases.filter { $0.isWoman == selected.isWoman }
     let opponents = allCases.filter { $0.isWoman != selected.isWoman }
     let index = category.firstIndex(of:selected) ?? 0
-    let other = opponents[index < 3 ? 0 : index]
+    let opponentIndex = index < 3 || index >= opponents.count ? 0 : index
+    let other = opponents[opponentIndex]
     return localSide == 0 ? [selected,other] : [other,selected]
   }
   static let defaultSelection: Self = .iconPlayer

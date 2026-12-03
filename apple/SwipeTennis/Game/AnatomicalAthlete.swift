@@ -339,6 +339,7 @@ import UIKit
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina: rgb = (50,31,23)
       case .ilan, .remy: rgb = (69,48,34)
+      case .midnightBlue: rgb = (91,57,36)
       case .sylvie: rgb = (182,147,92)
       case .emil: rgb = (129,99,69)
       case .tessa: rgb = (144,106,75)
@@ -403,14 +404,15 @@ import UIKit
       case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
       case .bea, .finn, .ellis: image = "MossEyes.jpg"
       case .lina, .remy, .ilan: image = "HazelEyes.jpg"
-      case .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
+      case .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue: image = "UmberEyes.jpg"
       }
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.24)
       mat.specular = .init(floatLiteral:0.28)
       mat.clearcoat = .init(floatLiteral:0.16)
       mat.clearcoatRoughness = .init(floatLiteral:0.23)
-    case "Shoe": image = kit.shoe.texture
+    case "Shoe":
+      image = kit.model == .midnightBlue && kit.shoe == .midnight ? "MidnightBlueShoes.jpg" : kit.shoe.texture
     case "Sock":
       color = UIColor(white:0.90,alpha:1)
     case "Shorts","Liner","Skort":
@@ -456,6 +458,19 @@ import UIKit
       hidden = kit.prop != .visor
       mat.faceCulling = .none
     default: break
+    }
+    if kit.usesMidnightBlueTrim {
+      switch name {
+      case "Shirt", "SidePanel", "Sleeves", "Sock":
+        color = .white
+        image = "MidnightBlueKit.jpg"
+      case "Shorts" where kit.bottomColor == .graphite:
+        color = .white
+        image = "MidnightBlueKit.jpg"
+      case "Wristband" where surface == "Wristband" && kit.wristband == .match:
+        color = UIColor(red:0.14,green:0.17,blue:0.29,alpha:1)
+      default: break
+      }
     }
     if let outfit = kit.outfit, ["Tank","Shirt","Skort"].contains(name) { image = "Knit-"+outfit.rawValue+".jpg" }
     let skinAtlas = ["Skin", "TankSkin", "CrewSkin", "HairRoots"].contains(surface)
@@ -744,7 +759,7 @@ import UIKit
     case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
     case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
     case .nico,.finn,.tomas: (crown,tied,tipBend) = (0.22,0.17,0.12)
-    case .man,.ilan,.emil,.ellis: (crown,tied,tipBend) = (0.31,0.26,0.18)
+    case .man,.ilan,.emil,.ellis,.midnightBlue: (crown,tied,tipBend) = (0.31,0.26,0.18)
     }
     func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
       simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])

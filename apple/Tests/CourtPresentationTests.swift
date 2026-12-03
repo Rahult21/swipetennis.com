@@ -3,6 +3,21 @@ import simd
 @testable import TennisCore
 
 final class CourtPresentationTests: XCTestCase {
+  func testMidnightBlueIsAvailableOnEitherSideOfTheCourt() {
+    let player = AthleteModel.midnightBlue
+    XCTAssertFalse(player.isWoman)
+    XCTAssertFalse(player.leftHanded)
+    XCTAssertEqual(player.template, .ilan)
+    XCTAssertEqual(player.meshName, "CourtMidnightBlue")
+    for candidate in AthleteModel.allCases {
+      for side in 0...1 {
+        let lineup = AthleteModel.roster(localSide:side,selected:candidate)
+        XCTAssertEqual(lineup[side],candidate)
+        XCTAssertNotEqual(lineup[1-side].isWoman,candidate.isWoman)
+      }
+    }
+  }
+
   func testSplitLandingWidensFeetAndAbsorbsWeightBeforeReturningUpright() {
     for side in 0...1 {
       var game = PracticeEngine(settings:.init(local:true))

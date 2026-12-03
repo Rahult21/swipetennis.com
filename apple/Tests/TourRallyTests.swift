@@ -229,20 +229,20 @@ final class TourRallyTests: XCTestCase {
   func testTourRosterHeightsAndLegacyCupPayload() throws {
     let women = AthleteModel.allCases.filter(\.isWoman)
     let men = AthleteModel.allCases.filter { !$0.isWoman }
-    for (roster,height) in [(women,173.0),(men,188.0)] {
-      XCTAssertEqual(roster.count,10)
+    for (roster,count,height) in [(women,10,173.0),(men,11,188.0)] {
+      XCTAssertEqual(roster.count,count)
       XCTAssertEqual(Set(roster.map(\.specialty)).count,10)
-      XCTAssertEqual(Double(roster.reduce(0) { $0+$1.heightCM })/10,height,accuracy:0.5)
+      XCTAssertEqual(Double(roster.reduce(0) { $0+$1.heightCM })/Double(roster.count),height,accuracy:0.5)
     }
-    XCTAssertEqual(Set(AthleteModel.allCases.map(\.meshName)).count,20)
+    XCTAssertEqual(Set(AthleteModel.allCases.map(\.meshName)).count,21)
     var game = PracticeEngine(settings:.init())
-    game.playerModels = [.zuri,.finn]
+    game.playerModels = [.zuri,.midnightBlue]
     let data = try JSONEncoder().encode(game)
     var fields = try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
-    XCTAssertEqual(fields["playerModels"] as? [String],["Woman","Nico"])
-    XCTAssertEqual(try JSONDecoder().decode(PracticeEngine.self,from:data).playerModels,[.zuri,.finn])
+    XCTAssertEqual(fields["playerModels"] as? [String],["Woman","Ilan"])
+    XCTAssertEqual(try JSONDecoder().decode(PracticeEngine.self,from:data).playerModels,[.zuri,.midnightBlue])
     fields.removeValue(forKey:"tourModels")
     let legacy = try JSONSerialization.data(withJSONObject:fields)
-    XCTAssertEqual(try JSONDecoder().decode(PracticeEngine.self,from:legacy).playerModels,[.woman,.nico])
+    XCTAssertEqual(try JSONDecoder().decode(PracticeEngine.self,from:legacy).playerModels,[.woman,.ilan])
   }
 }
