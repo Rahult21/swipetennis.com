@@ -200,7 +200,7 @@ enum ReplayAngle: String, CaseIterable {
     powerTrail.forEach { court.addChild($0) }
     players.forEach { court.addChild($0.root) }
     let selected = venue ?? .standard(surface)
-    let iconPortrait = studio && players[0].model == .iconPlayer
+    let womenPortrait = studio && players[0].model.isWoman
     let sun = DirectionalLight()
     let lightPosition: CourtPoint3D
     switch studio ? .harbor : selected {
@@ -230,7 +230,7 @@ enum ReplayAngle: String, CaseIterable {
                            depthBias:0.9)
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
-    if iconPortrait {
+    if womenPortrait {
       sun.light.color = UIColor(red:1,green:0.93,blue:0.86,alpha:1)
     }
     sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-3,8,16] : lightPosition, relativeTo: nil)
@@ -240,7 +240,7 @@ enum ReplayAngle: String, CaseIterable {
       box([4,-0.055,24],[14,0.1,12],UIColor(red:0.18,green:0.28,blue:0.28,alpha:1))
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = iconPortrait ? 610 : 1200
+      fill.light.intensity = womenPortrait ? 610 : 1200
       fill.light.color = UIColor(red:0.93,green:0.97,blue:1,alpha:1)
       fill.look(at:[4,1,24],from:[6,5,19],relativeTo:nil)
       court.addChild(fill)
@@ -849,7 +849,8 @@ enum ReplayAngle: String, CaseIterable {
   func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool) {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
-    var frame = walk.sample(at:time,reduceMotion:reduceMotion)
+    let model = players[walk.side].model
+    var frame = walk.sample(at:time,reduceMotion:reduceMotion,expressive:model.isWoman,leftHanded:model.isWoman && model.leftHanded)
     frame.pose.applyBreeze(at:time,position:frame.position.courtPosition,side:walk.side,venue:matchVenue,reduceMotion:reduceMotion)
     let winner = players[walk.side]
     players[1-walk.side].root.isEnabled = false

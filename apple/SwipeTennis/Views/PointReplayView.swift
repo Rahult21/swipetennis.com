@@ -26,7 +26,8 @@ struct ReplayReview: Identifiable {
     var shot = recording.winningShot(for:winner)
     let hit = recording.strikes.last
     let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
-    broadcast = PointBroadcast(shot, celebration: localWinner ? game.pointResolution?.celebration : nil)
+    let matchVictory = automatic && game.phase == .finished && models[winner].isWoman
+    broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : localWinner ? game.pointResolution?.celebration : nil)
     if game.phase == .finished {
       shot.appendHandshake(from: game.players.map(\.pos), finalFrame: recording.frames.last, venue:game.settings.matchVenue, winner:winner)
     }

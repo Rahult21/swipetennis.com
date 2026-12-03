@@ -42,21 +42,54 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
-  func testIconReceiverFindsTheServerBeforeHerHeadFinishesTurning() throws {
+  func testWomenReceiversFindTheServerBeforeTheirHeadsFinishTurning() throws {
     var game = PracticeEngine(settings:.init(local:true))
     game.scoring = PracticeScore(format:.tennis,firstServer:1)
     game.phase = .ready
     game.players[0].pos = Vec(x:1,y:24)
     game.players[1].pos = Vec(x:7,y:0)
+    for model in AthleteModel.allCases {
+      var motion = AthleteMotion()
+      motion.model = model
+      let ready = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false)
+      if model.isWoman {
+        let target = try XCTUnwrap(ready.eyeTarget)
+        XCTAssertGreaterThan(target.x,ready.gaze.x,model.displayName)
+        XCTAssertGreaterThan(ready.gaze.x,0)
+      } else {
+        XCTAssertNil(ready.eyeTarget)
+      }
+      XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:true).eyeTarget)
+    }
+  }
+
+  func testRecoverySettlesAfterLongRallyAndSurvivesInterpolation() {
+    var game = PracticeEngine(settings:.init(local:true))
+    game.phase = .live
+    game.rally = 18
     var motion = AthleteMotion()
-    motion.model = .iconPlayer
-    let ready = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false)
-    let target = try XCTUnwrap(ready.eyeTarget)
-    XCTAssertGreaterThan(target.x, ready.gaze.x)
-    XCTAssertGreaterThan(ready.gaze.x, 0)
-    XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:true).eyeTarget)
-    motion.model = .woman
-    XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false).eyeTarget)
+    motion.model = .mara
+    var hard = AthletePose()
+    for _ in 0..<120 { hard = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false) }
+    XCTAssertGreaterThan(hard.exertion,0.7)
+    game.phase = .point
+    let recovering = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false)
+    XCTAssertGreaterThan(recovering.recoveryBreath,0)
+    let resting = motion.sample(game:game,side:0,hit:false,dt:30,reduceMotion:true)
+    XCTAssertLessThan(resting.exertion,0.05)
+    XCTAssertEqual(resting.recoveryBreath,0)
+    XCTAssertEqual(recovering.blended(to:resting,by:0.5).exertion,(recovering.exertion+resting.exertion)/2,accuracy:0.001)
+  }
+
+  func testMatchVictoryKeepsTheFeetDownAndRaisesBothHands() {
+    let start = AthletePose.winnerReaction(at:0,celebration:.matchWin)
+    let peak = AthletePose.winnerReaction(at:0.85,celebration:.matchWin)
+    XCTAssertEqual(start[.leftShoe],peak[.leftShoe])
+    XCTAssertEqual(start[.rightShoe],peak[.rightShoe])
+    XCTAssertGreaterThan(peak[.leftHand].y,peak[.leftShoulder].y+0.36)
+    XCTAssertGreaterThan(peak[.grip].y,peak[.rightShoulder].y+0.36)
+    XCTAssertGreaterThan(peak[.strings].y,peak[.grip].y)
+    XCTAssertGreaterThan(peak.smile.x,0.85)
   }
 
   func testServeShowsTrophyThenTucksTossArmAndKeepsImpact() throws {

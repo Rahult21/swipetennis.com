@@ -38,6 +38,7 @@ struct AthletePose {
   var diveWeight: Float = 0
   var floorBrace: Float = 0
   var reactionFist: Float = 0
+  var victoryLift: Float = 0
   var focus: Float = 0
   var blink: Float = 0
   var jawOpen: Float = 0
@@ -51,6 +52,8 @@ struct AthletePose {
   /// Player-relative yaw and pitch of the gaze, stored with each replay sample.
   var gaze = SIMD2<Float>.zero
   var eyeTarget: SIMD2<Float>?
+  var exertion: Float = 0
+  var recoveryBreath: Float = 0
   subscript(_ joint: BodyJoint) -> CourtPoint3D {
     get { joints[joint.rawValue] }
     set { joints[joint.rawValue] = newValue }
@@ -132,9 +135,12 @@ struct AthletePose {
     result.diveWeight += (other.diveWeight-diveWeight)*fraction
     result.floorBrace += (other.floorBrace-floorBrace)*fraction
     result.reactionFist += (other.reactionFist-reactionFist)*fraction
+    result.victoryLift += (other.victoryLift-victoryLift)*fraction
     result.focus += (other.focus-focus)*fraction
     result.blink += (other.blink-blink)*fraction
     result.jawOpen += (other.jawOpen-jawOpen)*fraction
+    result.exertion += (other.exertion-exertion)*fraction
+    result.recoveryBreath += (other.recoveryBreath-recoveryBreath)*fraction
     result.lipRound += (other.lipRound-lipRound)*fraction
     result.smile += (other.smile-smile)*fraction
     result.hemDrift += (other.hemDrift-hemDrift)*fraction
@@ -258,7 +264,9 @@ struct AthleteMotion {
   private var previousSoles = [CourtPoint3D?](repeating:nil,count:2)
   private var returnLanding: (left: CourtPoint3D, right: CourtPoint3D)?
   private var gaze = SIMD2<Float>.zero
+  private var exertion: Float = 0
   private var hair = SIMD2<Float>.zero, hairVelocity = SIMD2<Float>.zero
+  private var lastHairGaze: Float?
   private var clothLag = SIMD2<Float>.zero, clothVelocity = SIMD2<Float>.zero
   private var clothTwist: Float = 0, twistVelocity: Float = 0
   private var lastShoulderYaw: Float?
@@ -1132,9 +1140,11 @@ struct AthleteMotion {
       let tick = min(0.033,Float(dt)), prev = lastShoulderYaw ?? chestYaw
       let turning = atan2(sin(chestYaw-prev),cos(chestYaw-prev))/Float(dt)
       let lateral = velocity.x*sign
-      // A tied ponytail trails a shoulder turn and settles after the feet land.
-      let wanted = SIMD2<Float>(max(-0.48,min(0.48,-0.044*turning-0.025*lateral)),
+      // Loose hair follows the head's turn as well as the body beneath it.
+      let headTurn = model.isWoman ? (gaze.x-(lastHairGaze ?? gaze.x))/Float(dt) : 0
+      let wanted = SIMD2<Float>(max(-0.48,min(0.48,-0.044*turning-0.035*headTurn-0.025*lateral)),
         max(-0.26,min(0.38,-simd_dot(velocity,forward)*0.035 - 0.16*pushOff + 0.18*landingLoad)))
+      lastHairGaze = gaze.x
       hairVelocity += ((wanted-hair)*118-hairVelocity*16)*tick
       hair += hairVelocity*tick
       // Relative airflow trails a running player; the hem keeps rotating
@@ -1146,7 +1156,7 @@ struct AthleteMotion {
       twistVelocity += ((wantedTwist-clothTwist)*115-twistVelocity*15)*tick
       clothTwist += twistVelocity*tick
     } else if reduceMotion {
-      hair = .zero; hairVelocity = .zero
+      hair = .zero; hairVelocity = .zero; lastHairGaze = nil
       clothLag = .zero; clothVelocity = .zero; clothTwist = 0; twistVelocity = 0
     }
     pose.fabricLag = clothLag
@@ -1222,8 +1232,7 @@ struct AthleteMotion {
     pose[.head] = chest + up * 0.23 + forward * 0.042 + (reachDirection * 0.14 - up * 0.09) * dive
 
     // Keep the head quiet through impact, then pick up the outgoing ball.
-    let icon = model == .iconPlayer
-    let receiving = icon && side != game.scoring.server
+    let receiving = model.isWoman && side != game.scoring.server
     let waitingForToss = receiving && game.phase == .ready
     let watch = waitingForToss ? position(game.players[game.scoring.server].pos.world(height:1.4))
       : elapsed.map { $0 < 0.14 } == true ? hitPoint : position(game.worldBall)
@@ -1236,7 +1245,7 @@ struct AthleteMotion {
     let rate: Float = reduceMotion ? 6 : 14
     gaze += (wanted - gaze) * (1 - exp(-rate * Float(max(dt,0))))
     pose.gaze = gaze
-    if icon && !reduceMotion {
+    if model.isWoman && !reduceMotion {
       pose.eyeTarget = wanted
     }
     // Concentration builds through preparation. Exhale through the strike,
@@ -1245,6 +1254,18 @@ struct AthleteMotion {
     let exhale = ramp(time,-0.075,0.055)*(1-ramp(time,0.11,0.44))
     let breath = 0.5+0.5*sin(Float(game.time)*3.8+Float(side)*1.7)
     pose.jawOpen = 0.32*exhale + 0.12*rush*breath
+    if model.isWoman {
+      let returns = Float(game.flight?.rallyReturns ?? max(0,game.rally-1))
+      let rallyLoad = game.phase == .live ? min(1,0.075*returns + 0.36*rush + 0.12*drive) : 0
+      let rate: Float = rallyLoad > exertion ? 1.5 : 0.23
+      exertion += (rallyLoad-exertion)*(1-exp(-rate*Float(max(0,dt))))
+      pose.exertion = exertion
+      if !reduceMotion {
+        let recovery = exertion*(1-max(rush,max(drive,pose.serviceArmWeight)))
+        pose.recoveryBreath = recovery*breath
+        pose.jawOpen += 0.30*recovery*(1-breath)
+      }
+    }
     let lidTime = Float((game.time+Double(side)*1.33).truncatingRemainder(dividingBy:3.87))
     pose.blink = ramp(lidTime,2.71,2.77)*(1-ramp(lidTime,2.79,2.89))*(1-drive)
     if game.isResolvingPoint, let resolution = game.pointResolution {
@@ -1878,6 +1899,8 @@ struct AthleteMotion {
       walking.hemRipple = pose.hemRipple
       walking.hemDrift = pose.hemDrift
       walking.hairSway = pose.hairSway
+      walking.exertion = pose.exertion
+      walking.recoveryBreath = pose.recoveryBreath
       let result = pose.blended(to:walking,by:ramp(Float(resolution.elapsed),0,0.32))
       return model.leftHanded ? result.reflectedForLeftHand() : result
     }
@@ -1968,13 +1991,15 @@ extension AthletePose {
   }
 
   /// Upper-body performance in player space, facing the net.
-  static func winnerReaction(at seconds: Double, celebration: WinnerCelebration, reduceMotion: Bool = false) -> Self {
+  static func winnerReaction(at seconds: Double, celebration: WinnerCelebration, reduceMotion: Bool = false, expressive: Bool = false) -> Self {
     let t = Float(max(0,min(2,seconds)))
     func beat(_ a: Float,_ b: Float,_ c: Float,_ d: Float) -> Float {
       ramp(t,a,b)*(1-ramp(t,c,d))
     }
     let load = beat(0.02,0.27,0.27,0.49)
-    let pump = celebration == .saluteCrowd ? 0 : beat(0.18,0.48,0.91,1.46)
+    let matchWin = celebration == .matchWin
+    let victory = matchWin ? beat(0.12,0.78,1.11,1.96) : 0
+    let pump = celebration == .saluteCrowd || matchWin ? 0 : beat(0.18,0.48,0.91,1.46)
     let rising = celebration == .risingFist
     let raise = rising ? beat(0.26,0.72,0.93,1.47) : pump
     var p = Self()
@@ -2019,6 +2044,31 @@ extension AthletePose {
     p.blink = beat(1.13,1.19,1.21,1.30)
     p.reactionFist = beat(0.09,0.31,1.03,1.42)
     p.smile = SIMD2(repeating: 0.84 * ramp(t,0.18,0.54))
+    if matchWin {
+      // Lift from the shoulders and keep the racket pointing away from the head.
+      p[.leftElbow] += chest.act([-0.20,0.42,-0.06])*victory
+      p[.leftHand] += chest.act([-0.30,0.87,-0.03])*victory
+      p[.rightElbow] += chest.act([0.20,0.42,-0.06])*victory
+      p[.grip] += chest.act([0.28,0.88,0.025])*victory
+      let lift = simd_quatf(angle:2.10*victory,axis:chest.act([0,0,1]))
+      p[.strings] = p[.grip]+lift.act(shaft)*0.49
+      p[.racketEdge] = p[.strings]+lift.act(edge)*0.132
+      p.gaze = [-0.15,0.10]*victory
+      p.fingerCurl = [0.48+0.42*victory,0.92]
+      p.reactionFist = 0
+      p.victoryLift = victory
+      p.smile = [0.96,0.86]*victory
+      p.exertion = 0.64*victory
+    }
+    if !reduceMotion && (expressive || matchWin) {
+      // Hair and cloth arrive after the strongest part of the arm action.
+      let follow = beat(0.28,0.65,0.91,1.62)
+      let lag = follow*sin((t-0.24)*9.2)
+      p.hairSway += [0.16*lag,0.09*follow]
+      p.hemTwist += 0.14*lag
+      p.fabricLag += [-0.017*follow,0.011*lag]
+      p.exertion = max(p.exertion,0.53*follow)
+    }
     if celebration == .saluteCrowd {
       p.reactionFist = 0
       p.saluteCrowd(at:seconds,reduceMotion:reduceMotion)
@@ -2038,8 +2088,10 @@ struct WinnerWalk {
   private let firstFoot: Int
 
   init?(shot: PointReplay, winner: Int, celebration: WinnerCelebration) {
-    guard let ending = shot.frames.last, let strike = shot.strikes.last,
-          celebration != .saluteCrowd, strike.hitter == winner, !strike.fault else { return nil }
+    guard let ending = shot.frames.last, celebration != .saluteCrowd else { return nil }
+    if celebration != .matchWin {
+      guard let strike = shot.strikes.last, strike.hitter == winner, !strike.fault else { return nil }
+    }
     let pose = winner == 0 ? ending.near : ending.far
     let hip = (pose[.leftHip]+pose[.rightHip])*0.5
     origin = [hip.x,0,hip.z]
@@ -2052,9 +2104,14 @@ struct WinnerWalk {
     firstFoot = stride.x*sign <= 0 ? 0 : 1
   }
 
-  func sample(at seconds: Double, reduceMotion: Bool = false) -> (pose: AthletePose, position: CourtPoint3D) {
+  func sample(at seconds: Double, reduceMotion: Bool = false, expressive: Bool = false, leftHanded: Bool = false) -> (pose: AthletePose, position: CourtPoint3D) {
     let t = Float(seconds)
-    var pose = AthletePose.winnerReaction(at:seconds,celebration:celebration,reduceMotion:reduceMotion)
+    var pose = AthletePose.winnerReaction(at:seconds,celebration:celebration,reduceMotion:reduceMotion,expressive:expressive)
+    if celebration == .matchWin {
+      if leftHanded { pose = pose.reflectedForLeftHand(across:0) }
+      for joint in BodyJoint.allCases { pose[joint] *= [sign,1,sign] }
+      return (pose,origin)
+    }
     let clock = max(0,min(4,(t-0.14)/0.45))
     let beat = min(3,Int(clock)), phase = clock-Float(beat)
     let swing = ramp(phase,0.055,0.945)
@@ -2094,6 +2151,7 @@ struct WinnerWalk {
       let pivot = pose[shoulder], swing = simd_quatf(angle:angle,axis:[1,0,0])
       for joint in joints { pose[joint] = pivot+swing.act(pose[joint]-pivot) }
     }
+    if leftHanded { pose = pose.reflectedForLeftHand(across:0) }
     for joint in BodyJoint.allCases {
       pose[joint] *= [sign,1,sign]
       pose[joint].y += lift

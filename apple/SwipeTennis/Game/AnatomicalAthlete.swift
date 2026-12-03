@@ -1,3 +1,4 @@
+import Metal
 import RealityKit
 import UIKit
 
@@ -66,6 +67,11 @@ import UIKit
   private let seams: [Seam]
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
+  private let skinSlots: [Int]
+  private var shownFlush: Float = -1
+  private static let skinShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
   private static let models: NSCache<NSString,ModelEntity> = {
     let cache = NSCache<NSString,ModelEntity>()
     cache.countLimit = 5
@@ -162,7 +168,11 @@ import UIKit
       let line = rest[keys[right ? .gripAxisR : .gripAxisL]!]-rest[keys[right ? .palmR : .palmL]!]
       let angles: [Float] = [0.71,1.08,0.77]
       let bend = angles[segment-1]*(finger == 1 ? 0.32 : 0.95+Float(finger-2)*0.035)
-      fingerRig.append(Finger(index:i,side:right ? 1 : 0,axis:simd_normalize(line),bend:bend*(right ? 1 : -1),fist:fistRotations[finger*10+segment]!))
+      let leftFist = fistRotations[finger*10+segment]!
+      // The fitted right phalanges mirror the left across the sagittal plane.
+      let fist = right && kit.model.isWoman
+        ? simd_quatf(real:leftFist.real,imag:leftFist.imag*[1,-1,-1]) : leftFist
+      fingerRig.append(Finger(index:i,side:right ? 1 : 0,axis:simd_normalize(line),bend:bend*(right ? 1 : -1),fist:fist))
     }
     fingers = fingerRig
     shoulderMid = (rest[keys[.upperArmL]!] + rest[keys[.upperArmR]!]) * 0.5
@@ -202,6 +212,7 @@ import UIKit
     }
     let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
+    var skinSlots: [Int] = []
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
@@ -212,7 +223,17 @@ import UIKit
         else if i < parts.count { name = parts[i] }
         else { return material }
         if name == "Shoe" { shoeIndex = i }
-        return Self.material(name,kit:kit)
+        let base = Self.material(name,kit:kit)
+        let exposedSkin = name == "Skin" || name == "HairRoots"
+          || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
+        guard kit.model.isWoman, exposedSkin,
+              let shader = Self.skinShader,
+              let zones = Self.texture(kit.model.meshName+"SkinZones.png"),
+              var skin = try? CustomMaterial(from:base,surfaceShader:shader) else { return base }
+        skin.custom.texture = .init(zones)
+        skin.custom.value = [0,kit.prop == .visor ? 1 : 0,0,0]
+        skinSlots.append(i)
+        return skin
       }
       if let shoeIndex {
         // The flat outsole marker can lie on the midfoot. Find where this
@@ -232,6 +253,7 @@ import UIKit
       }
       copy.model = component
     }
+    self.skinSlots = skinSlots
     walkingHeels = heels
   }
 
@@ -240,7 +262,7 @@ import UIKit
     let options: TextureResource.CreateOptions
     if name.contains("Normal") {
       options = .init(semantic:.normal)
-    } else if name.contains("Roughness") || name.contains("Specular") || name.contains("Occlusion") {
+    } else if name.contains("Roughness") || name.contains("Specular") || name.contains("Zones") {
       options = .init(semantic:.raw)
     } else {
       options = .init(semantic:.color)
@@ -258,6 +280,14 @@ import UIKit
           let resource = try? TextureResource.generate(from: image, options: .init(semantic: .color)) else { return nil }
     maps.setObject(resource, forKey: key, cost: resource.width * resource.height * 4)
     return .init(resource)
+  }
+
+  private static func visorTint(_ model: AthleteModel) -> UIColor {
+    switch model {
+    case .woman: return UIColor(red:0.17,green:0.63,blue:0.57,alpha:1)
+    case .lina: return UIColor(red:0.24,green:0.31,blue:0.49,alpha:1)
+    default: return UIColor(white:0.96,alpha:1)
+    }
   }
 
   private static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
@@ -280,9 +310,6 @@ import UIKit
       image = kit.model.meshName+"Skin.jpg"
       if let roughness = texture(kit.model.isWoman ? "WomanSkinRoughness.png" : "SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
-      if kit.model == .iconPlayer, kit.prop == .visor, let shade = texture("IconVisorOcclusion.png") {
-        mat.ambientOcclusion = .init(texture:shade)
-      }
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
       if let specular = texture(body+"SkinSpecular.png") {
         mat.specular = .init(texture:specular)
@@ -309,16 +336,20 @@ import UIKit
     case "GroomBase","PonyCore","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe","Braids":
       let rgb: (Int,Int,Int)
       switch kit.model {
-      case .woman: rgb = (65,43,34)
-      case .mara, .zuri: rgb = (48,35,31)
+      case .woman: rgb = (91,54,37)
+      case .mara: rgb = (35,24,23)
+      case .zuri: rgb = (60,36,25)
       case .iconPlayer: rgb = (36,31,33)
-      case .bea: rgb = (79,54,41)
+      case .bea: rgb = (116,68,42)
       case .etta, .nico, .tomas: rgb = (51,40,35)
-      case .lina, .ilan, .remy: rgb = (69,48,34)
-      case .sylvie, .emil: rgb = (129,99,69)
-      case .tessa: rgb = (106,85,68)
+      case .lina: rgb = (50,31,23)
+      case .ilan, .remy: rgb = (69,48,34)
+      case .sylvie: rgb = (182,147,92)
+      case .emil: rgb = (129,99,69)
+      case .tessa: rgb = (144,106,75)
       case .luca: rgb = (66,54,48)
-      case .faye, .finn: rgb = (110,62,43)
+      case .faye: rgb = (151,60,31)
+      case .finn: rgb = (110,62,43)
       case .man, .anton: rgb = (62,50,43)
       case .ellis: rgb = (99,66,47)
       }
@@ -362,7 +393,7 @@ import UIKit
       color = UIColor(white:0.16,alpha:1)
       mat.roughness = .init(floatLiteral:0.44)
     case "PonyElastic":
-      color = UIColor(white:0.12,alpha:1)
+      color = kit.model.isWoman ? kit.color.tint : UIColor(white:0.12,alpha:1)
       mat.roughness = .init(floatLiteral:0.93)
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
@@ -420,11 +451,13 @@ import UIKit
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
     case "Headband":
+      if kit.model.isWoman && kit.prop == .band { color = kit.color.tint }
+      if kit.prop == .visor { color = visorTint(kit.model) }
       image = "TourWeave.jpg"
       hidden = kit.prop == .plain
     case "Visor":
       image = "TourWeave.jpg"
-      color = UIColor(white:0.96,alpha:1)
+      color = visorTint(kit.model)
       hidden = kit.prop != .visor
       mat.faceCulling = .none
     default: break
@@ -636,7 +669,8 @@ import UIKit
     let handRay = p[p.racketHand]-socket, handDistance = simd_length(handRay)
     let radius = arms[hittingIndex].upper+arms[hittingIndex].lower+simd_distance(anchor(p.leftHanded ? .handL : .handR),anchor(p.leftHanded ? .palmL : .palmR))
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,handDistance-radius+0.015))
-    let shoulder = hip+simd_normalize(capturedShoulder+reachLean-hip)*simd_distance(shoulderMid,hipMid)
+    let torso = simd_normalize(capturedShoulder+reachLean-hip)
+    let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
     let up = simd_normalize(shoulder-hip)
     func basis(_ line: SIMD3<Float>) -> simd_quatf {
       let x = simd_normalize(line)
@@ -644,11 +678,11 @@ import UIKit
       return simd_quatf(simd_float3x3(columns:(x,simd_cross(z,x),z)))
     }
     let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
-    let icon = hairStyle == .iconPlayer
-    let fistAccent: Float = icon ? p.reactionFist : 0
+    let woman = hairStyle.isWoman
+    let fistAccent: Float = woman ? p.reactionFist : 0
     let gaze = p.gaze * (1 - 0.36*fistAccent)
-    let headYaw = gaze.x * (icon ? 0.65 : 0.84)
-    let headPitch = gaze.y * (icon ? 0.65 : 0.8)
+    let headYaw = gaze.x * (woman ? 0.65 : 0.84)
+    let headPitch = gaze.y * (woman ? 0.65 : 0.8)
     let head = simd_slerp(handshake ? hips : simd_slerp(facing,hips,p.walkWeight),chest,0.22) * simd_quatf(angle:-headYaw,axis:[0,1,0])
       * simd_quatf(angle:headPitch,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
@@ -663,7 +697,7 @@ import UIKit
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = (icon ? 0.14 : 0.36) * ease
+    let restingSmile: Float = (woman ? 0.14 : 0.36) * ease
     let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     // Open on the effort beat and relax as the fist drops.
     let jawOpen = max(1.12*fistAccent,p.jawOpen)
@@ -692,11 +726,12 @@ import UIKit
       let cheek: Joint = right ? .cheekR : .cheekL
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*max(p.focus,0.72*fistAccent)
       let cheekSmile = smile[right ? 1 : 0]
-      let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(p.reactionFist,cheekSmile)
+      let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
+      let browLift: Float = woman ? (0.0015*cheekSmile) : 0
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0020,0.0047,0.0002)*cheekSmile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
-      set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
+      set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
     }
     let base = headCenter+head.act(anchor(.tailBase)-anchor(.head))
@@ -763,8 +798,8 @@ import UIKit
     // Eyes can acquire the ball while the heavier head is still turning.
     // Bound rotation within the fitted lids, including abrupt replay cuts.
     let target = p.eyeTarget ?? gaze
-    let eyeYaw = icon ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
-    let eyePitch = icon ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
+    let eyeYaw = woman ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
+    let eyePitch = woman ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
     let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
       set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
@@ -871,6 +906,7 @@ import UIKit
       return best
     }
     var gripCorrection = SIMD3<Float>.zero
+    var shirtTension = SIMD2<Float>.zero
     for right in [!p.leftHanded,p.leftHanded] {
       let hitting = right != p.leftHanded
       let upper: Joint = right ? .upperArmR : .upperArmL, fore: Joint = right ? .forearmR : .forearmL
@@ -889,6 +925,7 @@ import UIKit
       // The shoulder blade rises with an overhead arm and glides forward on
       // a two-handed drive. The shirt collar follows the collarbone weights.
       let elevation = max(0,simd_dot(arm,up)+0.12)
+      shirtTension[index] = woman ? min(1,elevation*1.35+0.3*p.serviceArmWeight) : 0
       let ahead = chest.act([0,0,-1])
       let targetHand = p[right ? .grip : .leftHand]
       let acrossBody = min(1,max(0,-simd_dot(targetHand-shoulder,lateral)*(right ? 1 : -1)/0.32))
@@ -1034,6 +1071,9 @@ import UIKit
       let twist: Joint = right ? .twistR : .twistL
       let t = min(1,simd_distance(anchor(twist),anchor(fore))/simd_distance(anchor(hand),anchor(fore)))
       let axis = simd_normalize(wristPoint-e)
+      let squeeze: Float = woman ? (hitting ? p.fingerCurl[index]*0.42 : max(fistAccent,p.victoryLift)) : 0
+      let forearmFlex = squeeze*(0.035+0.025*max(0,simd_dot(-arm,axis)))
+      transforms[self.index[fore]!].scale = [1+forearmFlex,1,1+0.55*forearmFlex]
       let delta = handRotation*proximal.inverse
       // Resolve only the wrist's twist about the long bones of the forearm.
       let signedRoll = atan2(simd_dot(delta.imag,axis),delta.real)*2
@@ -1102,7 +1142,10 @@ import UIKit
       let across = wind*(seam.hem ? (wearsSkort ? 0.55 : 0.39) : 0.18)
       let billow = outward*(lee*0.57+abs(flutter)*0.10)
       let lift = up*(simd_length(wind)*0.085+flutter*0.067)
-      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.42)
+      // The raised shoulder pulls its side seam up and toward the chest.
+      let pull = shirtTension[seam.side]*0.75+shirtTension[1-seam.side]*0.25
+      let tension = seam.hem ? SIMD3<Float>.zero : (up*0.018-outward*0.007+anterior*0.006)*pull
+      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.42)+tension
       let parent = transforms[seam.parent]
       let lever = parent.translation*modelScale-hip
       let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 0.78 : 0.48) : 0.25),axis:up)
@@ -1113,8 +1156,9 @@ import UIKit
       poseSkirt(hip:hip,hips:hips,up:up,wind:wind,ripple:p.hemRipple,twist:p.hemTwist)
     }
     for finger in fingers {
-      let curl = p.fingerCurl[finger.side]
-      let fist = finger.side != hittingIndex ? p.reactionFist : 0
+      let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29
+      let curl = p.fingerCurl[finger.side]*(1-easeGrip*p.recoveryBreath)
+      let fist = finger.side != hittingIndex ? max(p.reactionFist,p.victoryLift) : 0
       let relaxed = simd_quatf(angle:finger.bend*curl,axis:finger.axis)
       transforms[finger.index].rotation = simd_slerp(relaxed,finger.fist,fist)*bindRotation[finger.index]
     }
@@ -1128,6 +1172,20 @@ import UIKit
       soles[i] = SoleContact(toe:soles[i].toe+airborneOffset,heel:soles[i].heel+airborneOffset)
     }
     entity.jointTransforms = transforms
+    // Quantize the slowly changing skin tint so the material array can stay
+    // resident between frames, including during replay and steady idle shots.
+    let flush = (p.exertion*32).rounded()/32
+    if flush != shownFlush, !skinSlots.isEmpty, var component = entity.model {
+      var materials = component.materials
+      for slot in skinSlots {
+        guard var skin = materials[slot] as? CustomMaterial else { continue }
+        skin.custom.value.x = flush
+        materials[slot] = skin
+      }
+      component.materials = materials
+      entity.model = component
+      shownFlush = flush
+    }
   }
 }
 

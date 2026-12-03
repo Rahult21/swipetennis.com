@@ -428,18 +428,48 @@ def eyes(source, target, pigment):
     Image.fromarray(np.uint8(np.clip(base,0,255))).save(target,quality=92)
 
 
-def icon_court_skin(pixels, x, below, angle):
-    """Bring facial midtones toward the neck, retaining localized cheek colour."""
-    weight = smooth(-.075,-.035,below)*(1-smooth(.083,.120,below))
-    weight *= 1-smooth(.98,1.64,angle)
-    cheek = np.exp(-((abs(x)-.043)/.025)**2-((below-.033)/.025)**2)
-    pixels += weight[:,None]*(np.array([-16.,-11.,-15.])+cheek[:,None]*[5.,-2.,-1.])
+def tour_court_complexion(model, source, target):
+    """Match facial midtones to each player's own neck and bake local shading masks."""
+    stage = Usd.Stage.Open(str(model))
+    rig = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+    joints = {key.split("/")[-1]:np.asarray(bind)[3,:3] for key,bind in
+              zip(rig.GetJointsAttr().Get(),rig.GetBindTransformsAttr().Get())}
+    base = np.array(Image.open(source).convert("RGB"))
+    eye_y = joints["eyeR"][1]
+    center = joints["head"][2]
 
+    def coordinates(size):
+        xyz = raster_head(stage,size,eye_y,depth=.210)
+        valid = np.isfinite(xyz[:,:,1])
+        x,y,z = xyz[valid].T
+        return valid, np.abs(x), eye_y-y, np.arctan2(abs(x),center-z)
 
-def icon_visor_occlusion(x, below, angle):
-    # Only ambient skylight is occluded. The venue sun still lights the face.
-    upper = (1-smooth(.012,.054,below))*smooth(-.074,-.044,below)
-    return 1-.37*upper*(1-smooth(.86,1.49,angle))
+    valid, x, below, angle = coordinates(len(base))
+    pixels = base[valid].astype(float)
+    cheek = (x>.027)&(x<.057)&(below>.016)&(below<.047)&(angle<.91)
+    neck = (x<.052)&(below>.143)&(below<.186)&(angle<1.48)
+    # Shift the broad midtones to the neck while retaining local highlights,
+    # freckles, and individual differences in lip and cheek pigmentation.
+    delta = np.clip(np.median(pixels[neck],axis=0)-np.median(pixels[cheek],axis=0),-25,16)
+    face = smooth(-.073,-.041,below)*(1-smooth(.087,.132,below))*(1-smooth(.99,1.59,angle))
+    lip = np.exp(-(x/.025)**4-((below-.063)/.012)**4)
+    eye = np.exp(-((x-.031)/.020)**4-(below/.012)**4)
+    blush = np.exp(-((x-.048)/.025)**2-((below-.034)/.024)**2)
+    pixels += (face*(1-.8*np.maximum(lip,eye)))[:,None]*(.88*delta+blush[:,None]*[3,-3,-3])
+    base[valid] = np.uint8(np.rint(pixels).clip(0,255))
+    pad_islands(base,valid,4)
+    Image.fromarray(base).save(target,quality=94,subsampling=0,optimize=True)
+
+    valid, x, below, angle = coordinates(512)
+    zones = np.zeros((*valid.shape,3),dtype=np.uint8)
+    cheeks = np.exp(-((x-.049)/.022)**2-((below-.036)/.024)**2)*(1-smooth(.86,1.21,angle))
+    ears = np.exp(-((x-.076)/.016)**2-((below-.018)/.039)**2)*smooth(1.22,1.56,angle)*(1-smooth(1.94,2.35,angle))
+    bridge = .26*np.exp(-(x/.029)**2-((below-.027)/.016)**2)*(1-smooth(.60,1.0,angle))
+    visor = (1-smooth(.010,.055,below))*smooth(-.073,-.047,below)*(1-smooth(.79,1.46,angle))
+    glare = np.exp(-((below-.028)/.057)**2)*(1-smooth(.92,1.49,angle))
+    zones[valid] = np.uint8(np.rint(255*np.stack([np.minimum(1,cheeks+.82*ears+bridge),visor,glare],axis=1)))
+    pad_islands(zones,valid,5)
+    Image.fromarray(zones).save(target.with_name(model.stem+"SkinZones.png"),optimize=True)
 
 
 def expression_complexion(name, model, source, target):
@@ -476,12 +506,6 @@ def expression_complexion(name, model, source, target):
         soft = (pixels @ np.array([.30, .59, .11]))[:, None]*np.array([1.12, .98, .95])
         pixels += (soft-pixels)*(lips*.21)[:, None]
 
-    if name == "IconPlayer":
-        icon_court_skin(pixels,x,below,angle)
-        occlusion = np.ones(valid.shape,dtype=np.float32)
-        occlusion[valid] = icon_visor_occlusion(x,below,angle)
-        pad_islands(occlusion,valid,5)
-        Image.fromarray(np.uint8(np.rint(255*occlusion))).save(target.with_name("IconVisorOcclusion.png"))
     result = base.copy()
     result[valid] = np.uint8(np.clip(np.rint(pixels), 0, 255))
     pad_islands(result, valid, 3)
@@ -494,7 +518,19 @@ def main():
     parser.add_argument("players",type=Path)
     parser.add_argument("--expression-output", type=Path,
                         help="Refine existing skin maps from finished player meshes into this directory.")
+    parser.add_argument("--court-output", type=Path,
+                        help="Grade finished women's skin maps and bake their exertion and lighting masks.")
     args = parser.parse_args()
+    if args.court_output:
+        if args.court_output.resolve() == args.players.resolve():
+            parser.error("Use a separate directory for court output.")
+        args.court_output.mkdir(parents=True, exist_ok=True)
+        for name, profile in PROFILES.items():
+            if profile[0] in ("Woman","Mara","IconPlayer"):
+                filename = f"Court{name}Skin.jpg"
+                tour_court_complexion(args.templates/f"Court{name}.usdz",args.players/filename,
+                                     args.court_output/filename)
+        return
     if args.expression_output:
         args.expression_output.mkdir(parents=True, exist_ok=True)
         for name in PROFILES:

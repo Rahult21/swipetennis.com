@@ -1,7 +1,7 @@
 import Foundation
 
 enum WinnerCelebration: String, Codable {
-  case fistPump, risingFist, saluteCrowd
+  case fistPump, risingFist, saluteCrowd, matchWin
 
   static let netOvationDuration = 3.0
 

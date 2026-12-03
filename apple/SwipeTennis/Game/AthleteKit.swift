@@ -128,7 +128,7 @@ struct AthleteKit {
     if model == .iconPlayer {
       let outfit = MatchOutfit.saltline
       return Self(outfit:outfit,bottomColor:outfit.bottom,skinTone:.honey,model:model,
-                  shirt:outfit.cut,color:outfit.color,prop:.plain)
+                  shirt:outfit.cut,color:outfit.color,prop:.visor)
     }
     let dress = model.isWoman
     let tone: SkinTone
@@ -147,7 +147,12 @@ struct AthleteKit {
     case .bea, .tessa, .nico, .ellis: outfit = .ember
     default: outfit = .navy
     }
-    let headwear: KitProp = dress ? .visor : (model == .nico || model == .finn ? .band : .plain)
+    let headwear: KitProp
+    switch model {
+    case .woman, .lina: headwear = .visor
+    case .mara, .etta, .tessa, .nico, .finn: headwear = .band
+    default: headwear = .plain
+    }
     return Self(bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
                 skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
                 color:outfit.color,prop:headwear)
