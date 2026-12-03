@@ -16,7 +16,10 @@ TOP = {"Tank", "TankBinding", "Shirt", "SidePanel", "Sleeves", "SleeveEdge",
        "Collar", "CollarEdge", "Placket", "PoloButtons"}
 BOTTOM = {"Shorts", "Skort", "Liner"}
 SKIN = {"Skin", "TankSkin", "CrewSkin"}
-FIT_REVISION = 4
+FIT_REVISION = 5
+WIDE_EYES = {"Woman", "IconPlayer", "Etta", "Tessa", "Faye",
+             "Man", "Ilan", "Emil", "Anton", "Finn"}
+DIMPLES = {"Woman", "IconPlayer", "Faye", "Man", "Ilan", "Finn"}
 
 
 def smooth(start, end, value):
@@ -24,12 +27,14 @@ def smooth(start, end, value):
     return t**3 * (t * (6 * t - 15) + 10)
 
 
-def landmarks(stage, woman):
-    skeleton = next(UsdSkel.Skeleton(prim) for prim in stage.Traverse()
-                    if prim.IsA(UsdSkel.Skeleton))
+def joint_positions(skeleton):
     bind = skeleton.GetBindTransformsAttr().Get()
-    joints = {joint.rsplit("/", 1)[-1]: np.array(bind[i].ExtractTranslation())
-              for i, joint in enumerate(skeleton.GetJointsAttr().Get())}
+    return {joint.rsplit("/", 1)[-1]: np.array(bind[i].ExtractTranslation())
+            for i, joint in enumerate(skeleton.GetJointsAttr().Get())}
+
+
+def landmarks(skeleton, woman):
+    joints = joint_positions(skeleton)
     waist = joints["waist"]
     leg = np.array([joints[name] for name in ("footR", "shinR", "thighR")]) if woman else None
     # The visible narrowest part of the shirt is just above its waist joint.
@@ -107,6 +112,16 @@ def deform(points, center, woman, piece, hem, hem_wave, leg, waistband):
 
     # Fabric follows the body near seams. Give the loose panels and hems slight
     # three-dimensional ease so they hang and break like woven sportswear.
+    if woman and piece in TOP | SKIN:
+        # Compression fabric supports the high chest as a single panel.
+        # Lift the lower contour and reduce the roll toward the rib cage.
+        front = 1 - smooth(-0.132, -0.071, z)
+        chest = smooth(0.105, 0.197, y) * (1 - smooth(0.245, 0.340, y))
+        support = front * chest * (1 - smooth(0.110, 0.161, np.abs(x)))
+        result[:, 1] += 0.019 * support
+        panel = front * np.exp(-((y-0.174)/0.054)**2) * (1-smooth(0.10,0.154,np.abs(x)))
+        result[:, 2] += 0.011 * panel
+
     if piece in TOP:
         below_ribs = (1 - smooth(-0.037, 0.100, y)) * torso
         fabric = below_ribs * (0.0030 * np.sin(32 * y + 15 * x)
@@ -153,6 +168,11 @@ def deform(points, center, woman, piece, hem, hem_wave, leg, waistband):
             skirt_hip = hips * (1 - smooth(-0.175, -0.065, y))
             result[:, 0] -= 0.028 * x * skirt_hip
             result[:, 2] -= 0.038 * z * skirt_hip
+            if woman:
+                # Preserve the sewn waistband and taper the free pleats.
+                flare = 1 - smooth(hem + .074, hem + .275, points[:, 1])
+                result[:, 0] -= 0.095 * x * flare
+                result[:, 2] -= 0.088 * z * flare
     return result
 
 
@@ -160,7 +180,13 @@ def fit_mesh(mesh, center, woman, top_hems, leg, waistband):
     piece = mesh.GetPrim().GetName()
     points = np.array(mesh.GetPointsAttr().Get(), dtype=np.float64)
     hem, wave = top_hems[piece in {"Tank", "TankBinding"}] if piece in TOP else (float(points[:, 1].min()), None)
-    fitted = deform(points, center, woman, piece, hem, wave, leg, waistband)
+    def fit(value):
+        return deform(value, center, woman, piece, hem, wave, leg, waistband)
+    reshape_mesh(mesh, points, fit)
+
+
+def reshape_mesh(mesh, points, fit):
+    fitted = fit(points)
     if np.array_equal(fitted, points):
         return
 
@@ -174,8 +200,7 @@ def fit_mesh(mesh, center, woman, top_hems, leg, waistband):
     # Apply the inverse-transpose of the local deformation to the authored
     # normals, preserving the smooth shading across UV and material splits.
     step = 0.00005
-    derivatives = [(deform(points + step * axis, center, woman, piece, hem, wave, leg, waistband)
-                   - deform(points - step * axis, center, woman, piece, hem, wave, leg, waistband)) / (2 * step)
+    derivatives = [(fit(points + step * axis) - fit(points - step * axis)) / (2 * step)
                    for axis in np.eye(3)]
     fitted_normals = sum(normals[:, i, None] * np.cross(derivatives[(i + 1) % 3], derivatives[(i + 2) % 3])
                          for i in range(3))
@@ -183,7 +208,70 @@ def fit_mesh(mesh, center, woman, top_hems, leg, waistband):
     mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(fitted_normals.astype(np.float32)))
 
 
-def fit_asset(source, destination, woman):
+def expression_fit(stage, skeleton, name):
+    if name not in WIDE_EYES:
+        return
+    joints = joint_positions(skeleton)
+
+    def shape(points, piece):
+        result = points.copy()
+        for side, sign in (("L", -1), ("R", 1)):
+            eye = joints["eye"+side]
+            offset = points - eye
+            if piece == "Eyes":
+                weight = (points[:, 0]*sign > 0).astype(float)
+            else:
+                radial = np.linalg.norm(offset[:, :2], axis=1)
+                weight = (1 - smooth(.018, .038, radial)) * (1 - smooth(.013, .053, offset[:, 2]))
+                weight *= smooth(.007, .015, points[:, 0]*sign)
+            result += offset * weight[:, None] * [0.20, 0.20, 0.06]
+            if name in DIMPLES and piece in SKIN:
+                corner = joints["lipCorner"+side]
+                x, y, z = (points-corner).T
+                crease = ((x*sign-.013)/.009)**2 + ((y-.004-.22*x*sign)/.006)**2
+                visible = 1-smooth(.02,.055,z)
+                result[:, 2] += visible * (0.0029*np.exp(-crease)-0.00065*np.exp(-crease*.36))
+                lip_lift = np.exp(-((x*sign-.002)/.011)**2-(y/.010)**2) * (1-smooth(.004,.028,z))
+                result[:, 0] += sign*.0028*lip_lift
+                result[:, 1] += .0044*lip_lift
+        return result
+
+    # Move the skin and lid anchors together so blinking still covers the
+    # full eye. The iris and socket preserve their original centres.
+    paths = list(skeleton.GetJointsAttr().Get())
+    lookup = {path: i for i, path in enumerate(paths)}
+    bind = np.array(skeleton.GetBindTransformsAttr().Get())
+    rest = np.array(skeleton.GetRestTransformsAttr().Get())
+    for i, path in enumerate(paths):
+        if path.rsplit("/", 1)[-1].startswith(("lidTop", "lidBottom", "brow")):
+            bind[i, 3, :3] = shape(bind[i:i+1, 3, :3], "Face")[0]
+            rest[i] = bind[i] @ np.linalg.inv(bind[lookup[path.rsplit("/", 1)[0]]])
+    skeleton.GetBindTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(bind))
+    skeleton.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
+    if name in DIMPLES:
+        mesh = UsdGeom.Mesh.Get(stage, "/Athlete/Teeth")
+        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
+        skin = UsdSkel.BindingAPI(mesh)
+        indices = np.asarray(skin.GetJointIndicesPrimvar().Get()).reshape(len(points), -1)
+        weights = np.asarray(skin.GetJointWeightsPrimvar().Get()).reshape(indices.shape)
+        jaw = next(i for i, path in enumerate(paths) if path.rsplit("/", 1)[-1] == "jaw")
+        lower = (weights * (indices == jaw)).sum(axis=1)
+
+        def smile_teeth(value):
+            fitted = value.copy()
+            fitted[:, 1] -= .0033 * lower
+            fitted[:, 2] += .0038 * lower
+            return fitted
+
+        reshape_mesh(mesh, points, smile_teeth)
+    for piece in SKIN | {"Eyes", "Lashes", "Brows", "HairRoots"}:
+        mesh = UsdGeom.Mesh.Get(stage, "/Athlete/"+piece)
+        if mesh:
+            reshape_mesh(mesh, np.array(mesh.GetPointsAttr().Get(), dtype=np.float64),
+                         lambda points: shape(points, piece))
+
+
+def fit_asset(source, destination, name):
     original = Usd.Stage.Open(str(source))
     stage = Usd.Stage.Open(original.Flatten())
     rig = stage.GetDefaultPrim()
@@ -191,7 +279,9 @@ def fit_asset(source, destination, woman):
     if revision is not None and revision != FIT_REVISION:
         raise ValueError(f"{source.name} must be rebuilt from the unrefined sculpt.")
     if revision is None:
-        center, leg = landmarks(stage, woman)
+        woman = name in WAIST_GAIN
+        skeleton = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+        center, leg = landmarks(skeleton, woman)
         meshes = {prim.GetName(): UsdGeom.Mesh(prim) for prim in stage.Traverse()
                   if prim.IsA(UsdGeom.Mesh) and prim.GetName() in TOP | BOTTOM | SKIN}
         # The panels and trim are parts of the same garment and share its hem.
@@ -208,6 +298,7 @@ def fit_asset(source, destination, woman):
             waistband = top, .90*np.abs(seam[:, 0]).max(), .86*(back-front)/2, (front+back)/2
         for mesh in meshes.values():
             fit_mesh(mesh, center, woman, top_hems, leg, waistband)
+        expression_fit(stage, skeleton, name)
         rig.SetCustomDataByKey("tourFitRevision", FIT_REVISION)
 
     with TemporaryDirectory() as temporary:
@@ -223,11 +314,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("avatars", nargs="*", metavar="AVATAR")
     args = parser.parse_args()
+    if any(avatar not in PROFILES for avatar in args.avatars):
+        parser.error("Unrecognized roster avatar.")
     if args.source.resolve() == args.destination.resolve():
         parser.error("Use separate directories for the sculpted source and refined models.")
     args.destination.mkdir(parents=True, exist_ok=True)
-    for athlete in PROFILES:
+    for athlete in args.avatars or PROFILES:
         filename = f"Court{athlete}.usdz"
-        fit_asset(args.source / filename, args.destination / filename, athlete in WAIST_GAIN)
+        fit_asset(args.source / filename, args.destination / filename, athlete)
         print(filename, flush=True)

@@ -9,7 +9,7 @@ for name in ["Saltline Club", "Cay Current", "Clay Finch", "Iris Relay", "Vesper
   let ctx = CGContext(data:nil,width:size,height:size,bitsPerComponent:8,bytesPerRow:0,
     space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
   ctx.setFillColor(CGColor(gray:0.99,alpha:1)); ctx.fill(CGRect(x:0,y:0,width:size,height:size))
-  ctx.setStrokeColor(CGColor(gray:0.74,alpha:1))
+  ctx.setStrokeColor(CGColor(gray:0.91,alpha:1))
   switch name {
   case "Saltline Club":
     // Fine paired club pinstripes with a low contrast on white cloth.
@@ -19,34 +19,39 @@ for name in ["Saltline Club", "Cay Current", "Clay Finch", "Iris Relay", "Vesper
     }
     ctx.setLineWidth(1.2)
   case "Cay Current":
-    for y in stride(from:-32,through:size+32,by:32) {
+    for y in stride(from:-16,through:size+16,by:16) {
       for x in stride(from:0,through:size,by:4) {
-        let point = CGPoint(x:CGFloat(x),y:CGFloat(y)+7*sin(CGFloat(x)*2 * .pi/128))
+        let point = CGPoint(x:CGFloat(x),y:CGFloat(y)+2.5*sin(CGFloat(x)*2 * .pi/64))
         if x == 0 { ctx.move(to:point) } else { ctx.addLine(to:point) }
       }
     }
-    ctx.setLineWidth(2)
+    ctx.setLineWidth(1.2)
   case "Clay Finch":
-    // Herringbone repeats meet at the centre of each 64-pixel chevron.
-    for y in stride(from:-32,through:size,by:32) {
+    // The tight herringbone reads as a weave at court distance.
+    for y in stride(from:-16,through:size,by:16) {
       ctx.move(to:CGPoint(x:0,y:y))
-      for x in stride(from:32,through:size,by:32) {
-        ctx.addLine(to:CGPoint(x:x,y:y+(x.isMultiple(of:64) ? 0 : 18)))
+      for x in stride(from:8,through:size,by:8) {
+        ctx.addLine(to:CGPoint(x:x,y:y+(x.isMultiple(of:16) ? 0 : 5)))
       }
     }
-    ctx.setLineWidth(3)
+    ctx.setLineWidth(1.1)
   case "Iris Relay":
-    for x in stride(from:-size,through:size,by:64) {
-      ctx.move(to:CGPoint(x:x,y:0)); ctx.addLine(to:CGPoint(x:x+size,y:size))
-      ctx.move(to:CGPoint(x:x+9,y:0)); ctx.addLine(to:CGPoint(x:x+size+9,y:size))
+    // Alternating, low-contrast warp and weft on a small enough repeat
+    // that adjacent UV islands do not read as differently angled stripes.
+    ctx.setStrokeColor(CGColor(gray:0.94,alpha:1))
+    ctx.setLineWidth(1)
+    for y in stride(from:0,to:size,by:8) {
+      for x in stride(from:y.isMultiple(of:16) ? 0 : 4,to:size,by:8) {
+        ctx.move(to:CGPoint(x:x+1,y:y+3)); ctx.addLine(to:CGPoint(x:x+4,y:y+3))
+        ctx.move(to:CGPoint(x:x+5,y:y+4)); ctx.addLine(to:CGPoint(x:x+5,y:y+7))
+      }
     }
-    ctx.setLineWidth(4)
   default:
-    for n in stride(from:0,through:size,by:64) {
+    for n in stride(from:0,through:size,by:32) {
       ctx.move(to:CGPoint(x:n,y:0)); ctx.addLine(to:CGPoint(x:n,y:size))
       ctx.move(to:CGPoint(x:0,y:n)); ctx.addLine(to:CGPoint(x:size,y:n))
     }
-    ctx.setLineWidth(2)
+    ctx.setLineWidth(1.1)
   }
   ctx.strokePath()
   let output = folder.appendingPathComponent("Knit-"+name+".jpg")

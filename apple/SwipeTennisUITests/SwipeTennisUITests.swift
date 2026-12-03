@@ -257,6 +257,20 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[available],timeout:12),.completed)
   }
 
+  private func scrollToLockerRow(_ element: XCUIElement, in app: XCUIApplication, towardTop: Bool = false) {
+    let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.39))
+    let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.84))
+    func visible() -> Bool {
+      guard element.exists, element.isHittable else { return false }
+      let center = element.frame.midY
+      return center > app.navigationBars.firstMatch.frame.maxY + 10 && center < app.frame.maxY - 40
+    }
+    for _ in 0..<7 where !visible() {
+      (towardTop ? upper : lower).press(forDuration: 0.06, thenDragTo: towardTop ? lower : upper)
+    }
+    XCTAssertTrue(visible(), element.debugDescription)
+  }
+
   func testIconPlayerLayersMoveInFacePreview() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-athleteModel", "Icon player", "-kitProp", "None"]
@@ -727,6 +741,7 @@ final class SwipeTennisUITests: XCTestCase {
   }
 
   func testTourRosterAndEquipmentPersistIntoTheLockerPreview() {
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES"]
     launchReady(app)
@@ -748,7 +763,7 @@ final class SwipeTennisUITests: XCTestCase {
     ]
     for (identifier,names) in choices {
       let picker = app.buttons[identifier]
-      for _ in 0..<3 where !picker.isHittable { app.swipeUp() }
+      scrollToLockerRow(picker, in: app)
       picker.tap()
       for name in names { XCTAssertTrue(app.buttons[name].exists,name) }
       app.buttons[names.last!].tap()
@@ -840,30 +855,29 @@ final class SwipeTennisUITests: XCTestCase {
   }
 
   func testBottomsFollowTheSelectedRosterAndRememberWomensChoice() {
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     launchReady(app)
     app.buttons["playerOutfits"].tap()
     let woman = app.buttons["Woman"], man = app.buttons["Man"]
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     let bottoms = app.buttons["kitBottoms"]
-    func show(_ element: XCUIElement, towardTop: Bool) {
-      let upper = app.coordinate(withNormalizedOffset:CGVector(dx:0.12,dy:0.34))
-      let lower = app.coordinate(withNormalizedOffset:CGVector(dx:0.12,dy:0.83))
-      for _ in 0..<6 where !element.isHittable {
-        (towardTop ? upper : lower).press(forDuration:0.05,thenDragTo:towardTop ? lower : upper)
-      }
+    func select(_ avatar: XCUIElement, name: String, bottom: String? = nil) {
+      scrollToLockerRow(avatar, in: app, towardTop: true)
+      avatar.tap()
+      let label = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        preview.exists && preview.label.hasPrefix(name + ",") &&
+          (bottom.map { preview.label.contains(", " + $0 + ",") } ?? true)
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [label], timeout: 12), .completed)
     }
-    woman.tap()
+    select(woman, name: "Asha")
     for choice in ["Skort","Shorts"] {
-      show(bottoms,towardTop:false)
+      scrollToLockerRow(bottoms, in: app)
       bottoms.tap()
       app.buttons[choice].tap()
-      show(man,towardTop:true)
-      man.tap()
-      XCTAssertTrue(preview.label.contains(", shorts,"))
-      show(woman,towardTop:true)
-      woman.tap()
-      XCTAssertTrue(preview.label.contains(", "+choice.lowercased()+","))
+      select(man, name: "Theo", bottom: "shorts")
+      select(woman, name: "Asha", bottom: choice.lowercased())
     }
   }
 

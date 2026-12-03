@@ -65,6 +65,7 @@ import UIKit
   private let seams: [Seam]
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
+  private let teethSmile: Bool
   private static let models: NSCache<NSString,ModelEntity> = {
     let cache = NSCache<NSString,ModelEntity>()
     cache.countLimit = 5
@@ -80,6 +81,10 @@ import UIKit
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
+    switch kit.model {
+    case .woman, .iconPlayer, .faye, .man, .ilan, .finn: teethSmile = true
+    default: teethSmile = false
+    }
     let name = kit.model.meshName
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
@@ -480,8 +485,8 @@ import UIKit
     let thighs = [left,right]
     for course in courses {
       let q = course.release
-      let l = simd_slerp(hips,left.swing,q*0.68), r = simd_slerp(hips,right.swing,q*0.68)
-      let turn = simd_quatf(angle:twist*q*0.57,axis:up)
+      let l = simd_slerp(hips,left.swing,q*0.56), r = simd_slerp(hips,right.swing,q*0.56)
+      let turn = simd_quatf(angle:twist*q*0.36,axis:up)
       for panel in course.panels {
         let out = hips.act(panel.outward)
         let a = left.at+l.act(panel.point-left.bind), b = right.at+r.act(panel.point-right.bind)
@@ -493,8 +498,8 @@ import UIKit
         var at = hip+turn.act(a+(b-a)*w-hip)
         let pressure = max(0,simd_dot(normal,wind))
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
-        at += wind*(0.39*q)+normal*((pressure*0.25+0.075*abs(wave))*q)
-        at += up*((wave*0.11+pressure*0.32)*q*q)
+        at += wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q)
+        at += up*((wave*0.085+pressure*0.19)*q*q)
         for thigh in thighs {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
@@ -502,12 +507,12 @@ import UIKit
           // Keep the fitted waistband pinned and release the upper pleats
           // as soon as they are below it.
           let clearance = min(1, q / 0.58)
-          let radius = modelScale*((0.110-0.034*along)*(hairStyle.isWoman ? 0.96 : 1)+0.021*q)
+          let radius = modelScale*(0.103-0.032*along+0.018*q)
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
             let offset = simd_dot(delta,normal)
-            at += normal*min(0.108,sqrt(offset*offset+gap)-offset)*clearance
+            at += normal*min(0.090,sqrt(offset*offset+gap)-offset)*clearance
           }
         }
         // At the end of a slide the free courses puddle against the court.
@@ -625,16 +630,21 @@ import UIKit
     set(.neck,at:neck,rotation:simd_slerp(chest,head,0.5))
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
+    let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
+    let restingSmile: Float = (teethSmile ? 0.62 : 0.45) * ease
+    let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94))
+    let jawOpen = max(p.jawOpen, (teethSmile ? 0.17 : 0.03)*ease)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
-        rotation:head*simd_quatf(angle:0.021-p.jawOpen*0.221,axis:[1,0,0]))
-    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.00045+p.jawOpen*0.0025+(p.smile.x+p.smile.y)*0.0005,-p.lipRound*0.005)
+        rotation:head*simd_quatf(angle:0.021-jawOpen*0.221,axis:[1,0,0]))
+    let toothLine: Float = teethSmile ? 0.0009*ease : 0
+    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.00045+jawOpen*0.0025+(smile.x+smile.y)*0.0005+toothLine,-p.lipRound*0.005)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
       let upperLid = lid == .lidTopL || lid == .lidTopR
-      let smile = lid == .lidTopL ? p.smile.x : p.smile.y
-      let portraitRest: Float = hairStyle.isWoman && upperLid ? 0.055+0.09*smile : 0
+      let eyeSmile = lid == .lidTopL ? smile.x : smile.y
+      let portraitRest: Float = hairStyle.isWoman && upperLid ? 0.055+0.09*eyeSmile : 0
       let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))+portraitRest
       // The fitted women's inner corners need a little more travel at the
       // end of the blink to bring the upper and lower lash roots together.
@@ -648,10 +658,10 @@ import UIKit
       let brow: Joint = right ? .browR : .browL
       let cheek: Joint = right ? .cheekR : .cheekL
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*p.focus
-      let smile = p.smile[right ? 1 : 0]
-      let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*max(p.reactionFist,smile)
+      let cheekSmile = smile[right ? 1 : 0]
+      let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*max(p.reactionFist,cheekSmile)
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0045,0.004,0.0005)*smile
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0060,0.0095,0.0005)*cheekSmile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
