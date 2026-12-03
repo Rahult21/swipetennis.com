@@ -67,7 +67,7 @@ struct CupHubView: View {
               Picker("Surface", selection: $surface) {
                 ForEach(CourtSurface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
               }
-              Text("AI opponents play near the entrants’ STR ratings.")
+              Text("AI difficulty is selected from the entrants’ STR ratings.")
                 .font(.subheadline).foregroundStyle(.secondary)
               Button("Create cup") {
                 Task { await cups.create(account, title: title, name: name, level: level, surface: surface, size: size, format: format) }
@@ -97,7 +97,7 @@ struct CupHubView: View {
         }
         Section {
           Text("First to seven points, win by two. Standard tennis, with no match powers. Cups have their own trophies and do not affect Coachability standings.")
-          Text("Human matches update STR ranking. AI matches never change STR. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
+          Text("Ranked human matches carry the most STR weight. Completed AI matches can make a small adjustment. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
           Text("Play together while the cup is open. Join or reconnect within 60 seconds of your opponent entering the court. Cups close after 24 hours.")
         }.font(.subheadline).foregroundStyle(.secondary)
       }

@@ -1,6 +1,9 @@
-import {completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
+import {completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, advanceCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
+import {attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from './bot-profiles.mjs';
+
+const needsRating = (cup, game) => !game.stSettled && (eligibleSTMatch(cup,game) || eligibleBotMatch(cup,game));
 
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store'}});
 const reconnectWindow = 60000;
@@ -32,10 +35,11 @@ export class CupRoom {
   }
   async settleRatings() {
     let changed = false;
-    for (const game of this.cup.matches.filter(game => !game.stSettled && eligibleSTMatch(this.cup, game))) {
+    for (const game of this.cup.matches.filter(game => needsRating(this.cup, game))) {
       try {
-        game.ratingChanges = await settleSTMatch(this.env.DB, this.cup, game);
-        for (const id of game.playerIDs) {
+        game.ratingChanges = eligibleSTMatch(this.cup,game)
+          ? await settleSTMatch(this.env.DB,this.cup,game) : await settleBotMatch(this.env.DB,this.cup,game);
+        for (const id of this.humans(game)) {
           this.cup.participants.find(p => p.id === id).stRating = await ratingFor(this.env.DB, id);
         }
         game.stSettled = true; changed = true;
@@ -121,7 +125,7 @@ export class CupRoom {
   async schedule() {
     const deadlines = this.cup.matches.flatMap(m => this.cup.status === 'playing' && m.status === 'live'
       ? Object.values(m.missingSince ?? {}).map(time => time + reconnectWindow) : []);
-    if (this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))) deadlines.push(Date.now() + 30000);
+    if (this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => needsRating(this.cup, game))) deadlines.push(Date.now() + 30000);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(this.cup.expiresAt, ...deadlines)));
   }
   setCourtNames(game, state) {
@@ -194,7 +198,15 @@ export class CupRoom {
           if (this.cup.status !== 'lobby') throw cupError(409, 'The draw has already started.');
           member.ready = data.ready === true; await this.announce();
         } else if (path === '/start') {
-          startCup(this.cup, user.id); await this.announce();
+          if (this.cup.status === 'lobby') {
+            const draw = structuredClone(this.cup);
+            const deferPlay = draw.rankingVersion === 2;
+            startCup(draw, user.id, Math.random, deferPlay);
+            if (deferPlay && draw.participants.some(p => p.kind === 'bot')) await attachBotProfiles(this.env.DB, draw);
+            if (deferPlay) advanceCup(draw);
+            this.cup = draw;
+          } else { startCup(this.cup, user.id); }
+          await this.announce();
         } else if (path === '/leave' || path === '/delete-account') {
           if (this.cup.status === 'lobby') {
             this.cup.participants = this.cup.participants.filter(p => p.id !== user.id);
@@ -311,6 +323,7 @@ export class CupRoom {
             throw cupError(409, 'Match phase and tiebreak result disagree.');
           }
           if (scored) game.nextReady = [];
+          observeBotSnapshot(this.cup, game, state.settings);
           this.setCourtNames(game, state);
           game.snapshot = state; game.score = state.scoring.points;
           for (const peer of this.sockets(game.id).filter(peer => peer !== ws)) this.send(peer, message);
@@ -348,7 +361,7 @@ export class CupRoom {
         if (Date.now() >= this.cup.expiresAt + 30 * 86400000 && !this.cup.clubSyncPending && !this.pendingTrophy() && !this.cup.matches.some(g => !g.stSettled && eligibleSTMatch(this.cup,g))) {
           await this.env.DB.prepare('DELETE FROM cup_memberships WHERE cup_code=?').bind(this.cup.code).run();
           await this.ctx.storage.deleteAll(); this.cup = null;
-        } else await this.ctx.storage.setAlarm(this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => !game.stSettled && eligibleSTMatch(this.cup, game))
+        } else await this.ctx.storage.setAlarm(this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => needsRating(this.cup, game))
           ? Date.now() + 30000 : this.cup.expiresAt + 30 * 86400000);
         return;
       }

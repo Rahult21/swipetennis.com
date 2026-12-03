@@ -1,4 +1,4 @@
-// Four-player cups. Only played human matches contribute to STR; never Coachability.
+// Cup draws, scoring, and advancement.
 export const cupError = (status, message) => Object.assign(new Error(message), {status});
 export const levels = ['easy', 'medium', 'hard'];
 export const styles = ['baseline', 'aggressive', 'volley', 'allcourt', 'retriever'];
@@ -37,7 +37,7 @@ export function createCup(code, user, data, now = Date.now()) {
     divisionLocked: data.divisionLocked === true, restrictedTo: data.restrictedTo, eventWeek: data.eventWeek, title: displayName(data.title || 'Quick Cup'), hostID: user.id, status: 'lobby',
     level: data.level, surface: data.surface, createdAt: now, expiresAt: now + (size === 2 && data.divisionLocked ? 300000 : 86400000),
     participants: [{id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating, avatar: avatar(data.avatar)}],
-    matches: [], championID: null, version: 1, rankingVersion: 1};
+    matches: [], championID: null, version: 1, rankingVersion: 2};
 }
 export function joinCup(cup, user, data) {
   const existing = cup.participants.find(p => p.id === user.id);
@@ -57,7 +57,7 @@ function match(id, players) {
   return {id, playerIDs: players.map(p => p.id), authorityID: players.find(p => p.kind === 'human')?.id ?? null,
     status: 'waiting', score: [0, 0], winnerID: null, reason: null, startedAt: null};
 }
-export function startCup(cup, userID, random = Math.random) {
+export function startCup(cup, userID, random = Math.random, deferPlay = false) {
   if (cup.hostID !== userID) throw cupError(403, 'Only the host can start the cup.');
   if (cup.status !== 'lobby') return; // Safe to retry a start whose response was lost.
   if (cup.clubID && cup.participants.filter(p => p.kind === 'human').length < 2) {
@@ -88,7 +88,7 @@ export function startCup(cup, userID, random = Math.random) {
     cup.matches = Array.from({length: size / 2}, (_, i) =>
       match(size === 2 ? 'final' : (size === 8 ? 'quarter-' : 'semi-') + (i + 1), draw.slice(2*i, 2*i+2)));
   }
-  advanceCup(cup, random);
+  if (!deferPlay) advanceCup(cup, random);
 }
 const leaguePairs = [[[0,1],[2,3]], [[0,2],[1,3]], [[0,3],[1,2]]];
 

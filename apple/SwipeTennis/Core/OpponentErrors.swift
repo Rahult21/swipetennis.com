@@ -27,11 +27,12 @@ struct OpponentErrors: Codable {
   private(set) var remaining: Int?
 
   mutating func next(
-    difficulty: Difficulty, canMissByFootwork: Bool, random: () -> Double
+    difficulty: Difficulty, canMissByFootwork: Bool, errorScale: Double = 1, random: () -> Double
   ) -> OpponentError? {
     if remaining == nil {
       let range = difficulty.errorInterval
-      remaining = range.lowerBound + Int(clamp(random(), 0, 0.999999) * Double(range.count))
+      let interval = range.lowerBound + Int(clamp(random(), 0, 0.999999) * Double(range.count))
+      remaining = max(2, Int((Double(interval) / errorScale).rounded()))
     }
     remaining! -= 1
     guard remaining == 0 else { return nil }
@@ -70,7 +71,7 @@ extension PracticeEngine {
     let error = opponentErrors.next(
       difficulty: settings.difficulty,
       canMissByFootwork: !contestEveryBall && players[1].pos.distance(to: incoming.contact) > 2.2,
-      random: random)
+      errorScale: settings.botErrorScale, random: random)
     flight!.opponentError = error
     if error == .unreachable {
       // A late chase stops short of contact. Keep a real, visible gap instead of faking a hit.

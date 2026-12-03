@@ -102,18 +102,36 @@ enum CourtSurface: String, Codable, CaseIterable {
   var pace: Double { self == .grass ? 1.08 : self == .clay ? 0.87 : 1 }
   var bounce: Double { self == .grass ? 0.7 : self == .clay ? 1.3 : 1 }
 }
+struct BotCapabilities: Codable, Equatable {
+  let revision: Int
+  let run, pace, reaction, error, risk: Double
+}
 struct PracticeSettings: Codable {
   var local = false
   var tournament = false
   var botST: Double?
+  var botCapabilities: BotCapabilities?
   var clubEncounter: ClubEncounter?
   var pressureDay: Int?
-  var botSpeed: Double { botST.map { 0.85 + clamp($0,1,10)*0.026 } ?? difficulty.speed }
+  var botSpeed: Double {
+    if botCapabilities != nil { return difficulty.speed }
+    return botST.map { 0.85 + clamp($0,1,10)*0.026 } ?? difficulty.speed
+  }
   static let opponentMovementMultiplier = 1.2
   func opponentRunSpeed(chasingDrop: Bool = false) -> Double {
-    clamp((chasingDrop ? 4.45 : style.speed*0.69)*botSpeed, MatchPace.run.lowerBound, MatchPace.run.upperBound)
+    let scale = clamp(botCapabilities?.run ?? 1, 0.85, 1.15)
+    return clamp((chasingDrop ? 4.45 : style.speed*0.69)*botSpeed*scale, MatchPace.run.lowerBound, MatchPace.run.upperBound)
   }
-  var botReaction: Double { botST.map { 0.60 - clamp($0,1,10)*0.044 } ?? difficulty.reaction }
+  var botPaceScale: Double { clamp(botCapabilities?.pace ?? 1, 0.85, 1.15) }
+  var botPace: Double { style.pace * botSpeed * botPaceScale }
+  var botReaction: Double {
+    if let capabilities = botCapabilities {
+      return clamp(difficulty.reaction * clamp(capabilities.reaction, 0.75, 1.25), 0.14, 0.65)
+    }
+    return botST.map { 0.60 - clamp($0,1,10)*0.044 } ?? difficulty.reaction
+  }
+  var botErrorScale: Double { clamp(botCapabilities?.error ?? 1, 0.65, 1.45) }
+  var botRiskScale: Double { clamp(botCapabilities?.risk ?? 1, 0.8, 1.2) }
   var difficulty: Difficulty = .easy
   var style: BotStyle = .baseline
   var opponentSpecialty: AthleteSpecialty?
@@ -125,7 +143,7 @@ struct PracticeSettings: Codable {
   var opponentName = ""
 
   enum CodingKeys: String, CodingKey {
-    case local, tournament, botST, pressureDay, clubEncounter, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
+    case local, tournament, botST, botCapabilities, pressureDay, clubEncounter, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
   }
   init(
     local: Bool = false, difficulty: Difficulty = .easy, style: BotStyle = .baseline,
@@ -145,6 +163,7 @@ struct PracticeSettings: Codable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     local = try values.decodeIfPresent(Bool.self, forKey: .local) ?? false
     botST = try values.decodeIfPresent(Double.self, forKey: .botST)
+    botCapabilities = try values.decodeIfPresent(BotCapabilities.self, forKey: .botCapabilities)
     clubEncounter = try values.decodeIfPresent(ClubEncounter.self, forKey: .clubEncounter)
     pressureDay = try values.decodeIfPresent(Int.self, forKey: .pressureDay)
     tournament = try values.decodeIfPresent(Bool.self, forKey: .tournament) ?? false
@@ -682,7 +701,7 @@ struct PracticeEngine: Codable {
     let contact = serve ? ServeGeometry.returnMark(through: landing, from: origin, server: side, number: serveNumber)
       : Self.receiveMark(landing: landing, receiver: 1-side)
     let bot = side == 1 && !settings.local
-    let pace = (bot ? settings.style.pace * settings.botSpeed : 1) * settings.surface.pace
+    let pace = (bot ? settings.botPace : 1) * settings.surface.pace
     var loft =
       serve ? 0.4 : stroke == .overhead
       ? 0.45
@@ -1029,13 +1048,13 @@ struct PracticeEngine: Codable {
       }
     } else if ordinaryBot, let specialty {
       (aim, kind) = specialty.reply(incoming: f, contact: p.pos, opponent: players[0].pos,
-                                    volley: volley, difficulty: settings.difficulty, random: random)
+                                    volley: volley, difficulty: settings.difficulty, riskScale: settings.botRiskScale, random: random)
     } else if easyBot && ordinaryBot {
       aim = Self.preset(side, .cross, p.pos)
       kind = .cross
     } else if ordinaryBot {
       let open = players[0].pos.x < 4.115 ? 7.73 : 0.5
-      var x = random() < settings.style.risk ? open : (p.pos.x < 4.115 ? 6.6 : 1.6)
+      var x = random() < settings.style.risk * settings.botRiskScale ? open : (p.pos.x < 4.115 ? 6.6 : 1.6)
       if settings.style == .retriever { x = clamp(8.23 - players[0].pos.x, 1.5, 6.73) }
       aim = Vec(
         x: clamp(x + (random() - 0.5) * 0.5, 0.2, 8.03),
@@ -1146,7 +1165,7 @@ struct PracticeEngine: Codable {
     } else if netAttack {
       let specialistAtNet = specialty == .serveAndVolley && p.pos.y >= ServeGeometry.serviceLine
       let chance = specialistAtNet ? settings.difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
-      miss = random() < chance
+      miss = random() < clamp(chance * settings.botErrorScale, 0, 1)
     } else if let timing {
       miss = timing.mishitChance > 0 && random() < timing.mishitChance
     } else {
@@ -1287,7 +1306,8 @@ struct PracticeEngine: Codable {
       default: pace = smash ? 50 : 42 + 8*effort
       }
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
-      flight?.setRallySpeed(mph: pace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1)))
+      let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
+      flight?.setRallySpeed(mph: calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1)))
     }
     offerRallyDive()
     registerCoachFlight()

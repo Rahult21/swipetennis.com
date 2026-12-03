@@ -70,13 +70,13 @@ enum AthleteSpecialty: String, CaseIterable, Codable {
   }
 
   func reply(incoming: BallFlight, contact: Vec, opponent: Vec, volley: Bool,
-             difficulty: Difficulty, random: () -> Double) -> (Vec, ShotKind) {
+             difficulty: Difficulty, riskScale: Double = 1, random: () -> Double) -> (Vec, ShotKind) {
     let width = PracticeEngine.width, end = PracticeEngine.length, net = PracticeEngine.net
     let center = width / 2
     let openX = opponent.x < center ? width - 0.85 : 0.85
     let diagonalX = contact.x < center ? width - 1.5 : 1.5
     let roll = random()
-    let risk = difficulty == .easy ? 0.68 : difficulty == .medium ? 0.87 : 1.0
+    let risk = (difficulty == .easy ? 0.68 : difficulty == .medium ? 0.87 : 1.0) * riskScale
     let driveX = roll < baseStyle.risk * risk ? openX : diagonalX
     func drive(_ x: Double, depth: Double) -> (Vec, ShotKind) {
       let kind: ShotKind = (contact.x - center) * (x - center) > 0 ? .line : .cross
@@ -146,12 +146,12 @@ extension BallFlight {
 
 extension Difficulty {
   var shortBallChance: Double { self == .easy ? 1 / 3 : self == .medium ? 1 / 5 : 1 / 7.5 }
-  func approachReply(random: () -> Double) -> ApproachReply {
+  func approachReply(errorScale: Double = 1, random: () -> Double) -> ApproachReply {
     let roll = clamp(random(), 0, 0.999999)
     switch self {
-    case .easy: return roll < 1 / 3 ? .miss : .volley
-    case .medium: return roll < 0.15 ? .miss : roll < 0.5 ? .volley : roll < 0.75 ? .lob : .passing
-    case .tough: return roll < 0.05 ? .miss : roll < 0.25 ? .volley : roll < 0.625 ? .lob : .passing
+    case .easy: return roll < errorScale / 3 ? .miss : .volley
+    case .medium: return roll < 0.15 * errorScale ? .miss : roll < 0.5 ? .volley : roll < 0.75 ? .lob : .passing
+    case .tough: return roll < 0.05 * errorScale ? .miss : roll < 0.25 ? .volley : roll < 0.625 ? .lob : .passing
     }
   }
 }
@@ -207,7 +207,7 @@ extension PracticeEngine {
     guard let incoming = flight, incoming.hitter == 0, incoming.fault == nil,
       incoming.kind != .drop, playerIsApproaching else { return false }
     guard incoming.approachReply == nil else { return true }
-    let reply = settings.difficulty.approachReply(random: random)
+    let reply = settings.difficulty.approachReply(errorScale: settings.botErrorScale, random: random)
     flight!.approachReply = reply
     flight!.opponentReplyPrepared = true
     flight!.opponentError = nil

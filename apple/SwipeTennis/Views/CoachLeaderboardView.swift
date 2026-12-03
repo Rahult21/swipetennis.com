@@ -154,10 +154,16 @@ struct STRankingSummary: View {
       }
       Text("\(rating.wins) wins · \(rating.humanMatches - rating.wins) losses against human players")
         .font(.subheadline)
-      Text(rating.tentative
-        ? "Tentative · \(STRating.tentativeMatchCount - rating.humanMatches) ranked matches to go"
-        : "Established Swipe Tennis Ranking")
-        .font(.caption).foregroundStyle(.secondary)
+      if rating.tentative, let opponents = rating.verifiedOpponents {
+        Text("Tentative · \(min(rating.humanMatches, STRating.tentativeMatchCount))/\(STRating.tentativeMatchCount) ranked matches · \(min(opponents, STRating.minimumOpponents))/\(STRating.minimumOpponents) experienced opponents")
+          .font(.caption).foregroundStyle(.secondary)
+      } else {
+        Text(rating.tentative ? "Tentative Swipe Tennis Ranking" : "Established Swipe Tennis Ranking")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if rating.beatHardBot == true {
+        Label("Beat a Hard bot", systemImage: "checkmark.seal").font(.caption)
+      }
     }.padding(.vertical, 4)
       .sheet(isPresented: $showingInformation) {
         NavigationStack {
@@ -165,12 +171,13 @@ struct STRankingSummary: View {
             Section("How STR is calculated") {
               Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t.")
               Text("After a ranked match, STR compares your share of the points won with the share expected from the difference between your two ratings. Beating that expectation raises your rating. Falling short lowers it.")
-              Text("Each rating point of difference shifts the expected share by 10 percentage points, within 10% to 90%. The rating adjustment is 0.4 times the gap between actual and expected share, or 0.8 while tentative.")
-              Text("At equal ratings, you’re expected to win half the points. Winning 7–3 gives you 70% of the points and adds 0.08 to an established STR. A close loss to a stronger player can also raise your rating.")
+              Text("Ranked human results count most. Longer tiebreaks carry more weight, and new results can move your rating faster after time away. Time away by itself leaves your rating steady.")
+            }
+            Section("Practice matches") {
+              Text("Completed online bot matches can move STR a little. Easy counts least and Hard counts most. Repeated matches at the same difficulty count less.")
             }
             Section("What t means") {
-              Text("The t stands for tentative. It disappears after your third completed ranked match against a human opponent. STR changes twice as quickly during those first three matches.")
-              Text("Only completed online ranked matches against humans count. Bot matches, solo practice, manual scores and forfeits leave your STR and match count unchanged.")
+              Text("Your STR is tentative until you finish five ranked human matches and face three different opponents who have each played at least three ranked human matches.")
             }
           }
           .navigationTitle("Swipe Tennis Ranking")

@@ -23,7 +23,7 @@ final class QuickCupTests: XCTestCase {
     XCTAssertEqual(rating.label, "STR 4.4")
     XCTAssertEqual(rating.humanMatches - rating.wins, 2)
   }
-  func testThirdHumanMatchEstablishesRatingIncludingOldCachedProfiles() throws {
+  func testLegacyCachedProfilesAndReceiptLabels() throws {
     for count in 0...4 {
       let cached = Data("{\"points\":4,\"humanMatches\":\(count),\"wins\":0,\"tentative\":true}".utf8)
       let rating = try JSONDecoder().decode(STRating.self, from: cached)
@@ -35,6 +35,31 @@ final class QuickCupTests: XCTestCase {
     let fourth = STRatingChange(userID:"me",before:4.2,after:4.3,humanMatches:4,tentative:false,beforeTentative:false)
     XCTAssertEqual(fourth.summary,"STR 4.2 → STR 4.3")
   }
+  func testWeightedSTRUsesOpponentVariety() {
+    var rating = STRating(points:4.4, humanMatches:5, wins:3, verifiedOpponents:2)
+    XCTAssertTrue(rating.tentative)
+    rating.verifiedOpponents = 3
+    XCTAssertFalse(rating.tentative)
+    rating.humanMatches = 4
+    XCTAssertTrue(rating.tentative)
+  }
+
+  func testBotCapabilitiesSurviveSnapshotsAndStayWithinCourtLimits() throws {
+    var settings = PracticeSettings(difficulty:.tough, style:.retriever, scoring:.tiebreak)
+    let baseReaction = settings.botReaction
+    let basePace = settings.botPace
+    let profile = BotCapabilities(revision:3, run:1.15, pace:1.15, reaction:0.75, error:0.65, risk:1.2)
+    settings.botCapabilities = profile
+    settings.botST = 3
+    let restored = try JSONDecoder().decode(PracticeEngine.self, from:JSONEncoder().encode(PracticeEngine(settings:settings)))
+    XCTAssertEqual(restored.settings.botCapabilities, profile)
+    XCTAssertTrue(MatchPace.run.contains(restored.settings.opponentRunSpeed()))
+    XCTAssertTrue(MatchPace.run.contains(restored.settings.opponentRunSpeed(chasingDrop:true)))
+    XCTAssertLessThan(restored.settings.botReaction, baseReaction)
+    XCTAssertGreaterThan(restored.settings.botPace, basePace)
+    XCTAssertLessThan(restored.settings.botErrorScale, 1)
+  }
+
   func testHumanCupGuideAppearsAfterContactForBothPlayersAndTracksIncomingPath() throws {
     for server in 0...1 {
       var settings = PracticeSettings(local: true)

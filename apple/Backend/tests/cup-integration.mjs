@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import WebSocket from 'ws';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const origin = new URL(process.env.LOCAL_WORKER_URL ?? 'http://127.0.0.1:8788/api/');
 assert(['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname) && origin.protocol === 'http:', 'Local tests only');
@@ -47,13 +48,19 @@ function state(score, local, phase = 'point') {
   return {players: [{pos: {x: 4, y: 24}}, {pos: {x: 4, y: 0}}], settings: {tournament: true, local},
     scoring: {format: 'Tiebreak', points: score}, phase};
 }
-async function play(cup, match, loserPoints = 0, spectator) {
+async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
   const players = match.playerIDs.map(id => accounts.find(a => a.id === id)).filter(Boolean);
   const clients = [];
   for (const account of players) clients.push(await connect(cup, match, account));
   for (const client of clients) await client.receive('presence', value => value.ready);
   const host = clients.find(c => c.account.id === match.authorityID), guest = clients.find(c => c !== host);
-  host.send({type: 'snapshot', snapshot: state([0, 0], clients.length === 2, 'ready')});
+  const bot = modernBot && cup.participants.find(p => p.id === match.playerIDs[1] && p.kind === 'bot');
+  const snapshot = (points,phase) => {
+    const frame = state(points, clients.length === 2, phase);
+    if (bot) Object.assign(frame.settings,{botST:bot.botST,botCapabilities:bot.capabilities});
+    return frame;
+  };
+  host.send({type: 'snapshot', snapshot: snapshot([0,0],'ready')});
   if (guest) {
     await guest.receive('snapshot');
     guest.send({type: 'snapshot', snapshot: state([7, 0], true, 'finished')});
@@ -87,12 +94,13 @@ async function play(cup, match, loserPoints = 0, spectator) {
     if (score === 7) {
       for (let lost = 1; lost <= loserPoints; lost++) {
         await advance(total++);
-        host.send({type:'snapshot',snapshot:state([6,lost],clients.length === 2)});
+        host.send({type:'snapshot',snapshot:snapshot([6,lost],'point')});
         if (guest) await guest.receive('snapshot',message=>message.snapshot.scoring.points[1] === lost);
       }
     }
     await advance(total++);
-    host.send({type: 'snapshot', snapshot: state([score, score === 7 ? loserPoints : 0], clients.length === 2, score === 7 ? 'finished' : 'point')});
+    if (bot) await delay(1050);
+    host.send({type: 'snapshot', snapshot: snapshot([score, score === 7 ? loserPoints : 0], score === 7 ? 'finished' : 'point')});
     if (guest) await guest.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
     if (watcher) await watcher.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
     if (watcher && score === 1) {
@@ -131,7 +139,7 @@ try {
     INSERT INTO auth_sessions VALUES('${createHash('sha256').update(a.token).digest('hex')}','${a.id}',${Date.now() + 600000});`).join('\n'));
   await api('cups', null, undefined, 401);
   for (const account of accounts) assert.deepEqual((await api('me', account)).stRating,
-    {points:4,humanMatches:0,wins:0,tentative:true});
+    {points:4,humanMatches:0,wins:0,tentative:true,verifiedOpponents:0,beatHardBot:false});
   const requestID = randomUUID();
   let cup = await api('cups', accounts[0], {requestID, title: 'Local Cup', level: 'medium', surface: 'hard'});
   assert.equal((await api('cups', accounts[0], {requestID, level: 'medium', surface: 'hard'})).code, cup.code, 'Create retries reuse the cup');
@@ -146,7 +154,7 @@ try {
   assert.equal(cup.matches.length, 2); assert.equal(cup.participants.filter(p => p.kind === 'bot').length, 0);
   for (const match of [...cup.matches]) cup = await play(cup, match, 1);
   assert(cup.matches.filter(m=>m.id !== 'final').every(m=>
-    m.ratingChanges[0].after === 4.3 && m.ratingChanges[1].after === 3.7));
+    m.ratingChanges[0].after === 4.27 && m.ratingChanges[1].after === 3.73));
   assert.equal(cup.matches.length, 3);
   cup = await play(cup, cup.matches[2]); assert.equal(cup.status, 'complete'); assert(cup.championID);
   assert(cup.matches.every(game => game.ratingChanges.length === 2));
@@ -162,8 +170,18 @@ try {
   solo = await play(solo, solo.matches.find(m => m.authorityID === accounts[0].id));
   solo = await play(solo, solo.matches.find(m => m.id === 'final'));
   assert.equal(solo.championID, accounts[0].id);
-  assert.deepEqual((await api('me')).stRating,beforeBots,'Winning an entire bot cup never changes ST or human stats');
+  assert.deepEqual((await api('me')).stRating,beforeBots,'Legacy client bot matches leave STR and human stats unchanged');
   assert(solo.matches.every(game=>!game.ratingChanges));
+  let practice = await api('cups',accounts[0],{requestID:randomUUID(),level:'hard',surface:'hard'});
+  practice = await api(`cups/${practice.code}/start`,accounts[0],{});
+  const practiceMatch = practice.matches.find(m => m.authorityID === accounts[0].id);
+  practice = await play(practice,practiceMatch,0,undefined,true);
+  const [practiceChange] = practice.matches.find(m => m.id === practiceMatch.id).ratingChanges;
+  assert(practiceChange.after > practiceChange.before);
+  const practiced = (await api('me')).stRating;
+  assert.equal(practiced.points,practiceChange.after);
+  assert.equal(practiced.humanMatches,beforeBots.humanMatches);
+  assert.equal(practiced.beatHardBot,true);
   const history = await api('career',accounts[0]);
   assert(history.trophies.some(t=>t.code===solo.code));
   assert(history.rivals.length > 0 && history.trend.length > 0);
@@ -201,7 +219,9 @@ try {
   const weekly = await api('cups/find',accounts[0],{mode:'weekly'});
   assert.equal(weekly.size,8);
   let open = await api(`cups/${weekly.code}/start`, accounts[0], {});
-  assert(open.participants.filter(p=>p.kind==='bot').every(p=>Math.abs(p.botST-weekly.participants[0].stRating.points)<0.36));
+  const openTarget = weekly.participants[0].stRating.points;
+  const closest = [3,5.4,7.5].reduce((a,b) => Math.abs(a-openTarget) <= Math.abs(b-openTarget) ? a : b);
+  assert(open.participants.filter(p=>p.kind==='bot').every(p=>p.botST===closest && p.capabilities.revision===1));
   for (const round of ['quarter-','semi-','final']) {
     const game = open.matches.find(m=>m.id.startsWith(round) && m.playerIDs.includes(accounts[0].id));
     open = await play(open,game);
@@ -240,7 +260,7 @@ try {
   await api('me', accounts[0], undefined, 200, 'DELETE');
   const anonymized = await api(`cups/${cup.code}`, accounts[1]);
   assert.equal(anonymized.participants.find(p => p.id === accounts[0].id).name, 'Deleted player');
-  console.log('PASS: club-only read-only live spectating and point-end cheers, round robin and medal matches, STR matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, STR 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
+  console.log('PASS: club-only read-only live spectating and point-end cheers, round robin and medal matches, STR matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, STR 4t initialization, human and bot rating changes, human-only W/L stats, legacy bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
 } finally {
   for (const client of sockets) client.ws.terminate();
   for (const account of accounts.slice(1)) await api('me', account, undefined, 200, 'DELETE').catch(() => {});

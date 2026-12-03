@@ -35,19 +35,29 @@ The native iOS app calls **https://swipetennis.com/api/**. The existing **swipet
 - D1 binding: `DB`
 - Apple audience: `com.swipetennis.app`
 
-## ST ranking
+## Swipe Tennis Ranking
 
-Migration `0004_st_rankings.sql` creates account ratings and idempotent match receipts. Existing and new accounts begin at **ST 4t**, within **1–10**. `t` means tentative until three completed online human matches. `/me` and Apple sign-in return `stRating` (points, humanMatches, wins, tentative); cup players carry a rating snapshot and completed human matches carry before/after `ratingChanges`.
+STR runs from 1 to 10 and starts at 4t. It becomes established after five ranked human matches against at least three distinct opponents who each have three or more ranked human matches. Existing ratings keep their points when the new rules take effect. Every rated result uses a unique cup and match receipt, and its changes settle atomically in D1.
 
-Only new-version cups with two authenticated humans who both readied up can rate a normally completed tiebreak. AI, simulated matches, practice, manually scored matches, walkovers, forfeits, disconnects, and old cups never affect ST or its human W/L record. Ratings do not change movement or shot power.
+For rating difference `d`, expected tiebreak point share is `clamp(0.5 + slope*d/(1 + 0.012*d*d), 0.05, 0.95)`. The slope starts at 0.10. The backend fits it daily when at least 50 distinct pairs of established players have recent matches with a meaningful rating gap, with a bound of 0.075–0.125. Ranked human matches update the human-only rating from the difference between actual and expected point share. Base gain is 0.4, or 0.8 while tentative. Longer tiebreaks get modestly more weight. The next match can adjust faster after a break, up to 1.5×, and inactivity itself leaves STR steady. Older cups can finish using their original rules.
 
-ST uses a UTR-inspired performance model, adapted to tiebreak **points**, not tennis games. It is not the official UTR algorithm and does not reproduce UTR's rolling 30-match/12-month weighted calculation. See [UTR's public explanation](https://www.utrsports.net/pages/how-utr-works).
+Completed online bot matches with a versioned profile contribute a practice adjustment. Easy, Medium, and Hard carry 5%, 10%, and 25% of the standard human weight for the same performance gap. Matches at the same difficulty in the past seven days reduce that weight. The total practice adjustment is limited to ±0.35 STR and shrinks by 20% on each new-policy ranked human result. Bots do not change human W/L or establish STR. A first Hard win appears as a milestone. Offline practice, simulated bot draws, and unfinished or forfeited matches are ineligible.
 
-For rating R versus opponent O, expected point share is `clamp(0.5 + (R-O)/10, 0.1, 0.9)`. Actual share is `points won / total points played`. Update by `K × (actual share - expected share)`, with K=0.8 for the first three human matches, otherwise 0.4. Round to two decimals and clamp to 1–10. Against an equally rated opponent, a tentative 7–1 winner gains 0.30 while a 7–5 winner gains 0.07. Established players gain 0.15 or 0.03 respectively. A close loss against a stronger opponent can raise ST; an underperforming win against a weaker opponent can lower it. W/L counts still record the actual match winner. No decay or opponent-only recalculation changes ST without a new human match.
+### Bot difficulty calibration
 
-Both pre-match ratings are read and updated in one D1 batch transaction. A unique cup/match receipt prevents retries from double-counting or overwriting later results. Migration `0005_st_score_margin.sql` versions the receipts: existing version-1 results keep their original changes and tentative markers; new version-2 results use point share and three tentative matches. Existing profile counts of three or more become established without changing their points. The durable room saves a finished match before settlement and retries pending receipts after failures; rating receipts survive ordinary cup expiry. Account deletion removes that account's rating and associated receipts.
+D1 seeds 15 projected profiles across five play styles at Easy 3.0, Medium 5.4 and Hard 7.5. Every new cup snapshots its profiles for consistent play through the draw and across reconnects. The first eligible match per player, difficulty, and style in seven days can update the bot's measured STR against the human-only anchor. After eight distinct established players in a revision within 90 days, sufficiently off-target profiles can adjust run speed, rally pace, reaction, error frequency and tactical risk within bounded ranges. The native engine still applies its tennis movement, ball speed and contact limits. Revision history records the applied weights. Matches under a superseded revision can still contribute practice credit using the rating of that bot as played. The target values are starting estimates until enough human results arrive.
 
-ST is separate from Coachability. Automatic matching uses ST division, and new private and weekly cups use ST-calibrated bots.
+### Evaluate predictions against ranked human results
+
+Export only match IDs, pseudonymous player IDs, scores and settlement timestamps. Store exports outside the repository. Run the CLI with Node 22.13 or later.
+
+```sh
+npx wrangler d1 execute swipetennisdb --remote --json --command   'SELECT id,player0,player1,score0,score1,created_at FROM st_results WHERE applied=1 ORDER BY created_at,id' > /tmp/str-human.json
+npx wrangler d1 execute swipetennisdb --remote --json --command   'SELECT id,user_id,level,style,revision,score_human,score_bot,bot_rating,created_at FROM st_bot_results WHERE applied=1 ORDER BY created_at,id' > /tmp/str-bot.json
+node apple/Backend/scripts/evaluate-str.mjs /tmp/str-human.json /tmp/str-bot.json
+```
+
+The evaluator replays completed scores in order with both algorithms. It measures point-share mean absolute error and per-point log loss on the last 30% of human matches, always predicting before applying that score. It compares the live adaptive policy with v2, reports v3 without practice when bot data is available and evaluates a curve slope chosen on the earlier 70%. A human-only archive can compare the human rules. Measuring the value of practice requires bot history followed by ranked human play.
 
 ## GitHub → Cloudflare → D1
 

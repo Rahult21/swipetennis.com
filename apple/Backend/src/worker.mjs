@@ -3,7 +3,7 @@ import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntrie
 import {career, findDraw, playerJournal, rematchDraw} from './tour.mjs';
 import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from './clubs.mjs';
 import {validCode, matchSocket} from './cup-rules.mjs';
-import {ratingFor, tentativeMatches, ratingAlgorithm} from './st-ratings.mjs';
+import {ratingFor, tentativeMatches, minimumOpponents, ratingAlgorithm} from './st-ratings.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
 async function body(request) {
@@ -63,7 +63,7 @@ export default {
       }
       if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 2, journalVersion: 1});
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
-        clubSpectating: true, stRankings: true, stTentativeMatches: tentativeMatches, stRatingAlgorithm: ratingAlgorithm});
+        clubSpectating: true, stRankings: true, stTentativeMatches: tentativeMatches, stMinimumOpponents: minimumOpponents, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
       if (path === '/journal' && request.method === 'GET') return json(await playerJournal(env.DB, (await user(request,env)).id));
       const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);

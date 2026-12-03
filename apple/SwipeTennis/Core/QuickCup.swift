@@ -1,12 +1,17 @@
 import Foundation
 
 struct STRating: Codable, Equatable {
-  static let tentativeMatchCount = 3
+  static let tentativeMatchCount = 5
+  static let minimumOpponents = 3
   var points: Double = 4
   var humanMatches: Int = 0
   var wins: Int = 0
-  // Derive this from the count so cached profiles also adopt the three-match rule.
-  var tentative: Bool { humanMatches < Self.tentativeMatchCount }
+  var verifiedOpponents: Int?
+  var beatHardBot: Bool?
+  var tentative: Bool {
+    guard let verifiedOpponents else { return humanMatches < 3 }
+    return humanMatches < Self.tentativeMatchCount || verifiedOpponents < Self.minimumOpponents
+  }
   var label: String { Self.label(points, tentative: tentative) }
   static func label(_ points: Double, tentative: Bool) -> String {
     let number = points.formatted(.number.precision(.fractionLength(0...2)))
@@ -56,6 +61,7 @@ struct CupPlayer: Codable, Identifiable {
   let ready: Bool
   var level: CupLevel?
   var botST: Double?
+  var capabilities: BotCapabilities?
   var style: String?
   var stRating: STRating?
   var avatar: String?
@@ -138,6 +144,7 @@ struct QuickCup: Codable, Identifiable {
       style: far?.botStyle ?? .baseline, surface: surfaceValue, allCourtTraining: false,
       scoring: .tiebreak, playerName: near?.name ?? "Player", opponentName: far?.name ?? "Opponent")
     settings.botST = far?.botST
+    settings.botCapabilities = far?.capabilities
     settings.tournament = true
     return PracticeEngine(settings: settings)
   }
