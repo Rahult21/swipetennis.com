@@ -421,8 +421,13 @@ struct MatchHandshake {
       case .reply: return "Well played. See you next time."
       }
     }
-    var start: Double { self == .thanks ? 0.27 : 2.05 }
-    var end: Double { self == .thanks ? 2.05 : 3.95 }
+    func recording(for player: AthleteModel) -> String {
+      let phrase = self == .thanks ? "good-match" : "well-played"
+      return phrase + (player.isWoman ? "-female" : "-male")
+    }
+    // The slots accommodate the longer of the two supplied takes, including its natural pauses.
+    var start: Double { self == .thanks ? 0.27 : 3.45 }
+    var end: Double { self == .thanks ? Greeting.reply.start : 6.80 }
   }
   let starts: [Vec]
   let ball: CourtPoint3D
@@ -430,7 +435,7 @@ struct MatchHandshake {
   let startTime: Double
   let firstSpeaker: Int
   private static let exitDistance: Float = 5.2
-  private func departure(_ side: Int) -> Double { side == firstSpeaker ? 3.55 : 4.06 }
+  private func departure(_ side: Int) -> Double { Greeting.reply.end + (side == firstSpeaker ? 0 : 0.51) }
   private func exitTravel(_ side: Int, at elapsed: Double) -> Float {
     Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:CourtWalk.duration(Double(Self.exitDistance))))
   }
@@ -460,10 +465,12 @@ struct MatchHandshake {
     RallyFrame(near: pose(0, at: seconds), far: pose(1, at: seconds), ball: ball)
   }
 
+  func speaker(for line: Greeting) -> Int { line == .thanks ? firstSpeaker : 1-firstSpeaker }
+
   func greeting(at seconds: Double) -> (speaker: Int, line: Greeting)? {
     let t = seconds-arrival
-    if (Greeting.thanks.start..<Greeting.thanks.end).contains(t) { return (firstSpeaker,.thanks) }
-    if (Greeting.reply.start..<Greeting.reply.end).contains(t) { return (1-firstSpeaker,.reply) }
+    if (Greeting.thanks.start..<Greeting.thanks.end).contains(t) { return (speaker(for:.thanks),.thanks) }
+    if (Greeting.reply.start..<Greeting.reply.end).contains(t) { return (speaker(for:.reply),.reply) }
     return nil
   }
 
@@ -483,7 +490,7 @@ struct MatchHandshake {
     }
     if !reduceMotion {
       let middle = (exitTravel(0,at:elapsed)+exitTravel(1,at:elapsed))*0.5
-      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-6.0)/3.0))
+      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-Greeting.reply.end-2.05)/3.0))
       close = PlayerCamera(eye:close.eye+[pan,0,0],target:close.target+[pan,0,0],verticalFOV:close.verticalFOV)
     }
     guard seconds < arrival else { return close }
@@ -567,7 +574,7 @@ struct MatchHandshake {
     body.fingerCurl = [0.92,0.47-0.21*reach+0.41*closeHand]
     // They notice one another before the clasp. The second player returns the smile a beat later.
     let hello = Float(StrokeAnimation.ease((t+(lead ? 0.94 : 0.54))/0.82)
-      * (1-StrokeAnimation.ease((t-3.66)/1.05)))
+      * (1-StrokeAnimation.ease((t-Greeting.reply.end+0.29)/1.05)))
     let smile: Float = 0.07+(lead ? 0.81 : 0.70)*hello
     body.smile = [smile,smile+0.07*hello]
     // The head finds the chair, then the shoulders turn as the first shoe

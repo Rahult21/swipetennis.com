@@ -38,6 +38,8 @@ The opening question and the two coin faces use the original English recording f
 The out call uses the first pronunciation at 2.77–3.42 seconds of [“How to pronounce OUT in American English” by English with Collins Dictionary](https://www.youtube.com/watch?v=-fWiM8A3Rxg). The four game cues are trimmed, levelled mono PCM at 24 kHz.
 
 
-## Score counts
+## Score counts and handshake greetings
 
-The ten `Count-*.wav` files use the spoken one through ten from the supplied [English numbers video](https://www.youtube.com/watch?v=IU_eBp1UT8Y). The clips isolate individual words from 11.14 to 39.24 seconds, trim the pauses, and use mono PCM at 24 kHz. The existing announcer supplies standard tennis terms and counts outside that range.
+The eleven `Count-*.wav` files isolate zero through ten from the supplied `counting-zero-to-ten.wav`. They retain the original mono 22,050 Hz PCM. Standard tennis terms and higher counts use the existing announcer.
+
+The four supplied `good-match-*.wav` and `well-played-*.wav` files play at their original speed during the handshake. Each player uses the recording for their avatar.

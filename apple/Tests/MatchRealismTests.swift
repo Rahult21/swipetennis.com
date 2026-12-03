@@ -310,13 +310,14 @@ final class MatchRealismTests: XCTestCase {
         XCTAssertGreaterThan(p.greetingReach,0.15)
         XCTAssertLessThan(p.greetingReach,0.65)
       }
-      let clasp = scene.frame(at:scene.arrival+0.7), exit = scene.frame(at:scene.arrival+4.0)
-      let still = scene.camera(at:scene.arrival+4.2,aspect:0.46,reduceMotion:true)
+      let departure = MatchHandshake.Greeting.reply.end
+      let clasp = scene.frame(at:scene.arrival+0.7), exit = scene.frame(at:scene.arrival+departure+0.45)
+      let still = scene.camera(at:scene.arrival+departure+0.65,aspect:0.46,reduceMotion:true)
       for (i,pair) in [(clasp.near,exit.near),(clasp.far,exit.far)].enumerated() {
         let x = pair.1[.leftHip].x-pair.0[.leftHip].x
         if i == leader { XCTAssertGreaterThan(x,0.18) } else { XCTAssertEqual(x,0,accuracy:0.005) }
       }
-      for t in stride(from:4.2,through:MatchCeremony.duration,by:0.15) {
+      for t in stride(from:departure+0.65,through:MatchCeremony.duration,by:0.15) {
         let frame = scene.frame(at:scene.arrival+t)
         let camera = scene.camera(at:scene.arrival+t,aspect:0.46,reduceMotion:true)
         XCTAssertEqual(camera.eye,still.eye)
@@ -451,7 +452,7 @@ final class MatchRealismTests: XCTestCase {
           }
         }
       }
-      XCTAssertNil(walk.greeting(at:walk.arrival+4.0))
+      XCTAssertNil(walk.greeting(at:walk.arrival+MatchHandshake.Greeting.reply.end+0.05))
     }
   }
 

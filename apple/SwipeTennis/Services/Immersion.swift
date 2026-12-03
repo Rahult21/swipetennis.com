@@ -11,7 +11,7 @@ import UIKit
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var hapticEngine: CHHapticEngine?
   private var speech: AVSpeechSynthesizer?
-  private var greetingVoice: AVSpeechSynthesizer?
+  private var greetingPlayer: AVAudioPlayer?
   private let scoreVoice = CourtScoreVoice()
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
@@ -168,19 +168,21 @@ import UIKit
                         localSide: localSide, recording: LocalPlayerMedia.shared.nameRecording, volume: volume)
   }
 
-  func speakGreeting(_ line: MatchHandshake.Greeting) {
-    guard soundEnabled, volume > 0 else { return }
+  func speakGreeting(_ line: MatchHandshake.Greeting, player: AthleteModel, offset: TimeInterval) {
     stopGreeting()
-    let voice = greetingVoice ?? AVSpeechSynthesizer()
-    greetingVoice = voice
-    let words = AVSpeechUtterance(string: line.words)
-    words.voice = AVSpeechSynthesisVoice(language: "en-US")
-    words.volume = volume
-    words.rate = 0.51
-    voice.speak(words)
+    guard soundEnabled, volume > 0,
+          let url = Bundle.main.url(forResource: line.recording(for: player), withExtension: "wav"),
+          let clip = try? AVAudioPlayer(contentsOf: url), offset < clip.duration else { return }
+    clip.currentTime = max(0, offset)
+    clip.volume = volume
+    greetingPlayer = clip
+    clip.play()
   }
 
-  func stopGreeting() { greetingVoice?.stopSpeaking(at: .immediate) }
+  func stopGreeting() {
+    greetingPlayer?.stop()
+    greetingPlayer = nil
+  }
 
   func startMotion() {
     guard motion.isDeviceMotionAvailable else { return }

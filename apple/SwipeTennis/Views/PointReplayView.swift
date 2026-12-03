@@ -8,6 +8,7 @@ struct ReplayReview: Identifiable {
   let side: Int
   let venue: TennisVenue?
   let winner: Int
+  let models: [AthleteModel]
   let names: [String]
   let score: PracticeScore
   let broadcast: PointBroadcast
@@ -17,6 +18,7 @@ struct ReplayReview: Identifiable {
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
     score = game.scoring
+    models = [game.athleteModel(0), game.athleteModel(1)]
     names = [game.name(0), game.name(1)]
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
     let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)
@@ -68,7 +70,6 @@ private struct ReplayPlayback: View {
   @State private var decision = false
   @State private var looping = false
   @State private var hasStarted = false
-  @State private var spokenGreetings: Set<MatchHandshake.Greeting> = []
   @State private var highlight: Image?
 
   init(review: ReplayReview, clip: PointReplay, broadcast: PointBroadcast, isSmash: Bool, close: @escaping () -> Void) {
@@ -257,11 +258,11 @@ private struct ReplayPlayback: View {
       guard review.automatic, let handshake = clip.handshake, anchor != nil else { return }
       for line in MatchHandshake.Greeting.allCases {
         let start = shotDuration + handshake.arrival + line.start
-        if cursor > start + 0.25 || spokenGreetings.contains(line) { continue }
+        if cursor >= shotDuration + handshake.arrival + line.end { continue }
         do { try await Task.sleep(for: .seconds(max(0, start - cursor))) } catch { return }
         guard !Task.isCancelled, phase == .active, anchor != nil else { return }
-        spokenGreetings.insert(line)
-        Immersion.shared.speakGreeting(line)
+        let speaker = handshake.speaker(for:line)
+        Immersion.shared.speakGreeting(line, player:review.models[speaker], offset:max(0,cursor-start))
       }
     }
     .task(id: anchor) {
