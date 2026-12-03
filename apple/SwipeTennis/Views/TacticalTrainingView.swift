@@ -94,7 +94,7 @@ struct DecisionReviewView: View {
       }
     }.fullScreenCover(isPresented:$rehearse) {
       TrainingCourtView(.net,surface:moment.game.settings.surface,original:moment.game)
-    }.padding().navigationTitle("Decision replay").navigationBarTitleDisplayMode(.inline)
+    }.padding().courtMenuSurface().navigationTitle("Decision replay").navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -134,7 +134,7 @@ struct TrainingCourtView: View {
             if let data = try? JSONEncoder().encode(practiceRecord) { UserDefaults.standard.set(data,forKey:storageKey) }
           } tryAgain: { self.run = nil }.id(runID)
         } else {
-          Form {
+          CourtMenu(.form) {
             if let previous { Section("Last attempt") { Text(previous) } }
             else if let comparison { Section("Original point") { Text(comparison) } }
             switch exercise {
@@ -177,10 +177,10 @@ struct TrainingCourtView: View {
                 LabeledContent("Best streak", value:String(practiceRecord.bestStreak))
               }
             }
-            DisclosureGroup("Motion credits") {
+            DisclosureGroup {
               Link("Tennis-MoCap · Pulgarin-Giraldo and colleagues",destination:URL(string:"https://github.com/jdpulgarin/Tennis-MoCap")!)
               Link("Adapted movement data · CC BY-SA 3.0",destination:URL(string:"https://creativecommons.org/licenses/by-sa/3.0/")!)
-            }
+            } label: { Text("Motion credits").courtMenuLinkLabel() }
           }
         }
       }.onChange(of: storageKey, initial: true) { _, key in

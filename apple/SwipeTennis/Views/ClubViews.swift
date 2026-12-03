@@ -19,12 +19,12 @@ struct ClubsView: View {
   @State private var draw: String?
 
   var body: some View {
-    List {
+    CourtMenu(.list) {
       if account.isSignedIn {
         if !clubs.directory.clubs.isEmpty {
           Section("Your Clubs") {
             ForEach(clubs.directory.clubs) { club in
-              NavigationLink { ClubView(id: club.id, name: club.name) } label: {
+              CourtMenuLink { ClubView(id: club.id, name: club.name) } label: {
                 ClubNameRow(club: club)
               }
             }
@@ -38,7 +38,7 @@ struct ClubsView: View {
                 Button("Accept") { invitation(club, accept: true) }
                 Spacer()
                 Button("Decline", role: .destructive) { invitation(club, accept: false) }
-              }.buttonStyle(.borderless)
+              }.buttonStyle(CourtMenuButtonStyle())
             }
           }
         }
@@ -56,7 +56,7 @@ struct ClubsView: View {
             .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           ForEach(found) { club in
             if clubs.directory.clubs.contains(where: { $0.id == club.id }) {
-              NavigationLink { ClubView(id: club.id, name: club.name) } label: { ClubNameRow(club: club) }
+              CourtMenuLink { ClubView(id: club.id, name: club.name) } label: { ClubNameRow(club: club) }
             } else {
               ClubNameRow(club: club)
               let pending = clubs.directory.requests.contains(club.id)
@@ -67,12 +67,12 @@ struct ClubsView: View {
           }
         }
         if !clubs.directory.clubs.contains(where: { $0.adminID == account.identity?.userID }) {
-          NavigationLink("Create a club") { CreateClubView() }.accessibilityIdentifier("createClub")
+          CourtMenuLink("Create a club") { CreateClubView() }.accessibilityIdentifier("createClub")
         }
       } else {
         Section {
           Text("Sign in with Apple to create or join clubs.")
-          NavigationLink("Apple account") { CoachAccountScreen() }
+          CourtMenuLink("Apple account") { CoachAccountScreen() }
         }
       }
       if let error { Text(error).foregroundStyle(.red) }
@@ -165,7 +165,7 @@ private struct CreateClubView: View {
   }
 
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section("Club details") {
         TextField("Club name", text: $name)
         TextField("City", text: $city).textContentType(.addressCity)
@@ -222,7 +222,7 @@ private struct ClubView: View {
   private var base: String { "clubs/" + id }
 
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Picker("Club tab", selection: $tab) {
         Text("Club").tag("Club")
         Text("Player Stats").tag("Player Stats")
@@ -273,7 +273,7 @@ private struct ClubView: View {
     }
     Section("Members") {
       ForEach(detail.members) { player in
-        NavigationLink {
+        CourtMenuLink {
           ClubMemberView(player: player, ownID: me, admin: detail.club.adminID == me,
             challenge: { challenge(player.id) }, transfer: { transfer = player })
         } label: {
@@ -297,7 +297,7 @@ private struct ClubView: View {
               Button("Approve") { update("decision", ["player": player.id, "accept": true]) }
               Spacer()
               Button("Decline", role: .destructive) { update("decision", ["player": player.id, "accept": false]) }
-            }.buttonStyle(.borderless)
+            }.buttonStyle(CourtMenuButtonStyle())
           }
         }
       }
@@ -483,7 +483,7 @@ private struct ClubMemberView: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    List {
+    CourtMenu(.list) {
       if let rank = player.rank { Label(STRating.label(rank, tentative: false), systemImage: "trophy") }
       if player.id != ownID {
         Button("Challenge " + player.name, systemImage: "tennis.racket") { dismiss(); challenge() }
@@ -506,7 +506,7 @@ private struct ClubTournamentForm: View {
   let create: ([String: Any]) async -> Void
 
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       TextField("Tournament name", text: $title)
       Picker("Entrants", selection: $size) {
         Text("4").tag(4)
@@ -577,7 +577,7 @@ struct ClubInvitationView: View {
   private var path: String { "club-invites/" + link.token }
 
   var body: some View {
-    List {
+    CourtMenu(.list) {
       if let preview {
         Section {
           ClubNameRow(club: preview.club)
@@ -599,7 +599,7 @@ struct ClubInvitationView: View {
         case .member:
           Section {
             Label(justJoined ? "You joined the club" : "You’re already a member", systemImage: "checkmark.circle")
-            NavigationLink("Open club") { ClubView(id: preview.club.id, name: preview.club.name) }
+            CourtMenuLink("Open club") { ClubView(id: preview.club.id, name: preview.club.name) }
           }
         case .accepted:
           Label("Invitation already accepted", systemImage: "checkmark.circle")

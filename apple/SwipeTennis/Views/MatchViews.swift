@@ -23,7 +23,7 @@ struct MatchSetupView: View {
   @State private var games = 6
   @State private var server = 0
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section {
         Label("New match", systemImage: "tennisball").font(.headline)
         Text("Capture the match with a tap, or trace the rally directly on the court.").font(
@@ -127,7 +127,7 @@ struct LiveMatchView: View {
   @State private var showReport = false
   @State private var showEnd = false
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Section { Scoreboard(match: match) }
       if match.winner == nil {
         Section {
@@ -142,7 +142,7 @@ struct LiveMatchView: View {
         Section { Label("Match complete", systemImage: "checkmark.circle.fill").font(.headline) }
       }
       Section {
-        DisclosureGroup("Point journal · \(match.log.count)") {
+        DisclosureGroup {
           ForEach(Array(match.log.reversed())) { entry in
             VStack(alignment: .leading, spacing: 4) {
               HStack {
@@ -154,7 +154,7 @@ struct LiveMatchView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 4)
           }
-        }
+        } label: { Text("Point journal · \(match.log.count)").courtMenuLinkLabel() }
       }
       Section {
         Button(match.winner == nil ? "End this match" : "Start another match",
@@ -341,7 +341,7 @@ struct PointReview: View {
   var confirm: (PendingPoint) -> Void
   var body: some View {
     NavigationStack {
-      Form {
+      CourtMenu(.form) {
         Section {
           Label("Review the point", systemImage: "checkmark.circle").font(.headline)
           Text("Trace recognition suggests a result. Correct it before it changes the score.").font(
@@ -401,7 +401,7 @@ struct TraceTutorial: View {
             running = !reduceMotion
           }.buttonStyle(.borderedProminent).controlSize(.large)
         }.padding(24)
-      }.background(TennisTheme.cream).navigationTitle("Trace a rally").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }.onAppear {
+      }.courtMenuSurface().navigationTitle("Trace a rally").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }.onAppear {
         progress = 1
       }.onReceive(clock) { _ in
         if running {

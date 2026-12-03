@@ -220,7 +220,7 @@ struct LockerRoom: View {
 
   var body: some View {
     let selection = appearance + [angle.rawValue]
-    Form {
+    CourtMenu(.form) {
       Section("Your player") {
         ForEach([true,false],id:\.self) { women in
           VStack(alignment:.leading,spacing:6) {
@@ -279,7 +279,7 @@ struct LockerRoom: View {
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
       Section("Custom avatar") {
-        NavigationLink("Fit a new face") {
+        CourtMenuLink("Fit a new face") {
           CustomAvatarView(model: tour.model) {
             angle = .face
             orbit = 0

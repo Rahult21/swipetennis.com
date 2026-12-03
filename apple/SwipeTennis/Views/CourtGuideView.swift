@@ -17,7 +17,7 @@ struct CourtGuideView: View {
           ContentUnavailableView("Guide unavailable", systemImage: "doc.richtext",
             description: Text("Swipe toward yellow to receive and white to recover. Tap in position for a split step, volley, or overhead."))
         }
-      }.navigationTitle("How to play").navigationBarTitleDisplayMode(.inline)
+      }.courtMenuSurface().navigationTitle("How to play").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }.accessibilityIdentifier("closeCourtGuide")
@@ -70,11 +70,11 @@ struct CourtGuideCard: View {
             Text("\(index + 1)").monospacedDigit().foregroundStyle(.secondary).frame(width: 22)
             Text(topics[index])
             Spacer()
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
           }
-        }.buttonStyle(.plain).accessibilityIdentifier(index == 0 ? "openHomeCourtGuide" : "guideTopic\(index)")
+        }.accessibilityIdentifier(index == 0 ? "openHomeCourtGuide" : "guideTopic\(index)")
       }
-    } label: { Label("How to play", systemImage: "hand.draw") }
+    } label: { Label("How to play", systemImage: "hand.draw").courtMenuLinkLabel() }
       .accessibilityIdentifier("howToPlay")
       .sheet(isPresented: $showFilm) { QuickStartFilm() }
       .sheet(isPresented: $showFullGuide) { CourtGuideView(initialPage: page).id(page) }

@@ -53,7 +53,7 @@ struct StrokeStudioView: View {
           .frame(maxWidth:landscape ? 1050 : 600).frame(maxWidth:.infinity)
       }
     }
-    .navigationTitle("Stroke studio").navigationBarTitleDisplayMode(.inline)
+    .courtMenuSurface().navigationTitle("Stroke studio").navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let frozenImage, let phaseKey, phaseKey == renderedPhase {
         let image = Image(uiImage:frozenImage)

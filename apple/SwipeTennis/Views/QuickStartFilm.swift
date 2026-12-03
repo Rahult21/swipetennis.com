@@ -33,7 +33,7 @@ struct QuickStartFilm: View {
             }
           }.frame(maxWidth:.infinity,alignment:.leading)
         }.padding().frame(maxWidth:.infinity,maxHeight:.infinity)
-      }.navigationTitle("Quick start").navigationBarTitleDisplayMode(.inline)
+      }.courtMenuSurface().navigationTitle("Quick start").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeQuickStart") } }
     }
     .onAppear {

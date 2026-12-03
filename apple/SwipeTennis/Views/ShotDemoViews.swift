@@ -4,7 +4,7 @@ import SwiftUI
 struct ShotDemoLink: View {
   @EnvironmentObject private var demos: ShotDemoStore
   var body: some View {
-    NavigationLink { ShotDemoHub() } label: {
+    CourtMenuLink { ShotDemoHub() } label: {
       Label {
         VStack(alignment: .leading, spacing: 3) {
           Text("Tennis academy").font(.headline)
@@ -22,7 +22,7 @@ struct ShotDemoHub: View {
   @State private var selected: DemoLesson?
   private var count: Int { DemoLesson.allCases.count - demos.progress.remaining.count }
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Section {
         Label("Learn every skill", systemImage: "figure.tennis").font(.title2.bold())
         Text("Watch, then try. \(DemoMastery.target) clean attempts in a row master a skill. For the first two skills, one attempt is a \(ShotDemoRun.exchangesPerAttempt)-exchange rally with recovery after every return. A miss restarts that skill's streak.")
@@ -182,7 +182,7 @@ struct ShotDemoLessonView: View {
           }.allowsHitTesting(false)
         }
       }
-    }.background(TennisTheme.cream).navigationTitle(session.lesson.title).navigationBarTitleDisplayMode(.inline)
+    }.courtMenuSurface().navigationTitle(session.lesson.title).navigationBarTitleDisplayMode(.inline)
       .safeAreaInset(edge: .bottom) {
         HStack(spacing: 12) {
           if !session.mastered {

@@ -9,7 +9,7 @@ struct NamePronunciationView: View {
   @State private var confirmRemoval = false
 
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section {
         LabeledContent("Player", value: account.displayName)
         Button(recording.isRecording ? "Stop and Save" : media.nameRecording == nil ? "Record My Name" : "Record Again",

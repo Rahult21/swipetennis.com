@@ -181,21 +181,21 @@ struct SettingsView: View {
   @AppStorage("matchViewpoint") private var matchViewpoint = MatchViewpoint.baseline.rawValue
   @EnvironmentObject private var account: CoachAccountStore
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section("Player profile") {
         if let name = account.profile?.displayName {
           LabeledContent("Name", value: name).accessibilityElement(children: .ignore)
             .accessibilityLabel("Player name").accessibilityValue(name).accessibilityIdentifier("settingsPlayerName")
         }
         ProfileNameLink()
-        NavigationLink("Name pronunciation") { NamePronunciationView() }
+        CourtMenuLink("Name pronunciation") { NamePronunciationView() }
           .accessibilityIdentifier("namePronunciation")
         if let playerID = account.identity?.userID {
           ShareLink(item: playerID) { Label("Share player ID for club invitations", systemImage: "square.and.arrow.up") }
         }
       }
       Section("Play & practice") {
-        NavigationLink { PracticeSetupView() } label: {
+        CourtMenuLink { PracticeSetupView() } label: {
           Label("Practice setup", systemImage: "slider.horizontal.3")
         }.accessibilityIdentifier("playPractice")
       }
@@ -238,7 +238,7 @@ struct SettingsView: View {
 
 struct CourtAudioSettings: View {
   var body: some View {
-    Form { Section("Sound") { CourtAudioControls() } }
+    CourtMenu(.form) { Section("Sound") { CourtAudioControls() } }
       .navigationTitle("Audio").navigationBarTitleDisplayMode(.inline)
   }
 }

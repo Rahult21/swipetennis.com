@@ -494,6 +494,35 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(hero.label, animation)
   }
 
+  func testCourtSubmenusOpenAndReturnToTheLandingPage() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    launchReady(app)
+    for (shortcut, title) in [("lobbyPractice","Practice"), ("yourClubs","Clubs"),
+                              ("playerOutfits","Avatar"), ("soloCareer","Road to the Grass Major"),
+                              ("quickCup","Quick Cup"), ("lobbyJournal","Journal"), ("lobbyAudio","Audio"),
+                              ("lobbyTrophies","Trophies won"), ("lobbyScore","Score a match"), ("lobbyProfile","Settings")] {
+      let entry = app.buttons[shortcut]
+      waitForHitTarget(entry)
+      entry.tap()
+      let bar = app.navigationBars[title]
+      XCTAssertTrue(bar.waitForExistence(timeout:10), title)
+      if shortcut == "lobbyPractice" || shortcut == "soloCareer" {
+        let image = XCTAttachment(screenshot:app.screenshot())
+        image.name = title
+        image.lifetime = .keepAlways
+        add(image)
+      }
+      if shortcut == "lobbyPractice" {
+        app.buttons["guidedShotDemo"].tap()
+        let academy = app.navigationBars["Tennis academy"]
+        XCTAssertTrue(academy.waitForExistence(timeout:10))
+        academy.buttons.element(boundBy:0).tap()
+      }
+      bar.buttons.element(boundBy:0).tap()
+    }
+  }
+
   func testMenusAndForegroundResumeKeepTheLaunchScreenDismissed() {
     let app = XCUIApplication()
     launchReady(app)

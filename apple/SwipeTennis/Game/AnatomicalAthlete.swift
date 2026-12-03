@@ -502,7 +502,7 @@ import UIKit
     let thighs = [left,right]
     for course in courses {
       let q = course.release
-      let l = simd_slerp(hips,left.swing,q*0.56), r = simd_slerp(hips,right.swing,q*0.56)
+      let l = simd_slerp(hips,left.swing,q*0.70), r = simd_slerp(hips,right.swing,q*0.70)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
       for panel in course.panels {
         let out = hips.act(panel.outward)
@@ -527,13 +527,17 @@ import UIKit
           // Keep the fitted contour at rest. Only leg motion that actually
           // closes the original gap should push a panel out.
           let upperRadius = min(panel.thighClearance[side],modelScale*(0.100-0.032*along))
-          let hemRadius = modelScale*(0.128-0.028*along)
+          let hemRadius = modelScale*(0.124-0.028*along)
           let radius = upperRadius+(hemRadius-upperRadius)*clearance
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
             let offset = simd_dot(delta,normal)
-            at += normal*min(0.090,sqrt(offset*offset+gap)-offset)*clearance
+            let outward = max(0,sqrt(offset*offset+gap)-offset)
+            // Outer seams carry less ease than the front and back panels.
+            let sideSeam = abs(panel.outward.x)
+            let allowance = modelScale*(0.075-0.023*sideSeam*sideSeam)
+            at += normal*min(allowance,outward)*clearance
           }
         }
         // At the end of a slide the free courses puddle against the court.

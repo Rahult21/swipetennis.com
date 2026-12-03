@@ -17,7 +17,7 @@ struct CustomAvatarView: View {
   @State private var snapshot: UIImage?
 
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section {
         LabeledContent("Body", value: model.displayName)
         ForEach(FacePhotoAngle.allCases, id: \.self) { angle in

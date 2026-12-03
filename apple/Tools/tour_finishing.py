@@ -31,7 +31,7 @@ def fit_skort(stage, rig):
     # The narrowest point is above the garment join. The body and the skirt
     # share its continuous slope down to the fullest part of the high hip.
     def fullness(depth):
-        u = np.clip((depth+.074)/.263, 0, 1)
+        u = np.clip((depth+.074)/.285, 0, 1)
         return u*u*(3-2*u)
 
     for name in ('Tank', 'TankBinding', 'Shirt', 'SidePanel', 'Skin', 'CrewSkin', 'TankSkin'):
@@ -56,8 +56,8 @@ def fit_skort(stage, rig):
     u = fullness(depth)
     free = smooth(.15,height,depth)
     angle = uv[:, 0].astype(float)*2*np.pi
-    width_at = width*(1+.44*u) + free*(.021+.003*np.cos(12*angle))
-    front_at = front-.004-.037*u-.006*free
+    width_at = width*(1+.35*u) + free*(.012+.002*np.cos(12*angle))
+    front_at = front-.004-.037*u-.020*free
     back_at = back+.005+.061*u+.010*free
     # Blend the fitted waistband's original cross section into an oval hip.
     # Keeping corresponding UV columns preserves the seam around the back.

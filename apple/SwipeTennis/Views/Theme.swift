@@ -13,6 +13,112 @@ enum TennisTheme {
       : UIColor(red: 0.12, green: 0.43, blue: 0.28, alpha: 1)
   })
 }
+// Matchday menus use the same clay court as the lobby, under shaded green panels.
+extension TennisTheme {
+  static let courtside = Color(red: 0.055, green: 0.15, blue: 0.11)
+  static let panel = Color(red: 0.08, green: 0.19, blue: 0.15)
+  static let clay = Color(red: 0.92, green: 0.54, blue: 0.34)
+  static let ball = Color(red: 0.84, green: 0.98, blue: 0.33)
+}
+
+private struct CourtMenuBackground: View {
+  var body: some View {
+    GeometryReader { frame in
+      Image("MatchdayClay").resizable().scaledToFill()
+        .frame(width:frame.size.width, height:frame.size.height).clipped()
+        .overlay {
+          LinearGradient(colors:[TennisTheme.courtside.opacity(0.84),
+                                 TennisTheme.courtside.opacity(0.92), .black.opacity(0.66)],
+                         startPoint:.topLeading, endPoint:.bottomTrailing)
+        }
+    }.ignoresSafeArea().accessibilityHidden(true).allowsHitTesting(false)
+  }
+}
+
+struct CourtMenuButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+  func makeBody(configuration: Configuration) -> some View {
+    let accent = configuration.role == .destructive ? TennisTheme.clay : TennisTheme.ball
+    return configuration.label
+      .fontWeight(.semibold)
+      .padding(.horizontal,12).padding(.vertical,6)
+      .frame(minHeight:44)
+      .foregroundStyle(enabled ? accent : Color.secondary)
+      .background {
+        RoundedRectangle(cornerRadius:11).fill(accent.opacity(configuration.isPressed ? 0.25 : 0.08))
+      }
+      .overlay {
+        RoundedRectangle(cornerRadius:11).strokeBorder(accent.opacity(enabled ? 0.40 : 0.14))
+      }
+      .contentShape(RoundedRectangle(cornerRadius:11))
+  }
+}
+
+/// Native navigation keeps the disclosure indicator and accessibility action.
+struct CourtMenuLink<Destination: View, Row: View>: View {
+  @ViewBuilder let destination: () -> Destination
+  @ViewBuilder let label: () -> Row
+
+  var body: some View {
+    NavigationLink(destination: destination) {
+      label().courtMenuLinkLabel()
+    }
+  }
+}
+
+extension CourtMenuLink where Row == Text {
+  init(_ title: LocalizedStringKey, @ViewBuilder destination: @escaping () -> Destination) {
+    self.init(destination:destination, label:{ Text(title) })
+  }
+}
+
+extension View {
+  func courtMenuLinkLabel() -> some View {
+    self
+      .fontWeight(.semibold)
+      .foregroundStyle(TennisTheme.ball)
+      .padding(.leading,14).padding(.trailing,8).padding(.vertical,6)
+      .frame(maxWidth:.infinity, minHeight:44, alignment:.leading)
+      .background(TennisTheme.ball.opacity(0.075), in: RoundedRectangle(cornerRadius:10))
+      .overlay(alignment:.leading) {
+        Capsule().fill(TennisTheme.clay).frame(width:3, height:22)
+          .accessibilityHidden(true)
+      }
+  }
+
+  func courtMenuSurface() -> some View {
+    self.background { CourtMenuBackground() }
+      .buttonStyle(CourtMenuButtonStyle())
+      .tint(TennisTheme.ball).environment(\.colorScheme,.dark)
+      .preferredColorScheme(.dark)
+      .toolbarBackground(TennisTheme.courtside, for:.navigationBar)
+      .toolbarBackground(.visible, for:.navigationBar)
+      .toolbarColorScheme(.dark, for:.navigationBar)
+  }
+}
+
+struct CourtMenu<Content: View>: View {
+  enum Layout { case list, form }
+  let layout: Layout
+  let content: Content
+  init(_ layout: Layout, @ViewBuilder content: () -> Content) {
+    self.layout = layout
+    self.content = content()
+  }
+  var body: some View {
+    Group {
+      switch layout {
+      case .list: List { rows }
+      case .form: Form { rows }
+      }
+    }.scrollContentBackground(.hidden).courtMenuSurface()
+  }
+  private var rows: some View {
+    content.listRowBackground(TennisTheme.panel.opacity(0.96))
+      .listRowSeparatorTint(TennisTheme.clay.opacity(0.32))
+  }
+}
+
 struct Eyebrow: View {
   var text: String
   var body: some View {

@@ -13,7 +13,7 @@ struct PracticeSetupView: View {
 
   @State private var showGuide = false
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       if let savedMatch {
         Section {
           Button { presentedMatch = savedMatch } label: {
@@ -39,7 +39,7 @@ struct PracticeSetupView: View {
           Label("Master the first five skills", systemImage: "lock.fill").font(.headline)
           Text("\(demos.progress.requiredMasteredCount)/5 complete. Complete the academy foundations to unlock custom match setup.")
             .font(.subheadline).foregroundStyle(.secondary)
-          NavigationLink { ShotDemoHub() } label: {
+          CourtMenuLink { ShotDemoHub() } label: {
             Label("Continue guided demo", systemImage: "figure.tennis")
           }.accessibilityIdentifier("unlockCourtDemo")
         }
@@ -73,7 +73,7 @@ struct PracticeSetupView: View {
         })) {
           ForEach(TennisVenue.allCases, id: \.self) { Text("\($0.rawValue) · \($0.surface.rawValue)").tag($0) }
         }.accessibilityIdentifier("chooseArena")
-        NavigationLink("Avatar") { LockerRoom() }
+        CourtMenuLink("Avatar") { LockerRoom() }
         if !settings.local { Toggle("All-court training", isOn: $settings.allCourtTraining) }
       } header: { Text("Court") } footer: {
         Text("Swipe forward after your shot and before the far bounce to approach the net.")
@@ -326,7 +326,7 @@ struct PracticeGameView: View {
       }
       .sheet(isPresented: $showPointDetails) {
         NavigationStack {
-          List {
+          CourtMenu(.list) {
             Section("Coachability \(game.coach.pointScore >= 0 ? "+" : "")\(game.coach.pointScore) CP") {
               CoachPointBreakdown(events: game.coach.events)
             }
@@ -589,7 +589,7 @@ struct PracticeSessionSheet: View {
             PausedCourtCoach(game: game, miss: session.coachMiss)
           }
         }.padding(.horizontal,20).padding(.vertical,10)
-      }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      }.courtMenuSurface().navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showGuide) { CourtGuideView() }
     }
   }

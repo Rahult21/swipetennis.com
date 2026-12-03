@@ -27,7 +27,7 @@ struct CupHubView: View {
   var clubOnly = false
 
   var body: some View {
-    List {
+    CourtMenu(.list) {
       if let cup = cups.selected {
         cupDetail(cup)
       } else {
@@ -57,10 +57,10 @@ struct CupHubView: View {
           Section("Tour") {
             Button("Find an STR opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
-            NavigationLink("Career and trophies") { TourCareerView() }
+            CourtMenuLink("Career and trophies") { TourCareerView() }
           }.disabled(cups.busy)
           Section {
-            DisclosureGroup("Create a cup", isExpanded: $showingCreate) {
+            DisclosureGroup(isExpanded: $showingCreate) {
               TextField("Cup name", text: $title).onChange(of: title) { _, value in title = String(value.prefix(24)) }
               Picker("Draw size", selection: $size) { Text("4 players").tag(4); Text("8 players").tag(8) }
               if size == 4 { CupFormatPicker(format: $format) }
@@ -72,7 +72,7 @@ struct CupHubView: View {
               Button("Create cup") {
                 Task { await cups.create(account, title: title, name: name, level: level, surface: surface, size: size, format: format) }
               }.disabled(cups.busy).accessibilityIdentifier("createCup")
-            }
+            } label: { Text("Create a cup").courtMenuLinkLabel() }
           }
           if !cups.cups.isEmpty {
             Section("Your cups") {
@@ -91,7 +91,7 @@ struct CupHubView: View {
           }
         } else {
           Section {
-            NavigationLink { CoachAccountScreen() } label: { Label("Sign in with Apple", systemImage: "person.crop.circle") }
+            CourtMenuLink { CoachAccountScreen() } label: { Label("Sign in with Apple", systemImage: "person.crop.circle") }
           } footer: { Text("Sign in to create or join a cup. Your invite will stay here while you sign in.") }
           if !invite.isEmpty { Section("Your invite") { Text(invite).textSelection(.enabled) } }
         }
@@ -553,11 +553,11 @@ struct TourCareerView: View {
   @State private var emblem = "tennisball.fill"
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
   var body: some View {
-    List {
+    CourtMenu(.list) {
       if !account.isSignedIn {
         ContentUnavailableView("Your trophy cabinet", systemImage: "trophy",
           description: Text("Sign in and win a Quick Cup to add a trophy."))
-        NavigationLink("Go to Quick Cup") { CupHubView() }
+        CourtMenuLink("Go to Quick Cup") { CupHubView() }
       } else if let c = career {
         if !trophiesOnly {
           Section(c.season) {
@@ -597,7 +597,7 @@ struct TourCareerView: View {
           }
         }
         if !trophiesOnly {
-          Section("Clubs") { NavigationLink("Clubs") { ClubsView() } }
+          Section("Clubs") { CourtMenuLink("Clubs") { ClubsView() } }
         }
       } else if error.isEmpty { ProgressView() }
       if !error.isEmpty { Text(error); Button("Refresh") { Task { await reload() } } }

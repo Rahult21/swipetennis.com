@@ -12,9 +12,9 @@ struct CoachLeaderboardCard: View {
         ForEach(CoachMetric.allCases) { Text($0.title).tag($0) }
       }.pickerStyle(.segmented)
       CoachStandings(metric: metric)
-      NavigationLink("View leaderboard and account") { CoachLeaderboardView() }
+      CourtMenuLink("View leaderboard and account") { CoachLeaderboardView() }
     } label: {
-      Label("Coachability Top 10", systemImage: "trophy")
+      Label("Coachability Top 10", systemImage: "trophy").courtMenuLinkLabel()
     }.accessibilityIdentifier("coachLeaderboard")
       .task(id: metric) { await account.loadBoard(metric) }
   }
@@ -55,7 +55,7 @@ struct CoachLeaderboardView: View {
   @EnvironmentObject var account: CoachAccountStore
   @State private var metric: CoachMetric = .point
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Section {
         Picker("Leaderboard category", selection: $metric) {
           ForEach(CoachMetric.allCases) { Text($0.title).tag($0) }
@@ -63,7 +63,7 @@ struct CoachLeaderboardView: View {
       } footer: { Text("Personal bests against any opponent difficulty. +2 for a followed rule, −1 for a missed opportunity.") }
       Section("Top 10 · \(metric.title)") { CoachStandings(metric: metric) }
       Section { CoachRulesCard() }
-      Section { NavigationLink { CoachAccountScreen() } label: { Label("Apple account", systemImage: "person.crop.circle") } }
+      Section { CourtMenuLink { CoachAccountScreen() } label: { Label("Apple account", systemImage: "person.crop.circle") } }
     }.listStyle(.insetGrouped).navigationTitle("Coachability")
       .task(id: metric) { await account.loadBoard(metric) }
       .refreshable { await account.loadBoard(metric) }
@@ -87,14 +87,14 @@ struct CoachRulesCard: View {
         .font(.caption).foregroundStyle(.secondary)
     } label: {
       Label("How to earn Coachability Points", systemImage: "checkmark.seal")
-        .fixedSize(horizontal: false, vertical: true)
+        .fixedSize(horizontal: false, vertical: true).courtMenuLinkLabel()
     }.accessibilityIdentifier("coachRules")
   }
 }
 
 struct CoachAccountScreen: View {
   var body: some View {
-    Form { Section { CoachAccountView() } }
+    CourtMenu(.form) { Section { CoachAccountView() } }
       .navigationTitle("Apple account").navigationBarTitleDisplayMode(.inline)
   }
 }
@@ -148,7 +148,7 @@ struct STRankingSummary: View {
         Button { showingInformation = true } label: {
           Image(systemName: "info.circle").frame(width: 44, height: 44)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(CourtMenuButtonStyle())
         .accessibilityLabel("About Swipe Tennis Ranking")
         .accessibilityIdentifier("strInformation")
       }
@@ -161,7 +161,7 @@ struct STRankingSummary: View {
     }.padding(.vertical, 4)
       .sheet(isPresented: $showingInformation) {
         NavigationStack {
-          List {
+          CourtMenu(.list) {
             Section("How STR is calculated") {
               Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t.")
               Text("After a ranked match, STR compares your share of the points won with the share expected from the difference between your two ratings. Beating that expectation raises your rating. Falling short lowers it.")
@@ -184,7 +184,7 @@ struct STRankingSummary: View {
 struct ProfileNameLink: View {
   @EnvironmentObject private var account: CoachAccountStore
   var body: some View {
-    NavigationLink {
+    CourtMenuLink {
       PlayerProfileEditor().id(account.owner)
     } label: {
       Label(account.profile == nil ? "Confirm your player profile" : "Edit player profile", systemImage: "person.text.rectangle")
@@ -200,7 +200,7 @@ struct PlayerProfileEditor: View {
   @State private var error: String?
 
   var body: some View {
-    Form {
+    CourtMenu(.form) {
       Section {
         TextField("First name", text: $draft.firstName).textContentType(.givenName).accessibilityIdentifier("profileFirstName")
         TextField("Last name", text: $draft.lastName).textContentType(.familyName).accessibilityIdentifier("profileLastName")

@@ -258,14 +258,14 @@ struct LobbyShortcut: View {
 private struct MatchdayPracticeView: View {
   @State private var quickStart = false
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Section {
         Button { quickStart = true } label: { Label("Quick Start", systemImage: "tennis.racket") }
           .accessibilityIdentifier("matchdayWarmup")
         CourtGuideCard()
         CoachRulesCard()
         ShotDemoLink()
-        NavigationLink { PracticeSetupView() } label: {
+        CourtMenuLink { PracticeSetupView() } label: {
           Label("Practice setup", systemImage: "slider.horizontal.3")
         }.accessibilityIdentifier("playPractice")
       }
@@ -285,7 +285,7 @@ private struct MatchdayOpponentPicker: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      CourtMenu(.form) {
         Section("Opponent") {
           Picker("Difficulty", selection: $difficulty) {
             ForEach(Difficulty.allCases, id: \.self) { Text($0.title).tag($0) }

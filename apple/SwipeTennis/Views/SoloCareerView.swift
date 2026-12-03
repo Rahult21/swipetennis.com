@@ -19,7 +19,7 @@ private struct SoloCareerView: View {
   @State private var error: String?
   var body: some View {
     let career = store.progress(for: owner)
-    List {
+    CourtMenu(.list) {
       Section {
         VStack(alignment: .leading, spacing: 8) {
           Label("Chapter 1", systemImage: "flag.checkered").font(.subheadline.weight(.semibold))

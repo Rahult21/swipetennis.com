@@ -80,7 +80,7 @@ struct HistoryView: View {
   var body: some View {
     let stats = coaching
     let matches = entries
-    List {
+    CourtMenu(.list) {
       Section("Swipe Tennis Ranking") {
         STRankingSummary(rating: account.identity?.stRating ?? STRating())
         if !account.isSignedIn { Text("Sign in from Profile to save your ranked results.").font(.caption) }
@@ -88,7 +88,7 @@ struct HistoryView: View {
       Section("Coachability bests") {
         LabeledContent("Highest points in a point", value: cp(stats.highestPoint))
         LabeledContent("Highest points in a match", value: cp(stats.highestMatch))
-        NavigationLink("Coachability leaderboard") { CoachLeaderboardView() }
+        CourtMenuLink("Coachability leaderboard") { CoachLeaderboardView() }
       }
       Section {
         if stats.rules.isEmpty { Text("Play practice points to see which habits are strongest.").foregroundStyle(.secondary) }
@@ -106,7 +106,7 @@ struct HistoryView: View {
         if matches.isEmpty { Text("Completed matches will appear here.").foregroundStyle(.secondary) }
         ForEach(matches) { entry in
           if let match = entry.manual {
-            NavigationLink { ReportView(match: match) } label: { row(entry) }
+            CourtMenuLink { ReportView(match: match) } label: { row(entry) }
           } else { row(entry) }
         }
         if loadFailed { Button("Refresh online results") { Task { await reload() } } }
@@ -161,7 +161,7 @@ struct ReportView: View {
   private let metrics = ["Points won", "Aces", "Winners", "First serve points won", "Second serve points won",
     "Forced errors", "Unforced errors", "Double faults"]
   var body: some View {
-    List {
+    CourtMenu(.list) {
       Section { Scoreboard(match: match) }
       Section {
         ForEach(metrics, id: \.self) { metric in
@@ -182,7 +182,7 @@ struct ReportView: View {
         }
       }
       Section {
-        NavigationLink { ReplayView(match: match) } label: { Label("Replay match", systemImage: "play.fill") }
+        CourtMenuLink { ReplayView(match: match) } label: { Label("Replay match", systemImage: "play.fill") }
           .disabled(match.log.isEmpty)
       }
     }.listStyle(.insetGrouped).navigationTitle("Match report").navigationBarTitleDisplayMode(.inline)
@@ -213,7 +213,7 @@ struct ReplayView: View {
     return m
   }
   var body: some View {
-    List {
+    CourtMenu(.list) {
         if let entry {
           Section { Scoreboard(match: frame) }
           Section {
