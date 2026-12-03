@@ -20,8 +20,9 @@ void tourSkin(realitykit::surface_parameters parameters) {
     surface.set_base_color(skin * (1.0h + flush * half3(0.17h, -0.15h, -0.12h)));
     const half visorShade = half(motion.y) * zones.g;
     surface.set_ambient_occlusion(1.0h - 0.42h * visorShade);
-    surface.set_specular(textures.specular().sample(textureSampler, uv).r * (1.0h - 0.38h * zones.b));
-    surface.set_roughness(textures.roughness().sample(textureSampler, uv).r);
-    surface.set_normal(float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb)));
+    surface.set_specular(0.15h * (1.0h - 0.28h * zones.b));
+    surface.set_roughness(0.76h);
+    const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
+    surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.55f)));
     surface.set_metallic(0.0h);
 }

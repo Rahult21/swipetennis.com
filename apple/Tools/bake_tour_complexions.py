@@ -448,17 +448,43 @@ def tour_court_complexion(model, source, target):
     pixels = base[valid].astype(float)
     cheek = (x>.027)&(x<.057)&(below>.016)&(below<.047)&(angle<.91)
     neck = (x<.052)&(below>.143)&(below<.186)&(angle<1.48)
-    # Shift the broad midtones to the neck while retaining local highlights,
-    # freckles, and individual differences in lip and cheek pigmentation.
-    delta = np.clip(np.median(pixels[neck],axis=0)-np.median(pixels[cheek],axis=0),-25,16)
-    face = smooth(-.073,-.041,below)*(1-smooth(.087,.132,below))*(1-smooth(.99,1.59,angle))
-    lip = np.exp(-(x/.025)**4-((below-.063)/.012)**4)
-    eye = np.exp(-((x-.031)/.020)**4-(below/.012)**4)
-    blush = np.exp(-((x-.048)/.025)**2-((below-.034)/.024)**2)
-    pixels += (face*(1-.8*np.maximum(lip,eye)))[:,None]*(.88*delta+blush[:,None]*[3,-3,-3])
+    forehead = (x<.034)&(below>-.039)&(below<-.024)&(angle<.65)
+    jaw = (x>.022)&(below>.075)&(below<.103)&(angle<1.20)
+    neck_color = np.median(pixels[neck],axis=0)
+
+    # The forehead and chin carry different colour casts in the source
+    # scans. Match each region to its own neck while retaining darker jaw
+    # contours, warm cheeks and small variations such as freckles.
+    def correction(region, offset):
+        return np.clip(neck_color+offset-np.median(pixels[region],axis=0),-27,16)
+
+    forehead_delta = correction(forehead,[1,-2,-3])
+    cheek_delta = correction(cheek,[1,-3,-3])
+    jaw_delta = correction(jaw,[-12,-13,-12])
+    delta = np.stack([np.interp(below,[-.033,.032,.088],
+                                [forehead_delta[c],cheek_delta[c],jaw_delta[c]])
+                      for c in range(3)],axis=1)
+    face = smooth(-.063,-.036,below)*(1-smooth(.089,.134,below))*(1-smooth(.93,1.56,angle))
+    lip = np.exp(-(x/.025)**4-((below-.065)/.013)**4)
+    eye = np.exp(-((x-.031)/.020)**4-(below/.014)**4)
+    weight = face*(1-.90*np.maximum(lip,eye))
+    # Compress broad painted highlights before the renderer adds its own.
+    luma = np.array([.26,.63,.11])
+    flare = np.maximum(0,(pixels-neck_color)@luma-11)
+    pixels += weight[:,None]*(.84*delta-.36*flare[:,None])
+    # Correct low-chroma green/gray patches along the lower cheek without
+    # filling in their shadows. Compare the red/green separation at equal
+    # brightness to the player's own neck.
+    relative_light = np.clip((pixels@luma)/(neck_color@luma),.60,1.10)
+    red_green = (neck_color[0]-neck_color[1])*relative_light
+    cast = np.clip(red_green-(pixels[:,0]-pixels[:,1])-4,0,24)
+    pixels += (weight*cast)[:,None]*[.54,-.42,.13]
     base[valid] = np.uint8(np.rint(pixels).clip(0,255))
     pad_islands(base,valid,4)
     Image.fromarray(base).save(target,quality=94,subsampling=0,optimize=True)
+
+    if model.stem[5:] not in COURT_MAKEUP:
+        return
 
     valid, x, below, angle = coordinates(512)
     zones = np.zeros((*valid.shape,3),dtype=np.uint8)
@@ -519,17 +545,16 @@ def main():
     parser.add_argument("--expression-output", type=Path,
                         help="Refine existing skin maps from finished player meshes into this directory.")
     parser.add_argument("--court-output", type=Path,
-                        help="Grade finished women's skin maps and bake their exertion and lighting masks.")
+                        help="Grade the finished tour skin maps and bake women's exertion and lighting masks.")
     args = parser.parse_args()
     if args.court_output:
         if args.court_output.resolve() == args.players.resolve():
             parser.error("Use a separate directory for court output.")
         args.court_output.mkdir(parents=True, exist_ok=True)
-        for name, profile in PROFILES.items():
-            if profile[0] in ("Woman","Mara","IconPlayer"):
-                filename = f"Court{name}Skin.jpg"
-                tour_court_complexion(args.templates/f"Court{name}.usdz",args.players/filename,
-                                     args.court_output/filename)
+        for name in PROFILES:
+            filename = f"Court{name}Skin.jpg"
+            tour_court_complexion(args.templates/f"Court{name}.usdz",args.players/filename,
+                                 args.court_output/filename)
         return
     if args.expression_output:
         args.expression_output.mkdir(parents=True, exist_ok=True)

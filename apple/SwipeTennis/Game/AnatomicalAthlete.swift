@@ -308,14 +308,9 @@ import UIKit
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
       color = tones[kit.skinTone] ?? .white
       image = kit.model.meshName+"Skin.jpg"
-      if let roughness = texture(kit.model.isWoman ? "WomanSkinRoughness.png" : "SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
-      else { mat.roughness = .init(floatLiteral:0.62) }
+      mat.roughness = .init(floatLiteral:0.76)
+      mat.specular = .init(floatLiteral:0.15)
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
-      if let specular = texture(body+"SkinSpecular.png") {
-        mat.specular = .init(texture:specular)
-      } else {
-        mat.specular = .init(floatLiteral:0.27)
-      }
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
       mat.faceCulling = .none

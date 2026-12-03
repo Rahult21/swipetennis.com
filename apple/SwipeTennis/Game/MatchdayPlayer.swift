@@ -197,14 +197,14 @@ private struct RacketTapSequence {
   }
 }
 
-@MainActor private func lightPortrait(_ anchor: AnchorEntity, woman: Bool = false) {
+@MainActor private func lightPortrait(_ anchor: AnchorEntity) {
   let sun = DirectionalLight()
-  sun.light.intensity = 2680
-  sun.light.color = UIColor(red:1,green:0.94,blue:0.84,alpha:1)
+  sun.light.intensity = 2250
+  sun.light.color = UIColor(white:1,alpha:1)
   sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = woman ? 390 : 580
+  fill.light.intensity = 490
   fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
 }
@@ -284,7 +284,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       microphone.addChild(grille)
       microphone.scale = [2,2,2]
       anchor.addChild(microphone)
-      lightPortrait(anchor,woman:model.isWoman)
+      lightPortrait(anchor)
       camera.camera.fieldOfViewInDegrees = 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {

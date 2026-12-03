@@ -200,7 +200,6 @@ enum ReplayAngle: String, CaseIterable {
     powerTrail.forEach { court.addChild($0) }
     players.forEach { court.addChild($0.root) }
     let selected = venue ?? .standard(surface)
-    let womenPortrait = studio && players[0].model.isWoman
     let sun = DirectionalLight()
     let lightPosition: CourtPoint3D
     switch studio ? .harbor : selected {
@@ -230,19 +229,20 @@ enum ReplayAngle: String, CaseIterable {
                            depthBias:0.9)
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
-    if womenPortrait {
-      sun.light.color = UIColor(red:1,green:0.93,blue:0.86,alpha:1)
+    if studio {
+      sun.light.intensity = 2050
+      sun.light.color = UIColor(white:1,alpha:1)
     }
-    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-3,8,16] : lightPosition, relativeTo: nil)
+    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-0.4,5.7,16.2] : lightPosition, relativeTo: nil)
     court.addChild(sun)
     if studio {
       court.addChild(scenery)
       box([4,-0.055,24],[14,0.1,12],UIColor(red:0.18,green:0.28,blue:0.28,alpha:1))
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = womenPortrait ? 610 : 1200
-      fill.light.color = UIColor(red:0.93,green:0.97,blue:1,alpha:1)
-      fill.look(at:[4,1,24],from:[6,5,19],relativeTo:nil)
+      fill.light.intensity = 810
+      fill.light.color = UIColor(red:1,green:0.97,blue:0.98,alpha:1)
+      fill.look(at:[4,1,24],from:[8,2.8,18.6],relativeTo:nil)
       court.addChild(fill)
       players[1].root.isEnabled = false
     } else {
