@@ -85,6 +85,8 @@ import SwiftUI
 @MainActor final class TennisScene: SKScene {
   var engine: PracticeEngine
   var interactiveRally = true
+  var announcesScores = false
+  private var announcedPoint: UUID?
   weak var stadium: CourtReplayView?
   private static let entranceDuration = 1.45
   private var entrance: Double = 0
@@ -579,9 +581,7 @@ import SwiftUI
     if oldPhase.isPlaying && !engine.phase.isPlaying {
       Immersion.shared.finishRally()
     }
-    if !oldResultVisible && engine.showsPointResult {
-      Immersion.shared.point(engine.scoreAnnouncement, announce:false)
-    }
+    if !oldResultVisible { announcePointIfVisible(engine) }
     if oldPhase == .serveFault && engine.phase == .serving { configureMotion(); trails.removeAll() }
     render()
     if !isReplica, (engine.needsSimulation && currentTime - networkPublishAt >= 0.05)
@@ -670,6 +670,13 @@ import SwiftUI
     Immersion.shared.announce(.out)
   }
 
+  private func announcePointIfVisible(_ game: PracticeEngine) {
+    guard game.showsPointResult, announcedPoint != game.feedback.id else { return }
+    announcedPoint = game.feedback.id
+    Immersion.shared.point(game.scoreAnnouncement, announce: false)
+    if announcesScores { Immersion.shared.announceScore(game, localSide: controlledSide ?? 0) }
+  }
+
   func receiveCupSnapshot(_ value: PracticeEngine) {
     let old = engine
     engine = value
@@ -682,6 +689,7 @@ import SwiftUI
       resetRallyPresentation()
     }
     soundLineCall(from:old.phase,to:value)
+    if old.coach.sessionID == value.coach.sessionID { announcePointIfVisible(value) }
     if old.phase.isPlaying, (value.phase == .point || value.phase == .finished), value.demo == nil, !value.presentsNetOvation, value.pointResolution?.longRally != true {
       Immersion.shared.applaudPoint()
     }

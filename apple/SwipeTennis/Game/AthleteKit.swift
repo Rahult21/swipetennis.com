@@ -91,13 +91,14 @@ struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
   var outfit: MatchOutfit?
+  var customFace: CustomFaceAsset?
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
   var preferredSkort: Bool?
   var skort: Bool { model.wearsSkort(preference:preferredSkort) }
   var skinTone = SkinTone.bronze
   let model: AthleteModel, shirt: TennisKit, color: KitColor, prop: KitProp
-  static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil) -> Self {
+  @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil) -> Self {
     let d = UserDefaults.standard
     let selfModel = AthleteModel.selected
     let local = side == localSide
@@ -109,9 +110,11 @@ struct AthleteKit {
       return Self(bottomColor:kit.bottomColor,skinTone:kit.skinTone,model:model,
                   shirt:kit.shirt,color:otherColor,prop:kit.prop)
     }
+    let face = LocalPlayerMedia.shared.face
     return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? .chalk,
                 racket:RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic,
                 outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? kit.outfit?.rawValue ?? ""),
+                customFace:face?.model == model && face?.enabled == true ? face : nil,
                 bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
                 wristband:Wristband(rawValue:d.string(forKey:"kitWrist") ?? "") ?? kit.wristband,
                 preferredSkort:d.object(forKey:"kitSkort") == nil ? nil : d.bool(forKey:"kitSkort"),
@@ -159,6 +162,10 @@ private extension Optional where Wrapped: Hashable {
   }
 }
 struct LockerRoom: View {
+  @EnvironmentObject private var account: CoachAccountStore
+  @ObservedObject private var media = LocalPlayerMedia.shared
+  @State private var mediaError: String?
+  @State private var removingFace = false
   @AppStorage("athleteModel") private var model = AthleteModel.defaultSelection.rawValue
   @AppStorage("kitSkort") private var savedSkort: Bool?
   @AppStorage("kitShirt") private var savedShirt: String?
@@ -188,7 +195,10 @@ struct LockerRoom: View {
   private var skort: Bool { tour.model.wearsSkort(preference:savedSkort) }
   private var shirt: String { savedShirt ?? tour.shirt.rawValue }
   private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
-  private var appearance: [String] { [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection] }
+  private var appearance: [String] {
+    let faceID = media.face?.model == tour.model && media.face?.enabled == true ? media.face?.id.uuidString : nil
+    return [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection, faceID ?? ""]
+  }
   @ViewBuilder private func preview(_ selection: [String]) -> some View {
     if visible {
       let face = angle == .face
@@ -268,6 +278,28 @@ struct LockerRoom: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
+      Section("Custom avatar") {
+        NavigationLink("Fit a new face") {
+          CustomAvatarView(model: tour.model) {
+            angle = .face
+            orbit = 0
+          }
+        }.accessibilityIdentifier("customAvatarEditor")
+        if let face = media.face {
+          if face.model != tour.model {
+            Button("Select \(face.model.displayName) with custom face") {
+              model = face.model.rawValue
+              angle = .face
+            }
+          }
+          Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
+            do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
+            catch { mediaError = error.localizedDescription }
+          })).accessibilityIdentifier("useCustomFace")
+          Button("Remove custom face", role: .destructive) { removingFace = true }
+        }
+        if let mediaError { Text(mediaError).foregroundStyle(.red) }
+      }
       Section("Match kit") {
         Picker("Dress & outfit", selection:Binding(
           get: { outfitSelection },
@@ -307,6 +339,12 @@ struct LockerRoom: View {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)
       }
     }.navigationTitle("Avatar")
+      .confirmationDialog("Remove your custom face?", isPresented: $removingFace, titleVisibility: .visible) {
+        Button("Remove Custom Face", role: .destructive) {
+          do { try media.removeFace(owner: account.owner); mediaError = nil }
+          catch { mediaError = error.localizedDescription }
+        }
+      }
       .toolbar {
         ToolbarItem(placement:.topBarTrailing) {
           Button { showingStudio = true } label: { Label("Stroke studio",systemImage:"figure.tennis") }

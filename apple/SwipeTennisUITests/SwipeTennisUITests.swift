@@ -285,6 +285,35 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
+  func testProfileMediaAndPhotoFittingControls() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    launchReady(app)
+    let profile = app.buttons["lobbyProfile"]
+    waitForHitTarget(profile)
+    profile.tap()
+    let pronunciation = app.descendants(matching: .any)["namePronunciation"].firstMatch
+    waitForHitTarget(pronunciation)
+    pronunciation.tap()
+    let pronunciationPage = app.navigationBars["Name pronunciation"]
+    XCTAssertTrue(pronunciationPage.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["recordPronunciation"].isHittable)
+    pronunciationPage.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.switches["matchScoreVoice"].firstMatch.exists)
+    app.navigationBars["Settings"].buttons.element(boundBy: 0).tap()
+
+    app.buttons["playerOutfits"].tap()
+    let fitter = app.descendants(matching: .any)["customAvatarEditor"].firstMatch
+    for _ in 0..<4 where !fitter.isHittable { app.swipeUp() }
+    waitForHitTarget(fitter)
+    fitter.tap()
+    XCTAssertTrue(app.navigationBars["Custom avatar"].waitForExistence(timeout: 8))
+    for id in ["photoFront", "photoSide", "photoLooking up"] {
+      XCTAssertTrue(app.buttons[id].exists)
+    }
+    XCTAssertFalse(app.buttons["applyCustomAvatar"].isEnabled)
+  }
+
   func testAvatarSelectionPortraitAndHomePersistence() {
     let app = XCUIApplication()
     launchReady(app)

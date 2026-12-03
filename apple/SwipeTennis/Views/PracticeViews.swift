@@ -331,6 +331,7 @@ struct PracticeGameView: View {
         }.presentationDragIndicator(.visible)
       }
       .onAppear {
+        session.scene.announcesScores = true
         session.restoreInventory(owner: owner)
         if startImmediately && game.phase == .ready { advance() }
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }

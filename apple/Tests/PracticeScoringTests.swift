@@ -7,6 +7,43 @@ final class PracticeScoringTests: XCTestCase {
     for _ in 0..<4 { score.award(winner) }
   }
 
+  func testCourtScoreUsesTheUpcomingServerAfterATiebreakChange() {
+    var score = PracticeScore(format: .tiebreak, firstServer: 0, tiebreakTarget: 12)
+    score.award(0)
+    var call = CourtScoreCall(score)
+    XCTAssertEqual(call.order, [1, 0])
+    XCTAssertEqual(call.unnamed, "zero, one.")
+    score.award(1)
+    XCTAssertEqual(CourtScoreCall(score).unnamed, "one all.")
+    for count in ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"] {
+      score.award(0)
+      score.award(1)
+      call = CourtScoreCall(score)
+      XCTAssertEqual(call.words, [count, count])
+      XCTAssertEqual(call.unnamed, count + " all.")
+      XCTAssertEqual(call.order, [score.server, 1 - score.server])
+    }
+  }
+
+  func testCourtScoreUsesTennisCallsAndSwitchesToGamesAtAGameBoundary() {
+    var score = PracticeScore(format: .tennis, firstServer: 1)
+    score.award(1)
+    XCTAssertEqual(CourtScoreCall(score).unnamed, "fifteen, love.")
+    score.award(0)
+    XCTAssertEqual(CourtScoreCall(score).unnamed, "fifteen all.")
+    for _ in 0..<2 { score.award(0); score.award(1) }
+    XCTAssertEqual(CourtScoreCall(score).unnamed, "Deuce.")
+    score.award(0)
+    let advantage = CourtScoreCall(score)
+    XCTAssertEqual(advantage.order, [1, 0])
+    XCTAssertEqual(advantage.words, ["advantage", "forty"])
+    XCTAssertEqual(advantage.unnamed, "Advantage, receiver.")
+    score.award(0)
+    let games = CourtScoreCall(score)
+    XCTAssertEqual(games.order, [0, 1])
+    XCTAssertEqual(games.unnamed, "Games. one, zero.")
+  }
+
   func testDefaultNamesAndCustomNamesAcrossOpponentStylesAndLocalPlay() {
     for local in [false, true] {
       for style in BotStyle.allCases {

@@ -95,6 +95,7 @@ import SwiftUI
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
           store.activate(userID: id, profile: coachAccount.profile)
           demos.activate(userID: id)
+          LocalPlayerMedia.shared.activate(coachAccount.owner)
         }
         .onChange(of: coachAccount.identity?.userID) { _, _ in
           lobbyMove = LobbyMove.allCases.randomElement() ?? .autograph
@@ -187,6 +188,8 @@ struct SettingsView: View {
             .accessibilityLabel("Player name").accessibilityValue(name).accessibilityIdentifier("settingsPlayerName")
         }
         ProfileNameLink()
+        NavigationLink("Name pronunciation") { NamePronunciationView() }
+          .accessibilityIdentifier("namePronunciation")
         if let playerID = account.identity?.userID {
           ShareLink(item: playerID) { Label("Share player ID for club invitations", systemImage: "square.and.arrow.up") }
         }
@@ -241,12 +244,14 @@ struct CourtAudioSettings: View {
 }
 
 private struct CourtAudioControls: View {
+  @AppStorage("matchScoreVoice") private var matchScoreVoice = true
   @AppStorage("sound") private var sound = true
   @AppStorage("lobbyMusic") private var lobbyMusic = false
   @AppStorage("courtVolume") private var volume = 0.3
 
   var body: some View {
     Toggle("Court sounds", isOn: $sound).accessibilityIdentifier("courtSounds")
+    Toggle("Announce match scores", isOn: $matchScoreVoice).accessibilityIdentifier("matchScoreVoice")
     Toggle("Lobby music", isOn: $lobbyMusic).accessibilityIdentifier("lobbyBeat")
     LabeledContent("Court volume", value: "\(Int((volume * 10).rounded())) / 10")
     Slider(value: $volume, in: 0...1, step: 0.1).accessibilityLabel("Court volume")

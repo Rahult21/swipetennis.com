@@ -48,6 +48,7 @@ struct KitPreview: UIViewRepresentable {
   let azimuth: Float
   let closeUp: Bool
   let windTime: TimeInterval?
+  var previewKit: AthleteKit?
   let ready: (UIImage) -> Void
 
   final class Coordinator {
@@ -59,8 +60,10 @@ struct KitPreview: UIViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   func makeUIView(context: Context) -> CourtReplayView {
-    let view = CourtReplayView(surface:.grass, studio:true)
-    var game = PracticeEngine(settings:.init())
+    let models = previewKit.map { AthleteModel.roster(localSide: 0, selected: $0.model) }
+    let view = CourtReplayView(surface: .grass, studio: true, models: models, previewKit: previewKit)
+    var game = PracticeEngine(settings: .init())
+    game.playerModels = models
     game.players[0].pos = Vec(x:4.115,y:24.6)
     game.players[0].destination = game.players[0].pos
     var performance = CourtPerformance(game:game)

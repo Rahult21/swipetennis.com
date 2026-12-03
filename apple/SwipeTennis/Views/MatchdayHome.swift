@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
   let lobbyMove: LobbyMove
   @EnvironmentObject private var store: AppStore
+  @ObservedObject private var media = LocalPlayerMedia.shared
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @EnvironmentObject private var cups: CupStore
@@ -139,13 +140,15 @@ struct HomeView: View {
   private struct LobbyAppearance: Hashable {
     let athlete: AthleteModel
     let move: LobbyMove
+    let face: UUID?
   }
 
   private var playerCourt: some View {
     GeometryReader { _ in
       if visible && phase == .active && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
         MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
-          .id(LobbyAppearance(athlete: athlete, move: lobbyMove))
+          .id(LobbyAppearance(athlete: athlete, move: lobbyMove,
+                              face: media.face?.enabled == true ? media.face?.id : nil))
       }
     }
     .allowsHitTesting(false)

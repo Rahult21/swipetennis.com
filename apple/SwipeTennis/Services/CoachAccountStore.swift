@@ -252,6 +252,8 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
       let _: Response = try await request("/me", method: "DELETE", authenticated: true)
       do { _ = try await pointQueue.remove(for: owner) }
       catch { self.error = "Your account was deleted. This iPhone could not clear its saved Coachability results." }
+      do { try LocalPlayerMedia.shared.removeProfile(owner) }
+      catch { self.error = "Your account was deleted. This iPhone could not clear its saved player media." }
       if identity?.userID == owner { try saveIdentity(nil) }
       let profile = DemoProgressArchive.profile(for:owner)
       for key in ["academy.strength."+profile,"academy.style."+profile,"pressure.results."+owner,"tour.emblem."+owner] {

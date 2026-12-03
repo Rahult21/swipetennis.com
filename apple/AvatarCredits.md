@@ -59,6 +59,7 @@ sculpted=$(mktemp -d)
 python3 apple/Tools/sculpt_tour_roster.py "$fitted" "$sculpted"
 python3 apple/Tools/refine_tour_fit.py "$sculpted" apple/SwipeTennis/Players
 python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
+python3 apple/Tools/bake_custom_face_maps.py apple/SwipeTennis/Players
 python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players
 swift apple/Tools/bake_tour_shoes.swift apple/SwipeTennis/Players

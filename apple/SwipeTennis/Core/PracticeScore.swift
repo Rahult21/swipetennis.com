@@ -119,3 +119,40 @@ extension PracticeEngine {
     return "\(feedback.title) \(scoreSummary).\(points)"
   }
 }
+
+/// Keep the spoken call in the order of service, including tiebreak rotations.
+struct CourtScoreCall: Equatable {
+  let server: Int
+  let words: [String]
+  let gameScore: Bool
+  let deuce: Bool
+
+  init(_ score: PracticeScore) {
+    server = score.server
+    let gameScore = score.format == .tennis && (score.lastAward == .game || score.lastAward == .set)
+    self.gameScore = gameScore
+    deuce = score.deuce
+    words = (0...1).map { side in
+      if score.format == .tiebreak { return Self.number(score.points[side]) }
+      if gameScore { return Self.number(score.games[side]) }
+      if score.advantage == side { return "advantage" }
+      return ["love", "fifteen", "thirty", "forty"][min(3, score.points[side])]
+    }
+  }
+
+  var order: [Int] { [server, 1 - server] }
+
+  var unnamed: String {
+    if deuce { return "Deuce." }
+    if let advantage = words.firstIndex(of: "advantage") {
+      return advantage == server ? "Advantage, server." : "Advantage, receiver."
+    }
+    let prefix = gameScore ? "Games. " : ""
+    return prefix + (words[0] == words[1] ? "\(words[server]) all." : "\(words[server]), \(words[1 - server]).")
+  }
+
+  private static func number(_ count: Int) -> String {
+    let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    return words.indices.contains(count) ? words[count] : String(count)
+  }
+}

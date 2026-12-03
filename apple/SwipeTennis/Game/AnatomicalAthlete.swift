@@ -245,6 +245,15 @@ import UIKit
     return .init(map)
   }
 
+  private static func customTexture(_ asset: CustomFaceAsset) -> MaterialParameters.Texture? {
+    let key = asset.id.uuidString as NSString
+    if let existing = maps.object(forKey: key) { return .init(existing) }
+    guard let image = UIImage(data: asset.texture)?.cgImage,
+          let resource = try? TextureResource.generate(from: image, options: .init(semantic: .color)) else { return nil }
+    maps.setObject(resource, forKey: key, cost: resource.width * resource.height * 4)
+    return .init(resource)
+  }
+
   private static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
     let body = kit.model.isWoman ? "Woman" : "Man"
     var mat = PhysicallyBasedMaterial()
@@ -396,7 +405,9 @@ import UIKit
     default: break
     }
     if let outfit = kit.outfit, ["Tank","Shirt","Skort"].contains(name) { image = "Knit-"+outfit.rawValue+".jpg" }
-    mat.baseColor = .init(tint:color,texture:image.flatMap(texture))
+    let skinAtlas = ["Skin", "TankSkin", "CrewSkin", "HairRoots"].contains(surface)
+      ? kit.customFace.flatMap(customTexture) : nil
+    mat.baseColor = .init(tint:color,texture:skinAtlas ?? image.flatMap(texture))
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge","Placket"].contains(name) { mat.faceCulling = .none }
     if ["Shirt","SidePanel","Sleeves","Shorts","Liner"].contains(name), let normal = texture("CourtKitNormal.jpg") {
       mat.normal = .init(texture:normal)

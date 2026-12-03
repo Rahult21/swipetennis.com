@@ -11,6 +11,7 @@ import UIKit
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var hapticEngine: CHHapticEngine?
   private var speech: AVSpeechSynthesizer?
+  private let scoreVoice = CourtScoreVoice()
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
   private var neutral: (Double, Double)?
@@ -160,6 +161,12 @@ import UIKit
       speech.speak(utterance)
     }
   }
+  func announceScore(_ game: PracticeEngine, localSide: Int) {
+    guard soundEnabled, volume > 0, UserDefaults.standard.object(forKey: "matchScoreVoice") as? Bool ?? true else { return }
+    scoreVoice.announce(CourtScoreCall(game.scoring), names: [game.name(0), game.name(1)],
+                        localSide: localSide, recording: LocalPlayerMedia.shared.nameRecording, volume: volume)
+  }
+
   func startMotion() {
     guard motion.isDeviceMotionAvailable else { return }
     neutral = nil
@@ -184,6 +191,7 @@ import UIKit
   func stop() {
     finishRally()
     speech?.stopSpeaking(at:.immediate)
+    scoreVoice.stop()
     lastOvation = nil
     playback.queue.async { [playback] in playback.stop() }
   }

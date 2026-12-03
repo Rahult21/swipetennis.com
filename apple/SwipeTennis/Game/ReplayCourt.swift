@@ -166,7 +166,8 @@ enum ReplayAngle: String, CaseIterable {
   var playbackID = -1
   var lastTime = -1.0
 
-  init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false, models: [AthleteModel]? = nil) {
+  init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil) {
     matchVenue = venue ?? .standard(surface)
     let sphere = MeshResource.generateSphere(radius: 1)
     let markColor: UIColor = surface == .clay ? UIColor(red:0.49,green:0.245,blue:0.14,alpha:1)
@@ -185,7 +186,8 @@ enum ReplayAngle: String, CaseIterable {
     shadow = stamp
     players = [0, 1].map { side in
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
-      let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:model)
+      let kit = (side == localSide ? previewKit : nil)
+        ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)

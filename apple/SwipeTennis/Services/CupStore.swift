@@ -154,6 +154,7 @@ private struct CupMessage: Decodable {
     game = engine
     scene = TennisScene(settings: engine.settings)
     scene.engine = engine; scene.controlledSide = side; scene.perspectiveSide = side
+    scene.announcesScores = true
     scene.isReplica = !isAuthority; scene.suspended = true
     scene.resetRallyPresentation()
     scene.publish = { [weak self] engine in self?.game = engine }
