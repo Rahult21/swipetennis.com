@@ -42,9 +42,27 @@ struct PracticeGesture {
   private var positioning = false
   private var lockedOnYellow = false
   private static let flickDuration = 0.26
+  private static let tapSlop = 5.0
+
+  /// An unfinished recovery flick can become the next return when the
+  /// opponent strikes during the touch. Previously committed gestures,
+  /// including a shot already aimed at a different ball, keep their epoch.
+  mutating func refreshReceivingIntent(in game: PracticeEngine) {
+    guard movementEpoch.map({ game.contactSerial == $0 + 1 }) == true, shotEpoch == nil,
+          intent == .reset || (intent == .rally && !positioning),
+          game.phase == .live, let incoming = game.shotGestureEpoch(side) else { return }
+    intent = .rally
+    shotEpoch = incoming
+    movementEpoch = game.contactSerial
+    movementOrigin = game.players[side].pos
+    targetGuide = game.swipeMovementGuide(side)
+    allowsApproach = false
+    allowsDrop = game.canDrawDrop(side)
+    incomingShortBall = game.showsGoldenContact(side)
+  }
 
   func needsHoldSample(at time: Double) -> Bool {
-    guard intent == .rally, !lockedOnYellow, !positioning, screenTravelled >= 6, let startedAt, let lastMotionAt else { return false }
+    guard intent == .rally, !lockedOnYellow, !positioning, screenTravelled >= Self.tapSlop, let startedAt, let lastMotionAt else { return false }
     return time - startedAt >= Self.flickDuration && time - lastMotionAt >= 0.09
   }
 
@@ -69,9 +87,10 @@ struct PracticeGesture {
       if !ended { return nil }
     }
     let pathSpeed = pathLength / max(1 / 120.0, elapsed)
-    let slowDrag = elapsed >= 0.09 && pathSpeed < 160
+    let shortFlick = shotEpoch != nil && targetGuide == nil && distance < 20 && elapsed < 0.20
+    let slowDrag = !shortFlick && elapsed >= 0.09 && pathSpeed < 160
     let heldDrag = elapsed >= Self.flickDuration && (pathSpeed <= 320 || needsHoldSample(at: time))
-    if screenTravelled >= 6 && (slowDrag || heldDrag) {
+    if screenTravelled >= Self.tapSlop && (slowDrag || heldDrag) {
       positioning = true
     }
     // A forward movement cue on a short ball commits the whole diagonal run.
@@ -83,16 +102,16 @@ struct PracticeGesture {
       targetGuide.map { ($0.to.y-$0.from.y)*sign > PracticeEngine.contactRadius } == true &&
       forward > 0 && abs(courtDelta.x) <= forward*0.75
     // Following a short ball or an intentional approach is a separate forward flick.
-    if allowsApproach && !positioning && elapsed < Self.flickDuration && distance >= 22 &&
+    if allowsApproach && !positioning && elapsed < Self.flickDuration && distance >= Self.tapSlop &&
        forward > 0 && abs(courtDelta.x) <= forward*0.75 && distance >= pathLength*0.9 {
       return ended ? .guidedMove(.approach) : nil
     }
     // A short nudge below the shot threshold is enough to release the receiving run.
-    if ended, elapsed < Self.flickDuration, (6..<16).contains(screenTravelled),
+    if ended, elapsed < Self.flickDuration, (Self.tapSlop..<16).contains(screenTravelled),
        distance >= pathLength*0.9, targetGuide?.kind == .receive {
       return .guidedMove(.receive)
     }
-    if ended, !positioning, shotEpoch == nil, distance >= 6, let guide = targetGuide {
+    if ended, !positioning, shotEpoch == nil, distance >= Self.tapSlop, let guide = targetGuide {
       return .guidedMove(guide.kind)
     }
     if positioning {
@@ -111,7 +130,7 @@ struct PracticeGesture {
       runPace = 0.8 * clamp(1 + (speed - 340) / 1050, 0.75, 1.5)
       return .position(target)
     }
-    if ended, screenTravelled < 6 { return elapsed < Self.flickDuration ? .courtTap(point) : nil }
+    if ended, screenTravelled < Self.tapSlop { return elapsed < Self.flickDuration ? .courtTap(point) : nil }
     // A compact cue sends the feet to yellow. A full, straight stroke on a
     // short ball also queues the racket while the player is still running.
     let approachSwing = incomingShortBall && shotEpoch != nil && distance >= 40 && distance >= pathLength*0.94
@@ -124,11 +143,16 @@ struct PracticeGesture {
         return ended ? .guidedMove(.receive) : nil
       }
     }
-    let flick = shotEpoch != nil && elapsed < Self.flickDuration && distance >= 16 &&
-      speed >= 160 && distance >= pathLength * 0.94
+    let flick = shotEpoch != nil && elapsed < Self.flickDuration && distance >= Self.tapSlop &&
+      distance >= pathLength * 0.77
     let facing = side == 0 ? 1.0 : -1.0
     previewDelta = flick ? Vec(x: (screen.x - screenStart.x) * facing, y: (screen.y - screenStart.y) * facing) : nil
-    return ended ? previewDelta.map(PracticeGestureAction.shotSwipe) : nil
+    guard ended else { return nil }
+    if let previewDelta { return .shotSwipe(previewDelta) }
+    if let guide = targetGuide, screenTravelled >= Self.tapSlop { return .guidedMove(guide.kind) }
+    guard distance >= Self.tapSlop, shotEpoch != nil else { return nil }
+    return .position(PracticeEngine.own(side,Vec(x:movementOrigin.x+0.70*courtDelta.x,
+                                               y:movementOrigin.y+0.70*courtDelta.y)))
   }
 
   mutating func update(at point: Vec, screenPoint: Vec? = nil, ended: Bool = false, timestamp: Double? = nil, playerPosition: Vec? = nil)
@@ -143,15 +167,21 @@ struct PracticeGesture {
     if startedAt == nil { startedAt = timestamp }
     if intent == .reset {
       guard ended else { return nil }
-      if screenTravelled < 6 { return .courtTap(point) }
+      if screenTravelled < Self.tapSlop { return .courtTap(point) }
       let delta = Vec(x:point.x-start.x,y:point.y-start.y)
+      let forward = delta.y * (side == 0 ? -1 : 1)
+      if allowsApproach, forward > 0, abs(delta.x) <= forward * 0.75,
+         targetGuide.map({ point.distance(to: $0.to) > PracticeEngine.contactRadius }) ?? true,
+         let timestamp, let startedAt, timestamp - startedAt <= 0.42 {
+        return .guidedMove(.approach)
+      }
       if let guide = targetGuide, guide.acceptsResetFlick(delta,endingAt:point) { return .move(guide.to) }
       return .move(PracticeEngine.own(side,point))
     }
     if intent == .rally, let timestamp {
       // The feet can reach yellow between touch-down and release. Recheck
       // before a shot-length flick is interpreted as another run command.
-      if shotEpoch != nil, screenTravelled >= 16, let playerPosition,
+      if shotEpoch != nil, screenTravelled >= Self.tapSlop, let playerPosition,
          let guide = targetGuide, guide.kind == .receive,
          playerPosition.distance(to: guide.to) <= PracticeEngine.contactRadius {
         targetGuide = nil
@@ -166,7 +196,7 @@ struct PracticeGesture {
       runPace = clamp(1 + (speed - 340) / 1050, 0.75, 1.5)
     }
     let delta = Vec(x:point.x-start.x,y:point.y-start.y)
-    let enough = screenPoint == nil ? delta.length >= 0.2 : screen.distance(to:screenStart!) >= 8
+    let enough = screenPoint == nil ? delta.length >= 0.2 : screen.distance(to:screenStart!) >= Self.tapSlop
     // A movement gesture owns one route until lift. A small reversal of
     // the finger should never send a player back across their own footprints.
     if guidedRunStarted { return nil }
@@ -203,18 +233,22 @@ struct PracticeGesture {
       QuickCircle.matches(circlePoints, duration: timestamp - startedAt) { return .shot(.drop) }
     if intent == .slice {
       guard ended else { return nil }
-      if travelled < 0.55 { return .courtTap(point) }
-      return SlicePath.matches(from: start, to: point, side: side) ? .shot(.slice) : nil
+      if screenTravelled < Self.tapSlop { return .courtTap(point) }
+      if SlicePath.matches(from: start, to: point, side: side) { return .shot(.slice) }
+      let origin = screenStart!
+      let facing = side == 0 ? 1.0 : -1.0
+      let swipe = Vec(x: (screen.x - origin.x) * facing, y: (screen.y - origin.y) * facing)
+      return swipe.length >= Self.tapSlop ? .shotSwipe(swipe) : nil
     }
     if intent == .shot {
       let origin = screenStart!
       let facing = side == 0 ? 1.0 : -1.0
       previewDelta = Vec(x:(screen.x-origin.x)*facing,y:(screen.y-origin.y)*facing)
       guard ended else { return nil }
-      if screenTravelled < 8 { return .courtTap(point) }
+      if screenTravelled < Self.tapSlop { return .courtTap(point) }
       let direction = side == 0 ? 1.0 : -1.0
       let delta = Vec(x: (screen.x - origin.x) * direction, y: (screen.y - origin.y) * direction)
-      return delta.length >= 16 ? .shotSwipe(delta) : nil
+      return delta.length >= Self.tapSlop ? .shotSwipe(delta) : nil
     }
     guard ended else { return nil }
     if travelled < 0.55 { return .courtTap(point) }
@@ -323,28 +357,27 @@ struct ShotSwipe: Equatable {
   let kind: ShotKind
   let lateral: Int
 
-  /// A 16-point swipe is the shortest shot. At 148 points it reaches full depth.
+  /// Swipes up to 16 points use minimum power. At 148 points they reach full depth.
   static func strength(_ distance: Double) -> Double {
     clamp((distance - 16) / 132, 0, 1)
   }
 
   /// Player-relative screen coordinates: toward the net is negative y.
   static func read(_ delta: Vec) -> ShotSwipe? {
-    guard delta.length >= 16 else { return nil }
+    guard delta.length >= 5 else { return nil }
     let forward = -delta.y
     let sideways = abs(delta.x)
     let lateral = delta.x < 0 ? -1 : 1
-    if delta.y > 12 && delta.y >= sideways * 0.7 {
+    if delta.y > 0 && delta.y >= sideways * 0.7 {
       return ShotSwipe(kind: .lob, lateral: sideways > 16 ? lateral : 0)
     }
-    if forward > 12 && sideways <= forward * 0.35 {
+    if forward > 0 && sideways <= forward * 0.35 {
       return ShotSwipe(kind: .line, lateral: 0)
     }
-    if forward > 12 && sideways < forward * 1.6 {
+    if forward > 0 && sideways < forward * 1.6 {
       return ShotSwipe(kind: .cross, lateral: lateral)
     }
-    if sideways >= 16 { return ShotSwipe(kind: .angle, lateral: lateral) }
-    return nil
+    return ShotSwipe(kind: .angle, lateral: lateral)
   }
 }
 
@@ -364,7 +397,7 @@ extension PracticeEngine {
 
   mutating func selectShotSwipe(_ delta: Vec, side: Int, displayedLanding: Vec? = nil) {
     guard canChooseShot(side) else { return }
-    if delta.length < 12 { beginSplit(side); return }
+    if delta.length < 5 { beginSplit(side); return }
     guard let selection = ShotSwipe.read(delta) else { return }
     if showsGoldenContact(side) {
       receiveAtGuide(side)

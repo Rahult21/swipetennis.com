@@ -357,10 +357,10 @@ def court_groom(stage, name, a, scalp, joints):
     length, curl, lift, hand = GROOM[name]
     front, part_angle, temple, fullness = HAIRLINES[name]
     icon = name == "IconPlayer"
-    lift *= fullness
+    lift *= fullness * (1.16 if name != "Luca" else 1.06)
     coiled = name in ("Etta","Nico","Finn","Tomas")
     buzz = name == "Luca"
-    part_strength = 0 if buzz or name == "Zuri" else .72 if name in TIED else .62 if icon else .49
+    part_strength = 0 if buzz or name == "Zuri" else .51 if name in TIED else .44 if icon else .37
     swept_part = name in (TIED | {"IconPlayer","Bea","Emil","Anton","Ilan","Ellis"})
     tied = name in TIED
     rng = np.random.default_rng(6200 + list(GROOM).index(name))
@@ -384,12 +384,17 @@ def court_groom(stage, name, a, scalp, joints):
             az = abs((phi+pi)%(2*pi)-pi)
             edge = np.interp(az,[0,.54,.83,1.08,1.30,1.48,1.72,1.98,2.35,pi],
                              [.049,.055,.053,.030,-.010,.004,.013,-.020,-.050,-.068])
-            edge += front*max(0,cos(phi))
+            edge += front * max(0, cos(phi))
+            # Fill the frontal corners with a soft split and carry the new
+            # hairline into the temples. Athletic ties and braids still show
+            # their individual parting and the buzz retains a close edge.
+            front_fill = .007 if buzz else .014 if tied else .016 if icon else .012
+            edge -= front_fill * np.exp(-((az - .40) / .71)**2)
             if tied:
-                edge += .011*np.exp(-((az-.54)/.43)**2) - .0014*np.exp(-(phi/.23)**2)
-            edge += temple*np.exp(-((az-.92)/.32)**2)
+                edge += .005 * np.exp(-((az - .54) / .43)**2)
+            edge += .46 * temple * np.exp(-((az - .92) / .32)**2)
             edge += .0041*sin(phi*2+.62*hand)*max(0,cos(phi))
-            edge += .0024*sin(phi*9+.53*hand)+.0011*sin(phi*21+part_angle)
+            edge += .0014*sin(phi*9+.53*hand)+.0007*sin(phi*21+part_angle)
             edge -= .0042*np.exp(-((phi-.10*hand)/.23)**2)
             theta = (.003+.997*t)*np.arccos(np.clip((eye+edge-skull.center[1])/radius,-.97,.97))
             heading = phi+hand*(.17 if name in TIED else .32)*sin(pi*t)*(.38+.62*cos(phi))
@@ -397,7 +402,13 @@ def court_groom(stage, name, a, scalp, joints):
             pos,normal = skull.sample(skull.center+ray)
             part = 1-part_strength*np.exp(-(((phi-part_angle+pi)%(2*pi)-pi)/.20)**2)*max(0,cos(phi))
             taper = (.34+.66*max(0,cos(phi))) if not length else .84
-            height = .0010 + lift*part*(1-t**2.5)*taper
+            front_volume = (0 if buzz else .007 + .004 * abs(hand)) * np.exp(-((az - .39) / .94)**2)
+            height = .0012 + lift * part * (1-t**2.5) * taper + front_volume * sin(pi*t)**1.13
+            if not buzz:
+                # The broad combed waves are supported by the cap and stay
+                # anchored while the end fibres flex in wind.
+                crest = .0023 * sin(10 * phi + hand * 8 * t) + .0018 * sin(5 * phi - 11 * t)
+                height += max(0, crest) * sin(pi*t)**1.42
             if coiled:
                 height += .0027*(1-t)*sin(14*phi+12*t)
             skin[i,j] = pos
@@ -408,9 +419,9 @@ def court_groom(stage, name, a, scalp, joints):
                 # the crown rather than cutting a stripe across the head.
                 delta = (phi-part_angle-.105*(1-t)+pi)%(2*pi)-pi
                 line = .25+.75*np.clip((t-.42)/.27,0,1)
-                part_width = .036 if icon else .049
+                part_width = .021 if icon else .028
                 opening = np.exp(-((delta+sin(t*14)*.012)/part_width)**2)*line
-                height = height*(1-opening)-.0010*opening
+                height = height * (1-.84*opening) - .00035*opening
             pos = pos + normal*height
             positions[i,j],normals[i,j] = pos,normal
             row.append((pos,normal,(j/counts,t),{"head":1}))
@@ -449,12 +460,12 @@ def court_groom(stage, name, a, scalp, joints):
     # Fine juvenile hairs feather the fitted cap across the forehead and
     # temples. Roots follow the scalp and only their tapered tips can move.
     linework = Surface()
-    count = 126 if icon else 174 if buzz else 205
+    count = 198 if icon else 220 if buzz else 268
     for strand in range(count):
         phi = -1.57+3.14*(strand+rng.uniform(.03,.97))/count
         start = rng.uniform(.916,.996)
-        reach = rng.uniform(.003,.008) if (icon or buzz) else rng.uniform(.004,.014)
-        width = rng.uniform(.00023,.00055) if buzz else rng.uniform(.00028,.00080)
+        reach = rng.uniform(.002,.005) if (icon or buzz) else rng.uniform(.003,.008)
+        width = rng.uniform(.00020,.00048) if buzz else rng.uniform(.00023,.00060)
         sign = 1 if phi>=part_angle else -1
         key = "groomLockL" if phi<0 else "groomLockR"
         line=[]; sides=[]; widths=[]; weights=[]
@@ -518,6 +529,32 @@ def court_groom(stage, name, a, scalp, joints):
                 k=.69*t*t
                 weights.append({"head":1-k,"groomLockL" if direction<0 else "groomLockR":k})
             ribbon(line,sides,widths,weights)
+    # Denser, overlapping locks flow from the part or natural crown
+    # direction. Their tips have groom weights and their roots stay on
+    # the fitted scalp to avoid exposing skin during swings.
+    if not buzz and name != "Zuri":
+        for index in range(72):
+            phi = -1.30 + 2.60 * (index + rng.uniform(.08,.92)) / 72
+            signed = (1 if phi >= part_angle else -1) if tied or icon else hand
+            root = rng.uniform(.23,.53)
+            rise = rng.uniform(.003,.009) * (1.18 if coiled else 1)
+            sweep = signed * rng.uniform(.15,.39)
+            length_fraction = rng.uniform(.35,.51)
+            width = rng.uniform(.0048,.0095)
+            line, sides, widths, bones = [], [], [], []
+            for t in np.linspace(0,1,13):
+                heading = phi + sweep * (t - .5) + .030 * sin(8*t + index) * sin(pi*t)
+                pos, normal = sample(min(.996, root + length_fraction*t), heading)
+                arch = sin(pi*t)**1.12
+                pos += normal * (.0010 + rise*arch)
+                tangent = unit(np.cross([0,1,0],normal))
+                line.append(pos); sides.append(tangent)
+                widths.append(width * (.54 + .46*arch) * (1 - .89*t**3))
+                k = .49*t*t
+                bones.append({"head":1-k,crown_bone(heading):k})
+            ribbon(line,sides,widths,bones)
+            if index % 3 == 0:
+                clumps.lock(line,sides,widths,bones,.18)
     for band in range(6):
         end = .20+.15*band
         count = round(23+54*end)

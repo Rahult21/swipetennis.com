@@ -1209,7 +1209,10 @@ import SwiftUI
       return
     }
     guard var gesture = touchGestures[touch] else { return }
-    // A rally touch belongs to the exchange on which the finger went down.
+    if interactiveRally && engine.demo == nil {
+      gesture.refreshReceivingIntent(in: engine)
+    }
+    // Cancel already committed gestures from the previous exchange.
     if gesture.movementEpoch != engine.contactSerial,
        gesture.intent == .rally || gesture.intent == .reset || engine.canReset(gesture.side) {
       touchGestures.removeValue(forKey: touch)
@@ -1279,7 +1282,7 @@ import SwiftUI
       var side = controlledSide ?? (engine.settings.local && p.y < 11.885 ? 1 : 0)
       if SlicePath.isNetPost(p), let receiver = (0...1).first(where: { (controlledSide == nil || controlledSide == $0) && engine.canChooseShot($0) }) {
         side = receiver
-        touchGestures[touch] = PracticeGesture(side: side, intent: .slice,
+        touchGestures[touch] = PracticeGesture(side: side, intent: .slice, movementEpoch: engine.contactSerial,
           shotEpoch: engine.shotGestureEpoch(side))
         applyTouch(touch)
         continue

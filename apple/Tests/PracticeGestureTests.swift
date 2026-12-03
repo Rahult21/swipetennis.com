@@ -96,7 +96,62 @@ final class PracticeGestureTests: XCTestCase {
       XCTAssertNil(fastOutgoing.update(at: court, screenPoint: Vec(x: 0, y: -140), ended: true, timestamp: 1.29))
       var bent = touch(receiving: true)
       XCTAssertNil(bent.update(at: court, screenPoint: Vec(x: 30, y: 0), timestamp: 1.04))
-      XCTAssertNil(bent.update(at: court, screenPoint: Vec(x: 30, y: -40), ended: true, timestamp: 1.11))
+      XCTAssertEqual(bent.update(at: court, screenPoint: Vec(x: 30, y: -40), ended: true, timestamp: 1.11),
+                     .position(Vec(x: origin.x, y: origin.y + direction*1.4)))
+    }
+  }
+
+  func testShortApproachFlickAndFreshReturnSurviveAcrossContacts() throws {
+    for side in 0...1 {
+      let facing = side == 0 ? 1.0 : -1.0
+      var game = PracticeEngine(settings: .init(local: true))
+      let feet = Vec(x: 4, y: PracticeEngine.net + 6*facing)
+      let swipeEnd = Vec(x: 4, y: feet.y - 0.24*facing)
+      game.phase = .live
+      game.players[side].pos = feet
+      game.players[side].destination = feet
+      game.launch(side, aim: Vec(x: 4, y: PracticeEngine.net-6*facing), kind: .cross)
+      game.flight?.returnedShortBall = true
+      XCTAssertTrue(game.offersSwipeApproach(side))
+      let epoch = game.contactSerial
+      var approach = PracticeGesture(side: side, intent: .reset, movementEpoch: epoch,
+        movementOrigin: feet, allowsApproach: true)
+      XCTAssertNil(approach.update(at: feet, screenPoint: .zero, timestamp: 1))
+      let shortForward = Vec(x: 0, y: -7*facing)
+      let follow = try XCTUnwrap(approach.update(at: swipeEnd, screenPoint: shortForward, ended: true, timestamp: 1.14))
+      XCTAssertEqual(follow, .guidedMove(.approach))
+      game.apply(follow, side: side, movementEpoch: epoch)
+      XCTAssertTrue(game.followingApproach[side])
+
+      var returnTouch = PracticeGesture(side: side, intent: .reset, movementEpoch: epoch, movementOrigin: feet)
+      XCTAssertNil(returnTouch.update(at: feet, screenPoint: .zero, timestamp: 2))
+      game.launch(1-side, aim: feet, kind: .line)
+      game.receiveAtGuide(side)
+      returnTouch.refreshReceivingIntent(in: game)
+      let action = try XCTUnwrap(returnTouch.update(at: swipeEnd, screenPoint: shortForward,
+        ended: true, timestamp: 2.14, playerPosition: feet))
+      XCTAssertEqual(action, .shotSwipe(Vec(x: 0, y: -7)))
+      let command = CupInput(action, shotEpoch: returnTouch.shotEpoch, movementEpoch: returnTouch.movementEpoch)
+      command.apply(to: &game, side: side)
+      XCTAssertEqual(game.players[side].swingStrength, 0)
+      XCTAssertEqual(game.players[side].kind, .line)
+      XCTAssertNotNil(game.flight?.swipeFinishedAt)
+    }
+  }
+
+  func testSmallDirectionalSwipesHaveNoDeadAngles() throws {
+    for degrees in stride(from: 0, to: 360, by: 5) {
+      let angle = Double(degrees)*Double.pi/180
+      let delta = Vec(x: 7*cos(angle), y: 7*sin(angle))
+      XCTAssertNotNil(ShotSwipe.read(delta))
+      for side in 0...1 {
+        let facing = side == 0 ? 1.0 : -1.0
+        var gesture = PracticeGesture(side: side, intent: .rally, shotEpoch: 2,
+                                       movementOrigin: Vec(x: 4, y: 20))
+        _ = gesture.update(at: .zero, screenPoint: .zero, timestamp: 1)
+        XCTAssertEqual(gesture.update(at: delta, screenPoint: Vec(x: delta.x*facing, y: delta.y*facing),
+                                      ended: true, timestamp: 1.13), .shotSwipe(delta))
+      }
     }
   }
 
@@ -395,7 +450,8 @@ final class PracticeGestureTests: XCTestCase {
       XCTAssertEqual(ShotSwipe.read(Vec(x: direction * 40, y: 4)),
         ShotSwipe(kind: .angle, lateral: Int(direction)))
     }
-    XCTAssertNil(ShotSwipe.read(Vec(x: 5, y: 7)))
+    XCTAssertEqual(ShotSwipe.read(Vec(x: 5, y: 7)), ShotSwipe(kind: .lob, lateral: 0))
+    XCTAssertNil(ShotSwipe.read(Vec(x: 2, y: 3)))
   }
 
   func testShotSwipePreservesFootworkAndAimsInChosenDirectionForBothPlayers() {

@@ -16,7 +16,7 @@ TOP = {"Tank", "TankBinding", "Shirt", "SidePanel", "Sleeves", "SleeveEdge",
        "Collar", "CollarEdge", "Placket", "PoloButtons"}
 BOTTOM = {"Shorts", "Skort", "Liner"}
 SKIN = {"Skin", "TankSkin", "CrewSkin"}
-FIT_REVISION = 3
+FIT_REVISION = 4
 
 
 def smooth(start, end, value):
@@ -24,17 +24,19 @@ def smooth(start, end, value):
     return t**3 * (t * (6 * t - 15) + 10)
 
 
-def waist_center(stage, woman):
+def landmarks(stage, woman):
     skeleton = next(UsdSkel.Skeleton(prim) for prim in stage.Traverse()
                     if prim.IsA(UsdSkel.Skeleton))
-    joints = skeleton.GetJointsAttr().Get()
-    waist_index = next(i for i, joint in enumerate(joints) if joint.rsplit("/", 1)[-1] == "waist")
-    waist = np.array(skeleton.GetBindTransformsAttr().Get()[waist_index].ExtractTranslation())
+    bind = skeleton.GetBindTransformsAttr().Get()
+    joints = {joint.rsplit("/", 1)[-1]: np.array(bind[i].ExtractTranslation())
+              for i, joint in enumerate(skeleton.GetJointsAttr().Get())}
+    waist = joints["waist"]
+    leg = np.array([joints[name] for name in ("footR", "shinR", "thighR")]) if woman else None
     # The visible narrowest part of the shirt is just above its waist joint.
     waist[1] += 0.055 if woman else 0.035
     # Center the depth expansion between the abdominal wall and the lumbar curve.
     waist[2] -= 0.040 if woman else 0.045
-    return waist
+    return waist, leg
 
 
 def hem_basis(angle):
@@ -60,7 +62,7 @@ def hem_profile(pieces, center):
     return hem, offsets
 
 
-def deform(points, center, woman, piece, hem, hem_wave):
+def deform(points, center, woman, piece, hem, hem_wave, leg, waistband):
     x, y, z = (points - center).T
     waist = smooth(-0.202, -0.020, y) * (1 - smooth(0.024, 0.155, y))
     torso = (1 - smooth(0.18, 0.24, np.abs(x))) * smooth(-0.23, -0.16, z)
@@ -77,6 +79,31 @@ def deform(points, center, woman, piece, hem, hem_wave):
     hips *= smooth(-0.282, -0.194, y) * (1 - smooth(-0.133, -0.038, y))
     result[:, 0] -= x * hips * (0.082 if woman else 0.064)
     result[:, 2] -= z * hips * (0.125 if woman else 0.096)
+
+    if woman:
+        # Carry the rib cage into a level athletic midriff. The same curved
+        # section shapes the skin and each kit through the low belly and back.
+        lower_torso = torso * smooth(-0.235, -0.132, y) * (1 - smooth(-0.025, 0.084, y))
+        flank = lower_torso * smooth(0.072, 0.164, np.abs(x))
+        result[:, 0] -= x * 0.054 * flank
+        result[:, 2] -= z * 0.12 * lower_torso
+        ribs = torso * smooth(0.074, 0.161, y) * (1 - smooth(0.199, 0.290, y))
+        result[:, 0] -= x * 0.045 * ribs * smooth(0.066, 0.177, np.abs(x))
+        if piece in SKIN | {"Shorts", "Liner"}:
+            # Bring the upper thigh and seat into the hip without shifting
+            # knee joints or shrinking the shoe contact.
+            _, knee, hip = leg
+            axis_x = np.interp(points[:, 1], leg[:, 1], leg[:, 0])
+            axis_z = np.interp(points[:, 1], leg[:, 1], leg[:, 2])
+            upper = smooth(knee[1] - .015, knee[1] + .14, points[:, 1])
+            upper *= 1 - smooth(hip[1] - .065, hip[1] + .075, points[:, 1])
+            inward = np.sign(x) * axis_x * smooth(0.009, 0.068, np.abs(x))
+            result[:, 0] -= (result[:, 0] - inward) * 0.071 * upper
+            result[:, 2] -= (result[:, 2] - axis_z) * 0.089 * upper
+        if piece == "Skort":
+            upper_panel = smooth(-0.348, -0.250, y) * (1 - smooth(-0.126, -0.048, y))
+            result[:, 0] -= x * 0.054 * upper_panel
+            result[:, 2] -= z * 0.064 * upper_panel
 
     # Fabric follows the body near seams. Give the loose panels and hems slight
     # three-dimensional ease so they hang and break like woven sportswear.
@@ -101,6 +128,17 @@ def deform(points, center, woman, piece, hem, hem_wave):
         roll = 0.0026 * np.exp(-((points[:, 1] - hem - 0.018 - edge) / 0.013)**2) * torso
         result[:, 0] += roll * np.tanh(x / 0.085)
         result[:, 2] += roll * np.tanh(z / 0.056)
+        if piece == "Tank" and waistband is not None:
+            # Tuck the bottom inside the shared waist opening. This removes
+            # alternating wedges of tank and skort when the two bend.
+            waist_y, waist_width, waist_depth, waist_z = waistband
+            tuck = 1 - smooth(waist_y + .010, waist_y + .105, points[:, 1])
+            cross = result[:, (0, 2)] - np.array([0.0, waist_z])
+            scale = np.array([waist_width, waist_depth])
+            radius = np.sum(np.abs(cross/scale)**2.55, axis=1)**(1/2.55)
+            inset = (1 - 1/np.maximum(1, radius)) * tuck
+            result[:, 0] -= cross[:, 0] * inset
+            result[:, 2] -= cross[:, 1] * inset
     elif piece in BOTTOM:
         # Ease grows away from the waistband, so its fitted edge and the top
         # stay registered during motion. The lining has its own quiet outline.
@@ -118,11 +156,11 @@ def deform(points, center, woman, piece, hem, hem_wave):
     return result
 
 
-def fit_mesh(mesh, center, woman, top_hems):
+def fit_mesh(mesh, center, woman, top_hems, leg, waistband):
     piece = mesh.GetPrim().GetName()
     points = np.array(mesh.GetPointsAttr().Get(), dtype=np.float64)
     hem, wave = top_hems[piece in {"Tank", "TankBinding"}] if piece in TOP else (float(points[:, 1].min()), None)
-    fitted = deform(points, center, woman, piece, hem, wave)
+    fitted = deform(points, center, woman, piece, hem, wave, leg, waistband)
     if np.array_equal(fitted, points):
         return
 
@@ -136,8 +174,8 @@ def fit_mesh(mesh, center, woman, top_hems):
     # Apply the inverse-transpose of the local deformation to the authored
     # normals, preserving the smooth shading across UV and material splits.
     step = 0.00005
-    derivatives = [(deform(points + step * axis, center, woman, piece, hem, wave)
-                   - deform(points - step * axis, center, woman, piece, hem, wave)) / (2 * step)
+    derivatives = [(deform(points + step * axis, center, woman, piece, hem, wave, leg, waistband)
+                   - deform(points - step * axis, center, woman, piece, hem, wave, leg, waistband)) / (2 * step)
                    for axis in np.eye(3)]
     fitted_normals = sum(normals[:, i, None] * np.cross(derivatives[(i + 1) % 3], derivatives[(i + 2) % 3])
                          for i in range(3))
@@ -153,7 +191,7 @@ def fit_asset(source, destination, woman):
     if revision is not None and revision != FIT_REVISION:
         raise ValueError(f"{source.name} must be rebuilt from the unrefined sculpt.")
     if revision is None:
-        center = waist_center(stage, woman)
+        center, leg = landmarks(stage, woman)
         meshes = {prim.GetName(): UsdGeom.Mesh(prim) for prim in stage.Traverse()
                   if prim.IsA(UsdGeom.Mesh) and prim.GetName() in TOP | BOTTOM | SKIN}
         # The panels and trim are parts of the same garment and share its hem.
@@ -161,8 +199,15 @@ def fit_asset(source, destination, woman):
             True: hem_profile([meshes["Tank"]], center),
             False: hem_profile([meshes["Shirt"], meshes["SidePanel"]], center),
         }
+        waistband = None
+        if woman:
+            skirt = np.array(meshes["Skort"].GetPointsAttr().Get())
+            top = skirt[:, 1].max()
+            seam = skirt[skirt[:, 1] >= top-.016]
+            front, back = seam[:, 2].min(), seam[:, 2].max()
+            waistband = top, .90*np.abs(seam[:, 0]).max(), .86*(back-front)/2, (front+back)/2
         for mesh in meshes.values():
-            fit_mesh(mesh, center, woman, top_hems)
+            fit_mesh(mesh, center, woman, top_hems, leg, waistband)
         rig.SetCustomDataByKey("tourFitRevision", FIT_REVISION)
 
     with TemporaryDirectory() as temporary:
