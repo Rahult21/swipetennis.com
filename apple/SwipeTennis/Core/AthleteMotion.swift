@@ -501,7 +501,6 @@ struct AthleteMotion {
     stanceOffset += footAdjustment
     centre += stanceOffset
     let backhand = swing.stance == .backhand && (swing.style == .groundstroke || swing.style == .lob)
-    let oneHandDrive = backhand && model.oneHandedBackhand && swing.style == .groundstroke && !blocked
     // Choose the base when reading the incoming ball. Keep the lateral
     // outside-leg plant through contact, even after the runner decelerates.
     if elapsed == nil, let arrival, swing.style == .groundstroke {
@@ -830,14 +829,14 @@ struct AthleteMotion {
       let set = ramp(time,-0.79,backhand ? -0.32 : -0.38)
       let reset = 1-ramp(time,0.24,0.58)
       let belt = backhand ? 0.97-0.32*open : 0.98
-      let beltFinish: Float = oneHandDrive ? 0.26 : 0.65
-      let chestFinish: Float = oneHandDrive ? 0.48 : 1.20
+      let beltFinish: Float = 0.65
+      let chestFinish: Float = 1.20
       let ribs = backhand ? Float(1.61) : 1.68
       // The outside knee starts to extend before contact. Let that release
       // lead the belt, with the chest following while the hands are still low.
       let plantDrive = feet.plantedSide == 0 ? 0 : pushOff
       let beltRelease = ramp(time,backhand ? -0.184 : -0.225,backhand ? 0.12 : 0.065)
-      let ribRelease = ramp(time,oneHandDrive ? -0.058 : backhand ? -0.118 : -0.155,oneHandDrive ? 0.215 : backhand ? 0.163 : 0.135)
+      let ribRelease = ramp(time,backhand ? -0.118 : -0.155,backhand ? 0.163 : 0.135)
       hipTurn = handed*set*(belt-(belt+beltFinish)*beltRelease-0.085*plantDrive)*reset
       chestTurn = handed*set*(ribs-(ribs+chestFinish)*ribRelease-(backhand ? 0.065*plantDrive : 0))*reset
     }
@@ -1280,7 +1279,7 @@ struct AthleteMotion {
     } else if swing.style == .groundstroke {
       let ray = strike-centre
       let path = GroundstrokePath(time: time, backhand: backhand,
-        strike: [simd_dot(ray,right),ray.y,simd_dot(ray,forward)], rush: rush, power: activePower == .rally, shoulderHeight:pose[.rightShoulder].y,oneHanded:backhand && model.oneHandedBackhand)
+        strike: [simd_dot(ray,right),ray.y,simd_dot(ray,forward)], rush: rush, power: activePower == .rally, shoulderHeight:pose[.rightShoulder].y)
       strings = centre+relative(path.strings)
       shaft = relative(path.shaft)
     } else if overheadLoad, let measured {
@@ -1339,7 +1338,7 @@ struct AthleteMotion {
       strings += (strike - strings) * lock
       shaft = right * Float(-sin(existing.racketAngle)) + up * Float(cos(existing.racketAngle)) + forward * 0.18
     }
-    if let measured, swing.style == .groundstroke && !blocked && !(backhand && model.oneHandedBackhand) {
+    if let measured, swing.style == .groundstroke && !blocked {
       let palm = pose[.rightShoulder] + relative(measured.hand)*0.64
       let recorded = palm+unit(shaft,fallback:up)*0.49
       let onBall = ramp(time,-0.11,-0.005)*(1-ramp(time,0.004,0.13))
@@ -1362,7 +1361,7 @@ struct AthleteMotion {
       shaft = simd_slerp(simd_quatf(real:1,imag:.zero),simd_quatf(from:followShaft,to:blade),(backhand ? 0.55 : 0.72)*wrap).act(followShaft)
       strings += (palm+shaft*0.49-strings)*((backhand ? 0.65 : 0.84)*wrap)
     }
-    if backhand && swing.style == .groundstroke && !model.oneHandedBackhand && !blocked && (arrival != nil || elapsed != nil) {
+    if backhand && swing.style == .groundstroke && !blocked && (arrival != nil || elapsed != nil) {
       // Carry both hands around the front of the ribs. After contact the
       // chest turns under the arms, so a handle left in its old court lane
       // would pull the hitting elbow straight through the shirt.
@@ -1546,7 +1545,7 @@ struct AthleteMotion {
     let preparedDrive = swing.style == .groundstroke && !blocked && dive == 0 && (arrival != nil || elapsed != nil)
     let armReach: Float = preparedDrive ? 0.615 + 0.035*release : volley && dive == 0 ? 0.60 : 0.66
     let handleToStrings: Float = 0.49
-    let twoHands = backhand && swing.style == .groundstroke && !oneHandDrive && swing.pose.supportHandOnGrip && !saving && !blocked && rest < 0.05
+    let twoHands = backhand && swing.style == .groundstroke && swing.pose.supportHandOnGrip && !saving && !blocked && rest < 0.05
     func makeRoom(at shoulder: BodyJoint, handle: Float) {
       let ray = strings-pose[shoulder], distance = simd_length(ray)
       let extra = distance-armReach-handle
@@ -1585,6 +1584,13 @@ struct AthleteMotion {
     }
     if preparedDrive || swing.style == .serve || volley || slice {
       limitWrist(at:.rightShoulder,handle:handleToStrings,length:volley ? 0.35 : 0.28,minimum:true)
+    }
+    if preparedDrive && !blocked {
+      // Build extension through the ball without locking the elbow or
+      // shifting the actual contact point. The shaft pivots about the strings.
+      let release = ramp(time, -0.10, -0.009) * (1 - ramp(time, 0.062, 0.18))
+      let reach = armReach * (twoHands ? 0.88 : 0.96)
+      limitWrist(at: .rightShoulder, handle: handleToStrings, length: reach * release, minimum: true)
     }
     makeRoom(at:.rightShoulder,handle:handleToStrings)
     if twoHands {
@@ -1655,7 +1661,7 @@ struct AthleteMotion {
     if let measured, !backhand && swing.style != .serve && swing.style != .overhead {
       offHand += (pose[.leftShoulder]+relative(measured.support)*0.62-offHand)*motionWeight*0.65
     }
-    let supportDistance: Float = backhand && !oneHandDrive && (elapsed != nil || arrival != nil) ? 0.095 : 0.20
+    let supportDistance: Float = backhand && (elapsed != nil || arrival != nil) ? 0.095 : 0.20
     if swing.pose.supportHandOnGrip && !saving { offHand = pose[.grip] + shaft*supportDistance }
     if slice && (arrival != nil || elapsed != nil) {
       let release = ramp(time,-0.245,-0.085)*(1-ramp(time,0.22,0.56))
@@ -1729,20 +1735,6 @@ struct AthleteMotion {
       let throat = pose[.grip]+shaft*0.20
       offHand += (throat-offHand)*receiver.readyHands
     }
-    var counterbalance: Float = 0
-    if oneHandDrive && preparedDrive && !saving {
-      // The non-hitting hand helps turn the racket by the throat. Through
-      // impact it opens away from the swing to keep the ribs over the base.
-      let set = ramp(time,-0.71,-0.47)
-      let release = ramp(time,-0.32,-0.047)
-      let finishHold = 1-ramp(time,0.29,0.59)
-      let counter = unit(-shoulders*0.84-chestFront*0.54-up*0.24,fallback:-shoulders)
-      let extendedHand = pose[.leftShoulder]+counter*(0.48+0.12*ramp(time,-0.20,0.13))
-      let throat = pose[.grip]+shaft*supportDistance
-      let trainedHand = throat+(extendedHand-throat)*release
-      offHand += (trainedHand-offHand)*(set*finishHold)
-      counterbalance = set*release*finishHold
-    }
     let freeReach = offHand-pose[.leftShoulder]
     if simd_length_squared(freeReach) > armReach*armReach {
       offHand = pose[.leftShoulder]+unit(freeReach,fallback:forward)*armReach
@@ -1750,12 +1742,12 @@ struct AthleteMotion {
     if let last = freePalm, delta > 0, !twoHands, service == nil {
       let offset = offHand-pose[.leftShoulder]
       let difference = offset-last
-      offHand = pose[.leftShoulder]+last+difference*min(1,(5.6+2.9*counterbalance)*delta/max(0.0001,simd_length(difference)))
+      offHand = pose[.leftShoulder]+last+difference*min(1,5.6*delta/max(0.0001,simd_length(difference)))
     }
     pose[.leftHand] = offHand
-    let onHandle = max(0,1-simd_distance(offHand,pose[.grip]+shaft*supportDistance)/0.10)*(1-counterbalance)
+    let onHandle = max(0,1-simd_distance(offHand,pose[.grip]+shaft*supportDistance)/0.10)
     pose.supportGrip = service == nil && swing.style != .serve && landingBrace == 0 ? onHandle : 0
-    pose.fingerCurl = [0.46+0.42*onHandle+0.06*chaseCarry-0.24*counterbalance,0.88+0.10*drive]
+    pose.fingerCurl = [0.46+0.42*onHandle+0.06*chaseCarry,0.88+0.10*drive]
     if let service {
       let t = Float(service.tossProgress ?? 0)
       pose.fingerCurl.x = 0.44-0.34*ramp(t,0.12,0.42)+0.21*ramp(t,0.60,0.94)
@@ -1844,12 +1836,8 @@ struct AthleteMotion {
       let t = ramp(Float(game.pointResolution?.elapsed ?? 0), 0.12, 0.4)
       pose[.leftHand] += (chest + forward * 0.15 - pose[.leftHand]) * t
     }
-    if counterbalance > 0 {
-      let bend = unit(-up*0.84-chestFront*0.51-shoulders*0.15,fallback:-up)
-      leftPole += (bend-leftPole)*counterbalance
-    }
     pose[.rightElbow] = elbow(1,shoulder:pose[.rightShoulder],palm:pose[.grip],preferred:rightPole,dt:delta,driving:preparedDrive)
-    pose[.leftElbow] = elbow(0,shoulder:pose[.leftShoulder],palm:pose[.leftHand],preferred:leftPole,dt:delta,driving:preparedDrive && !oneHandDrive)
+    pose[.leftElbow] = elbow(0,shoulder:pose[.leftShoulder],palm:pose[.leftHand],preferred:leftPole,dt:delta,driving:preparedDrive)
     carryingPalm = pose[.grip]-pose[.rightShoulder]
     carryingAxis = shaft
     freePalm = pose[.leftHand]-pose[.leftShoulder]

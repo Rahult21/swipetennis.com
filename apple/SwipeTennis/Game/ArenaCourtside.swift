@@ -8,6 +8,8 @@ import UIKit
   private let flags: [(pole: Entity, panels: [Entity])]
   private var windFrame: Int?
   private let scores: [ModelEntity]
+  private let cheerBoards: [ModelEntity]
+  private var cheer: String?
   private let radars: [ModelEntity]
   private let umpireHead: Entity?
   private var headYaw: Float = 0
@@ -33,6 +35,7 @@ import UIKit
       (0...1).compactMap { end in court.findEntity(named: "ad-ticker-\(ad)-\(end)") as? ModelEntity }
     }
     umpireHead = court.findEntity(named:"chair-umpire-head")
+    cheerBoards = (0...1).compactMap { court.findEntity(named:"club-cheer-\($0)") as? ModelEntity }
     scores = (0...1).compactMap { court.findEntity(named:"match-score-\($0)") as? ModelEntity }
     radars = (0...1).compactMap { court.findEntity(named:"ball-radar-\($0)") as? ModelEntity }
   }
@@ -117,6 +120,36 @@ import UIKit
       guard reading != speed else { return }
       speed = reading
       showSpeed(reading)
+    }
+  }
+
+  func showCheer(_ message: String?) {
+    guard cheer != message else { return }
+    cheer = message
+    guard let message else {
+      for board in cheerBoards { board.parent?.isEnabled = false }
+      return
+    }
+    let material = Self.ink(width: 1100, height: 250) { context in
+      Self.fill(context, 0, 0, 1100, 250, Self.board)
+      Self.fill(context, 0, 0, 1100, 7, Self.lime)
+      Self.type("FROM THE CLUB STANDS", 32, 24, 13, 1052, 52, Self.lime, .center)
+      let centered = NSMutableParagraphStyle()
+      centered.alignment = .center
+      centered.lineBreakMode = .byWordWrapping
+      let attributes: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: 46, weight: .bold), .foregroundColor: UIColor.white, .paragraphStyle: centered
+      ]
+      let text = message as NSString
+      let height = text.boundingRect(with: CGSize(width: 1052, height: CGFloat.greatestFiniteMagnitude),
+                                     options: .usesLineFragmentOrigin, attributes: attributes, context: nil).height
+      text.draw(with: CGRect(x: 24, y: 62 + max(0, (174 - height) / 2), width: 1052, height: 174),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes, context: nil)
+      Self.diodeGrid(context, width: 1100, height: 250)
+    }
+    for board in cheerBoards {
+      board.model?.materials = [material]
+      board.parent?.isEnabled = true
     }
   }
 
@@ -254,6 +287,10 @@ import UIKit
       for (ad,offset) in [(0,Float(-9.94)),(1,Float(9.94))] {
         adPanel(stand,at:pos(offset,1.14,-9.68),yaw:yaw,width:9.42,height:2.09,ad:ad,end:end)
       }
+      let fanBoard = panel(stand, at: pos(0, 3.60, -9.68), yaw: yaw, width: 9.65, height: 1.61,
+                           material: .init(color: board), name: "club-cheer-\(end)")
+      fanBoard.findEntity(named: "club-cheer-\(end)")?.isEnabled = true
+      fanBoard.isEnabled = false
       for (ad,offset) in [(2,Float(-8.3)),(3,Float(8.3))] {
         adPanel(stand,at:pos(offset,0.74,-0.70),yaw:yaw-offset*0.045,width:4.7,height:1.39,ad:ad,end:end)
       }

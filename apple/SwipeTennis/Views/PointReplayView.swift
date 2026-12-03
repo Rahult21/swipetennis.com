@@ -68,6 +68,7 @@ private struct ReplayPlayback: View {
   @State private var decision = false
   @State private var looping = false
   @State private var hasStarted = false
+  @State private var spokenGreetings: Set<MatchHandshake.Greeting> = []
   @State private var highlight: Image?
 
   init(review: ReplayReview, clip: PointReplay, broadcast: PointBroadcast, isSmash: Bool, close: @escaping () -> Void) {
@@ -86,7 +87,7 @@ private struct ReplayPlayback: View {
     if looping, let window = clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
     return min(length,elapsed)
   }
-  private func pause() { offset = cursor; anchor = nil }
+  private func pause() { offset = cursor; anchor = nil; Immersion.shared.stopGreeting() }
   private func play() {
     if offset >= length { offset = 0 }
     playbackID += 1; anchor = clock
@@ -251,6 +252,17 @@ private struct ReplayPlayback: View {
       if review.automatic && length <= 0 { close(); return }
       if review.automatic || (!hasStarted && !reduceMotion) { play() }
       hasStarted = true
+    }
+    .task(id: playbackID) {
+      guard review.automatic, let handshake = clip.handshake, anchor != nil else { return }
+      for line in MatchHandshake.Greeting.allCases {
+        let start = shotDuration + handshake.arrival + line.start
+        if cursor > start + 0.25 || spokenGreetings.contains(line) { continue }
+        do { try await Task.sleep(for: .seconds(max(0, start - cursor))) } catch { return }
+        guard !Task.isCancelled, phase == .active, anchor != nil else { return }
+        spokenGreetings.insert(line)
+        Immersion.shared.speakGreeting(line)
+      }
     }
     .task(id: anchor) {
       // The automatic cut back to the match also runs when SwiftUI throttles frame updates.

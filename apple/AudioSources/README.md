@@ -36,3 +36,8 @@ The archived “Come on!” calls are human recordings, trimmed and levelled as 
 The opening question and the two coin faces use the original English recording from [Pronunciation Planet’s “Heads or Tails”](https://www.youtube.com/watch?v=49-1xhbc1JA). The phrase at 4.23–5.41 seconds repeats twice. The three aligned takes isolate the voice from the backing track. The result clips use the first and last words of the same take.
 
 The out call uses the first pronunciation at 2.77–3.42 seconds of [“How to pronounce OUT in American English” by English with Collins Dictionary](https://www.youtube.com/watch?v=-fWiM8A3Rxg). The four game cues are trimmed, levelled mono PCM at 24 kHz.
+
+
+## Score counts
+
+The ten `Count-*.wav` files use the spoken one through ten from the supplied [English numbers video](https://www.youtube.com/watch?v=IU_eBp1UT8Y). The clips isolate individual words from 11.14 to 39.24 seconds, trim the pauses, and use mono PCM at 24 kHz. The existing announcer supplies standard tennis terms and counts outside that range.

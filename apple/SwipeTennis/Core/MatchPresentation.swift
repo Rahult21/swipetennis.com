@@ -203,7 +203,6 @@ enum AthleteModel: String, CaseIterable, Codable {
     }
   }
   var leftHanded: Bool { [.mara,.nico,.tessa,.finn,.remy,.ellis].contains(self) }
-  var oneHandedBackhand: Bool { [.ilan,.nico,.anton,.finn,.tomas,.ellis,.etta,.bea,.tessa,.faye].contains(self) }
   static func roster(localSide: Int, selected: AthleteModel) -> [AthleteModel] {
     // Preserve the original six opponents. The new singles draws pair each
     // additional style with its counterpart from the other half of the tour.
@@ -414,7 +413,7 @@ enum CourtWalk {
 /// Sample the walk on demand so ending a match never has to synthesize a
 /// second recording on the game thread. Distance drives both pace and gait.
 struct MatchHandshake {
-  enum Greeting {
+  enum Greeting: CaseIterable, Hashable {
     case thanks, reply
     var words: String {
       switch self {

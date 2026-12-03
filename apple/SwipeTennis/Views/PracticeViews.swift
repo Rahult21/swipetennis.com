@@ -153,6 +153,10 @@ struct PracticeGameView: View {
     game.phase == .point && !offersReplay && (finishedBreak != game.feedback.id || !game.showsPointResult)
   }
   private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
+  private var returnsToCourt: Bool {
+    startImmediately && game.phase == .finished && game.showsPointResult && highlightFinished
+      && replayReview == nil && !session.paused && !showPointDetails && training == nil && scenePhase == .active
+  }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var leaving = false
@@ -295,7 +299,7 @@ struct PracticeGameView: View {
           } else {
             PointResultOverlay(game: game, onContinue: advance, onDetails: { showPointDetails = true },
               onRetry: retrySeed == nil || game.coach.records.last?.winner != 1 || game.settings.local ? nil : { training = .retry },
-              contact: session.scene.performance.replay.heights[0]?.label,
+              contact: session.scene.performance.replay.heights[0]?.label, quickMatch: startImmediately,
               onReplay: offersReplay ? {
                 replayReview = ReplayReview(clip:session.scene.performance.replay,game:game,stadium:session.scene.stadium)
               } : nil)
@@ -329,6 +333,12 @@ struct PracticeGameView: View {
           }.navigationTitle("Point details").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPointDetails = false } } }
         }.presentationDragIndicator(.visible)
+      }
+      .task(id: returnsToCourt) {
+        guard returnsToCourt else { return }
+        do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        guard !Task.isCancelled, returnsToCourt else { return }
+        advance()
       }
       .onAppear {
         session.scene.announcesScores = true
@@ -395,8 +405,9 @@ struct PracticeGameView: View {
   }
   private func advance() {
     do {
-      if game.settings.clubEncounter != nil && game.phase == .finished {
-        try career.checkpoint(session.scene.engine, owner: owner)
+      if game.phase == .finished && (startImmediately || game.settings.clubEncounter != nil) {
+        try persistCheckpoint(duringPlay: false)
+        leaving = true
         session.scene.discardReplay()
         dismiss()
         return
@@ -681,6 +692,7 @@ struct PointResultOverlay: View {
   let onDetails: () -> Void
   var onRetry: (() -> Void)? = nil
   var contact: String?
+  var quickMatch = false
   var onReplay: (() -> Void)? = nil
   var body: some View {
     GeometryReader { geometry in
@@ -698,7 +710,7 @@ struct PointResultOverlay: View {
   }
   private func card(compact: Bool, landscape: Bool) -> some View {
     PointResultCard(game: game, compact: compact, landscape: landscape,
-      onContinue: onContinue, onDetails: onDetails, onRetry:onRetry, contact:contact, onReplay: onReplay)
+      onContinue: onContinue, onDetails: onDetails, onRetry:onRetry, contact:contact, quickMatch:quickMatch, onReplay: onReplay)
   }
 }
 
@@ -712,10 +724,13 @@ struct PointResultCard: View {
   let onDetails: () -> Void
   var onRetry: (() -> Void)? = nil
   var contact: String?
+  var quickMatch = false
   var onReplay: (() -> Void)? = nil
   private var rows: [CoachPointSummary] { CoachPointSummary.rows(for: game.coach.events) }
   private var nextTitle: String {
-    game.phase == .finished ? (game.settings.clubEncounter == nil ? "Play again" : "Career recap") : game.scoring.lastAward == .game ? "Next game" : "Next point"
+    guard game.phase == .finished else { return game.scoring.lastAward == .game ? "Next game" : "Next point" }
+    if quickMatch { return "Return to Court" }
+    return game.settings.clubEncounter == nil ? "Play again" : "Career recap"
   }
   var body: some View {
     VStack(spacing: compact ? 10 : 14) {

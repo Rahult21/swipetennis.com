@@ -125,12 +125,14 @@ struct CourtScoreCall: Equatable {
   let server: Int
   let words: [String]
   let gameScore: Bool
+  let numeric: Bool
   let deuce: Bool
 
   init(_ score: PracticeScore) {
     server = score.server
     let gameScore = score.format == .tennis && (score.lastAward == .game || score.lastAward == .set)
     self.gameScore = gameScore
+    numeric = gameScore || score.format == .tiebreak
     deuce = score.deuce
     words = (0...1).map { side in
       if score.format == .tiebreak { return Self.number(score.points[side]) }

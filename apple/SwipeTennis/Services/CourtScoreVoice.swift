@@ -3,6 +3,7 @@ import AVFoundation
 @MainActor final class CourtScoreVoice: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
   private enum Cue {
     case voice(String)
+    case count(String)
     case recording(URL, fallback: String)
   }
 
@@ -24,9 +25,13 @@ import AVFoundation
       if call.gameScore { pending.append(.voice("Games.")) }
       for side in call.order {
         pending.append(side == localSide ? .recording(recording, fallback: names[side]) : .voice(names[side]))
-        pending.append(.voice(call.words[side] + "."))
+        pending.append(call.numeric ? .count(call.words[side]) : .voice(call.words[side] + "."))
       }
       if call.deuce { pending.append(.voice("Deuce.")) }
+    } else if call.numeric {
+      if call.gameScore { pending.append(.voice("Games.")) }
+      pending.append(.count(call.words[call.server]))
+      pending.append(call.words[0] == call.words[1] ? .voice("all.") : .count(call.words[1 - call.server]))
     } else {
       pending = [.voice(call.unnamed)]
     }
@@ -46,14 +51,20 @@ import AVFoundation
     switch pending.removeFirst() {
     case .voice(let text):
       say(text)
+    case .count(let word):
+      play(Bundle.main.url(forResource: "Count-" + word, withExtension: "wav"), fallback: word)
     case .recording(let url, let fallback):
-      if let clip = try? AVAudioPlayer(contentsOf: url) {
-        clip.delegate = self
-        clip.volume = volume
-        if clip.play() { player = clip; return }
-      }
-      say(fallback)
+      play(url, fallback: fallback)
     }
+  }
+
+  private func play(_ url: URL?, fallback: String) {
+    if let url, let clip = try? AVAudioPlayer(contentsOf: url) {
+      clip.delegate = self
+      clip.volume = volume
+      if clip.play() { player = clip; return }
+    }
+    say(fallback)
   }
 
   private func say(_ text: String) {

@@ -9,7 +9,15 @@ export function displayName(value) {
 export function division(points) {
   return points < 4 ? 'Challenger' : points < 7 ? 'Tour' : 'Masters';
 }
-export const matchSocket = /^\/matches\/(quarter-[1-4]|semi-[12]|round-[1-3]-[12]|final|bronze)\/socket$/;
+export const matchSocket = /^\/matches\/(quarter-[1-4]|semi-[12]|round-[1-3]-[12]|final|bronze)\/(socket|watch)$/;
+export function cheerText(value) {
+  if (typeof value !== 'string') throw cupError(400, 'Enter a cheer of up to 10 words.');
+  const text = value.normalize('NFKC').replace(/\s+/gu, ' ').trim();
+  if (!text || [...text].length > 100 || text.split(' ').length > 10 || /[\p{C}<>]/u.test(text)) {
+    throw cupError(400, 'Enter a cheer with up to 10 words and 100 characters.');
+  }
+  return text;
+}
 export function tournamentFormat(size, format) {
   if (format == null) return undefined; // A saved or older draw keeps its original bracket.
   if (size !== 4 || !['elimination', 'roundRobin'].includes(format)) {

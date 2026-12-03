@@ -11,6 +11,7 @@ import UIKit
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var hapticEngine: CHHapticEngine?
   private var speech: AVSpeechSynthesizer?
+  private var greetingVoice: AVSpeechSynthesizer?
   private let scoreVoice = CourtScoreVoice()
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
@@ -167,6 +168,20 @@ import UIKit
                         localSide: localSide, recording: LocalPlayerMedia.shared.nameRecording, volume: volume)
   }
 
+  func speakGreeting(_ line: MatchHandshake.Greeting) {
+    guard soundEnabled, volume > 0 else { return }
+    stopGreeting()
+    let voice = greetingVoice ?? AVSpeechSynthesizer()
+    greetingVoice = voice
+    let words = AVSpeechUtterance(string: line.words)
+    words.voice = AVSpeechSynthesisVoice(language: "en-US")
+    words.volume = volume
+    words.rate = 0.51
+    voice.speak(words)
+  }
+
+  func stopGreeting() { greetingVoice?.stopSpeaking(at: .immediate) }
+
   func startMotion() {
     guard motion.isDeviceMotionAvailable else { return }
     neutral = nil
@@ -192,6 +207,7 @@ import UIKit
     finishRally()
     speech?.stopSpeaking(at:.immediate)
     scoreVoice.stop()
+    stopGreeting()
     lastOvation = nil
     playback.queue.async { [playback] in playback.stop() }
   }

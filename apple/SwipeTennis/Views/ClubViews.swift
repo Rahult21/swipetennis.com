@@ -554,8 +554,12 @@ private struct ClubCupSheet: View {
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
       .task(id: code) {
         cups.error = nil
-        await cups.join(account, text: code, name: account.displayName)
-        ready = cups.selected?.code == code && cups.error == nil
+        if let cup = await cups.openDraw(account, code: code) {
+          if cup.isLobby && cup.player(account.identity?.userID) == nil {
+            await cups.join(account, text: code, name: account.displayName)
+          }
+          ready = cups.selected?.code == code && cups.error == nil
+        }
       }
     }
   }

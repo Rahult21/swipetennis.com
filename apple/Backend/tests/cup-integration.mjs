@@ -23,8 +23,8 @@ async function api(path, account = accounts[0], body, status = 200, method = bod
     body: body === undefined ? undefined : JSON.stringify(body)});
   const result = await response.json(); assert.equal(response.status, status, JSON.stringify(result)); return result;
 }
-async function connect(cup, match, account) {
-  const url = new URL(`cups/${cup.code}/matches/${match.id}/socket`, origin); url.protocol = 'ws:';
+async function connect(cup, match, account, endpoint = 'socket') {
+  const url = new URL(`cups/${cup.code}/matches/${match.id}/${endpoint}`, origin); url.protocol = 'ws:';
   const ws = new WebSocket(url, {headers: {Authorization: `Bearer ${account.token}`}});
   const queue = [], waiting = [];
   ws.on('message', data => {
@@ -47,7 +47,7 @@ function state(score, local, phase = 'point') {
   return {players: [{pos: {x: 4, y: 24}}, {pos: {x: 4, y: 0}}], settings: {tournament: true, local},
     scoring: {format: 'Tiebreak', points: score}, phase};
 }
-async function play(cup, match, loserPoints = 0) {
+async function play(cup, match, loserPoints = 0, spectator) {
   const players = match.playerIDs.map(id => accounts.find(a => a.id === id)).filter(Boolean);
   const clients = [];
   for (const account of players) clients.push(await connect(cup, match, account));
@@ -70,6 +70,18 @@ async function play(cup, match, loserPoints = 0) {
     host.send({type:'snapshot',snapshot:state([1,0],true)});
     assert.match((await host.receive('error')).message,/advance/);
   }
+  let watcher;
+  if (spectator) {
+    await assert.rejects(connect(cup, match, host.account, 'watch'), /403/);
+    await assert.rejects(connect(cup, match, accounts[4], 'watch'), /404/);
+    watcher = await connect(cup, match, spectator, 'watch');
+    assert.equal(watcher.welcome.authority, false);
+    await watcher.receive('presence', value => value.ready);
+    watcher.send({type:'input',input:{kind:'tap',point:{x:4,y:24}}});
+    assert.match((await watcher.receive('error')).message, /cannot control/);
+    watcher.send({type:'cheer',point:0,text:'Go!'});
+    assert.match((await watcher.receive('error')).message, /between points/);
+  }
   let total = 0;
   for (let score = 1; score <= 7; score++) {
     if (score === 7) {
@@ -82,6 +94,21 @@ async function play(cup, match, loserPoints = 0) {
     await advance(total++);
     host.send({type: 'snapshot', snapshot: state([score, score === 7 ? loserPoints : 0], clients.length === 2, score === 7 ? 'finished' : 'point')});
     if (guest) await guest.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
+    if (watcher) await watcher.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
+    if (watcher && score === 1) {
+      watcher.send({type:'cheer',point:1,text:'One two three four five six seven eight nine ten eleven'});
+      assert.match((await watcher.receive('error')).message, /10 words/);
+      watcher.send({type:'cheer',point:1,text:'  What   a point!  '});
+      const cheer = {type:'cheer',point:1,text:'What a point!'};
+      assert.deepEqual(await host.receive('cheer'), cheer);
+      if (guest) assert.deepEqual(await guest.receive('cheer'), cheer);
+      assert.deepEqual(await watcher.receive('cheer'), cheer);
+      assert.equal((await watcher.receive('cheer-sent')).point, 1);
+      watcher.ws.close();
+      watcher = await connect(cup, match, spectator, 'watch');
+      watcher.send({type:'cheer',point:1,text:'Again!'});
+      assert.match((await watcher.receive('error')).message, /one cheer/);
+    }
     // Every point is checkpointed, including the one used for reconnection.
     if (score === 3 && guest) {
       guest.ws.close();
@@ -94,6 +121,7 @@ async function play(cup, match, loserPoints = 0) {
     }
   }
   const result = (await host.receive('cup', value => value.cup.matches.find(m => m.id === match.id)?.status === 'complete')).cup;
+  watcher?.ws.close();
   for (const client of clients) client.ws.close();
   return result;
 }
@@ -149,15 +177,22 @@ try {
   const club = (await api('clubs',accounts[0],{name:'Net Rush',city:'Portland',state:'Oregon',country:'US',visibility:'public'})).id;
   await api(`clubs/${club}/request`,accounts[1],{});
   await api(`clubs/${club}/decision`,accounts[0],{player:accounts[1].id,accept:true});
+  await api(`clubs/${club}/request`,accounts[2],{});
+  await api(`clubs/${club}/decision`,accounts[0],{player:accounts[2].id,accept:true});
   let clubCup = await api(`clubs/${club}/draw`,accounts[0],{title:'Club Classic',size:4,requestID:randomUUID()});
   await api(`cups/${clubCup.code}/start`,accounts[0],{},409);
   await api(`cups/${clubCup.code}/join`,accounts[1],{});
   await api(`cups/${clubCup.code}/ready`,accounts[1],{ready:true});
   clubCup = await api(`cups/${clubCup.code}/start`,accounts[0],{});
   assert.equal(clubCup.participants.filter(p=>p.kind==='bot').length,2);
-  for (const game of clubCup.matches.filter(game=>game.authorityID)) clubCup = await play(clubCup,game);
+  const visibleDraw = await api(`cups/${clubCup.code}`, accounts[2]);
+  assert.equal(visibleDraw.code, clubCup.code);
+  assert(!visibleDraw.participants.some(p => p.id === accounts[2].id));
+  await api(`cups/${clubCup.code}`, accounts[4], undefined, 404);
+  await assert.rejects(connect(clubCup, clubCup.matches.find(game=>game.authorityID), accounts[2], 'watch'), /409/);
+  for (const game of clubCup.matches.filter(game=>game.authorityID)) clubCup = await play(clubCup,game,0,accounts[2]);
   const clubFinal = clubCup.matches.find(game=>game.id==='final');
-  if (clubFinal.status!=='complete') clubCup = await play(clubCup,clubFinal);
+  if (clubFinal.status!=='complete') clubCup = await play(clubCup,clubFinal,0,accounts[2]);
   const standings = await api(`clubs/${club}`,accounts[0]);
   assert.equal(standings.history.matches.length,3);
   assert.equal(standings.board.wins[0].wins,1);
@@ -205,7 +240,7 @@ try {
   await api('me', accounts[0], undefined, 200, 'DELETE');
   const anonymized = await api(`cups/${cup.code}`, accounts[1]);
   assert.equal(anonymized.participants.find(p => p.id === accounts[0].id).name, 'Deleted player');
-  console.log('PASS: round robin and medal matches, STR matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, STR 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
+  console.log('PASS: club-only read-only live spectating and point-end cheers, round robin and medal matches, STR matchmaking and rematches, weekly eight-player cup, permanent trophies, rivals, club tournament history, score consent, four-human and bot cups, STR 4t initialization, human-only rating changes and W/L stats, bot exclusion, invite authorization, readiness, capacity, fixed bot level, live input relay, snapshot ownership, reconnect checkpoints, semifinals/finals, result persistence and account deletion.');
 } finally {
   for (const client of sockets) client.ws.terminate();
   for (const account of accounts.slice(1)) await api('me', account, undefined, 200, 'DELETE').catch(() => {});

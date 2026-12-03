@@ -5,7 +5,7 @@ import simd
 struct GroundstrokePath {
   let strings, shaft: CourtPoint3D
 
-  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45, oneHanded: Bool = false) {
+  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45) {
     let s: Float = backhand ? -1 : 1
     let low = max(0,min(1,(1.10-strike.y)/0.85))
     func ease(_ t: Float, _ a: Float, _ b: Float) -> Float {
@@ -24,7 +24,7 @@ struct GroundstrokePath {
     let lag: CourtPoint3D = backhand ? [-0.52,-0.33,-0.78] : [0.48,-0.55,-0.78]
     let face = simd_normalize(CourtPoint3D(s*(0.40+0.57*room),0.20-1.14*low,0.48-0.16*room))
     let lift: CourtPoint3D = [s*0.75,0.12+0.18*(1-low),0.67]
-    let wrap: CourtPoint3D = oneHanded ? [0.27,0.90,-0.12] : backhand ? [0.59,0.55,-0.64] : [-0.54,0.20,-0.81]
+    let wrap: CourtPoint3D = backhand ? [0.59,0.55,-0.64] : [-0.54,0.20,-0.81]
     let settle: CourtPoint3D = backhand ? [0.39,0.72,-0.54] : [-0.50,-0.16,-0.85]
     let setTime: Float = backhand ? -0.32 : -0.265
     let lagTime: Float = backhand ? -0.12 : -0.103
@@ -52,8 +52,8 @@ struct GroundstrokePath {
     let drop = CourtPoint3D(s*(backhand ? 0.41 : 0.54),max(0.77,min(1.36,strike.y+0.14)),
       (backhand ? -0.19 : -0.42)+0.10*rush)
     let contact = strike-face*0.49
-    let extensionPoint = oneHanded ? contact+CourtPoint3D(0.12,0.17,0.30) : contact+CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21)
-    let finish = oneHanded ? CourtPoint3D(0.49,1.72,0.39) : CourtPoint3D(-s*(backhand ? 0.32 : 0.29),backhand ? 1.66 : 1.70,0.19)
+    let extensionPoint = contact+CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21)
+    let finish = CourtPoint3D(-s*(backhand ? 0.32 : 0.29),backhand ? 1.66 : 1.70,0.19)
     let carry = finish+CourtPoint3D(-s*0.025,-0.035,-0.10)
     let setVelocity = backhand ? CourtPoint3D(-0.26,-0.38,-0.56) : CourtPoint3D(0.64,-0.64,-0.60)
     let dropVelocity = CourtPoint3D(-s*0.14,-0.10,1.45)

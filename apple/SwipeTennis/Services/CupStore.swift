@@ -39,6 +39,20 @@ import SwiftUI
     await perform(account, path: "cups", payload: fields)
     if error == nil { requestID = UUID().uuidString }
   }
+  func openDraw(_ account: CoachAccountStore, code: String, select: Bool = true) async -> QuickCup? {
+    guard let owner = account.identity?.userID else { return nil }
+    do {
+      let cup: QuickCup = try await account.request("cups/\(code)", authenticated: true)
+      guard account.identity?.userID == owner, !Task.isCancelled else { return nil }
+      update(cup)
+      if select { selectedCode = cup.code }
+      error = nil
+      return cup
+    } catch {
+      if !Task.isCancelled { self.error = error.localizedDescription }
+      return nil
+    }
+  }
   func join(_ account: CoachAccountStore, text: String, name: String) async {
     guard let code = QuickCup.inviteCode(from: text) else { error = "Enter an eight-character cup code or a SwipeTennis invite link."; return }
     await perform(account, path: "cups/\(code)/join", payload: ["name": name, "avatar": AthleteModel.selected.rawValue])
@@ -80,6 +94,7 @@ private struct CupMessage: Decodable {
   var deadline: Double?
   var point: Int?
   var message: String?
+  var text: String?
 }
 
 @MainActor final class CupMatchSession: ObservableObject {
@@ -91,7 +106,9 @@ private struct CupMessage: Decodable {
   @Published private(set) var result: CupMatch?
   @Published private(set) var error: String?
   @Published private(set) var reconnectDeadline: Date?
+  @Published private(set) var sentCheerForPoint: Int?
   let scene: TennisScene
+  let watching: Bool
   let side: Int
   let isAuthority: Bool
   let cupCode: String
@@ -138,15 +155,17 @@ private struct CupMessage: Decodable {
   private var sending = false
   private var lastAimSent = Date.distantPast
 
-  init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void) {
-    self.identity = identity; self.onCup = onCup
+  init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, watching: Bool = false, onCup: @escaping (QuickCup) -> Void) {
+    self.identity = identity; self.onCup = onCup; self.watching = watching
     cupCode = cup.code; matchID = match.id
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
-    isAuthority = match.authorityID == identity.userID
+    isAuthority = !watching && match.authorityID == identity.userID
     var engine = cup.engine(for: match)
     if isAuthority && engine.settings.local { engine.legacyGuestServe = true }
     var roster = AthleteModel.roster(localSide: side, selected: .selected)
-    if let opponent = cup.player(match.playerIDs[1-side]), let model = cup.avatar(for: opponent) {
+    if watching {
+      roster = match.playerIDs.enumerated().map { index, id in cup.player(id).flatMap { cup.avatar(for: $0) } ?? (index == 0 ? .woman : .man) }
+    } else if let opponent = cup.player(match.playerIDs[1-side]), let model = cup.avatar(for: opponent) {
       roster[1-side] = model
       if opponent.isBot { engine.settings.opponentSpecialty = model.playStyle }
     }
@@ -154,7 +173,8 @@ private struct CupMessage: Decodable {
     game = engine
     scene = TennisScene(settings: engine.settings)
     scene.engine = engine; scene.controlledSide = side; scene.perspectiveSide = side
-    scene.announcesScores = true
+    scene.announcesScores = !watching
+    scene.spectating = watching
     scene.isReplica = !isAuthority; scene.suspended = true
     scene.resetRallyPresentation()
     scene.publish = { [weak self] engine in self?.game = engine }
@@ -169,7 +189,8 @@ private struct CupMessage: Decodable {
       var url = URLComponents(url: base, resolvingAgainstBaseURL: true) else {
       error = "The cup service is not configured."; return
     }
-    url.scheme = CupAPI.localTestURL != nil ? "ws" : "wss"; url.path += "cups/\(cupCode)/matches/\(matchID)/socket"
+    url.scheme = CupAPI.localTestURL != nil ? "ws" : "wss"
+    url.path += "cups/\(cupCode)/matches/\(matchID)/" + (watching ? "watch" : "socket")
     guard let socketURL = url.url else { return }
     var request = URLRequest(url: socketURL)
     request.setValue("Bearer \(identity.token)", forHTTPHeaderField: "Authorization")
@@ -235,13 +256,24 @@ private struct CupMessage: Decodable {
       ready = message.ready == true && result == nil
       reconnectDeadline = message.deadline.map { Date(timeIntervalSince1970: $0 / 1000) }
       scene.suspended = !ready; scene.resetClock()
-      connection = ready ? "Connected" : "Waiting for your opponent…"
-      if ready { announceTossControls(); sendSnapshot(scene.engine) }
+      connection = ready ? (watching ? "Live match" : "Connected")
+        : (watching ? "Waiting for players…" : "Waiting for your opponent…")
+      if ready && !watching { announceTossControls(); sendSnapshot(scene.engine) }
     case "snapshot":
       if !isAuthority, let snapshot = message.snapshot {
-        if snapshot.phase != .point && snapshot.phase != .ready { waitingForNext = false }
+        if snapshot.phase != .point && snapshot.phase != .ready {
+          waitingForNext = false
+          if snapshot.phase != .finished { scene.setCheer(nil) }
+        }
         scene.receiveCupSnapshot(snapshot)
       }
+    case "cheer":
+      if message.point == scene.engine.scoring.points.reduce(0, +),
+         [.point, .finished].contains(scene.engine.phase), let text = message.text {
+        scene.setCheer(text)
+      }
+    case "cheer-sent":
+      sentCheerForPoint = message.point
     case "input":
       if isAuthority, ready, let input = message.input, let side = message.side, side != self.side {
         if input.kind == CupInput.tossCapability {
@@ -267,6 +299,7 @@ private struct CupMessage: Decodable {
         if scene.engine.phase == .ready {
           scene.engine.beginCoinToss(guestDefers:scene.engine.settings.local && !guestHasTossControls)
         }
+        scene.setCheer(nil)
         scene.engine.start(); scene.resetRallyPresentation(); scene.resetClock()
         game = scene.engine; sendSnapshot(scene.engine)
       }
@@ -274,8 +307,17 @@ private struct CupMessage: Decodable {
     default: break
     }
   }
+  var canCheer: Bool {
+    let point = game.scoring.points.reduce(0, +)
+    return watching && connected && point > 0 && sentCheerForPoint != point && [.point, .finished].contains(game.phase)
+  }
+  func sendCheer(_ text: String) {
+    guard canCheer else { return }
+    error = nil
+    send(["type": "cheer", "point": game.scoring.points.reduce(0, +), "text": text])
+  }
   func input(_ input: CupInput) {
-    guard ready, result == nil else { return }
+    guard !watching, ready, result == nil else { return }
     if !isAuthority, input.kind == "serveAim", input.finished == false {
       guard Date().timeIntervalSince(lastAimSent) >= 1 / 30 else { return }
       lastAimSent = Date()
@@ -303,7 +345,7 @@ private struct CupMessage: Decodable {
     }
   }
   func next() {
-    guard ready, result == nil else { return }
+    guard !watching, ready, result == nil else { return }
     waitingForNext = true
     // The room relays inputs in socket order. Older guests only send "next".
     announceTossControls()

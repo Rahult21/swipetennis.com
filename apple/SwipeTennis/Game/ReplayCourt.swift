@@ -595,6 +595,7 @@ enum ReplayAngle: String, CaseIterable {
       for dz: Float in [-0.82,0.82] { box([11.8,0.22,z+dz],[0.46,0.44,0.085],wall) }
     }
     ArenaCourtside.build(scenery:scenery,ends:ends)
+    ArenaPromenade.build(in: scenery, venue: venue)
     if let grove = Self.grove(night:night) { scenery.addChild(grove) }
   }
 
@@ -637,6 +638,8 @@ enum ReplayAngle: String, CaseIterable {
   private var previousIntro: Float = 0
   private var previousAspect: Float = 0
   private var previousDraw = 0.0
+  func showCheer(_ message: String?) { courtside?.showCheer(message) }
+
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
 
   func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, reduceMotion: Bool) {

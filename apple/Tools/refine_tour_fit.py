@@ -16,7 +16,7 @@ TOP = {"Tank", "TankBinding", "Shirt", "SidePanel", "Sleeves", "SleeveEdge",
        "Collar", "CollarEdge", "Placket", "PoloButtons"}
 BOTTOM = {"Shorts", "Skort", "Liner"}
 SKIN = {"Skin", "TankSkin", "CrewSkin"}
-FIT_REVISION = 2
+FIT_REVISION = 3
 
 
 def smooth(start, end, value):
@@ -37,7 +37,30 @@ def waist_center(stage, woman):
     return waist
 
 
-def deform(points, center, woman, piece, hem):
+def hem_basis(angle):
+    return np.stack((np.sin(angle), np.cos(angle), np.sin(2 * angle), np.cos(2 * angle)), axis=-1)
+
+
+def hem_profile(pieces, center):
+    """Fit the long waves in the sewn lower edge, ignoring individual folds."""
+    points = np.concatenate([np.array(mesh.GetPointsAttr().Get()) for mesh in pieces])
+    x, y, z = (points - center).T
+    hem = float(points[:, 1].min())
+    angle = np.arctan2(z, x)
+    stations = np.linspace(-np.pi, np.pi, 32, endpoint=False)
+    samples = []
+    for station in stations:
+        radial = np.abs(np.arctan2(np.sin(angle - station), np.cos(angle - station)))
+        edge = y[(radial < .23) & (points[:, 1] < hem + .09)]
+        samples.append(np.min(edge) if len(edge) else np.nan)
+    samples = np.array(samples)
+    available = np.isfinite(samples)
+    target = np.median(samples[available])
+    offsets, *_ = np.linalg.lstsq(hem_basis(stations[available]), samples[available] - target, rcond=None)
+    return hem, offsets
+
+
+def deform(points, center, woman, piece, hem, hem_wave):
     x, y, z = (points - center).T
     waist = smooth(-0.202, -0.020, y) * (1 - smooth(0.024, 0.155, y))
     torso = (1 - smooth(0.18, 0.24, np.abs(x))) * smooth(-0.23, -0.16, z)
@@ -70,9 +93,14 @@ def deform(points, center, woman, piece, hem):
         outer_tail = hips * smooth(0.07, 0.15, np.abs(x))
         result[:, 0] -= 0.037 * x * outer_tail
         result[:, 2] -= 0.026 * z * hips
-        # A slight curved hem offsets the edge across the front and back.
-        result[:, 1] += (1 - smooth(hem + 0.014, hem + 0.065, points[:, 1])) * torso * (
-            0.004 * np.tanh(z / 0.05) - 0.002 * np.cos(18 * x))
+        # Smooth the low edge around the whole garment, with a small rolled
+        # seam at the edge and ease away from it to form actual fabric folds.
+        sewn_edge = (1 - smooth(hem + 0.025, hem + 0.105, points[:, 1])) * torso
+        edge = hem_basis(np.arctan2(z, x)) @ hem_wave
+        result[:, 1] -= sewn_edge * np.clip(edge, -0.036, 0.036)
+        roll = 0.0026 * np.exp(-((points[:, 1] - hem - 0.018 - edge) / 0.013)**2) * torso
+        result[:, 0] += roll * np.tanh(x / 0.085)
+        result[:, 2] += roll * np.tanh(z / 0.056)
     elif piece in BOTTOM:
         # Ease grows away from the waistband, so its fitted edge and the top
         # stay registered during motion. The lining has its own quiet outline.
@@ -93,8 +121,8 @@ def deform(points, center, woman, piece, hem):
 def fit_mesh(mesh, center, woman, top_hems):
     piece = mesh.GetPrim().GetName()
     points = np.array(mesh.GetPointsAttr().Get(), dtype=np.float64)
-    hem = top_hems[piece in {"Tank", "TankBinding"}] if piece in TOP else float(points[:, 1].min())
-    fitted = deform(points, center, woman, piece, hem)
+    hem, wave = top_hems[piece in {"Tank", "TankBinding"}] if piece in TOP else (float(points[:, 1].min()), None)
+    fitted = deform(points, center, woman, piece, hem, wave)
     if np.array_equal(fitted, points):
         return
 
@@ -108,8 +136,8 @@ def fit_mesh(mesh, center, woman, top_hems):
     # Apply the inverse-transpose of the local deformation to the authored
     # normals, preserving the smooth shading across UV and material splits.
     step = 0.00005
-    derivatives = [(deform(points + step * axis, center, woman, piece, hem)
-                   - deform(points - step * axis, center, woman, piece, hem)) / (2 * step)
+    derivatives = [(deform(points + step * axis, center, woman, piece, hem, wave)
+                   - deform(points - step * axis, center, woman, piece, hem, wave)) / (2 * step)
                    for axis in np.eye(3)]
     fitted_normals = sum(normals[:, i, None] * np.cross(derivatives[(i + 1) % 3], derivatives[(i + 2) % 3])
                          for i in range(3))
@@ -130,9 +158,8 @@ def fit_asset(source, destination, woman):
                   if prim.IsA(UsdGeom.Mesh) and prim.GetName() in TOP | BOTTOM | SKIN}
         # The panels and trim are parts of the same garment and share its hem.
         top_hems = {
-            True: min(p[1] for p in meshes["Tank"].GetPointsAttr().Get()),
-            False: min(p[1] for name in ("Shirt", "SidePanel")
-                       for p in meshes[name].GetPointsAttr().Get()),
+            True: hem_profile([meshes["Tank"]], center),
+            False: hem_profile([meshes["Shirt"], meshes["SidePanel"]], center),
         }
         for mesh in meshes.values():
             fit_mesh(mesh, center, woman, top_hems)

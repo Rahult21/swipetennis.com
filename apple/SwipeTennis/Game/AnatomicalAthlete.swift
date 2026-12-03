@@ -409,7 +409,8 @@ import UIKit
       ? kit.customFace.flatMap(customTexture) : nil
     mat.baseColor = .init(tint:color,texture:skinAtlas ?? image.flatMap(texture))
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge","Placket"].contains(name) { mat.faceCulling = .none }
-    if ["Shirt","SidePanel","Sleeves","Shorts","Liner"].contains(name), let normal = texture("CourtKitNormal.jpg") {
+    if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Skort","Liner"].contains(name),
+       let normal = texture("TourWeaveNormal.png") {
       mat.normal = .init(texture:normal)
     }
     if ["Shirt","SidePanel","Sleeves","Skort","Shorts","Liner"].contains(name) {
@@ -1030,7 +1031,7 @@ import UIKit
       // Convert the court offset into the rotating parent bone's local space.
       let across = wind*(seam.hem ? (wearsSkort ? 0.55 : 0.39) : 0.18)
       let billow = outward*(lee*0.57+abs(flutter)*0.10)
-      let lift = up*(simd_length(wind)*0.13+flutter*0.11)
+      let lift = up*(simd_length(wind)*0.085+flutter*0.067)
       let offset = across+(billow+lift)*(seam.hem ? 1 : 0.42)
       let parent = transforms[seam.parent]
       let lever = parent.translation*modelScale-hip

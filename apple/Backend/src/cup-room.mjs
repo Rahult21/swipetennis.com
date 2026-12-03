@@ -1,4 +1,4 @@
-import {completedScore, cupError, matchSocket, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
+import {completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
 
@@ -69,7 +69,35 @@ export class CupRoom {
       this.cup.participants.some(p => p.id === this.cup.championID && p.kind === 'human');
   }
   humans(game) { return game.playerIDs.filter(id => this.cup.participants.find(p => p.id === id)?.kind === 'human'); }
-  connected(game) { return new Set(this.sockets(game.id).map(ws => ws.deserializeAttachment().userID)); }
+  connected(game) {
+    return new Set(this.sockets(game.id).map(ws => ws.deserializeAttachment())
+      .filter(meta => !meta.watching).map(meta => meta.userID));
+  }
+  async canWatch(userID) {
+    return this.cup.clubID && this.cup.size !== 2 && !!await this.env.DB.prepare(
+      'SELECT 1 FROM club_members WHERE club_id=? AND user_id=?'
+    ).bind(this.cup.clubID, userID).first();
+  }
+  async cheer(ws, meta, game, message) {
+    if (!meta.watching || !await this.canWatch(meta.userID)) throw cupError(403, 'Only club spectators can send cheers.');
+    const state = game.snapshot;
+    const point = game.score?.reduce((a, b) => a + b, 0);
+    const resultOpen = game.reason === 'played' && Date.now() - (game.completedAt ?? 0) <= 8000;
+    if (!point || message.point !== point || (state?.phase !== 'point' && !resultOpen)
+        || (this.cup.status !== 'playing' && !resultOpen)) {
+      throw cupError(409, 'Send your cheer between points.');
+    }
+    if (meta.cheerPoint === point || this.cheers?.get(game.id)?.get(meta.userID) === point) {
+      throw cupError(409, 'You can send one cheer per point.');
+    }
+    const text = cheerText(message.text);
+    this.cheers ??= new Map();
+    if (!this.cheers.has(game.id)) this.cheers.set(game.id, new Map());
+    this.cheers.get(game.id).set(meta.userID, point);
+    ws.serializeAttachment({...meta, cheerPoint: point});
+    this.broadcast({type: 'cheer', point, text}, game.id);
+    this.send(ws, {type: 'cheer-sent', point});
+  }
   async presence(game) {
     if (game.status === 'complete') return;
     const online = this.connected(game), humans = this.humans(game), now = Date.now();
@@ -150,8 +178,10 @@ export class CupRoom {
           return json(publicCup(this.cup));
         }
         const member = this.cup.participants.find(p => p.id === user.id);
-        if (!member) throw cupError(403, 'Join this cup with its invite code first.');
-        if (path === '/' || path.endsWith('/socket')) await this.refreshNames();
+        const watcher = path.match(matchSocket)?.[2] === 'watch';
+        const clubViewer = (watcher || (!member && path === '/')) && await this.canWatch(user.id);
+        if (!member && !clubViewer) throw cupError(403, 'Join this cup with its invite code first.');
+        if (path === '/' || path.endsWith('/socket') || watcher) await this.refreshNames();
         if (path === '/' && request.method === 'GET') {
           await this.settleRatings();
           return json(publicCup(this.cup));
@@ -180,20 +210,29 @@ export class CupRoom {
           const socketRoute = path.match(matchSocket);
           if (!socketRoute || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') throw cupError(404, 'Not found');
           const game = this.cup.matches.find(m => m.id === socketRoute[1]);
-          if (!game?.playerIDs.includes(user.id)) throw cupError(403, 'This match belongs to other players.');
+          if (watcher) {
+            if (!clubViewer || !game || game.playerIDs.includes(user.id)) throw cupError(403, 'This live match is for club spectators.');
+            if (game.status !== 'live') throw cupError(409, 'This match is no longer live.');
+          } else if (!game?.playerIDs.includes(user.id)) {
+            throw cupError(403, 'This match belongs to other players.');
+          }
           if (this.cup.status !== 'playing' || game.status === 'complete') throw cupError(409, 'This match has ended.');
           const pair = new WebSocketPair(), [client, server] = Object.values(pair);
           for (const ws of this.sockets(game.id).filter(ws => ws.deserializeAttachment().userID === user.id)) ws.close(1000, 'Reconnected on another connection');
           this.ctx.acceptWebSocket(server);
-          server.serializeAttachment({userID: user.id, matchID: game.id, expiresAt: Date.now() + 1800000,
+          server.serializeAttachment({userID: user.id, matchID: game.id, watching: watcher, expiresAt: Date.now() + 1800000,
             window: Date.now(), count: 0});
           if (game.status !== 'live') {
             game.status = 'live'; game.startedAt = Date.now();
             await this.announce();
           }
           this.send(server, {type: 'welcome', cup: publicCup(this.cup), matchID: game.id,
-            side: game.playerIDs.indexOf(user.id), authority: game.authorityID === user.id, snapshot: game.snapshot ?? null});
-          await this.presence(game);
+            side: watcher ? 0 : game.playerIDs.indexOf(user.id),
+            authority: !watcher && game.authorityID === user.id, snapshot: game.snapshot ?? null});
+          if (watcher) {
+            const online = this.connected(game);
+            this.send(server, {type: 'presence', ready: this.humans(game).every(id => online.has(id))});
+          } else { await this.presence(game); }
           return new Response(null, {status: 101, webSocket: client});
         }
         return json(publicCup(this.cup));
@@ -210,8 +249,14 @@ export class CupRoom {
         if (++meta.count > 90) { ws.close(1008, 'Too many match messages'); return; }
         ws.serializeAttachment(meta);
         const game = this.cup.matches.find(m => m.id === meta.matchID), message = JSON.parse(raw);
-        if (!game || game.status === 'complete' || this.cup.status !== 'playing') return;
+        if (!game) return;
         if (message.type === 'ping') { this.send(ws, {type: 'pong'}); return; }
+        if (meta.watching) {
+          if (message.type !== 'cheer') throw cupError(403, 'Spectators cannot control the court.');
+          await this.cheer(ws, meta, game, message);
+          return;
+        }
+        if (game.status === 'complete' || this.cup.status !== 'playing') return;
         if (message.type === 'forfeit') {
           forfeitMatch(this.cup, game, meta.userID); await this.announce(); return;
         }
@@ -280,9 +325,11 @@ export class CupRoom {
   }
   async webSocketClose(ws) {
     return this.ctx.blockConcurrencyWhile(async () => {
-      const game = this.cup?.matches.find(m => m.id === ws.deserializeAttachment()?.matchID);
+      const meta = ws.deserializeAttachment();
+      if (meta?.watching) return;
+      const game = this.cup?.matches.find(m => m.id === meta?.matchID);
       if (game) {
-        const id = ws.deserializeAttachment()?.userID;
+        const id = meta?.userID;
         if (!this.connected(game).has(id)) game.nextReady = (game.nextReady ?? []).filter(ready => ready !== id);
         await this.presence(game);
       }

@@ -96,6 +96,8 @@ import SwiftUI
   private let matchCamera = MatchViewpoint(rawValue:UserDefaults.standard.string(forKey:"matchViewpoint") ?? "") ?? .baseline
   private var aimPreview: (cue: ShotDirection, epoch: Int?)?
   var controlledSide: Int?
+  var spectating = false
+  private var spectatorCheer: String?
   var perspectiveSide = 0
   var isReplica = false
   var onCupInput: ((CupInput) -> Void)?
@@ -673,7 +675,7 @@ import SwiftUI
   private func announcePointIfVisible(_ game: PracticeEngine) {
     guard game.showsPointResult, announcedPoint != game.feedback.id else { return }
     announcedPoint = game.feedback.id
-    Immersion.shared.point(game.scoreAnnouncement, announce: false)
+    if !spectating { Immersion.shared.point(game.scoreAnnouncement, announce: false) }
     if announcesScores { Immersion.shared.announceScore(game, localSide: controlledSide ?? 0) }
   }
 
@@ -703,7 +705,7 @@ import SwiftUI
   }
 
   private func playRacketContact(_ flight: BallFlight) {
-    let localHit = flight.hitter == (controlledSide ?? 0) || (controlledSide == nil && engine.settings.local)
+    let localHit = !spectating && (flight.hitter == (controlledSide ?? 0) || (controlledSide == nil && engine.settings.local))
     Immersion.shared.hit(x: CupPerspective.court(flight.launchPosition, side: perspectiveSide).x,
       gain: flight.racketContactGain, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving,
       hapticIntensity: localHit ? flight.racketImpactIntensity : nil, in: view)
@@ -752,23 +754,29 @@ import SwiftUI
     return CGPoint(x: ground.x, y: ground.y + CGFloat(point.y) * (0.82 + depth * 0.18) * 29)
   }
 
+  func setCheer(_ text: String?) {
+    spectatorCheer = text
+    stadium?.showCheer(text)
+  }
+
   private func render() {
     swingLabel.isHidden = true
-    if let flight = engine.flight, engine.promptsReturnSwipe,
+    if !spectating, let flight = engine.flight, engine.promptsReturnSwipe,
        controlledSide == nil || controlledSide == 1 - flight.hitter {
       let p = projectWorld(engine.players[1 - flight.hitter].pos.world(height: 2.05))
       swingLabel.position = CGPoint(x: p.x, y: p.y + 5)
       swingLabel.isHidden = false
     }
     guard actors.count == 2 else { return }
-    dynamic.isHidden = (engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
+    dynamic.isHidden = (spectating || engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
     let courtFrame = performance.frame.map(betweenPoints)
     if let stadium, !stadium.isReviewing, let frame = courtFrame {
       stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
       if engine.openingToss != nil { return }
       let sharedScreen = engine.settings.local && controlledSide == nil
-      let style: MatchViewpoint = sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
+      let style: MatchViewpoint = spectating || sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
+      stadium.showCheer(spectatorCheer)
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),

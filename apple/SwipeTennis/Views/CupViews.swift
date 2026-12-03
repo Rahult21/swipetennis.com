@@ -6,6 +6,7 @@ private struct CupCourt: Identifiable {
   let cup: QuickCup
   let match: CupMatch
   let identity: CoachIdentity
+  var watching = false
   var id: String { cup.code + match.id }
 }
 
@@ -121,15 +122,22 @@ struct CupHubView: View {
     .task(id: account.identity?.userID) {
       await account.refreshRanking()
       while !Task.isCancelled {
-        if court == nil { await cups.refresh(account) }
+        if court == nil {
+          if clubOnly, let code = cups.selectedCode { _ = await cups.openDraw(account, code: code, select: false) }
+          else { await cups.refresh(account) }
+        }
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
       }
     }
     .refreshable { await cups.refresh(account) }
     .fullScreenCover(item: $court, onDismiss: { Task { await cups.refresh(account); await account.refreshRanking() } }) { context in
-      CupMatchView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update) {
-        await cups.rematch(account, cup: context.cup, match: context.match)
-        return cups.error
+      if context.watching {
+        ClubSpectatorView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update)
+      } else {
+        CupMatchView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update) {
+          await cups.rematch(account, cup: context.cup, match: context.match)
+          return cups.error
+        }
       }
     }
     .confirmationDialog("Leave this cup?", isPresented: $leaving, titleVisibility: .visible) {
@@ -242,7 +250,9 @@ struct CupHubView: View {
         }
       }
     }
-    if !cup.isClosed { Section { Button("Leave cup", role: .destructive) { leaving = true } } }
+    if !cup.isClosed && cup.player(account.identity?.userID) != nil {
+      Section { Button("Leave cup", role: .destructive) { leaving = true } }
+    }
   }
   private func league(_ cup: QuickCup) -> some View {
     Group {
@@ -296,7 +306,13 @@ struct CupHubView: View {
       }
       if let reason = match.reason, reason != "played" {
         Text(reason == "simulated" ? "AI match simulated" : "Won by \(reason)").font(.caption).foregroundStyle(.secondary)
-      } else if match.status == "live" { Text("On court").font(.caption).foregroundStyle(TennisTheme.accent) }
+      } else if match.status == "live" {
+        if cup.clubID != nil, cup.capacity > 2, let identity = account.identity, !match.playerIDs.contains(identity.userID) {
+          Button("Watch Live", systemImage: "play.rectangle") {
+            court = CupCourt(cup: cup, match: match, identity: identity, watching: true)
+          }.accessibilityIdentifier("watchClubMatch-\(match.id)")
+        } else { Text("On court").font(.caption).foregroundStyle(TennisTheme.accent) }
+      }
     }.padding(.vertical, 5)
   }
 }
@@ -344,6 +360,9 @@ struct CupMatchView: View {
     _session = StateObject(wrappedValue: CupMatchSession(cup: cup, match: match, identity: identity, onCup: onCup))
   }
   private var game: PracticeEngine { session.game }
+  private var returnToDraw: Bool {
+    session.result != nil && highlightFinished && review == nil && !rematching && scenePhase == .active
+  }
   var body: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: showCourtMenu && !game.settings.local, reviewing:review != nil).ignoresSafeArea()
@@ -465,6 +484,11 @@ struct CupMatchView: View {
         }
       }
     }.statusBarHidden(true)
+    .task(id: returnToDraw) {
+      guard returnToDraw else { return }
+      do { try await Task.sleep(for: .seconds(6)) } catch { return }
+      if !Task.isCancelled && returnToDraw { dismiss() }
+    }
     .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
     .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
     .accessibilityHidden(review != nil)

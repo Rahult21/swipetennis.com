@@ -451,7 +451,7 @@ final class PointReplayTests: XCTestCase {
     }
   }
 
-  func testOneHandedBackhandCounterbalancesWithAReleasedArmOnBothEnds() throws {
+  func testBackhandDrivesKeepBothHandsOnTheHandleOnBothEnds() throws {
     for (side, model) in [(0, AthleteModel.faye), (1, .finn)] {
       var game = PracticeEngine(settings: .init(local: true))
       game.phase = .live
@@ -473,21 +473,17 @@ final class PointReplayTests: XCTestCase {
       }
       let clip = motion.replay
       let strike = try XCTUnwrap(clip.strikes.first { $0.hitter == side })
-      let offShoulder: BodyJoint = model.leftHanded ? .rightShoulder : .leftShoulder
-      let offElbow: BodyJoint = model.leftHanded ? .rightElbow : .leftElbow
       let offHand: BodyJoint = model.leftHanded ? .grip : .leftHand
       let hittingShoulder: BodyJoint = model.leftHanded ? .leftShoulder : .rightShoulder
-      for offset in [0.0, 0.09, 0.22] {
-        let frame = try XCTUnwrap(clip.frame(at:strike.time+offset))
+      for offset in [0.0, 0.07, 0.14] {
+        let frame = try XCTUnwrap(clip.frame(at: strike.time + offset))
         let pose = side == 0 ? frame.near : frame.far
-        let outward = simd_normalize(pose[offShoulder]-pose[hittingShoulder])
-        let arm = pose[offHand]-pose[offShoulder]
-        XCTAssertGreaterThan(simd_dot(arm,outward), 0.32)
-        XCTAssertGreaterThan(simd_length(arm), 0.47)
-        XCTAssertLessThan(simd_length(arm), 0.66)
-        XCTAssertEqual(simd_distance(pose[offElbow],pose[offShoulder]),0.34,accuracy:0.015)
-        XCTAssertLessThan(pose.supportGrip, 0.1)
-        if offset == 0 { XCTAssertLessThan(simd_distance(pose[.strings],strike.point),0.0002) }
+        XCTAssertGreaterThan(pose.supportGrip, 0.70)
+        XCTAssertEqual(simd_distance(pose[offHand], pose[pose.racketHand]), 0.095, accuracy: 0.035)
+        if offset == 0 {
+          XCTAssertGreaterThan(simd_distance(pose[pose.racketHand], pose[hittingShoulder]), 0.45)
+          XCTAssertLessThan(simd_distance(pose[.strings], strike.point), 0.0002)
+        }
       }
     }
   }
