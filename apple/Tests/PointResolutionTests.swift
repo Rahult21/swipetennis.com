@@ -15,7 +15,7 @@ final class PointResolutionTests: XCTestCase {
     for _ in 0..<1000 where engine.phase == .live { engine.step(dt) }
   }
 
-  func testOutTargetAcceptsSwipesUntilCallAndStopsAtBounce() throws {
+  func testOutTargetAcceptsSwipesUntilCallAndRunnerStopsAtSecondBounce() throws {
     for side in 0...1 {
       for kind in ["wide", "long"] {
         var engine = fault(kind, hitter: 1-side)
@@ -27,21 +27,40 @@ final class PointResolutionTests: XCTestCase {
         reachImpact(&engine)
         XCTAssertFalse(engine.acceptsCourtMovement)
         XCTAssertNil(engine.contactGuide(side))
-        XCTAssertEqual(engine.players[side].destination, engine.players[side].pos)
-        XCTAssertEqual(engine.players[side].velocity, .zero)
         let score = engine.scoring.points, serial = engine.contactSerial
         let feet = engine.players[side].pos
+        while engine.pointResolution!.elapsed < FaultImpact.reboundDuration { engine.step(1/120) }
+        let stopped = engine.players[side].pos
+        XCTAssertGreaterThan(stopped.distance(to:feet), 0.1)
+        XCTAssertEqual(engine.players[side].velocity, .zero)
         while engine.isResolvingPoint {
           engine.apply(.guidedMove(.receive), side: side)
           engine.step(1/120)
         }
-        XCTAssertEqual(engine.players[side].pos, feet)
+        XCTAssertEqual(engine.players[side].pos, stopped)
         XCTAssertEqual(engine.scoring.points, score)
         XCTAssertEqual(engine.contactSerial, serial)
         let destination = engine.players[side].destination
         engine.tapCourt(side, at: .zero)
         XCTAssertEqual(engine.players[side].destination, destination)
       }
+    }
+  }
+
+  func testHumanAtEitherEndAutomaticallyChasesWithoutAGesture() throws {
+    for side in 0...1 {
+      var game = fault("long", hitter:1-side)
+      let start = game.players[side].pos
+      for _ in 0..<1200 where game.phase == .live { game.step(1/120, interactiveRally:true) }
+      let firstBounce = game.players[side].pos
+      XCTAssertGreaterThan(firstBounce.distance(to:start), 0.1)
+      XCTAssertEqual(game.scoring.points[side], 1)
+      for _ in 0..<68 { game.step(1/120, interactiveRally:true) }
+      XCTAssertGreaterThan(game.players[side].pos.distance(to:firstBounce), 0.1)
+      XCTAssertEqual(game.players[side].velocity, .zero)
+      XCTAssertEqual(game.history.count, 1)
+      XCTAssertEqual(game.bounceSerial, 2)
+      XCTAssertNotNil(game.secondOutBounce)
     }
   }
 
@@ -82,7 +101,7 @@ final class PointResolutionTests: XCTestCase {
     }
   }
 
-  func testBotTracksWideAndLongShotsUntilTheOutBounce() throws {
+  func testBotTracksWideAndLongShotsThroughTheSecondBounce() throws {
     for kind in ["wide", "long"] {
       for serve in [false,true] {
         var game = PracticeEngine(settings: .init())
@@ -97,7 +116,9 @@ final class PointResolutionTests: XCTestCase {
         let bounce = game.players[1].pos
         XCTAssertGreaterThan(start.distance(to: bounce), 0.3)
         for _ in 0..<42 { game.step(1/120) }
-        XCTAssertEqual(game.players[1].pos, bounce)
+        XCTAssertGreaterThan(game.players[1].pos.distance(to:bounce), 0.1)
+        for _ in 0..<30 { game.step(1/120) }
+        XCTAssertEqual(game.players[1].velocity, .zero)
         XCTAssertEqual(game.contactSerial,serial)
         XCTAssertEqual(game.phase,serve ? .serveFault : .point)
         XCTAssertEqual(game.scoring.points,serve ? [0,0] : [0,1])

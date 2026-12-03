@@ -61,7 +61,7 @@ final class CourtPresentationTests: XCTestCase {
     XCTAssertEqual(simd_distance(hit[.strings],strike.point),0,accuracy:0.0001)
   }
 
-  func testGroundBounceCreatesOneScrubbableMarkAndNetHasNone() throws {
+  func testReplayMarksEachGroundContactAndSkipsNetImpacts() throws {
     for surface in CourtSurface.allCases {
       for fault in [nil, "wide", "net"] as [String?] {
         var game = PracticeEngine(settings:.init(local:true,surface:surface))
@@ -75,7 +75,11 @@ final class CourtPresentationTests: XCTestCase {
         }
         let clip = motion.replay.finishingShot
         if fault == "net" { XCTAssertNil(clip.lastShotBounceTime); continue }
-        XCTAssertEqual(clip.bounceTimes.count,1)
+        XCTAssertEqual(clip.bounceTimes.count,fault == "wide" ? 2 : 1)
+        if fault == "wide" {
+          let last = try XCTUnwrap(clip.bounceTimes.last)
+          XCTAssertEqual(clip.frame(at:last)?.bounce?.position,game.secondOutBounce)
+        }
         let t = try XCTUnwrap(clip.lastShotBounceTime)
         let frame = try XCTUnwrap(clip.frame(at:t))
         XCTAssertEqual(frame.bounce?.position,original.landing)

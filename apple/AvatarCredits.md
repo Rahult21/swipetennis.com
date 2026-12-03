@@ -59,6 +59,7 @@ sculpted=$(mktemp -d)
 python3 apple/Tools/sculpt_tour_roster.py "$fitted" "$sculpted"
 shaped=$(mktemp -d)
 python3 apple/Tools/refine_tour_fit.py "$sculpted" "$shaped"
+# Finish the sleeveless openings, sleeve caps, supported tops and leg contours.
 python3 apple/Tools/fit_sleeveless.py "$shaped" apple/SwipeTennis/Players
 python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
 expression_maps=$(mktemp -d)

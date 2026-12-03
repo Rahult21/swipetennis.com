@@ -556,7 +556,7 @@ import SwiftUI
           trails.removeAll(keepingCapacity:true)
           if let strike = engine.flight?.launchPoint { trails.append(strike) }
         } else if !reduceMotion && previousBounce != engine.bounceSerial, let flight = engine.flight {
-          trails.append(flight.worldBall(at:0.8))
+          trails.append(engine.secondOutBounce?.world() ?? flight.worldBall(at:0.8))
         }
         accumulator -= 1 / 120
       }

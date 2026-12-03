@@ -30,7 +30,7 @@ private struct Autograph {
     let hips = CourtPoint3D(0.014*load,0.934-0.022*load,0)
     let chest = hips+CourtPoint3D(-0.008*load,0.496+0.003*cos(t*2 * .pi/7.2),-0.034)
     let ballHand = chest+CourtPoint3D(-0.155+0.100*lift,-0.46+0.26*lift+0.44*toss,-0.105-0.17*lift-0.33*toss)
-    let writingRest = chest+CourtPoint3D(0.226,-0.402,-0.115)
+    let writingRest = chest+CourtPoint3D(0.245,-0.556,-0.056)
     let writingTarget = ballHand+CourtPoint3D(0.079,0.072,-0.031)+Self.inkPoint(signature)
     let writingHand = writingRest+(writingTarget-writingRest)*contact
     let leg = LimbGeometry(upper:0.465,lower:0.445)
@@ -53,7 +53,8 @@ private struct Autograph {
     pose[.strings] = writingHand+[0.32,0.34,0.10]
     pose[.racketEdge] = pose[.strings]+[0.06,-0.075,0.092]
     pose.fingerCurl = [0.67-0.51*toss,0.78]
-    pose.supportGrip = 1
+    pose.supportGrip = contact
+    LobbyPose.relaxFreeArm(&pose, weight:(1-lift)*(1-toss), sway:sin(t*2 * .pi/7.2))
     pose.contactWeight = contact
     pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
@@ -95,12 +96,25 @@ private enum LobbyPose {
   }
 
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
+    if !right { pose.relaxedFreeArm = 0 }
     let shoulder = pose[right ? .rightShoulder : .leftShoulder]
     let sign: Float = right ? 1 : -1
     let pole: CourtPoint3D = [0.31*sign,-0.34,0.11]
     let arm = LimbGeometry(upper:0.29,lower:0.28)
     pose[right ? .grip : .leftHand] = hand
     pose[right ? .rightElbow : .leftElbow] = arm.hinge(from:shoulder, to:hand, guide:shoulder+pole, fallback:pole)
+  }
+
+  static func relaxFreeArm(_ pose: inout AthletePose, weight: Float, sway: Float) {
+    let shoulder = pose[.leftShoulder]
+    // A small bend toward the front, with the palm alongside the thigh.
+    // The skin rig retargets these directions to the selected player's reach.
+    let elbow = shoulder + simd_normalize(CourtPoint3D(-0.13,-1,0.05))*0.29
+    let palm = elbow + simd_normalize(CourtPoint3D(-0.06,-1,-0.19+0.034*sway))*0.28
+    pose[.leftElbow] += (elbow-pose[.leftElbow])*weight
+    pose[.leftHand] += (palm-pose[.leftHand])*weight
+    pose.relaxedFreeArm = weight
+    pose.supportGrip *= 1-weight
   }
 
   static func applauding(time: Float, cheer: Bool) -> AthletePose {
@@ -146,6 +160,8 @@ private struct RacketTapSequence {
     LobbyPose.reach(&pose,right:true,hand:hand)
     let holdY = 1.12-0.14*ramp(0.24,0.84)+0.13*ramp(4.29,Self.catchTime)
     LobbyPose.reach(&pose,right:false,hand:[-0.08,holdY,-0.34])
+    pose.supportGrip = 0
+    LobbyPose.relaxFreeArm(&pose, weight:ramp(0.24,0.91)*(1-ramp(3.94,4.65)), sway:sin(t*2))
     pose[.strings] = hand+[0.06,-0.13+0.095*lift+0.47*downstroke+0.38*upstroke,-0.475]
     pose[.racketEdge] = pose[.strings]+[0.14,0.006,0.015]
     pose.fingerCurl = [0.29+0.15*ramp(4.52,Self.catchTime),0.80]
@@ -348,8 +364,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose[.strings] = hand+axis*0.49
         pose[.racketEdge] = pose[.strings]+[0.14,0,0]
         pose.fingerCurl = [0.23,0.73]
-        let emphasis = 0.5+0.5*sin(4.1*t)
-        LobbyPose.reach(&pose,right:false,hand:[-0.25-0.045*emphasis,1.06+0.13*lift*emphasis,-0.21-0.07*lift])
+        LobbyPose.relaxFreeArm(&pose, weight:1, sway:sin(t*1.8))
         pose.jawOpen = lift*max(0,0.25+0.22*sin(18*t)+0.12*sin(29*t))
         pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
         pose.gaze = [0.19+0.08*sin(1.8*t),0.055]

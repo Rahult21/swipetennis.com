@@ -868,7 +868,7 @@ import UIKit
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
       var targetPalm = p[right ? .grip : .leftHand] + (hitting ? .zero : gripCorrection*p.supportGrip)
-      let armWalk = p.walkWeight*(right && handshake ? 1-p.greetingReach : 1)
+      let armWalk = max(p.walkWeight*(right && handshake ? 1-p.greetingReach : 1), hitting ? 0 : p.relaxedFreeArm)
       if armWalk > 0 {
         // Retarget the directions of a relaxed arm to this player's lengths.
         // A short marker chain forces a longer fitted arm to fold at the elbow.
@@ -1036,6 +1036,17 @@ import UIKit
            at:h,from:hips,to:femur)
       setBendArc(right ? (.kneeCapInnerR,.kneeCapR,.kneeCapOuterR) : (.kneeCapInnerL,.kneeCapL,.kneeCapOuterL),
            at:k,from:femur,to:tibia)
+      // Bind Y runs along each long bone. Widen only its cross section
+      // as the knee loads or the heel rises, preserving joint and sole positions.
+      let flex = max(0, min(1, (1-simd_dot(downLeg,simd_normalize(ankle-k)))*1.4))
+      let shoeHeight = p[right ? .rightShoe : .leftShoe].y
+      let grounded = max(0, min(1, (0.19-shoeHeight)/0.13))
+      let load = grounded * (p.plantedFoot == 1-index ? 0.40 : 1)
+      let push = max(0, min(1, (feet.act([0,0,1]).y)*3.2))
+      let quad = flex*(0.022+0.048*load)
+      let calf = load*(0.025*flex+0.065*push)
+      transforms[self.index[thigh]!].scale = [1+quad,1,1+0.8*quad]
+      transforms[self.index[shin]!].scale = [1+0.70*calf,1,1+calf]
       set(foot,at:ankle,rotation:feet)
       soles[index] = SoleContact(toe: ankle+feet.act(target.toe), heel: ankle+feet.act(target.heel))
     }

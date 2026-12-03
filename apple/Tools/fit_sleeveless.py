@@ -136,6 +136,88 @@ def tank_edge(stage, transform):
     return transform(points[first[used]]), directions[used]
 
 
+# A shuffled, fixed roster assignment keeps a player's kit fit consistent in replays.
+SUPPORT_LIFT = {
+    "IconPlayer": .012, "Lina": .019, "Faye": .015, "Bea": .012, "Woman": .015,
+    "Mara": .019, "Zuri": .015, "Tessa": .012, "Sylvie": .019, "Etta": .015,
+}
+
+
+def athletic_legs(points, joints, woman):
+    """Shape the quads, rear hamstring columns and paired calf heads along the bind bones."""
+    result = points.copy()
+    for side, sign in (("L", -1), ("R", 1)):
+        for thigh in (True, False):
+            start = joints[("thigh" if thigh else "shin") + side]
+            end = joints[("shin" if thigh else "foot") + side]
+            axis = end - start
+            t = ((points-start) @ axis) / (axis @ axis)
+            radial = points - start - t[:, None]*axis
+            radius = np.linalg.norm(radial, axis=1)
+            angle = np.arctan2(sign*radial[:, 0], radial[:, 2])
+            # Posterior is zero, lateral is pi/2. Distinct longitudinal bellies
+            # taper into the knee and Achilles without grooves cut across the leg.
+            def belly(direction, width, station, length):
+                angular = (np.cos(angle-direction)-1) / width**2
+                return np.exp(angular-((t-station)/length)**2)
+            if thigh:
+                relief = (.010*belly(2.35,.58,.51,.34) + .009*belly(-2.60,.48,.72,.20)
+                          + .006*belly(3.12,.36,.43,.33) + .009*belly(.58,.43,.52,.32)
+                          + .007*belly(-.52,.35,.60,.28) - .002*belly(.01,.27,.55,.27))
+            else:
+                relief = (.010*belly(-.45,.52,.34,.22) + .008*belly(.56,.52,.27,.20)
+                          + .003*belly(.07,.29,.64,.22))
+            # Two tapered cords angle around the back of the knee. Longer
+            # oblique ridges within the calf follow the fibre direction as
+            # the skinned surface rotates with the tibia during push-off.
+            if thigh:
+                relief += (.0042*belly(-.47-.24*t,.17,.73,.22)
+                           + .0037*belly(.44+.30*t,.18,.72,.22))
+            else:
+                relief += (.0037*belly(-.70+.64*t,.16,.42,.24)
+                           + .0032*belly(.72-.61*t,.18,.38,.23))
+            weight = smooth(.02,.17,t)*(1-smooth(.83,.98,t))
+            weight *= smooth(.006,.038,sign*points[:,0])*(1-smooth(.115,.15,radius))
+            relief *= weight * (.83 if woman else 1.20)
+            result += radial * (relief/np.maximum(radius,.001))[:,None]
+    return result
+
+
+def jersey(points, joints, name):
+    x, y, z = (points-joints["chest"]).T
+    result = points.copy()
+    front = 1-smooth(-.092,-.023,z)
+    if name in SUPPORT_LIFT:
+        lift = SUPPORT_LIFT[name]
+        # One supported fabric panel with a higher lower contour and gentle
+        # fullness above it. Blend into both side seams and leave the collar fixed.
+        panel = front*(1-smooth(.092,.167,np.abs(x)))
+        result[:,1] += lift*panel*np.exp(-((y+.038)/.077)**2)
+        result[:,2] += panel*(.006*np.exp(-((y+.080)/.040)**2)
+                               - (lift*.38)*np.exp(-((y-.023)/.061)**2))
+    else:
+        # Taper the sleeve cap inward, fading to zero at the exposed arm.
+        cap = smooth(.135,.213,np.abs(x))*(1-smooth(.255,.34,np.abs(x)))
+        cap *= smooth(-.048,.044,y)*(1-smooth(.165,.229,y))
+        result[:,0] -= np.sign(x)*.018*cap
+        result[:,1] -= .005*cap
+        # Follow the sloping humerus toward the cuff. A horizontal trim of
+        # the shoulder alone leaves the outward-facing half of the sleeve flared.
+        for suffix, sign in (("L", -1), ("R", 1)):
+            socket = joints["upperArm"+suffix]
+            axis = joints["forearm"+suffix]-socket
+            station = ((points-socket) @ axis)/(axis @ axis)
+            radial = points-socket-station[:,None]*axis
+            envelope = smooth(-.25,.08,station)*(1-smooth(.61,.91,station))
+            envelope *= smooth(.15,.20,sign*points[:,0])
+            envelope *= 1-smooth(.108,.145,np.linalg.norm(radial,axis=1))
+            result -= radial*(.185*envelope[:,None])
+        chest = np.exp(-((y+.005)/.100)**2)*(1-smooth(.155,.205,np.abs(x)))
+        result[:,2] -= .010*front*chest
+        result[:,0] += x*.047*chest
+    return result
+
+
 def shape(stage, name):
     woman = name in WAIST_GAIN
     skeleton = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
@@ -161,6 +243,18 @@ def shape(stage, name):
             points = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
             reshape_mesh(mesh, points, fair_tank if piece in TANK else lambda points: arms(points, woman, joints, name))
 
+    for piece in SKIN | TOP | {"Shorts", "Liner", "Skort", "Sock"}:
+        mesh = UsdGeom.Mesh.Get(stage, "/Athlete/" + piece)
+        if not mesh:
+            continue
+        def sculpt(points):
+            if piece in SKIN | {"Shorts", "Liner", "Skort", "Sock"}:
+                points = athletic_legs(points, joints, woman)
+            if piece in SKIN | TOP and (woman or piece not in TANK):
+                points = jersey(points, joints, name)
+            return points
+        reshape_mesh(mesh, np.asarray(mesh.GetPointsAttr().Get(), dtype=float), sculpt)
+
 
 def fit(source, destination, name):
     original = Usd.Stage.Open(str(source))
@@ -169,7 +263,7 @@ def fit(source, destination, name):
     if athlete.GetCustomDataByKey("sleevelessRevision") is not None:
         raise ValueError(f"{source.name} already has fitted sleeveless openings.")
     shape(stage, name)
-    athlete.SetCustomDataByKey("sleevelessRevision", 1)
+    athlete.SetCustomDataByKey("sleevelessRevision", 2)
     with TemporaryDirectory() as temporary:
         contents = Path(temporary) / "athlete.usdc"
         package = Path(temporary) / destination.name

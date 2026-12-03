@@ -769,11 +769,15 @@ struct PracticeEngine: Codable {
       let hold = Vec(x: white.x, y: settings.style == .retriever ? -1.7 : max(0,white.y))
       players[1].destination = approach ? Vec(x: clamp(aim.x, 2, 6.23), y: settings.opponentSpecialty == nil ? 8 : Self.net - 2.4) : hold
     }
-    let chasesOut = botChasesOut
+    let chasesOut = flight?.isOutFlight == true
     if (closeRun || followingApproach[receiver]) && !chasesOut {
       // An opponent volley can close the approach window before there is a bounce.
       players[receiver].destination = players[receiver].pos
       players[receiver].velocity = .zero
+    }
+    if chasesOut {
+      players[receiver].destination = Self.own(receiver, contact)
+      players[receiver].recoveryFlight = nil
     }
     if fault != nil {
       for index in 0...1 where !(chasesOut && index == receiver) {
@@ -941,12 +945,8 @@ struct PracticeEngine: Codable {
       celebration: WinnerCelebration.select(winner:winner,flight:flight,random:random))
     pointResolution?.longRally = (flight?.rallyReturns ?? max(0,rally-1)) > 8 ? true : nil
     pointResolution?.wasMatchPoint = scoring.isMatchPoint
-    if presentsNetOvation { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
-    for side in 0...1 {
-      players[side].destination = players[side].pos
-      players[side].velocity = .zero
-      followingApproach[side] = false
-    }
+    if presentsNetOvation, pointResolution?.impact?.isNet != false { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
+    finishFaultFootwork()
     if flight?.hitter == winner && (flight?.stroke == .volley || flight?.stroke == .overhead) {
       tactics[winner].netWinners += 1
     }
@@ -1301,8 +1301,9 @@ struct PracticeEngine: Codable {
     }
   }
 
-  mutating func updateFootwork(_ dt: Double, humanReceiver: Int? = nil) {
+  mutating func updateFootwork(_ dt: Double, humanReceiver: Int? = nil, only runner: Int? = nil) {
     for i in 0...1 {
+      if let runner, runner != i { continue }
       if phase == .serving && servePreparation?.server == i { continue }
       if let flight, flight.isFirstServeFault, !flight.isOutFlight, flight.hitter != i {
         players[i].destination = players[i].pos
@@ -1471,7 +1472,7 @@ struct PracticeEngine: Codable {
         if !interactiveRally, let miss = current.missedChaseTarget { players[1].destination = miss }
       }
     }
-    updateFootwork(dt, humanReceiver: humanReceiving ? receiver : nil)
+    updateFootwork(dt, humanReceiver: humanReceiving && !current.isOutFlight ? receiver : nil)
     updateCoachApproaches()
     updateCoachRecovery()
     flight!.elapsed = current.elapsed + dt
@@ -1510,12 +1511,8 @@ struct PracticeEngine: Codable {
         pointResolution = PointResolution(impact: FaultImpact(flight: f))
         coach.receiving = nil
         coach.firstServeWasWide = nil
-        for side in 0...1 {
-          players[side].destination = players[side].pos
-          players[side].velocity = .zero
-          players[side].netEffort = nil
-          followingApproach[side] = false
-        }
+        finishFaultFootwork()
+        for side in players.indices { players[side].netEffort = nil }
         return
       }
       end(

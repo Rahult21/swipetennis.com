@@ -259,7 +259,7 @@ struct CourtPerformance {
       let bounced = hit ? previousFlight : game.flight
       if let bounced, bounced.fault != "net" {
         let bearing = atan2(bounced.landing.x - bounced.launchPosition.x,bounced.landing.y - bounced.launchPosition.y)
-        mark = BounceImpression(serial:game.bounceSerial,position:bounced.landing,direction:Float(bearing),
+        mark = BounceImpression(serial:game.bounceSerial,position:game.secondOutBounce ?? bounced.landing,direction:Float(bearing),
                                 surface:game.settings.surface,age:0)
       }
       bounceSerial = game.bounceSerial

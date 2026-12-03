@@ -71,6 +71,7 @@ struct PointResolution: Codable {
 }
 
 struct FaultImpact: Codable {
+  static let reboundDuration = 0.55
   let point: Vec
   let direction: Vec
   let speed: Double
@@ -95,10 +96,10 @@ struct FaultImpact: Codable {
       return (Vec(x: point.x + direction.x * recoil * 0.25,
         y: point.y - direction.y * recoil), max(0, height - 4.9 * t * t))
     }
-    let airborne = min(t,0.55)
+    let airborne = min(t, Self.reboundDuration)
     let travel = min(speed*0.68,20)*(-expm1(-0.32*airborne)/0.32
       + 0.53*exp(-0.32*airborne)*(-expm1(-2.8*(t-airborne)))/2.8)
-    let bounce = clamp(t / 0.55, 0, 1)
+    let bounce = clamp(t / Self.reboundDuration, 0, 1)
     return (CourtRunoff.afterPlay(Vec(x: point.x + direction.x * travel, y: point.y + direction.y * travel)),
       0.6 * 4 * bounce * (1 - bounce))
   }
@@ -136,6 +137,12 @@ extension PracticeEngine {
 
   var acceptsCourtMovement: Bool { phase.isPlaying && !isResolvingPoint }
 
+  var secondOutBounce: Vec? {
+    guard let resolution = pointResolution, let impact = resolution.impact, !impact.isNet,
+          resolution.elapsed + 1e-9 >= FaultImpact.reboundDuration else { return nil }
+    return impact.ball(after: FaultImpact.reboundDuration).position
+  }
+
   var botChasesOut: Bool { !settings.local && outBallChaseTarget(1) != nil }
 
   func outBallChaseTarget(_ side: Int) -> Vec? {
@@ -144,9 +151,26 @@ extension PracticeEngine {
     return Self.own(side, flight.contact)
   }
 
+  /// Keep the receiver's momentum through the out call. Scoring and racket
+  /// contact end at the first bounce, but the runner tracks the rebound.
+  mutating func finishFaultFootwork() {
+    for side in players.indices {
+      followingApproach[side] = false
+      if let impact = pointResolution?.impact, !impact.isNet, flight?.hitter == 1-side {
+        let end = impact.ball(after: FaultImpact.reboundDuration).position
+        players[side].destination = Self.own(side, end)
+        players[side].netEffort = nil
+      } else {
+        players[side].destination = players[side].pos
+        players[side].velocity = .zero
+      }
+    }
+  }
+
   @discardableResult
   mutating func dismissAffirmation() -> Bool {
     guard showsAffirmation, var resolution = pointResolution else { return false }
+    if resolution.impact?.isNet == false, resolution.elapsed < FaultImpact.reboundDuration { return false }
     resolution.elapsed = resolution.duration
     pointResolution = resolution
     if flight != nil { ball = worldBall.courtPosition }
@@ -155,13 +179,26 @@ extension PracticeEngine {
 
   mutating func stepPointResolution(_ dt: Double) {
     guard var resolution = pointResolution, resolution.isWaiting else { return }
-    if resolution.celebration == .saluteCrowd, resolution.baselineWalk == nil, let winner = coach.records.last?.winner {
+    if resolution.celebration == .saluteCrowd, resolution.baselineWalk == nil,
+       resolution.impact?.isNet != false || secondOutBounce != nil, let winner = coach.records.last?.winner {
       resolution.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos)
     }
+    let previousTime = resolution.elapsed
     resolution.elapsed = min(resolution.duration, resolution.elapsed + dt)
     pointResolution = resolution
     if flight != nil { ball = worldBall.courtPosition }
-    if resolution.impact == nil { updateFootwork(min(dt,0.04)) }
+    if let impact = resolution.impact, !impact.isNet, let flight {
+      let receiver = 1-flight.hitter
+      let remaining = FaultImpact.reboundDuration - previousTime
+      if remaining > 1e-9 {
+        updateFootwork(min(dt, remaining), only: receiver)
+        if resolution.elapsed + 1e-9 >= FaultImpact.reboundDuration {
+          bounceSerial += 1
+          players[receiver].destination = players[receiver].pos
+          players[receiver].velocity = .zero
+        }
+      }
+    } else if resolution.impact == nil { updateFootwork(min(dt,0.04)) }
     if let walk = resolution.baselineWalk {
       let position = walk.position(at:resolution.elapsed)
       players[walk.side].pos = position
