@@ -14,7 +14,7 @@ from pxr import Sdf, Usd, UsdGeom, UsdSkel, UsdUtils
 from refine_tour_fit import SKIN, TOP, joint_positions, reshape_mesh, smooth
 from sculpt_tour_roster import LEFT, PROFILES, WAIST_GAIN
 
-from tour_finishing import accessories, fit_hips, fit_skort
+from tour_finishing import accessories, fit_skort, fit_womens_hips, lower_womens_inseams
 
 TANK = {"Tank", "TankBinding", "TankSkin"}
 
@@ -259,7 +259,8 @@ def shape(stage, name):
 
     if woman:
         fit_skort(stage, skeleton)
-    fit_hips(stage, skeleton, woman)
+        fit_womens_hips(stage, skeleton)
+        lower_womens_inseams(stage)
     ids = {path.split('/')[-1]:i for i,path in enumerate(skeleton.GetJointsAttr().Get())}
     accessories(stage, name, joints, ids, name in LEFT)
 

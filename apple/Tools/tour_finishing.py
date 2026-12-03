@@ -105,7 +105,7 @@ def edge_crossings(triangles, axis, level):
     return a + t[:, None]*(b-a)
 
 
-def fit_hips(stage, rig, woman):
+def fit_womens_hips(stage, rig):
     paths = list(rig.GetJointsAttr().Get())
     tags = [path.split('/')[-1] for path in paths]
     bind = np.array(rig.GetBindTransformsAttr().Get())
@@ -115,10 +115,9 @@ def fit_hips(stage, rig, woman):
     triangles = points[np.asarray(shorts.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)]
     # The lowest point of the centre seam locates the two leg openings.
     leg_top = edge_crossings(triangles, 0, 0)[:, 1].min() - .003
-    ratio = 1.10 if woman else 1.00
     def hip_width_for(triangles):
         legs = edge_crossings(triangles, 1, leg_top)[:, 0]
-        return ratio*(np.ptp(legs[legs < 0])+np.ptp(legs[legs > 0]))
+        return 1.10*(np.ptp(legs[legs < 0])+np.ptp(legs[legs > 0]))
 
     def fit_for(mesh, target, skirt=False):
         scale = target / np.ptp(horizontal_section(mesh, hip)[:, 0])
@@ -156,11 +155,9 @@ def fit_hips(stage, rig, woman):
 
     body_fit = fit_for(shorts, hip_width_for(triangles))
     skort = UsdGeom.Mesh.Get(stage, '/Athlete/Skort')
-    skirt_fit = body_fit
-    if woman:
-        fitted_points = body_fit(points.astype(float))
-        target = hip_width_for(fitted_points[np.asarray(shorts.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)])
-        skirt_fit = fit_for(skort, target, skirt=True)
+    fitted_points = body_fit(points.astype(float))
+    target = hip_width_for(fitted_points[np.asarray(shorts.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)])
+    skirt_fit = fit_for(skort, target, skirt=True)
     for name in ('Skin','TankSkin','CrewSkin','Shorts','Liner','Skort','Tank',
                  'TankBinding','Shirt','SidePanel','Placket','PoloButtons'):
         mesh = UsdGeom.Mesh.Get(stage, '/Athlete/'+name)
@@ -179,6 +176,26 @@ def fit_hips(stage, rig, woman):
             rest[i] = bind[i] @ np.linalg.inv(bind[lookup[parent]])
     rig.GetBindTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(bind))
     rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
+
+
+def lower_womens_inseams(stage):
+    """Halve the vertical opening from hem to crotch on each divided garment."""
+    for piece in ('Shorts', 'Liner'):
+        mesh = UsdGeom.Mesh.Get(stage, '/Athlete/'+piece)
+        points = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
+        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        crotch = edge_crossings(points[faces], 0, 0)[:, 1].min()
+        # Use the hem beside the inseam, allowing for each leg's flared cut.
+        hem = points[abs(points[:, 0]) < .080, 1].min()
+        opening = crotch-hem
+        def lower(values):
+            x, y, _ = values.T
+            inner = 1-smooth(.036, .115, abs(x))
+            above = 1-smooth(crotch+.020, crotch+.105, y)
+            result = values.copy()
+            result[:, 1] -= .5*np.clip(y-hem, 0, opening+.012)*inner*above
+            return result
+        reshape_mesh(mesh, points, lower)
 
 
 def loop(surface, center, a, b, radius, bone, waves=0):
