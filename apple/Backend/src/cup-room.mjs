@@ -2,6 +2,7 @@ import {completedScore, cupError, cheerText, matchSocket, createCup, joinCup, st
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
 import {attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from './bot-profiles.mjs';
+import {shown} from './st-rating-policy.mjs';
 
 const needsRating = (cup, game) => !game.stSettled && (eligibleSTMatch(cup,game) || eligibleBotMatch(cup,game));
 
@@ -288,7 +289,7 @@ export class CupRoom {
           if (this.humans(game).every(id => game.nextReady.includes(id))) {
             if (this.humans(game).length === 2) {
               if (this.cup.clubID && !game.clubRanks) {
-                const rows = await this.env.DB.prepare('SELECT user_id,points FROM st_ratings WHERE user_id IN (?,?)')
+                const rows = await this.env.DB.prepare(`SELECT user_id,${shown('points','practice_offset')} AS points FROM st_ratings WHERE user_id IN (?,?)`)
                   .bind(...game.playerIDs).all();
                 game.clubRanks = game.playerIDs.map(id => rows.results.find(row => row.user_id === id)?.points ?? 4);
               }

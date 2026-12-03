@@ -193,6 +193,8 @@ try {
   const adjustment = settled.ratingChanges.find(change => change.userID === accounts[0].id);
   assert.equal(journal.matches[0].after-journal.matches[0].before, adjustment.after-adjustment.before);
   const club = (await api('clubs',accounts[0],{name:'Net Rush',city:'Portland',state:'Oregon',country:'US',visibility:'public'})).id;
+  const clubProfile = await api(`clubs/${club}`,accounts[0]);
+  assert.equal(clubProfile.members.find(p => p.id === accounts[0].id).rank,practiced.points);
   await api(`clubs/${club}/request`,accounts[1],{});
   await api(`clubs/${club}/decision`,accounts[0],{player:accounts[1].id,accept:true});
   await api(`clubs/${club}/request`,accounts[2],{});

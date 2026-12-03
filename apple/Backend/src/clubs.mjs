@@ -1,6 +1,7 @@
 import {digest,randomToken} from './apple-auth.mjs';
 import {cupError,tournamentFormat} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
+import {shown} from './st-rating-policy.mjs';
 
 const day = 86400000;
 const minimumMatches = 5;
@@ -187,7 +188,7 @@ async function history(db, id, offset) {
 }
 async function detail(db, club, actor, now, start, week) {
   const [people, requests, draws, board, matches] = await Promise.all([
-    rows(db,`SELECT ${personFields},COALESCE(r.points,4) AS rank,
+    rows(db,`SELECT ${personFields},COALESCE(${shown('r.points','r.practice_offset')},4) AS rank,
       NOT EXISTS(SELECT 1 FROM clubs WHERE admin_id=u.id) AS canAdmin
       FROM club_members m JOIN users u ON u.id=m.user_id LEFT JOIN player_profiles p ON p.user_id=u.id
       LEFT JOIN st_ratings r ON r.user_id=u.id WHERE m.club_id=? ORDER BY p.display_name,u.id`,club.id),
