@@ -90,6 +90,97 @@ def fit_skort(stage, rig):
     rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
 
 
+def horizontal_section(mesh, height):
+    """Intersect triangle edges with a horizontal plane in bind space."""
+    points = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
+    triangles = points[np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)]
+    return edge_crossings(triangles, 1, height)
+
+
+def edge_crossings(triangles, axis, level):
+    ends = np.roll(triangles, -1, axis=1)
+    crosses = (triangles[:, :, axis] > level) != (ends[:, :, axis] > level)
+    a, b = triangles[crosses], ends[crosses]
+    t = (level-a[:, axis]) / (b[:, axis]-a[:, axis])
+    return a + t[:, None]*(b-a)
+
+
+def fit_hips(stage, rig, woman):
+    paths = list(rig.GetJointsAttr().Get())
+    tags = [path.split('/')[-1] for path in paths]
+    bind = np.array(rig.GetBindTransformsAttr().Get())
+    hip = bind[tags.index('thighR'), 3, 1]
+    shorts = UsdGeom.Mesh.Get(stage, '/Athlete/Shorts')
+    points = np.asarray(shorts.GetPointsAttr().Get())
+    triangles = points[np.asarray(shorts.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)]
+    # The lowest point of the centre seam locates the two leg openings.
+    leg_top = edge_crossings(triangles, 0, 0)[:, 1].min() - .003
+    ratio = 1.10 if woman else 1.00
+    def hip_width_for(triangles):
+        legs = edge_crossings(triangles, 1, leg_top)[:, 0]
+        return ratio*(np.ptp(legs[legs < 0])+np.ptp(legs[legs > 0]))
+
+    def fit_for(mesh, target, skirt=False):
+        scale = target / np.ptp(horizontal_section(mesh, hip)[:, 0])
+        # A fixed multiplier would exaggerate the already wider cloth just
+        # below the socket. Blend widths along the upper thigh instead.
+        levels = np.linspace(leg_top, hip, 24)
+        widths = np.array([np.ptp(horizontal_section(mesh, h)[:, 0]) for h in levels])
+        def deform(values):
+            x, y, _ = values.T
+            # Keep the skirt panel full down to its free hem. On divided
+            # garments, blend back into each original upper thigh.
+            gain = scale-1
+            if not skirt:
+                u = smooth(leg_top, hip, y)
+                width = np.interp(y, levels, widths)
+                desired = widths[0] + u*(widths[-1]*scale-widths[0])
+                gain = np.where(y < hip, desired/width-1, gain)
+            influence = 1-smooth(hip, hip+.155, y)
+            influence *= 1-smooth(.23, .29, abs(x))
+            result = values.copy()
+            result[:, 0] += x*gain*influence
+            return result
+        # Cross sections can cut long triangles whose corners sit outside
+        # the plateau. Solve against the interpolated fitted surface.
+        vertices = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
+        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        for _ in range(12):
+            fitted = deform(vertices)[faces]
+            width = np.ptp(edge_crossings(fitted, 1, hip)[:, 0])
+            desired = target if skirt else hip_width_for(fitted)
+            if abs(desired-width) < 1e-8:
+                break
+            scale *= desired/width
+        return deform
+
+    body_fit = fit_for(shorts, hip_width_for(triangles))
+    skort = UsdGeom.Mesh.Get(stage, '/Athlete/Skort')
+    skirt_fit = body_fit
+    if woman:
+        fitted_points = body_fit(points.astype(float))
+        target = hip_width_for(fitted_points[np.asarray(shorts.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)])
+        skirt_fit = fit_for(skort, target, skirt=True)
+    for name in ('Skin','TankSkin','CrewSkin','Shorts','Liner','Skort','Tank',
+                 'TankBinding','Shirt','SidePanel','Placket','PoloButtons'):
+        mesh = UsdGeom.Mesh.Get(stage, '/Athlete/'+name)
+        if mesh:
+            reshape_mesh(mesh, np.asarray(mesh.GetPointsAttr().Get(), dtype=float),
+                         skirt_fit if name == 'Skort' else body_fit)
+
+    for i, tag in enumerate(tags):
+        fit = skirt_fit if tag.startswith('drape') else body_fit
+        bind[i, 3, :3] = fit(bind[i:i+1, 3, :3])[0]
+    rest = bind.copy()
+    lookup = {path:i for i,path in enumerate(paths)}
+    for i, path in enumerate(paths):
+        parent = path.rpartition('/')[0]
+        if parent:
+            rest[i] = bind[i] @ np.linalg.inv(bind[lookup[parent]])
+    rig.GetBindTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(bind))
+    rig.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
+
+
 def loop(surface, center, a, b, radius, bone, waves=0):
     angles = np.linspace(0, 2*np.pi, 65)
     gathers = np.cos(waves*angles) if waves else np.zeros_like(angles)
