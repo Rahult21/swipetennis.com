@@ -54,6 +54,7 @@ import UIKit
     let joint: Int
     let point, outward: SIMD3<Float>
     let rightShare: Float
+    let thighClearance: SIMD2<Float>
   }
   private struct SkirtCourse {
     let panels: [SkirtPanel]
@@ -65,7 +66,6 @@ import UIKit
   private let seams: [Seam]
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
-  private let teethSmile: Bool
   private static let models: NSCache<NSString,ModelEntity> = {
     let cache = NSCache<NSString,ModelEntity>()
     cache.countLimit = 5
@@ -81,10 +81,6 @@ import UIKit
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
-    switch kit.model {
-    case .woman, .iconPlayer, .faye, .man, .ilan, .finn: teethSmile = true
-    default: teethSmile = false
-    }
     let name = kit.model.meshName
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
@@ -185,6 +181,11 @@ import UIKit
     },by:{ $0.0 })
     let pelvis = hipMid
     let halfWidth = abs(joints[keys[.thighR]!].x-pelvis.x)
+    func distanceToThigh(_ point: SIMD3<Float>,_ hip: Joint,_ knee: Joint) -> Float {
+      let start = joints[keys[hip]!], ray = joints[keys[knee]!] - start
+      let t = max(0,min(1,simd_dot(point-start,ray)/simd_length_squared(ray)))
+      return simd_distance(point,start+t*ray)
+    }
     courses = rings.values.map { ring in
       let centerZ = ring.reduce(Float(0)) { $0+joints[$1.1].z }/Float(ring.count)
       let t = max(0,min(1,(pelvis.y+0.083-joints[ring[0].1].y)/0.16))
@@ -192,10 +193,10 @@ import UIKit
       let panels = ring.map { _,i in
         let center = SIMD3<Float>(pelvis.x,joints[i].y,centerZ)
         let offset = joints[i]-center
-        // Preserve the waistband and take in the loose lower courses.
-        let at = center+offset*SIMD3<Float>(1-0.12*release,1,1-0.20*release)
+        let at = joints[i]
         let radial = simd_normalize(offset)
-        return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth))
+        let gaps = SIMD2(distanceToThigh(at,.thighL,.shinL),distanceToThigh(at,.thighR,.shinR))
+        return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth),thighClearance:gaps)
       }
       return SkirtCourse(panels:panels,release:release)
     }
@@ -346,6 +347,17 @@ import UIKit
         mat.blending = .transparent(opacity:.init(floatLiteral:1))
         mat.opacityThreshold = 0.27
       }
+    case "TourMetal":
+      color = UIColor(red:0.90,green:0.77,blue:0.55,alpha:1)
+      mat.metallic = .init(floatLiteral:0.68)
+      mat.roughness = .init(floatLiteral:0.28)
+    case "TourCord":
+      color = kit.color.tint
+      image = "TourWeave.jpg"
+      mat.roughness = .init(floatLiteral:0.88)
+    case "TourTracker":
+      color = UIColor(white:0.16,alpha:1)
+      mat.roughness = .init(floatLiteral:0.44)
     case "PonyElastic":
       color = UIColor(white:0.12,alpha:1)
       mat.roughness = .init(floatLiteral:0.93)
@@ -505,14 +517,18 @@ import UIKit
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
         at += wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q)
         at += up*((wave*0.085+pressure*0.19)*q*q)
-        for thigh in thighs {
+        for (side,thigh) in thighs.enumerated() {
           let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
           let delta = at-(thigh.at+thigh.line*along)
           // The thigh needs extra clearance while the two legs scissor.
           // Keep the fitted waistband pinned and release the upper pleats
           // as soon as they are below it.
-          let clearance = min(1, q / 0.58)
-          let radius = modelScale*(0.103-0.032*along+0.018*q)
+          let clearance = q*q*(3-2*q)
+          // Keep the fitted contour at rest. Only leg motion that actually
+          // closes the original gap should push a panel out.
+          let upperRadius = min(panel.thighClearance[side],modelScale*(0.100-0.032*along))
+          let hemRadius = modelScale*(0.128-0.028*along)
+          let radius = upperRadius+(hemRadius-upperRadius)*clearance
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
             // Push along the cloth normal to keep neighbouring pleats ordered.
@@ -636,15 +652,13 @@ import UIKit
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = (teethSmile ? 0.53 : 0.38) * ease
+    let restingSmile: Float = 0.36 * ease
     let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94))
-    let breadth = max(smile.x, smile.y)
-    let grin = min(1,max(0,(breadth-0.45)/0.3))
-    let jawOpen = max(p.jawOpen, (teethSmile ? 0.12 + 0.14*grin : 0.02)*ease)
+    // Expression lifts the cheeks and corners. Only speech parts the lips.
+    let jawOpen = max(0,p.jawOpen)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
-        rotation:head*simd_quatf(angle:0.021-jawOpen*0.221,axis:[1,0,0]))
-    let toothLine: Float = teethSmile ? (0.0004+0.0011*grin)*ease : 0
-    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.00045+jawOpen*0.0025+(smile.x+smile.y)*0.0005+toothLine,-p.lipRound*0.005)
+        rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
+    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
@@ -669,7 +683,7 @@ import UIKit
       let cheekSmile = smile[right ? 1 : 0]
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(p.reactionFist,cheekSmile)
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0072,0.0086,-0.0005)*cheekSmile
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0020,0.0047,0.0002)*cheekSmile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)

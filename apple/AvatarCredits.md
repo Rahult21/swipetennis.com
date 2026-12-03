@@ -65,6 +65,9 @@ python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
 expression_maps=$(mktemp -d)
 python3 apple/Tools/bake_tour_complexions.py apple/SwipeTennis/Players apple/SwipeTennis/Players --expression-output "$expression_maps"
 cp "$expression_maps/"*.jpg apple/SwipeTennis/Players/
+ink_maps=$(mktemp -d)
+python3 apple/Tools/bake_tour_ink.py apple/SwipeTennis/Players "$ink_maps"
+cp "$ink_maps/"*.jpg apple/SwipeTennis/Players/
 python3 apple/Tools/bake_custom_face_maps.py apple/SwipeTennis/Players
 python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players

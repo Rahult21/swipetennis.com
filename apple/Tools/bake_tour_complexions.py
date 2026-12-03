@@ -40,7 +40,11 @@ KNOTS = {"Lina":(64,40,28),"Tessa":(84,66,56)}
 
 
 def raster_head(stage, size, eye, depth=.138):
-    """3D skin positions per texel of the head island, including its UV seams."""
+    return raster_skin(stage,size,lambda xyz: xyz[:,1].min() >= eye-depth and abs(xyz[:,0]).max() <= .108)
+
+
+def raster_skin(stage, size, include):
+    """3D skin positions per texel for the selected triangles, including UV seams."""
     pos = np.full((size,size,3),np.nan,dtype=np.float32)
     for surface in ("Skin","HairRoots","CrewSkin","TankSkin"):
         mesh = UsdGeom.Mesh.Get(stage,"/Athlete/"+surface)
@@ -51,7 +55,7 @@ def raster_head(stage, size, eye, depth=.138):
         triangles = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
         for tri in triangles:
             xyz = vertices[tri]
-            if xyz[:,1].min() < eye-depth or abs(xyz[:,0]).max() > .108: continue
+            if not include(xyz): continue
             st = uv[tri]
             x0,y0 = np.maximum(0,np.floor(st.min(0))-1).astype(int)
             x1,y1 = np.minimum(size,np.ceil(st.max(0))+2).astype(int)
