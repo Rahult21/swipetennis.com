@@ -26,6 +26,9 @@ LOOKS = {
     "Finn": ((94,55,36),.054,.13,.28), "Remy": ((52,38,29),.054,.16,.10),
     "Tomas": ((39,30,27),.052,.39,.06), "Ellis": ((88,58,42),.054,.20,.23),
 }
+IRIS_PIGMENTS = {"Hazel": (100, 88, 57), "Steel": (82, 98, 109),
+                 "Moss": (76, 91, 66), "Umber": (79, 57, 40)}
+
 # Original strand maps have different UV layouts. Regrade luminance and retain
 # the source transparency, strand shadows and flyaway detail on each layout.
 STRANDS = {
@@ -417,15 +420,66 @@ def eyes(source, target, pigment):
         base += (base[sy,sx]-base)*(1-smooth(12,16,r))[:,:,None]
         sclera=smooth(25,30,r)*(1-smooth(65,76,r))
         upper=1-smooth(-25,12,yy-cy)
-        base *= 1-(sclera*(.055+.13*upper))[:,:,None]
+        base *= 1-(sclera*(.044+.105*upper))[:,:,None]
     Image.fromarray(np.uint8(np.clip(base,0,255))).save(target,quality=92)
+
+
+def expression_complexion(name, model, source, target):
+    """Lightly grade the fitted skin, using the current landmarks and pores."""
+    stage = Usd.Stage.Open(str(model))
+    rig = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+    joints = {str(key).rsplit("/", 1)[-1]: np.asarray(pose)[3, :3] for key, pose in
+              zip(rig.GetJointsAttr().Get(), rig.GetBindTransformsAttr().Get())}
+    base = np.array(Image.open(source).convert("RGB"))
+    eye_x, eye_y, _ = joints["eyeR"]
+    xyz = raster_head(stage, len(base), eye_y, depth=.125)
+    valid = np.isfinite(xyz[:, :, 1])
+    x, y, z = xyz[valid].T
+    angle = np.arctan2(abs(x), joints["head"][2]-z)
+    front = 1-smooth(.87, 1.26, angle)
+    woman = name in COURT_MAKEUP
+    pixels = base[valid].astype(float)
+
+    # Carry a touch of warmth across the cheek, with a soft transition
+    # below the eyes. Keep the narrow lash edge and the original skin tone.
+    across, below = abs(x)-abs(eye_x), eye_y-y
+    cheek = np.exp(-((abs(x)-.042)/.024)**2-((below-.029)/.023)**2)
+    pixels *= 1+(cheek*front)[:, None]*([.032, .004, -.009] if woman else [.022, .009, .003])
+    orbital = np.exp(-(across/.016)**4)*smooth(.004, .009, below)*(1-smooth(.018, .030, below))
+    color = pixels @ np.array([.30, .59, .11])
+    adjacent = (abs(across)<.018) & (below>.025) & (below<.042) & (angle<.85)
+    if adjacent.any():
+        gleam = np.clip((.94*np.median(color[adjacent])-color)*.22, 0, 10)
+        pixels *= 1+(gleam*orbital*front/np.maximum(1, color))[:, None]
+    # A soft lip tint keeps the skin transition visible in both open and
+    # closed smiles. The lip outline comes from the original texture.
+    lips = lip_coverage(x, y-eye_y, base[valid])*front
+    if woman:
+        soft = (pixels @ np.array([.30, .59, .11]))[:, None]*np.array([1.12, .98, .95])
+        pixels += (soft-pixels)*(lips*.21)[:, None]
+
+    result = base.copy()
+    result[valid] = np.uint8(np.clip(np.rint(pixels), 0, 255))
+    pad_islands(result, valid, 3)
+    Image.fromarray(result).save(target, quality=94, subsampling=0, optimize=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("templates",type=Path)
     parser.add_argument("players",type=Path)
+    parser.add_argument("--expression-output", type=Path,
+                        help="Refine existing skin maps from finished player meshes into this directory.")
     args = parser.parse_args()
+    if args.expression_output:
+        args.expression_output.mkdir(parents=True, exist_ok=True)
+        for name in PROFILES:
+            filename = f"Court{name}Skin.jpg"
+            expression_complexion(name, args.templates/f"Court{name}.usdz",
+                                  args.players/filename, args.expression_output/filename)
+        for tone, pigment in IRIS_PIGMENTS.items():
+            eyes(args.players/"AthleteEyes.jpg", args.expression_output/(tone+"Eyes.jpg"), pigment)
+        return
     for template in dict.fromkeys(p[0] for p in PROFILES.values()):
         body = "Woman" if template in ("Woman","Mara","IconPlayer") else "Man"
         base = np.array(Image.open(args.players/(body+"Skin.jpg")).convert("RGB"))
@@ -443,7 +497,7 @@ def main():
     groom_undercoat(args.players/"GroomUndercoat.png")
     strand_ribbon(args.players/"GroomFibres.png")
     undercoats(args.players)
-    for tone,rgb in [("Hazel",(91,79,48)),("Steel",(74,87,96)),("Moss",(67,81,64)),("Umber",(58,44,36))]:
+    for tone,rgb in IRIS_PIGMENTS.items():
         eyes(args.players/"AthleteEyes.jpg",args.players/(tone+"Eyes.jpg"),rgb)
     for name,(source,variant) in STRANDS.items():
         hair_colour(args.players/(source+".png"),args.players/(variant+"Strands.png"),LOOKS[name][0])

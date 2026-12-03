@@ -57,8 +57,13 @@ python3 apple/Tools/fit_tour_athletes.py apple/SwipeTennis/Players "$fitted"
 cp "$fitted/MaraKnot.jpg" "$fitted/IconWaves.png" apple/SwipeTennis/Players/
 sculpted=$(mktemp -d)
 python3 apple/Tools/sculpt_tour_roster.py "$fitted" "$sculpted"
-python3 apple/Tools/refine_tour_fit.py "$sculpted" apple/SwipeTennis/Players
+shaped=$(mktemp -d)
+python3 apple/Tools/refine_tour_fit.py "$sculpted" "$shaped"
+python3 apple/Tools/fit_sleeveless.py "$shaped" apple/SwipeTennis/Players
 python3 apple/Tools/bake_tour_complexions.py "$fitted" apple/SwipeTennis/Players
+expression_maps=$(mktemp -d)
+python3 apple/Tools/bake_tour_complexions.py apple/SwipeTennis/Players apple/SwipeTennis/Players --expression-output "$expression_maps"
+cp "$expression_maps/"*.jpg apple/SwipeTennis/Players/
 python3 apple/Tools/bake_custom_face_maps.py apple/SwipeTennis/Players
 python3 apple/Tools/bake_skin_roughness.py
 swift apple/Tools/bake_tour_kit.swift apple/SwipeTennis/Players

@@ -352,7 +352,11 @@ import UIKit
     case "Wristband":
       color = kit.wristband == .match ? kit.color.tint : .white
       mat.roughness = .init(floatLiteral:0.95)
-    case "Teeth": image = "CourtTeeth.jpg"; mat.roughness = .init(floatLiteral:0.46)
+    case "Teeth":
+      image = "CourtTeeth.jpg"
+      color = UIColor(red:0.97,green:0.95,blue:0.90,alpha:1)
+      mat.roughness = .init(floatLiteral:0.57)
+      mat.specular = .init(floatLiteral:0.22)
     case "Eyes":
       switch kit.model {
       case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
@@ -361,8 +365,8 @@ import UIKit
       case .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa: image = "UmberEyes.jpg"
       }
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
-      mat.roughness = .init(floatLiteral:0.28)
-      mat.specular = .init(floatLiteral:0.23)
+      mat.roughness = .init(floatLiteral:0.24)
+      mat.specular = .init(floatLiteral:0.28)
       mat.clearcoat = .init(floatLiteral:0.16)
       mat.clearcoatRoughness = .init(floatLiteral:0.23)
     case "Shoe": image = kit.shoe.texture
@@ -378,7 +382,8 @@ import UIKit
       hidden = name == "Shorts" ? kit.skort : !kit.skort
     case "Tank","TankBinding":
       hidden = kit.shirt != .sleeveless
-      color = kit.color.tint
+      let binding = name == "TankBinding"
+      color = binding ? kit.color.tint.sidePanelTint : kit.color.tint
       image = "TourWeave.jpg"
       mat.roughness = .init(floatLiteral:0.88)
     case "SidePanel":
@@ -631,21 +636,24 @@ import UIKit
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = (teethSmile ? 0.62 : 0.45) * ease
+    let restingSmile: Float = (teethSmile ? 0.53 : 0.38) * ease
     let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94))
-    let jawOpen = max(p.jawOpen, (teethSmile ? 0.17 : 0.03)*ease)
+    let breadth = max(smile.x, smile.y)
+    let grin = min(1,max(0,(breadth-0.45)/0.3))
+    let jawOpen = max(p.jawOpen, (teethSmile ? 0.12 + 0.14*grin : 0.02)*ease)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.021-jawOpen*0.221,axis:[1,0,0]))
-    let toothLine: Float = teethSmile ? 0.0009*ease : 0
+    let toothLine: Float = teethSmile ? (0.0004+0.0011*grin)*ease : 0
     let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.00045+jawOpen*0.0025+(smile.x+smile.y)*0.0005+toothLine,-p.lipRound*0.005)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
       let upperLid = lid == .lidTopL || lid == .lidTopR
-      let eyeSmile = lid == .lidTopL ? smile.x : smile.y
-      let portraitRest: Float = hairStyle.isWoman && upperLid ? 0.055+0.09*eyeSmile : 0
-      let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))+portraitRest
+      let eyeSmile = lid == .lidTopL || lid == .lidBottomL ? smile.x : smile.y
+      let relaxedLid: Float = upperLid ? (hairStyle.isWoman ? 0.045 : 0.018) : 0
+      let smileLid = (upperLid ? 0.055 : 0.22) * eyeSmile
+      let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))+relaxedLid+smileLid
       // The fitted women's inner corners need a little more travel at the
       // end of the blink to bring the upper and lower lash roots together.
       let closed: Float = hairStyle.isWoman ? (upperLid ? 1.17 : 1.12) : 1
@@ -659,9 +667,9 @@ import UIKit
       let cheek: Joint = right ? .cheekR : .cheekL
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*p.focus
       let cheekSmile = smile[right ? 1 : 0]
-      let lift = SIMD3<Float>(sign*0.0035,0.004,-0.0015)*max(p.reactionFist,cheekSmile)
+      let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(p.reactionFist,cheekSmile)
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0060,0.0095,0.0005)*cheekSmile
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0072,0.0086,-0.0005)*cheekSmile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)

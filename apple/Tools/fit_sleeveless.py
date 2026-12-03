@@ -1,0 +1,194 @@
+"""Fit the tour sleeveless cuts and arm anatomy on finished bind meshes.
+
+python fit_sleeveless.py FITTED_PLAYERS OUTPUT_PLAYERS
+Reuse the tank's common skin and fabric border so every pose stays sewn.
+"""
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from pxr import Sdf, Usd, UsdGeom, UsdSkel, UsdUtils
+
+from refine_tour_fit import SKIN, TOP, joint_positions, reshape_mesh, smooth
+from sculpt_tour_roster import LEFT, PROFILES, WAIST_GAIN
+
+TANK = {"Tank", "TankBinding", "TankSkin"}
+
+
+def neckline(points, woman, joints):
+    x, y, z = points.T
+    side = np.abs(x)
+    neck = joints["neck"]
+    height = y - neck[1]
+    depth = z - neck[2]
+    front = 1 - smooth(-0.032, 0.009, depth)
+    # Work in the upper bodice only, with a separate envelope around
+    # the armhole. Keep the neck and arm openings connected to the skin.
+    collar = smooth(-0.137, -0.073, height) * (1 - smooth(0.008, 0.049, height))
+    inner = collar * (1 - smooth(0.080, 0.111, side))
+    outer = smooth(0.083, 0.144, side) * (1 - smooth(0.174, 0.218, side))
+    shoulder = smooth(-0.182, -0.104, height) * (1 - smooth(0.010, 0.039, height))
+    scoop = np.exp(-(x / 0.071)**4)
+    result = points.copy()
+    if woman:
+        # A smooth U neck and narrower straps that curve into the front armhole.
+        result[:, 0] += x * (0.112 * inner - 0.081 * shoulder * outer)
+        result[:, 1] -= front * inner * (0.010 + 0.023 * scoop)
+        result[:, 1] += 0.006 * shoulder * outer * front
+    else:
+        # The higher V neck and wider shoulders cover more of the deltoid.
+        result[:, 0] += x * (-0.137 * inner + 0.115 * shoulder * outer)
+        v = smooth(0.012, 0.054, side)
+        result[:, 1] += front * inner * (0.008 + 0.008 * (1-v))
+        result[:, 1] -= 0.007 * shoulder * outer
+    return result
+
+
+def arms(points, woman, joints, name):
+    result = points.copy()
+    for side, sign in (("L", -1), ("R", 1)):
+        shoulder = joints["upperArm" + side]
+        elbow = joints["forearm" + side]
+        vector = elbow - shoulder
+        axis = vector / np.linalg.norm(vector)
+        t = ((points - shoulder) @ axis) / np.linalg.norm(vector)
+        radial = points - shoulder - t[:, None] * vector
+        radius = np.linalg.norm(radial, axis=1)
+        side_blend = smooth(0.108, 0.182, sign * points[:, 0])
+        mask = side_blend * (1 - smooth(0.085, 0.120, radius))
+        outward = np.clip((radial[:, 0] * sign + 0.42 * radial[:, 1]) / np.maximum(radius, 0.001), 0, 1)
+        anterior = np.clip(-radial[:, 2] / np.maximum(radius, 0.001), 0, 1)
+        posterior = np.clip(radial[:, 2] / np.maximum(radius, 0.001), 0, 1)
+        deltoid = np.exp(-((t - 0.11) / 0.26)**2) * smooth(-0.30, -0.10, t)
+        upper_arm = smooth(0.05, 0.30, t) * (1 - smooth(0.66, 0.99, t))
+        if woman:
+            # A narrow arm still has volume at the shoulder cap and biceps.
+            strength = deltoid * (0.11 * outward - 0.052)
+            strength += upper_arm * (-0.095 + 0.105 * anterior + 0.081 * posterior)
+        else:
+            strength = deltoid * (0.073 + 0.175 * outward)
+            strength += upper_arm * (0.054 + 0.195 * anterior + 0.123 * posterior)
+        dominant = (side == "L") == (name in LEFT)
+        result += radial * (mask * strength * (1.08 if dominant else 0.96))[:, None]
+    return result
+
+
+def tank_edge(stage, transform):
+    """Find the shared skin/binding edge independently of the UV islands."""
+    skin = UsdGeom.Mesh.Get(stage, "/Athlete/TankSkin")
+    binding = UsdGeom.Mesh.Get(stage, "/Athlete/TankBinding")
+    points = np.asarray(skin.GetPointsAttr().Get(), dtype=float)
+    trim = np.asarray(binding.GetPointsAttr().Get(), dtype=float)
+    keys, first, inverse = np.unique(np.round(points, 4), axis=0, return_inverse=True, return_index=True)
+    faces = inverse[np.asarray(skin.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)]
+    edges = Counter(tuple(sorted((a, b))) for triangle in faces
+                    for a, b in zip(triangle, np.roll(triangle, -1)) if a != b)
+    near = np.min(np.sum((keys[:, None] - trim[None, :])**2, axis=2), axis=1) < .0011**2
+    neighbours = defaultdict(set)
+    for (a, b), count in edges.items():
+        if count == 1 and near[a] and near[b]:
+            neighbours[a].add(b)
+            neighbours[b].add(a)
+
+    directions = np.zeros((len(keys), 3))
+    used = []
+    active = set(neighbours)
+    while active:
+        root = min(active)
+        pending, region = [root], {root}
+        active.remove(root)
+        while pending:
+            node = pending.pop()
+            for neighbour in neighbours[node] & active:
+                active.remove(neighbour)
+                region.add(neighbour)
+                pending.append(neighbour)
+        if len(region) < 6 or any(len(neighbours[node]) > 2 for node in region):
+            continue
+        endpoints = [node for node in region if len(neighbours[node]) == 1]
+        order = [min(endpoints or region)]
+        while next_nodes := neighbours[order[-1]] - set(order):
+            order.append(min(next_nodes))
+
+        seam = transform(points[first[order]])
+        length = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(seam, axis=0), axis=1))))
+        span = np.abs(length[:, None] - length[None, :])
+        if not endpoints:
+            perimeter = length[-1] + np.linalg.norm(seam[0]-seam[-1])
+            span = np.minimum(span, perimeter-span)
+        # Weight by arc length so clustered triangulation does not pull
+        # a sewn contour into the adjacent arm or across the neck.
+        samples = .5 * (np.diff(length, prepend=length[0]) + np.diff(length, append=length[-1]))
+        if not endpoints:
+            samples[[0, -1]] += .5*np.linalg.norm(seam[0]-seam[-1])
+        weights = np.exp(-(span / .025)**2) * np.maximum(samples, .0002)
+        filtered = (weights @ seam) / weights.sum(axis=1)[:, None]
+        moved = filtered - seam
+        if endpoints:
+            moved *= smooth(0, .032, np.minimum(length, length[-1]-length))[:, None]
+        directions[order] = np.clip(moved, -.023, .023)
+        used.extend(order)
+
+    if not used:
+        raise ValueError("Expected a sewn tank edge.")
+    return transform(points[first[used]]), directions[used]
+
+
+def shape(stage, name):
+    woman = name in WAIST_GAIN
+    skeleton = UsdSkel.Skeleton.Get(stage, "/Athlete/Rig")
+    joints = joint_positions(skeleton)
+
+    def fitted_tank(points):
+        return arms(neckline(points, woman, joints), woman, joints, name)
+
+    edge, movement = tank_edge(stage, fitted_tank)
+
+    def fair_tank(points):
+        fitted = fitted_tank(points)
+        gaps = np.sum((fitted[:, None] - edge[None, :])**2, axis=2)
+        # An inverse-distance field keeps both cloth and skin on the same
+        # path and fades into the underarm and bound edge without a crease.
+        weights = np.maximum(0, 1-gaps/.033**2)**2 / (gaps+1e-7)
+        return fitted + (weights @ movement) / np.maximum(1e-5, weights.sum(axis=1))[:, None] * (
+            1-smooth(.003, .030, np.sqrt(gaps.min(axis=1))))[:, None]
+
+    for piece in TOP | SKIN | {"Wristband"}:
+        mesh = UsdGeom.Mesh.Get(stage, "/Athlete/" + piece)
+        if mesh:
+            points = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
+            reshape_mesh(mesh, points, fair_tank if piece in TANK else lambda points: arms(points, woman, joints, name))
+
+
+def fit(source, destination, name):
+    original = Usd.Stage.Open(str(source))
+    stage = Usd.Stage.Open(original.Flatten())
+    athlete = stage.GetDefaultPrim()
+    if athlete.GetCustomDataByKey("sleevelessRevision") is not None:
+        raise ValueError(f"{source.name} already has fitted sleeveless openings.")
+    shape(stage, name)
+    athlete.SetCustomDataByKey("sleevelessRevision", 1)
+    with TemporaryDirectory() as temporary:
+        contents = Path(temporary) / "athlete.usdc"
+        package = Path(temporary) / destination.name
+        stage.GetRootLayer().Export(str(contents))
+        if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(contents)), str(package)):
+            raise RuntimeError(f"Unable to package {destination.name}")
+        destination.write_bytes(package.read_bytes())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("avatars", nargs="*", metavar="AVATAR")
+    args = parser.parse_args()
+    if args.source.resolve() == args.output.resolve() or any(name not in PROFILES for name in args.avatars):
+        parser.error("Use separate player directories and valid avatar names.")
+    args.output.mkdir(parents=True, exist_ok=True)
+    for name in args.avatars or PROFILES:
+        filename = f"Court{name}.usdz"
+        fit(args.source / filename, args.output / filename, name)
+        print(filename, flush=True)
