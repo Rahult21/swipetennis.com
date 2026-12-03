@@ -240,7 +240,7 @@ import UIKit
     let options: TextureResource.CreateOptions
     if name.contains("Normal") {
       options = .init(semantic:.normal)
-    } else if name.contains("Roughness") || name.contains("Specular") {
+    } else if name.contains("Roughness") || name.contains("Specular") || name.contains("Occlusion") {
       options = .init(semantic:.raw)
     } else {
       options = .init(semantic:.color)
@@ -280,6 +280,9 @@ import UIKit
       image = kit.model.meshName+"Skin.jpg"
       if let roughness = texture(kit.model.isWoman ? "WomanSkinRoughness.png" : "SkinRoughness.png") { mat.roughness = .init(texture:roughness) }
       else { mat.roughness = .init(floatLiteral:0.62) }
+      if kit.model == .iconPlayer, kit.prop == .visor, let shade = texture("IconVisorOcclusion.png") {
+        mat.ambientOcclusion = .init(texture:shade)
+      }
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
       if let specular = texture(body+"SkinSpecular.png") {
         mat.specular = .init(texture:specular)
@@ -641,9 +644,13 @@ import UIKit
       return simd_quatf(simd_float3x3(columns:(x,simd_cross(z,x),z)))
     }
     let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
-    let gaze = p.gaze
-    let head = simd_slerp(handshake ? hips : simd_slerp(facing,hips,p.walkWeight),chest,0.22) * simd_quatf(angle:-gaze.x * 0.84,axis:[0,1,0])
-      * simd_quatf(angle:gaze.y*0.8,axis:[1,0,0])
+    let icon = hairStyle == .iconPlayer
+    let fistAccent: Float = icon ? p.reactionFist : 0
+    let gaze = p.gaze * (1 - 0.36*fistAccent)
+    let headYaw = gaze.x * (icon ? 0.65 : 0.84)
+    let headPitch = gaze.y * (icon ? 0.65 : 0.8)
+    let head = simd_slerp(handshake ? hips : simd_slerp(facing,hips,p.walkWeight),chest,0.22) * simd_quatf(angle:-headYaw,axis:[0,1,0])
+      * simd_quatf(angle:headPitch,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
     let middle = simd_slerp(hips,chest,0.52)
     let waistFraction = (anchor(.waist).y-hipMid.y)/(shoulderMid.y-hipMid.y)
@@ -656,10 +663,10 @@ import UIKit
     let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = 0.36 * ease
-    let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94))
-    // Expression lifts the cheeks and corners. Only speech parts the lips.
-    let jawOpen = max(0,p.jawOpen)
+    let restingSmile: Float = (icon ? 0.14 : 0.36) * ease
+    let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
+    // Open on the effort beat and relax as the fist drops.
+    let jawOpen = max(1.12*fistAccent,p.jawOpen)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
     let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
@@ -683,7 +690,7 @@ import UIKit
       let sign: Float = right ? 1 : -1
       let brow: Joint = right ? .browR : .browL
       let cheek: Joint = right ? .cheekR : .cheekL
-      let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*p.focus
+      let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*max(p.focus,0.72*fistAccent)
       let cheekSmile = smile[right ? 1 : 0]
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(p.reactionFist,cheekSmile)
       let corner: Joint = right ? .lipCornerR : .lipCornerL
@@ -753,7 +760,12 @@ import UIKit
       let bend = limited(drift + flutter, to: crownSection ? 0.21 : 0.32)
       transforms[index].rotation = bendHair(bend) * bindRotation[index]
     }
-    let eyes = head * simd_quatf(angle:-gaze.x*0.16,axis:[0,1,0]) * simd_quatf(angle:gaze.y*0.12,axis:[1,0,0])
+    // Eyes can acquire the ball while the heavier head is still turning.
+    // Bound rotation within the fitted lids, including abrupt replay cuts.
+    let target = p.eyeTarget ?? gaze
+    let eyeYaw = icon ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
+    let eyePitch = icon ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
+    let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
       set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
     }
@@ -898,6 +910,13 @@ import UIKit
         elbowGuide += (walkElbow-elbowGuide)*armWalk
         targetPalm += (walkPalm-targetPalm)*armWalk
       }
+      if !hitting && fistAccent > 0 {
+        // Draw the free fist toward the collarbone as the elbow settles
+        // alongside the ribs, preserving the fitted arm lengths.
+        let inward = lateral * (right ? -1 : 1)
+        targetPalm += (0.095*inward - 0.13*up + 0.045*ahead)*fistAccent
+        elbowGuide += (0.080*inward - 0.10*up)*fistAccent
+      }
       let clearPalm = outsideTorso(targetPalm,right:right)
       let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
@@ -924,6 +943,10 @@ import UIKit
                 * handBasis(restHand,towardWrist:pad).inverse
               return simd_slerp(open,planted,p.floorBrace)
             }
+          }
+          if !hitting && fistAccent > 0 {
+            let roll = simd_quatf(angle:(right ? -0.82 : 0.82)*fistAccent,axis:alongArm)
+            return roll*open
           }
           guard attachment > 0 else { return open }
           let handle = handshake ? p.handshakeRacketAxis : simd_normalize(p[.strings]-p[p.racketHand])

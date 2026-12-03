@@ -428,6 +428,20 @@ def eyes(source, target, pigment):
     Image.fromarray(np.uint8(np.clip(base,0,255))).save(target,quality=92)
 
 
+def icon_court_skin(pixels, x, below, angle):
+    """Bring facial midtones toward the neck, retaining localized cheek colour."""
+    weight = smooth(-.075,-.035,below)*(1-smooth(.083,.120,below))
+    weight *= 1-smooth(.98,1.64,angle)
+    cheek = np.exp(-((abs(x)-.043)/.025)**2-((below-.033)/.025)**2)
+    pixels += weight[:,None]*(np.array([-16.,-11.,-15.])+cheek[:,None]*[5.,-2.,-1.])
+
+
+def icon_visor_occlusion(x, below, angle):
+    # Only ambient skylight is occluded. The venue sun still lights the face.
+    upper = (1-smooth(.012,.054,below))*smooth(-.074,-.044,below)
+    return 1-.37*upper*(1-smooth(.86,1.49,angle))
+
+
 def expression_complexion(name, model, source, target):
     """Lightly grade the fitted skin, using the current landmarks and pores."""
     stage = Usd.Stage.Open(str(model))
@@ -462,6 +476,12 @@ def expression_complexion(name, model, source, target):
         soft = (pixels @ np.array([.30, .59, .11]))[:, None]*np.array([1.12, .98, .95])
         pixels += (soft-pixels)*(lips*.21)[:, None]
 
+    if name == "IconPlayer":
+        icon_court_skin(pixels,x,below,angle)
+        occlusion = np.ones(valid.shape,dtype=np.float32)
+        occlusion[valid] = icon_visor_occlusion(x,below,angle)
+        pad_islands(occlusion,valid,5)
+        Image.fromarray(np.uint8(np.rint(255*occlusion))).save(target.with_name("IconVisorOcclusion.png"))
     result = base.copy()
     result[valid] = np.uint8(np.clip(np.rint(pixels), 0, 255))
     pad_islands(result, valid, 3)

@@ -200,6 +200,7 @@ enum ReplayAngle: String, CaseIterable {
     powerTrail.forEach { court.addChild($0) }
     players.forEach { court.addChild($0.root) }
     let selected = venue ?? .standard(surface)
+    let iconPortrait = studio && players[0].model == .iconPlayer
     let sun = DirectionalLight()
     let lightPosition: CourtPoint3D
     switch studio ? .harbor : selected {
@@ -229,6 +230,9 @@ enum ReplayAngle: String, CaseIterable {
                            depthBias:0.9)
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
+    if iconPortrait {
+      sun.light.color = UIColor(red:1,green:0.93,blue:0.86,alpha:1)
+    }
     sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-3,8,16] : lightPosition, relativeTo: nil)
     court.addChild(sun)
     if studio {
@@ -236,7 +240,7 @@ enum ReplayAngle: String, CaseIterable {
       box([4,-0.055,24],[14,0.1,12],UIColor(red:0.18,green:0.28,blue:0.28,alpha:1))
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = 1200
+      fill.light.intensity = iconPortrait ? 610 : 1200
       fill.light.color = UIColor(red:0.93,green:0.97,blue:1,alpha:1)
       fill.look(at:[4,1,24],from:[6,5,19],relativeTo:nil)
       court.addChild(fill)

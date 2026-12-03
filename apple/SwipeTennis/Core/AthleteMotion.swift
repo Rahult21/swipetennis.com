@@ -50,6 +50,7 @@ struct AthletePose {
   var toePivotYaw = SIMD2<Float>.zero
   /// Player-relative yaw and pitch of the gaze, stored with each replay sample.
   var gaze = SIMD2<Float>.zero
+  var eyeTarget: SIMD2<Float>?
   subscript(_ joint: BodyJoint) -> CourtPoint3D {
     get { joints[joint.rawValue] }
     set { joints[joint.rawValue] = newValue }
@@ -79,6 +80,7 @@ struct AthletePose {
     out.leftHanded = true
     out.plantedFoot = plantedFoot.map { 1-$0 }
     out.gaze.x = -gaze.x
+    out.eyeTarget = eyeTarget.map { [-$0.x,$0.y] }
     out.footRoll = SIMD2(footRoll.y,footRoll.x)
     out.fingerCurl = SIMD2(fingerCurl.y,fingerCurl.x)
     out.shoeYaw = -SIMD2(shoeYaw.y,shoeYaw.x)
@@ -137,6 +139,10 @@ struct AthletePose {
     result.smile += (other.smile-smile)*fraction
     result.hemDrift += (other.hemDrift-hemDrift)*fraction
     result.gaze += (other.gaze - gaze) * fraction
+    if eyeTarget != nil || other.eyeTarget != nil {
+      let start = eyeTarget ?? gaze
+      result.eyeTarget = start+((other.eyeTarget ?? other.gaze)-start)*fraction
+    }
     result.shoeYaw += (other.shoeYaw - shoeYaw) * fraction
     if let a = soleHeading, let b = other.soleHeading {
       var blended = a
@@ -1216,15 +1222,23 @@ struct AthleteMotion {
     pose[.head] = chest + up * 0.23 + forward * 0.042 + (reachDirection * 0.14 - up * 0.09) * dive
 
     // Keep the head quiet through impact, then pick up the outgoing ball.
-    let watch = elapsed.map { $0 < 0.14 } == true ? hitPoint : position(game.worldBall)
+    let icon = model == .iconPlayer
+    let receiving = icon && side != game.scoring.server
+    let waitingForToss = receiving && game.phase == .ready
+    let watch = waitingForToss ? position(game.players[game.scoring.server].pos.world(height:1.4))
+      : elapsed.map { $0 < 0.14 } == true ? hitPoint : position(game.worldBall)
     let sight = watch - pose[.head]
     let forwardDistance = max(0.28, simd_dot(sight, forward))
     let yaw = max(-0.88, min(0.88, atan2(simd_dot(sight,right),forwardDistance)))
     let pitch = max(-0.55, min(0.85, atan2(sight.y,max(0.3,hypot(sight.x,sight.z)))))
-    let wanted = SIMD2<Float>(yaw, pitch) * readiness
+    let watchingServer = waitingForToss || (receiving && game.phase == .serving)
+    let wanted = SIMD2<Float>(yaw, pitch) * (watchingServer ? 1 : readiness)
     let rate: Float = reduceMotion ? 6 : 14
     gaze += (wanted - gaze) * (1 - exp(-rate * Float(max(dt,0))))
     pose.gaze = gaze
+    if icon && !reduceMotion {
+      pose.eyeTarget = wanted
+    }
     // Concentration builds through preparation. Exhale through the strike,
     // then release the brow and blink between strokes, clear of contact.
     pose.focus = 0.18*readiness + 0.80*drive

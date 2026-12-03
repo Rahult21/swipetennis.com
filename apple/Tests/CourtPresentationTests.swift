@@ -42,6 +42,23 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testIconReceiverFindsTheServerBeforeHerHeadFinishesTurning() throws {
+    var game = PracticeEngine(settings:.init(local:true))
+    game.scoring = PracticeScore(format:.tennis,firstServer:1)
+    game.phase = .ready
+    game.players[0].pos = Vec(x:1,y:24)
+    game.players[1].pos = Vec(x:7,y:0)
+    var motion = AthleteMotion()
+    motion.model = .iconPlayer
+    let ready = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false)
+    let target = try XCTUnwrap(ready.eyeTarget)
+    XCTAssertGreaterThan(target.x, ready.gaze.x)
+    XCTAssertGreaterThan(ready.gaze.x, 0)
+    XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:true).eyeTarget)
+    motion.model = .woman
+    XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false).eyeTarget)
+  }
+
   func testServeShowsTrophyThenTucksTossArmAndKeepsImpact() throws {
     var game = TrainingFeed.serve(.wide,surface:.hard)
     game.requestServe(0)
