@@ -11,13 +11,11 @@ work = Path(tempfile.mkdtemp(prefix="raul-review-"))
 for name in ("SwipeTennis", "SwipeTennisUITests", "SwipeTennis.xcodeproj"):
     shutil.copytree(source / name, work / name)
 app = work / "SwipeTennis"
-shutil.copyfile(here / "Raul.usdz", app / "Players/Raul.usdz")
 entry = app / "SwipeTennisApp.swift"
 root = "struct RootView: View {"
 body = entry.read_text()
 entry.write_text((here / "Entry.swift").read_text() + body[body.index(root):])
 for name, sections in {
-    "AnatomicalAthlete": ["Legs"],
     "ReplayAthlete": ["Bridge"],
     "ReplayCourt": ["View", "Motion"],
 }.items():

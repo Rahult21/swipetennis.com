@@ -229,12 +229,12 @@ final class TourRallyTests: XCTestCase {
   func testTourRosterHeightsAndLegacyCupPayload() throws {
     let women = AthleteModel.allCases.filter(\.isWoman)
     let men = AthleteModel.allCases.filter { !$0.isWoman }
-    for (roster,count,height) in [(women,10,173.0),(men,11,188.0)] {
+    for (roster,count,height) in [(women,10,173.0),(men,12,188.0)] {
       XCTAssertEqual(roster.count,count)
       XCTAssertEqual(Set(roster.map(\.specialty)).count,10)
       XCTAssertEqual(Double(roster.reduce(0) { $0+$1.heightCM })/Double(roster.count),height,accuracy:0.5)
     }
-    XCTAssertEqual(Set(AthleteModel.allCases.map(\.meshName)).count,21)
+    XCTAssertEqual(Set(AthleteModel.allCases.map(\.meshName)).count,22)
     var game = PracticeEngine(settings:.init())
     game.playerModels = [.zuri,.midnightBlue]
     let data = try JSONEncoder().encode(game)

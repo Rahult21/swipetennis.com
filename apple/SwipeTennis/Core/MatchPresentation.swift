@@ -145,7 +145,7 @@ enum AthleteModel: String, CaseIterable, Codable {
   case man = "Man", ilan = "Ilan", nico = "Nico", emil = "Emil", anton = "Anton"
   case luca = "Luca", finn = "Finn", remy = "Remy", tomas = "Tomas", ellis = "Ellis"
 
-  case midnightBlue = "MidnightBlue"
+  case midnightBlue = "MidnightBlue", raul = "Raul"
 
   var displayName: String {
     switch self {
@@ -165,7 +165,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .faye, .emil: .bigServer
     case .woman, .remy: .pusher
     case .sylvie, .ellis: .junkballer
-    case .iconPlayer, .ilan, .midnightBlue: .shotmaker
+    case .iconPlayer, .ilan, .midnightBlue, .raul: .shotmaker
     case .zuri, .luca: .grinder
     case .mara, .anton: .chipAndCharger
     }
@@ -177,7 +177,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .mara, .lina, .tessa: .mara
     case .iconPlayer, .etta, .bea, .faye: .iconPlayer
     case .man, .anton, .luca, .ellis: .man
-    case .ilan, .emil, .remy, .midnightBlue: .ilan
+    case .ilan, .emil, .remy, .midnightBlue, .raul: .ilan
     case .nico, .finn, .tomas: .nico
     }
   }
@@ -194,7 +194,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .tessa: 173
     case .faye: 174
     case .man: 190
-    case .ilan, .midnightBlue: 188
+    case .ilan, .midnightBlue, .raul: 188
     case .nico: 187
     case .emil: 185
     case .anton: 195

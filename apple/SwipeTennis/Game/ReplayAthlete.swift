@@ -6,6 +6,8 @@ import UIKit
   let root = Entity()
   let model: AthleteModel
   let usesAnatomicalMesh: Bool
+  private let raul: RaulDriver?
+  private var racketVisible = true
   private let athlete: AnatomicalAthlete?
   private let fallback: PrimitiveAthlete?
   private let racket: Entity
@@ -16,14 +18,18 @@ import UIKit
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
-    athlete = AnatomicalAthlete(kit:kit,side:poseSide ?? side)
+    // The approved Raul rig uses Ilan's solved leg positions and contact planes.
+    let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
+    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side)
+    raul = model == .raul && athlete != nil ? RaulDriver(side:poseSide ?? side) : nil
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side
     stamp = shadow
     footShadows = [shadow.clone(recursive:true),shadow.clone(recursive:true)]
     racket = CourtRacket.make(finish:kit.racket)
-    if let athlete { root.addChild(athlete.entity) }
+    if let raul { root.addChild(raul.root) }
+    else if let athlete { root.addChild(athlete.entity) }
     if let fallback { root.addChild(fallback.root) }
     root.addChild(racket); root.addChild(stamp)
     footShadows.forEach { root.addChild($0) }
@@ -33,7 +39,10 @@ import UIKit
   func palm(right: Bool, pose: AthletePose) -> CourtPoint3D {
     athlete?.palms[right ? 1 : 0] ?? pose[right ? .grip : .leftHand]
   }
-  func setRacketVisible(_ visible: Bool) { racket.isEnabled = visible }
+  func setRacketVisible(_ visible: Bool) {
+    racketVisible = visible
+    racket.isEnabled = visible && raul == nil
+  }
 
   func stringContact(above: Bool) -> CourtPoint3D {
     let normal = racket.orientation.act([0,0,1])
@@ -42,7 +51,13 @@ import UIKit
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false) {
-    athlete?.pose(p,handshake:handshake)
+    athlete?.pose(p,handshake:handshake,renderMesh:raul == nil)
+    if let raul, let athlete {
+      // Handshakes move the racket into the other hand using the shared prop.
+      racket.isEnabled = handshake && racketVisible
+      raul.apply(p,legs:[athlete.solvedLeg(right:true),athlete.solvedLeg(right:false)],
+                 showRacket:racketVisible && !handshake)
+    }
     fallback?.draw(p,handshake:handshake)
     racket.position = athlete?.palms[p.leftHanded ? 0 : 1] ?? p[p.racketHand]
     racket.orientation = p.racketOrientation(at:racket.position)

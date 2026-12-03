@@ -126,7 +126,7 @@ struct AthleteKit {
   }
 
   static func tour(_ model: AthleteModel) -> Self {
-    if model == .midnightBlue {
+    if model == .midnightBlue || model == .raul {
       return Self(shoe:.midnight,wristband:.match,skinTone:.honey,model:model,shirt:.crew,color:.navy,prop:.plain)
     }
     if model == .iconPlayer {
@@ -281,7 +281,7 @@ struct LockerRoom: View {
                 })
           }
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel("\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)")
+          .accessibilityLabel(tour.model == .raul ? "Raul, midnight blue kit" : "\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)")
           .accessibilityValue(renderedKit == selection ? angle.rawValue + " view" : "Loading")
           .accessibilityIdentifier("kitPreview")
         Picker("Preview angle", selection: $angle) {
@@ -289,62 +289,66 @@ struct LockerRoom: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
-      Section("Custom avatar") {
-        CourtMenuLink("Fit a new face") {
-          CustomAvatarView(model: tour.model) {
-            angle = .face
-            orbit = 0
-          }
-        }.accessibilityIdentifier("customAvatarEditor")
-        if let face = media.face {
-          if face.model != tour.model {
-            Button("Select \(face.model.displayName) with custom face") {
-              model = face.model.rawValue
+      if tour.model == .raul {
+        Section("Match kit") { Text("Raul wears a fixed midnight blue kit with his own racquet.") }
+      } else {
+        Section("Custom avatar") {
+          CourtMenuLink("Fit a new face") {
+            CustomAvatarView(model: tour.model) {
               angle = .face
+              orbit = 0
+            }
+          }.accessibilityIdentifier("customAvatarEditor")
+          if let face = media.face {
+            if face.model != tour.model {
+              Button("Select \(face.model.displayName) with custom face") {
+                model = face.model.rawValue
+                angle = .face
+              }
+            }
+            Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
+              do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
+              catch { mediaError = error.localizedDescription }
+            })).accessibilityIdentifier("useCustomFace")
+            Button("Remove custom face", role: .destructive) { removingFace = true }
+          }
+          if let mediaError { Text(mediaError).foregroundStyle(.red) }
+        }
+        Section("Match kit") {
+          Picker("Dress & outfit", selection:Binding(
+            get: { outfitSelection },
+            set: { value in
+              outfit = value
+              guard let look = MatchOutfit(rawValue:value) else { return }
+              savedShirt = look.cut.rawValue
+              savedColor = look.color.rawValue
+              savedBottoms = look.bottom.rawValue
+            })) {
+            Text("Individual pieces").tag("")
+            ForEach(MatchOutfit.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
+          }.accessibilityIdentifier("kitOutfit")
+          Picker("Racquet",selection:$racket) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitRacket")
+          Picker("Shoes",selection:$savedShoe[tourDefault:tour.shoe.rawValue]) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
+        }
+        Section("Outfit") {
+          Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
+            ForEach(SkinTone.allCases, id: \.self) { tone in
+              Label { Text(tone.rawValue) } icon: { Circle().fill(Color(uiColor:tone.tint)) }.tag(tone.rawValue)
             }
           }
-          Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
-            do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
-            catch { mediaError = error.localizedDescription }
-          })).accessibilityIdentifier("useCustomFace")
-          Button("Remove custom face", role: .destructive) { removingFace = true }
-        }
-        if let mediaError { Text(mediaError).foregroundStyle(.red) }
-      }
-      Section("Match kit") {
-        Picker("Dress & outfit", selection:Binding(
-          get: { outfitSelection },
-          set: { value in
-            outfit = value
-            guard let look = MatchOutfit(rawValue:value) else { return }
-            savedShirt = look.cut.rawValue
-            savedColor = look.color.rawValue
-            savedBottoms = look.bottom.rawValue
-          })) {
-          Text("Individual pieces").tag("")
-          ForEach(MatchOutfit.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
-        }.accessibilityIdentifier("kitOutfit")
-        Picker("Racquet",selection:$racket) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitRacket")
-        Picker("Shoes",selection:$savedShoe[tourDefault:tour.shoe.rawValue]) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
-      }
-      Section("Outfit") {
-        Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
-          ForEach(SkinTone.allCases, id: \.self) { tone in
-            Label { Text(tone.rawValue) } icon: { Circle().fill(Color(uiColor:tone.tint)) }.tag(tone.rawValue)
+          .accessibilityIdentifier("kitSkinTone")
+          Picker("Shirt", selection:$savedShirt[tourDefault:tour.shirt.rawValue]) { ForEach(TennisKit.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+          if tour.model.isWoman {
+            Picker("Bottoms",selection:$savedSkort[tourDefault:tour.skort]) { Text("Shorts").tag(false); Text("Skort").tag(true) }
+              .accessibilityIdentifier("kitBottoms")
+          } else {
+            LabeledContent("Bottoms",value:"Shorts")
           }
+          Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+          Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+          Picker("Wristbands", selection:$savedWristband[tourDefault:tour.wristband.rawValue]) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+          Picker("Headwear", selection:$savedProp[tourDefault:tour.prop.rawValue]) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
         }
-        .accessibilityIdentifier("kitSkinTone")
-        Picker("Shirt", selection:$savedShirt[tourDefault:tour.shirt.rawValue]) { ForEach(TennisKit.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        if tour.model.isWoman {
-          Picker("Bottoms",selection:$savedSkort[tourDefault:tour.skort]) { Text("Shorts").tag(false); Text("Skort").tag(true) }
-            .accessibilityIdentifier("kitBottoms")
-        } else {
-          LabeledContent("Bottoms",value:"Shorts")
-        }
-        Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Wristbands", selection:$savedWristband[tourDefault:tour.wristband.rawValue]) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-        Picker("Headwear", selection:$savedProp[tourDefault:tour.prop.rawValue]) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
       }
       Section {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)

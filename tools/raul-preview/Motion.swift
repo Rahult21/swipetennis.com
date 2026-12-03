@@ -6,100 +6,16 @@ private func note(_ s:String) {
   let t=(try? String(contentsOf:url,encoding:.utf8)) ?? ""
   try? (t+s+"\n").write(to:url,atomically:true,encoding:.utf8)
 }
-private func norm3(_ v:V3)->V3 { simd_length(v)>0.0001 ? simd_normalize(v) : [0,1,0] }
-private func basis(_ x:V3,_ y:V3)->Q {
-  let u=norm3(x),w=norm3(simd_cross(u,y))
-  return Q(simd_float3x3(columns:(u,simd_cross(w,u),w)))
-}
-@MainActor private final class RaulDriver {
- let root:Entity
- var stats=""
- var nodes=[ModelEntity]()
- var indices=[[Int]]()
- var shadows=[ModelEntity]()
- let names=["root","pelvis","spine","chest","neck","head","clavicleR","upperArmR","forearmR","handR","thighR","shinR","footR","toeR","clavicleL","upperArmL","forearmL","handL","thighL","shinL","footL","toeL","shortsR","shortsL","racket"]
- var bind=[V3](repeating:.zero,count:25)
- init(_ sceneRoot:Entity) {
-  root=try! Entity.load(contentsOf:Bundle.main.url(forResource:"Raul",withExtension:"usdz")!)
-  sceneRoot.addChild(root)
-  func visit(_ e:Entity) {
-   if let m=e as? ModelEntity,!m.jointNames.isEmpty {
-    if nodes.isEmpty {note("joints \(m.jointNames) \(m.jointTransforms.map{$0.translation})")}
-    let ids=m.jointNames.map{names.firstIndex(of:String($0.split(separator:"/").last!))!}
-    for (j,i) in ids.enumerated(){bind[i]=m.jointTransforms[j].translation}
-    nodes.append(m); indices.append(ids)
-   }
-   for child in e.children {visit(child)}
-  }
-  visit(root); note("nodes \(nodes.count), bounds \(root.visualBounds(relativeTo:root))")
-  for _ in 0..<2 { let stamp=CourtReplayView.shadowStamp();sceneRoot.addChild(stamp);shadows.append(stamp) }
- }
- func apply(_ p:AthletePose, legs:[SolvedLeg]) {
-  stats=""
-  let original=(p[.rightHip]+p[.leftHip])*0.5
-  let hip=(legs[0].hip+legs[1].hip)*0.5
-  let shift=hip-original
-  let shoulders=(p[.leftShoulder]+p[.rightShoulder])*0.5+shift
-  let up=norm3(shoulders-hip)
-  let pelvis=basis(p[.leftHip]-p[.rightHip],[0,1,0])
-  let torso=basis(p[.leftShoulder]-p[.rightShoulder],up)
-  let neutral=Q(angle:.pi,axis:[0,1,0])
-  var t=[Transform](repeating:Transform(),count:25)
-  func put(_ i:Int,_ pos:V3,_ rot:Q) {t[i]=Transform(scale:.one,rotation:rot,translation:pos-hip)}
-  func aim(_ i:Int,_ j:Int,_ start:V3,_ end:V3,_ frame:Q)->Q {
-   Q(from:norm3(frame.act(bind[j]-bind[i])),to:norm3(end-start))*frame
-  }
-  root.position=hip
-  put(1,hip,pelvis)
-  put(2,hip+(shoulders-hip)*0.32,simd_slerp(pelvis,torso,0.32))
-  put(3,shoulders-up*0.14,torso)
-  let headRot=Q(angle:-p.gaze.x,axis:[0,1,0])*neutral*Q(angle:-p.gaze.y*0.66,axis:[1,0,0])
-  let neck=shoulders+simd_slerp(torso,headRot,0.40).act([0,0.078,0])
-  let headBase=neck+norm3(up+V3(0,1.5,0))*0.078
-  put(4,neck,simd_slerp(torso,headRot,0.65));put(5,headBase,headRot)
-  for side in 0...1 {
-   let right=side==0, i=right ? 6:14
-   let shoulder=shoulders+torso.act(right ? [-0.194,0,0] : [0.194,0,0])
-   let elbow=(right ? p[.rightElbow]:p[.leftElbow])+shift*0.5
-   let hand=right ? p[.grip]:p[.leftHand]
-   let arm=aim(i+1,i+2,shoulder,elbow,torso)
-   let sleeve=simd_slerp(torso,arm,0.52)
-   let lower=aim(i+2,i+3,elbow,hand,arm)
-   let wrist=hand-lower.act(right ? (bind[24]-bind[9]) : V3(0,-0.065,0.015))
-   put(i,shoulder+sleeve.act(bind[i]-bind[i+1]),sleeve)
-   put(i+1,shoulder,arm);put(i+2,elbow,lower);put(i+3,wrist,lower)
-   let leg=legs[side]
-   let socket=leg.hip, knee=leg.knee
-   // Raul faces +Z at bind and has a splayed stance. Undo that toe-out
-   // before applying the game's planted heading and heel roll.
-   let toe=bind[i+7]-bind[i+6]
-   let foot=leg.rotation*Q(angle:.pi-atan2(toe.x,toe.z),axis:[0,1,0])
-   var ankle=leg.ankle
-   let contact=leg.rotation.act([0,-0.089,-0.174])
-   let heel=leg.rotation.act([0,-0.089,0.087])
-   ankle.y=leg.clearance-min(contact.y,heel.y)
-   let upperLeg=aim(i+4,i+5,socket,knee,pelvis)
-   let shin=aim(i+5,i+6,knee,ankle,foot)
-   func flex(_ a:V3)->Float {acos(max(-1,min(1,simd_dot(norm3(knee-socket),norm3(a-knee)))))*180/Float.pi}
-   stats += " \(flex(leg.ankle)) \(flex(ankle)) \(ankle.x) \(ankle.y) \(ankle.z) \(leg.clearance)"
-   put(i+4,socket,upperLeg);put(i+5,knee,shin);put(i+6,ankle,foot)
-   put(i+7,ankle+foot.act(bind[i+7]-bind[i+6]),foot)
-   let hem=socket+upperLeg.act(bind[22+side]-bind[i+4])
-   put(22+side,hem,simd_slerp(pelvis,upperLeg,0.90))
-   let sh=shadows[side];sh.position=[ankle.x,0.009,ankle.z-0.045];sh.scale=[0.26,1,0.45];sh.isEnabled=ankle.y<0.2
-  }
-  let shaft=norm3([-0.245,-0.964,0.105])
-  let across=norm3(simd_cross(shaft,[1.28,0,1]))
-  let racket=p.racketOrientation(at:p[.grip])*basis(across,shaft).inverse
-  put(24,p[.grip],racket)
-  for (m,ids) in zip(nodes,indices){m.jointTransforms=ids.map{t[$0]}}
- }
-}
 extension CourtReplayView {
  func showRaul() {
   try? "".write(to:files.appendingPathComponent("report.txt"),atomically:true,encoding:.utf8)
   players[0].root.isEnabled=false
-  let raul=RaulDriver(court)
+  guard let raul=RaulDriver(side:0) else { note("Raul failed to load"); return }
+  court.addChild(raul.root)
+  var stats = ""
+  raul.measure = { ref,angle,ankle,clearance in
+   stats += " \(ref) \(angle) \(ankle.x) \(ankle.y) \(ankle.z) \(clearance)"
+  }
   let quick=ProcessInfo.processInfo.arguments.contains("-test")
   var frames=[(RallyFrame,Int,Int)]()
   for k in 5...6 {
@@ -153,9 +69,9 @@ extension CourtReplayView {
    self.draw(f,angle:.neutral,reduceMotion:false,powerBeat:nil,time:Double(index)/20,live:true)
    self.players[0].root.isEnabled=stock
    raul.root.isEnabled = !stock
+   stats = ""
    raul.apply(pose,legs:self.players[0].solvedLegs)
-   if stock {raul.shadows.forEach{$0.isEnabled=false}}
-   else { note("sample \(index) \(k) \(d) \(pose[.rightHip].x) \(pose[.rightHip].z)"+raul.stats) }
+   if !stock { note("sample \(index) \(k) \(d) \(pose[.rightHip].x) \(pose[.rightHip].z)"+stats) }
    let hip=(pose[.rightHip]+pose[.leftHip])*0.5
    var target=V3(hip.x,k==0 ? 1.42:1.01,hip.z)
    let offsets:[V3]=[[3.1,0.33,-3.6],[2.5,0.44,-3.7],[-2.8,0.38,-3.45],[-2.5,0.94,3.8],[0,0,0],[4.8,0.22,-0.75],[0,0.36,-4.9]]

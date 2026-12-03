@@ -1,9 +1,9 @@
 # Raul footwork comparison
 
-Simulator-only review of the rigged Raul asset. The production roster, launch
-flow and match logic are unchanged. The preview takes the solved hips, knees,
-ankles and sole contact from the selected reference athlete and retargets the
-pose to Raul. It still depends on the reference athlete being loaded.
+This simulator comparison uses the same CourtRaul asset and RaulDriver as
+the Men roster. It stages a separate app so the review launch flow stays out
+of the game. The match uses Ilan's leg solver for Raul. The comparison can
+also use Nico as a second reference.
 
 From this directory, with a booted iPhone simulator and Xcode selected, run
 
