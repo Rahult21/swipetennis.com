@@ -95,6 +95,23 @@ private enum LobbyPose {
     return pose
   }
 
+  static func plantRaul(_ pose: inout AthletePose) {
+    // The shared lobby pose makes Raul's planted knee bend outward.
+    // Shorten that stagger and let the knees track over the shoes.
+    for joint in [BodyJoint.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,
+                  .leftElbow,.rightElbow,.grip,.leftHand,.strings,.racketEdge] {
+      pose[joint].y += 0.019
+    }
+    let leg = LimbGeometry(upper:0.465,lower:0.445)
+    for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
+                                (.rightHip,.rightKnee,.rightShoe,Float(1))] {
+      pose[shoe].x = sign*0.167
+      pose[shoe].z *= 0.42
+      let guide = pose[hip]+[sign*0.042,-0.25,-0.55]
+      pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
+    }
+  }
+
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
     if !right { pose.relaxedFreeArm = 0 }
     let shoulder = pose[right ? .rightShoulder : .leftShoulder]
@@ -433,7 +450,9 @@ struct MatchdayPlayer: UIViewRepresentable {
     }
 
     @discardableResult private func draw(_ original: AthletePose, time: Double, moving: Bool) -> AthletePose {
-      var pose = model.leftHanded ? original.reflectedForLeftHand(across:0) : original
+      var pose = original
+    if model == .raul { LobbyPose.plantRaul(&pose) }
+    if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose)
       return pose
@@ -445,6 +464,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       player.setRacketVisible(false)
       let beat = Autograph(time: time)
       var pose = beat.pose(leftHanded:model.leftHanded)
+      if model == .raul { LobbyPose.plantRaul(&pose) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose)
       let writing = player.palm(right:!model.leftHanded,pose:pose)

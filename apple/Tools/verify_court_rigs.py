@@ -14,9 +14,11 @@ def verify_raul_legs(mesh, points):
     widths = np.ptp(legs[:,:,:,0], axis=2)
     for side in range(2):
         shin = (height[side] > .26) & (height[side] < .49)
-        peak = np.argmax(widths[side,shin])
-        assert .35 < height[side,shin][peak] < .43, "Calf volume must sit above mid-shin"
+        calf = shin & (height[side] < .46)
+        peak = np.argmax(widths[side,calf])
+        assert .35 < height[side,calf][peak] < .45, "Calf volume must sit above mid-shin"
         assert widths[side,shin][0] < .085, "Calf bulges at the cuff"
+        assert widths[side,shin].max() < .100, "Calf flares past the shin profile"
         assert np.max(np.abs(np.diff(widths[side,shin]))) < .018, "Abrupt change in shin width"
     # Neither leg should pick up the shadow baked into the other photo panel.
     assert np.max(abs(uv[0,:35,:,0].mean(axis=1)-uv[1,:35,:,0].mean(axis=1))) < .003

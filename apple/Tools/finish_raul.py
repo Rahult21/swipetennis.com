@@ -34,8 +34,8 @@ def finish(mesh, name):
         profile = np.array([
             # height, half width, front, back
             [190,30,36,-26], [225,33,37,-35], [260,37,39,-44],
-            [300,43,43,-55], [348,50,46,-67], [390,54,50,-71],
-            [415,53,52,-68], [448,50,55,-57], [480,48,61,-48],
+            [300,40,41,-53], [348,44,43,-64], [390,48,46,-72],
+            [415,48,49,-71], [448,47,53,-63], [480,48,60,-51],
             [504,50,70,-44], [523,53,78,-43], [541,54,77,-46],
             [562,56,76,-53], [600,64,80,-65], [650,72,86,-78],
             [700,76,88,-85], [755,78,90,-90]
@@ -51,7 +51,6 @@ def finish(mesh, name):
             axis = np.interp(y,[.09,.52,.93],[ankle,knee,hip])
             # Ease over the joint and into the existing thigh below the hem.
             centre = axis + side*.0035*smooth(.45,.52,y)*(1-smooth(.52,.59,y))
-            centre += side*.004*smooth(.30,.395,y)*(1-smooth(.395,.49,y))
             centre += (x-centre)*smooth(.54,.69,y)
             i = np.clip(np.searchsorted(heights,y)-1,0,len(heights)-2)
             h = heights[i+1]-heights[i]
@@ -63,9 +62,11 @@ def finish(mesh, name):
             # A shallow tibial crest runs down from the kneecap. The
             # inner calf and outer quad sit at different heights.
             crest = np.exp(-((dx+side*.16)/.35)**2)*np.maximum(dz,0)
-            relief = .0032*crest*smooth(.265,.355,y)*(1-smooth(.455,.51,y))
-            relief += .0045*np.exp(-((y-.52)/.028)**2)*np.maximum(dz,0)**4
-            relief += .004*np.exp(-((y-.592)/.042)**2)*np.maximum(dz,0)*np.maximum(-side*dx,0)
+            relief = .0044*crest*smooth(.265,.355,y)*(1-smooth(.455,.51,y))
+            relief += .0055*np.exp(-((y-.52)/.028)**2)*np.maximum(dz,0)**4
+            relief += .006*np.exp(-((y-.592)/.052)**2)*np.maximum(dz,0)*np.maximum(-side*dx,0)
+            # Keep muscle along the back and inner edge of the upper calf.
+            relief -= .004*np.exp(-((y-.403)/.070)**2)*np.maximum(-dz,0)*np.maximum(-side*dx,0)
             mix = smooth(.19,.24,y)*(1-smooth(.655,.718,y))
             ring[:,0] += mix*(centre+width*dx-ring[:,0])
             ring[:,2] += mix*((front+back+(front-back)*dz)/2+relief-ring[:,2])

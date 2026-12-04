@@ -5,6 +5,7 @@ import SwiftUI
   @State private var lobbyMove: LobbyMove = {
     #if targetEnvironment(simulator)
     switch ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_LOBBY_MOVE"] {
+    case "autograph": return .autograph
     case "interview": return .interview
     case "racketTaps": return .racketTaps
     default: break
