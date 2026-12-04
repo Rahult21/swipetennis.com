@@ -683,7 +683,7 @@ import SwiftUI
   func announceToss(_ face: CoinFace?) {
     prepareTossAudio(for:engine)
     guard let toss = engine.openingToss, let cue = tossAnnouncer.call(for:toss,revealing:face) else { return }
-    Immersion.shared.announce(cue)
+    Immersion.shared.announce(cue, official:engine.settings.matchVenue.official)
   }
 
   private func prepareTossAudio(for game: PracticeEngine) {
@@ -696,7 +696,9 @@ import SwiftUI
   private func announceOpening(_ game: PracticeEngine) {
     prepareTossAudio(for:game)
     guard !spectating else { return }
-    if let farewell = tossAnnouncer.finish(game.matchToss) { Immersion.shared.announce(farewell) }
+    if let farewell = tossAnnouncer.finish(game.matchToss) {
+      Immersion.shared.announce(farewell, official:game.settings.matchVenue.official)
+    }
     guard announcesScores, Immersion.shared.scoreVoiceEnabled, game.demo == nil,
           game.scoring.points == [0, 0], game.phase == .serving else { return }
     let games = game.scoring.games.reduce(0,+)

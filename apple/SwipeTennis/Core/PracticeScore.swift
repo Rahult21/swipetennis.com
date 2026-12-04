@@ -127,6 +127,7 @@ struct CourtScoreCall: Equatable {
   let gameScore: Bool
   let numeric: Bool
   let deuce: Bool
+  let finishCue: String?
 
   init(_ score: PracticeScore) {
     server = score.server
@@ -134,6 +135,14 @@ struct CourtScoreCall: Equatable {
     self.gameScore = gameScore
     numeric = gameScore || score.format == .tiebreak
     deuce = score.deuce
+    if score.winner != nil {
+      switch score.lastAward {
+      case .set: finishCue = "umpire-match-set"
+      case .game: finishCue = "umpire-match-game"
+      case .tiebreak: finishCue = "umpire-match-tiebreak-end"
+      case .point: finishCue = nil
+      }
+    } else { finishCue = nil }
     words = (0...1).map { side in
       if score.format == .tiebreak { return Self.number(score.points[side]) }
       if gameScore { return Self.number(score.games[side]) }
@@ -170,6 +179,7 @@ struct CourtScoreCall: Equatable {
 /// All score tokens resolve to the same bundled umpire. Even a win-by-two
 /// tiebreak that exceeds the recorded numbers never enters system speech.
 enum ScoreAudio {
+  static let numericClipsFolder = "NumericScores"
   private static let units = ["zero", "one", "two", "three", "four", "five",
                               "six", "seven", "eight", "nine", "ten"]
   private static let scales = ["", "thousand", "million", "billion", "trillion",
@@ -211,6 +221,11 @@ enum ScoreAudio {
 
   static func player(_ side: Int) -> String { side == 0 ? "umpire-player-one" : "umpire-player-two" }
 
+  static func numericScore(_ first: Int, _ second: Int) -> [String] {
+    if (0...12).contains(first) && (0...12).contains(second) { return ["score-\(first)-\(second)"] }
+    return number(first) + (first == second ? ["umpire-all"] : number(second))
+  }
+
   static func score(_ call: CourtScoreCall) -> [String] {
     let prefix = call.gameScore ? ["umpire-games"] : []
     if let recording = call.recording { return prefix + [recording.rawValue] }
@@ -220,7 +235,10 @@ enum ScoreAudio {
     }
     let first = call.words[call.server], second = call.words[1-call.server]
     if call.numeric {
-      return prefix + word(first) + (first == second ? ["umpire-all"] : word(second))
+      // Numeric calls spell zero as "love" and the other single digits as words.
+      let a = Int(first) ?? units.firstIndex(of:first) ?? 0
+      let b = Int(second) ?? units.firstIndex(of:second) ?? 0
+      return prefix + numericScore(a,b)
     }
     return ["umpire-\(first)-\(first == second ? "all" : second)"]
   }
@@ -229,7 +247,7 @@ enum ScoreAudio {
     if let winner = match.winner { return [player(winner), "umpire-won-match"] }
     if let tie = match.tiebreak {
       let a = tie.points[0], b = tie.points[1]
-      let score = number(a) + (a == b ? ["umpire-all"] : number(b))
+      let score = numericScore(a,b)
       return score + (tie.isMatch ? ["umpire-match-tiebreak"] : match.pointOpportunity.map {
         [player($0.side), "umpire-" + $0.call]
       } ?? ["umpire-set-tiebreak"])

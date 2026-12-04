@@ -344,7 +344,7 @@ import UIKit
       let hipAxis = p[.rightHip] - p[.leftHip]
       let yaw = simd_quatf(angle: atan2(-hipAxis.z, hipAxis.x), axis: [0,1,0])
       let heading = p.walking ? facing*simd_quatf(angle:p.soleHeading?[i] ?? 0,axis:[0,1,0]) : simd_slerp(facing,yaw,0.32)
-      shoes[i].orientation = heading * simd_quatf(angle:-p.heelPitch-(p.walking ? p.footRoll[i] : 0),axis:[1,0,0])
+      shoes[i].orientation = heading * simd_quatf(angle:-p.heelPitch-(handshake || p.walking ? p.footRoll[i] : 0),axis:[1,0,0])
     }
   }
 }
@@ -376,6 +376,28 @@ import UIKit
       vertices += [a+n*radius, b+n*radius]; normals += [n,n]
       let k = base + UInt32(i * 2), next = base + UInt32((i+1)%6 * 2)
       indices += [k,next,k+1,next,next+1,k+1]
+    }
+  }
+  /// Sweep a smooth fabric surface through the shoulder or knee without a joint seam.
+  func sleeve(_ rings: [(center: CourtPoint3D, radius: Float)]) {
+    let base = UInt32(vertices.count)
+    let sectors = 12
+    for (row, ring) in rings.enumerated() {
+      let before = rings[max(0,row-1)].center, after = rings[min(rings.count-1,row+1)].center
+      let axis = simd_normalize(after-before)
+      let across = simd_normalize(simd_cross(axis,CourtPoint3D(1,0,0)))
+      let around = simd_cross(axis,across)
+      for i in 0..<sectors {
+        let angle = Float(i)*2 * .pi / Float(sectors)
+        let normal = across*cos(angle)+around*sin(angle)
+        vertices.append(ring.center+normal*ring.radius)
+        normals.append(normal)
+        if row > 0 {
+          let n = UInt32(sectors), upper = base+UInt32(row*sectors+i)
+          let next = base+UInt32(row*sectors+(i+1)%sectors)
+          indices += [upper-n,next-n,upper,next-n,next,upper]
+        }
+      }
     }
   }
   func box(center: CourtPoint3D, size: CourtPoint3D) {

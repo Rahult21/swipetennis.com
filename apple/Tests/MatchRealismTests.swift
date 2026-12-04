@@ -3,6 +3,23 @@ import simd
 @testable import TennisCore
 
 final class MatchRealismTests: XCTestCase {
+  func testCoinTossWarmupStaggersToeOffAndSettlesWhenMotionIsDisabled() {
+    let base = AthletePose.winnerReaction(at:0,celebration:.saluteCrowd)
+    var near = base, far = base, still = base, split = base
+    near.warmUpForCoinToss(at:0.32,side:0,activity:1)
+    far.warmUpForCoinToss(at:0.32,side:1,activity:1)
+    still.warmUpForCoinToss(at:2.35,side:0,activity:0)
+    split.warmUpForCoinToss(at:2.35,side:0,activity:1)
+    XCTAssertGreaterThan(near.footRoll.x,near.footRoll.y)
+    XCTAssertLessThan(far.footRoll.x,far.footRoll.y)
+    XCTAssertEqual(near[.leftShoe],base[.leftShoe])
+    XCTAssertEqual(still[.leftShoe],base[.leftShoe])
+    XCTAssertEqual(still.footRoll,base.footRoll)
+    XCTAssertLessThan(still[.leftHip].y,base[.leftHip].y)
+    XCTAssertGreaterThan(split[.leftShoe].y,still[.leftShoe].y)
+    XCTAssertGreaterThan(split[.rightShoe].y,still[.rightShoe].y)
+  }
+
   func testForegroundClockRecoversElapsedTimeAfterStallsAndResetsAcrossSuspension() {
     var clock = CourtFrameClock()
     var advanced = 0.0

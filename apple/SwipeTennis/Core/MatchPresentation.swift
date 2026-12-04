@@ -16,11 +16,24 @@ struct CourtFrameClock {
 
 enum CoinFace: String, Codable { case heads = "Heads", tails = "Tails" }
 
+enum CourtOfficial {
+  case woman, man
+}
+
 enum RefereeCall: String {
   case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
   case networkRestart = "umpire-network-restart"
   case doubleFault = "umpire-double-fault", goodLuckBoth = "umpire-good-luck-both"
   case loveAll = "umpire-love-all", oneLove = "umpire-one-love", love = "umpire-love", all = "umpire-all"
+
+  func recording(for official: CourtOfficial) -> String {
+    switch self {
+    case .tossQuestion,.heads,.tails,.goodLuckBoth:
+      return official == .woman ? rawValue : rawValue + "-male"
+    default:
+      return rawValue
+    }
+  }
 
   static func lineCall(from phase: PracticePhase, to game: PracticeEngine) -> Self? {
     guard phase.isPlaying, !game.phase.isPlaying, game.demo == nil,
@@ -102,8 +115,10 @@ extension AthletePose {
 }
 
 struct MatchCoinToss: Codable, Equatable {
+  static let officialScale: Float = 1.12
   static let revealDuration = 1.13
-  static let farewellDuration = Duration.milliseconds(1450)
+  // Leave room for the revealed face and the farewell when a player chooses immediately.
+  static let farewellDuration = Duration.milliseconds(2400)
 
   var call: CoinFace?
   var result: CoinFace?
@@ -152,6 +167,12 @@ extension PracticeEngine {
 
 enum TennisVenue: String, Codable, CaseIterable {
   case harbor = "Harbor Glass", mesa = "Copper Terraces", lawn = "Linden Gardens", night = "Midnight Pier"
+  var official: CourtOfficial {
+    switch self {
+    case .harbor,.night: return .woman
+    case .mesa,.lawn: return .man
+    }
+  }
   var surface: CourtSurface {
     switch self { case .harbor, .night: return .hard; case .mesa: return .clay; case .lawn: return .grass }
   }
@@ -475,17 +496,16 @@ struct MatchHandshake {
     case thanks, reply
     var words: String {
       switch self {
-      case .thanks: return "Good match. Thanks for playing."
-      case .reply: return "Well played. See you next time."
+      case .thanks: return "Great match!"
+      case .reply: return "Thanks. Well played!"
       }
     }
     func recording(for player: AthleteModel) -> String {
       let phrase = self == .thanks ? "good-match" : "well-played"
       return phrase + (player.isWoman ? "-female" : "-male")
     }
-    // The slots accommodate the longer of the two supplied takes, including its natural pauses.
-    var start: Double { self == .thanks ? 0.27 : 3.45 }
-    var end: Double { self == .thanks ? Greeting.reply.start : 6.80 }
+    var start: Double { self == .thanks ? 0.27 : 1.50 }
+    var end: Double { self == .thanks ? Greeting.reply.start : 3.18 }
   }
   let starts: [Vec]
   let ball: CourtPoint3D

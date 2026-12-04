@@ -216,7 +216,7 @@ import UIKit
     return mount
   }
 
-  static func build(scenery: Entity, ends: [Entity]) {
+  static func build(scenery: Entity, ends: [Entity], venue: TennisVenue) {
     for (end, stand) in ends.enumerated() {
       let top = CourtPoint3D(end == 0 ? -9.8 : 18.0, 9.5, end == 0 ? -17.5 : 41.3)
       let mast = ReplayMeshLines()
@@ -270,7 +270,7 @@ import UIKit
       strip.position = [0, -height * 0.25, 0.079]
       mount.addChild(strip)
     }
-    let chair = crew(.umpire), judge = crew(.line), attendant = crew(.ball)
+    let chair = crew(.umpire, style:venue.official), judge = crew(.line), attendant = crew(.ball)
     chair.name = "chair-official"
     func place(_ figure: Entity,_ atPoint: CourtPoint3D,_ yaw: Float,_ parent: Entity) {
       let copy = figure.clone(recursive:true)
@@ -278,10 +278,17 @@ import UIKit
       parent.addChild(copy)
     }
     place(chair,[11.10,2.315,11.80],.pi/2,scenery)
-    let official = crew(.toss)
+    let official = crew(.toss, style:venue.official)
     official.name = "toss-official"
     official.position = [5.42,0,Float(PracticeEngine.net)+0.35]
+    official.scale = SIMD3(repeating:MatchCoinToss.officialScale)
     official.orientation = simd_quatf(angle: .pi/2, axis: [0,1,0])
+    for side: Float in [-1,1] {
+      let shadow = CourtReplayView.shadowStamp(opacity:0.35)
+      shadow.position = [side*0.175,0.007,-0.022]
+      shadow.scale = [0.24,1,0.40]
+      official.addChild(shadow)
+    }
     official.isEnabled = false
     scenery.addChild(official)
     for end in 0...1 {
@@ -310,8 +317,7 @@ import UIKit
       place(attendant,pos(-9.0,0,-5.2),yaw + .pi,stand)
     }
     let sidelineChairs = ReplayMeshLines()
-    let seatedJudge = chair.clone(recursive:true)
-    seatedJudge.findEntity(named:"chair-umpire-head")?.name = "line-judge-head"
+    let seatedJudge = crew(.seatedLine)
     for z: Float in [5.485,18.285] {
       let seat = CourtPoint3D(-4.25,0.51,z)
       sidelineChairs.box(center:seat,size:[0.48,0.065,0.52])
@@ -369,130 +375,209 @@ import UIKit
     return (material, Float(width))
   }
 
-  private enum Role { case umpire, toss, line, ball }
+  private enum Role { case umpire, toss, line, seatedLine, ball }
 
   /// All uniforms and limbs are built once per role. The chair pose uses
   /// the seat as its origin. Standing and kneeling figures use the sole.
-  private static func crew(_ role: Role) -> Entity {
+  private static func crew(_ role: Role, style: CourtOfficial = .man) -> Entity {
     let shirt = ReplayMeshLines(), skin = ReplayMeshLines(), pants = ReplayMeshLines(), trim = ReplayMeshLines()
     let tossArm = Entity(), freeArm = Entity()
-    let seated = role == .umpire, kneeling = role == .ball
-    let hips: Float = seated ? 0.07 : kneeling ? 0.60 : 0.88
+    let formal = role == .umpire || role == .toss
+    let woman = formal && style == .woman
+    let seated = role == .umpire || role == .seatedLine, kneeling = role == .ball
+    let navy = UIColor(red:0.075,green:0.125,blue:0.225,alpha:1)
+    let tone: UIColor = woman ? .init(red:0.68,green:0.47,blue:0.35,alpha:1)
+      : formal ? .init(red:0.59,green:0.38,blue:0.26,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
+    let hips: Float = seated ? 0.07 : kneeling ? 0.60 : woman ? 0.855 : 0.88
     let lean: Float = seated ? -0.04 : kneeling ? -0.25 : role == .toss ? -0.07 : -0.15
     let pelvis = CourtPoint3D(0,hips,0)
-    shirt.contour(pelvis,rings:[(-0.025,0.16,0.12,0),(0.12,0.145,0.11,lean*0.25),
-      (0.34,0.195,0.125,lean*0.75),(0.43,0.214,0.12,lean),(0.51,0.08,0.074,lean)])
+    if formal {
+      shirt.contour(pelvis,rings:[(seated ? -0.025 : -0.105,woman ? 0.171 : 0.178,0.119,0),(0.055,0.168,0.120,0),
+        (0.17,woman ? 0.142 : 0.154,0.112,lean*0.35),(0.34,woman ? 0.187 : 0.199,0.126,lean*0.78),
+        (0.43,woman ? 0.194 : 0.212,0.116,lean),
+        (0.489,0.112,0.079,lean),(0.51,0.073,0.069,lean)],sectors:20)
+    } else {
+      shirt.contour(pelvis,rings:[(-0.025,0.16,0.12,0),(0.12,0.145,0.11,lean*0.25),
+        (0.34,0.195,0.125,lean*0.75),(0.43,0.214,0.12,lean),(0.51,0.08,0.074,lean)])
+    }
     let neck = pelvis+[0,0.50,lean]
     skin.line(neck,neck+[0,0.11,0],radius:0.059)
     let face = ReplayMeshLines(), hair = ReplayMeshLines()
-    face.contour(.zero,rings:[(0.058,0.045,0.065,-0.024),(0.10,0.083,0.085,-0.014),
-                             (0.19,0.096,0.102,0),(0.248,0.083,0.087,0.006),(0.27,0.047,0.051,0.01)])
-    face.oval([0,0.151,-0.10],radii:[0.021,0.028,0.023])
-    hair.oval([0,0.228,0.014],radii:[0.104,0.078,0.105])
+    if formal {
+      face.contour(.zero,rings:[(0.056,woman ? 0.030 : 0.034,0.049,-0.021),
+        (0.078,woman ? 0.050 : 0.062,0.070,-0.016),(0.114,woman ? 0.068 : 0.075,0.083,-0.013),
+        (0.148,0.088,0.090,-0.003),(0.177,0.090,0.090,0),
+        (0.201,0.088,0.091,0.004),(0.240,0.082,0.085,0.007),(0.273,0.048,0.062,0.013)],sectors:24)
+      face.oval([0,0.166,-0.091],radii:[0.012,0.033,0.018])
+      face.oval([0,0.143,-0.108],radii:[0.014,0.011,0.015])
+      for side: Float in [-1,1] {
+        face.oval([side*0.013,0.140,-0.101],radii:[0.009,0.008,0.010])
+        face.oval([side*0.086,0.154,0.013],radii:[0.013,0.030,0.020])
+        hair.oval([side*0.077,0.202,0.035],radii:[0.014,0.040,0.048])
+      }
+      if woman {
+        hair.oval([0,0.208,0.036],radii:[0.091,0.079,0.082])
+        hair.oval([-0.018,0.247,-0.018],radii:[0.078,0.047,0.077])
+        hair.oval([0.033,0.231,-0.025],radii:[0.052,0.049,0.069])
+        hair.oval([0,0.157,0.110],radii:[0.045,0.055,0.046])
+      } else {
+        hair.oval([0,0.220,0.041],radii:[0.089,0.065,0.077])
+        hair.oval([-0.014,0.248,-0.026],radii:[0.077,0.045,0.071])
+      }
+    } else {
+      face.contour(.zero,rings:[(0.058,0.045,0.065,-0.024),(0.10,0.083,0.085,-0.014),
+        (0.19,0.096,0.102,0),(0.248,0.083,0.087,0.006),(0.27,0.047,0.051,0.01)])
+      face.oval([0,0.151,-0.10],radii:[0.021,0.028,0.023])
+      hair.oval([0,0.228,0.014],radii:[0.104,0.078,0.105])
+    }
     if role == .ball || role == .line { hair.oval([0,0.222,-0.067],radii:[0.11,0.018,0.127]) }
-    trim.line(neck+[-0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
-    trim.line(neck+[0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
+    if !formal {
+      trim.line(neck+[-0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
+      trim.line(neck+[0.079,-0.012,0],neck+[0,-0.068,-0.086],radius:0.014)
+    }
     for side: Float in [-1,1] {
       let hip = pelvis+[side*0.098,0,0]
       let knee = seated ? hip+[side*0.04,-0.07,-0.37] :
         kneeling ? CourtPoint3D(side*0.17,side < 0 ? 0.095 : 0.38,side < 0 ? 0.14 : -0.34) :
         hip+[side*0.07,-0.40,-0.09]
       let ankle = seated ? knee+[0,-0.395,0.025] : CourtPoint3D(side*0.175,0.09,kneeling ? (side < 0 ? 0.50 : -0.27) : 0.03)
-      pants.line(hip,knee,radius:0.09); pants.oval(knee,radii:[0.084,0.088,0.085])
-      let lower = kneeling ? skin : pants
-      lower.line(knee,ankle,radius:kneeling ? 0.056 : 0.066)
-      trim.oval(ankle+[0,-0.03,-0.052],radii:[0.069,0.057,0.133])
-      let shoulder = pelvis+[side*0.172,0.408,lean]
+      if formal {
+        // Join the trouser leg at the knee with a continuous surface and a tapered hem.
+        pants.sleeve([(hip,0.092),(hip+(knee-hip)*0.55,0.083),(knee,0.072),
+          (knee+(ankle-knee)*0.56,0.064),(ankle+[0,0.026,0],0.058)])
+        trim.oval(ankle+[0,-0.041,-0.055],radii:[0.064,0.046,0.13])
+      } else {
+        pants.line(hip,knee,radius:0.09); pants.oval(knee,radii:[0.084,0.088,0.085])
+        let lower = kneeling ? skin : pants
+        lower.line(knee,ankle,radius:kneeling ? 0.056 : 0.066)
+        trim.oval(ankle+[0,-0.03,-0.052],radii:[0.069,0.057,0.133])
+      }
+      let shoulder = pelvis+[side*(woman ? 0.159 : 0.172),0.408,lean]
       let tossing = role == .toss && side > 0
       let elbow = shoulder+[side*0.067,-0.235,tossing ? -0.15 : -0.07]
       let hand = tossing ? elbow+[-0.11,0.045,-0.215] : seated ? knee+[0,0.13,0.06] : kneeling ? elbow+[-side*0.10,-0.22,-0.14] : knee+[0,0.20,-0.03]
       let sleeve = shoulder+(elbow-shoulder)*0.62
-      shirt.oval(shoulder,radii:[0.083,0.076,0.081])
-      shirt.line(shoulder,sleeve,radius:0.081); skin.line(sleeve,elbow,radius:0.054)
-      if tossing {
-        let forearm = ReplayMeshLines()
-        forearm.line(.zero,hand-elbow,radius:0.045)
-        forearm.oval(hand-elbow,radii:[0.046,0.026,0.066])
-        tossArm.name = "coin-forearm"
-        tossArm.position = elbow
-        tossArm.addChild(forearm.model(color:UIColor(red:0.55,green:0.33,blue:0.22,alpha:1)))
-        let palm = Entity()
-        palm.name = "coin-palm"; palm.position = hand-elbow+[0,0.029,-0.018]
-        tossArm.addChild(palm)
-      } else if role == .toss {
-        let gesture = ReplayMeshLines()
-        let palm = CourtPoint3D(-0.035,-0.18,-0.10)
-        gesture.line(.zero,palm,radius:0.040)
-        gesture.oval(palm,radii:[0.044,0.056,0.032])
-        freeArm.name = "welcome-forearm"
-        freeArm.position = elbow
-        freeArm.addChild(gesture.model(color:UIColor(red:0.55,green:0.33,blue:0.22,alpha:1)))
+      if formal {
+        shirt.oval(shoulder,radii:[0.068,0.067,0.072])
+        shirt.sleeve([(shoulder+[0,0.018,0],0.070),(shoulder+(elbow-shoulder)*0.55,0.062),(elbow,0.053)])
+        shirt.oval(elbow,radii:[0.052,0.052,0.052])
+        let forearm = tossing ? tossArm : role == .toss ? freeArm : Entity()
+        forearm.name = tossing ? "coin-forearm" : "welcome-forearm"
+        forearm.position = elbow
+        let grip = role == .toss && !tossing ? CourtPoint3D(-0.035,-0.18,-0.10) : hand-elbow
+        dressForearm(forearm,to:grip,palmUp:tossing,coat:navy,tone:tone)
+        if tossing {
+          let palm = Entity()
+          palm.name = "coin-palm"; palm.position = grip+[0,0.023,-0.018]
+          forearm.addChild(palm)
+        } else if seated { tossArm.addChild(forearm) }
       } else {
+        shirt.oval(shoulder,radii:[0.083,0.076,0.081])
+        shirt.line(shoulder,sleeve,radius:0.081); skin.line(sleeve,elbow,radius:0.054)
         skin.line(elbow,hand,radius:0.047); skin.oval(hand,radii:[0.042,0.061,0.047])
       }
     }
     let root = Entity()
-    if role == .toss {
+    if formal {
       root.addChild(tossArm)
-      root.addChild(freeArm)
-      let badge = ReplayMeshLines()
-      badge.box(center:[0.100,hips+0.382,lean-0.123],size:[0.062,0.045,0.008])
-      root.addChild(badge.model(color:UIColor(red:0.96,green:0.89,blue:0.65,alpha:1)))
+      if role == .toss { root.addChild(freeArm) }
+      dressJacket(root,pelvis:pelvis,lean:lean)
     }
-    root.addChild(shirt.model(color:kneeling ? .init(red:0.09,green:0.18,blue:0.27,alpha:1) : .init(red:0.46,green:0.70,blue:0.77,alpha:1)))
-    root.addChild(pants.model(color:UIColor(red:0.105,green:0.14,blue:0.19,alpha:1)))
-    let tone: UIColor = seated || role == .toss ? .init(red:0.55,green:0.33,blue:0.22,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
+    root.addChild(shirt.model(color:formal ? navy : kneeling ? .init(red:0.09,green:0.18,blue:0.27,alpha:1) : .init(red:0.46,green:0.70,blue:0.77,alpha:1)))
+    root.addChild(pants.model(color:formal ? .init(white:0.20,alpha:1) : .init(red:0.105,green:0.14,blue:0.19,alpha:1)))
     root.addChild(skin.model(color:tone))
     let head = Entity()
-    head.name = seated ? "chair-umpire-head" : "crew-head"
+    head.name = role == .umpire ? "chair-umpire-head" : "crew-head"
     head.position = neck
-    let faceTone = role == .toss ? UIColor(red:0.64,green:0.405,blue:0.27,alpha:1) : tone
-    head.addChild(face.model(color:faceTone))
-    head.addChild(hair.model(color:board))
-    if seated || role == .toss {
+    if woman { head.scale = [0.97,0.99,0.97] }
+    head.addChild(face.model(color:tone))
+    head.addChild(hair.model(color:woman ? .init(red:0.15,green:0.09,blue:0.064,alpha:1)
+      : formal ? .init(red:0.112,green:0.075,blue:0.062,alpha:1) : board))
+    if formal {
       let whites = ReplayMeshLines(), pupils = ReplayMeshLines(), brows = ReplayMeshLines()
-      let glints = ReplayMeshLines(), cheeks = ReplayMeshLines()
+      let glints = ReplayMeshLines()
       for side: Float in [-1,1] {
-        whites.oval([side*0.038,0,-0.094],radii:[0.022,0.010,0.009])
-        pupils.oval([side*0.037,0,-0.102],radii:[0.008,0.008,0.005])
-        glints.oval([side*0.037-0.0025,0.003,-0.107],radii:[0.0038,0.0038,0.0022])
-        brows.line([side*0.017,0.199,-0.103],[side*0.038,0.205,-0.100],radius:0.004)
-        brows.line([side*0.038,0.205,-0.100],[side*0.059,0.200,-0.089],radius:0.004)
-        cheeks.oval([side*0.057,0.143,-0.079],radii:[0.019,0.009,0.012])
+        whites.oval([side*0.037,0,-0.082],radii:[0.018,0.007,0.006])
+        pupils.oval([side*0.036,0,-0.087],radii:[0.007,0.0065,0.004])
+        glints.oval([side*0.036-0.002,0.002,-0.091],radii:[0.0022,0.0022,0.0016])
+        brows.line([side*0.018,0.191,-0.090],[side*0.039,0.197,-0.084],radius:0.0035)
+        brows.line([side*0.039,0.197,-0.084],[side*0.057,0.193,-0.073],radius:0.003)
       }
       let eyes = Entity()
       eyes.name = "official-eyes"
       eyes.position.y = 0.177
       eyes.addChild(whites.model(color:.init(white:0.98,alpha:1)))
       eyes.addChild(pupils.model(color:.init(white:0.08,alpha:1)))
-      let shine = glints.model(color:.white)
-      shine.model?.materials = [UnlitMaterial(color:UIColor(red:1,green:0.95,blue:0.83,alpha:1))]
-      eyes.addChild(shine)
+      eyes.addChild(glints.model(color:.white))
       head.addChild(eyes)
-      if role == .toss {
-        head.addChild(cheeks.model(color:UIColor(red:0.68,green:0.42,blue:0.31,alpha:1)))
-      }
       let eyebrows = brows.model(color:.brown)
       eyebrows.name = "official-brows"
       head.addChild(eyebrows)
-      let lips = ReplayMeshLines(), teeth = ReplayMeshLines()
+      let lips = ReplayMeshLines()
       for i in 0..<8 {
         func arc(_ index: Int) -> CourtPoint3D {
           let u = Float(index)/4-1
-          return [0.034*u,0.009*u*u,-0.004+0.009*u*u]
+          return [0.025*u,0.005*u*u,-0.003+0.008*u*u]
         }
         lips.line(arc(i),arc(i+1),radius:0.0038)
       }
-      teeth.line([-0.019,0.004,-0.004],[0.019,0.004,-0.004],radius:0.0024)
       let mouth = Entity()
       mouth.name = "official-mouth"
-      mouth.position = [0,0.113,-0.101]
-      mouth.addChild(lips.model(color:.init(red:0.21,green:0.068,blue:0.053,alpha:1)))
-      mouth.addChild(teeth.model(color:.init(white:0.96,alpha:1)))
+      mouth.position = [0,0.113,-0.093]
+      mouth.addChild(lips.model(color:.init(red:0.31,green:0.13,blue:0.108,alpha:1)))
       head.addChild(mouth)
     }
     root.addChild(head)
-    root.addChild(trim.model(color:.init(white:0.91,alpha:1)))
+    root.addChild(trim.model(color:formal ? .init(white:0.085,alpha:1) : .init(white:0.91,alpha:1)))
     return root
+  }
+
+  private static func dressForearm(_ arm: Entity, to palm: CourtPoint3D, palmUp: Bool, coat: UIColor, tone: UIColor) {
+    let sleeve = ReplayMeshLines(), cuff = ReplayMeshLines(), hand = ReplayMeshLines()
+    sleeve.sleeve([(.zero,0.051),(palm*0.46,0.048),(palm*0.81,0.040)])
+    cuff.line(palm*0.77,palm*0.87,radius:0.040)
+    hand.line(palm*0.85,palm,radius:0.031)
+    hand.oval(palm,radii:palmUp ? [0.039,0.022,0.054] : [0.037,0.050,0.028])
+    let thumb: CourtPoint3D = palmUp ? [0.033,0.006,-0.022] : [0.028,0.017,-0.016]
+    hand.oval(palm+thumb,radii:[0.014,0.014,0.025])
+    arm.addChild(sleeve.model(color:coat))
+    arm.addChild(cuff.model(color:.init(white:0.91,alpha:1)))
+    arm.addChild(hand.model(color:tone))
+  }
+
+  private static func dressJacket(_ root: Entity, pelvis: CourtPoint3D, lean: Float) {
+    let shirt = ReplayMeshLines(), collarPoints = ReplayMeshLines(), lapels = ReplayMeshLines()
+    let details = ReplayMeshLines(), crest = ReplayMeshLines()
+    let forward = CourtPoint3D(0,0,-1)
+    func chest(_ x: Float,_ y: Float,_ depth: Float) -> CourtPoint3D { pelvis+[x,y,lean-depth] }
+    let collarLeft = chest(-0.069,0.50,0.085), collarRight = chest(0.069,0.50,0.085)
+    let upperLeft = chest(-0.056,0.431,0.126), upperRight = chest(0.056,0.431,0.126)
+    let lowerLeft = chest(-0.034,0.34,0.127), lowerRight = chest(0.034,0.34,0.127)
+    shirt.panel(collarLeft,collarRight,upperRight,upperLeft,facing:forward)
+    shirt.panel(upperLeft,upperRight,lowerRight,lowerLeft,facing:forward)
+    shirt.panel(lowerLeft,lowerRight,chest(0.015,0.255,0.113),chest(-0.015,0.255,0.113),facing:forward)
+    for sign: Float in [-1,1] {
+      let collar = chest(sign*0.062,0.50,0.090)
+      let notch = chest(sign*0.098,0.434,0.120)
+      let bottom = chest(sign*0.015,0.238,0.113)
+      collarPoints.panel(chest(sign*0.049,0.50,0.091),chest(sign*0.026,0.463,0.116),
+                         chest(sign*0.039,0.432,0.131),chest(sign*0.064,0.467,0.108),facing:forward)
+      lapels.panel(collar,notch,chest(sign*0.079,0.401,0.129),bottom,facing:forward)
+      lapels.panel(notch,chest(sign*0.117,0.407,0.116),chest(sign*0.101,0.378,0.124),bottom,facing:forward)
+      details.line(chest(sign*0.079,0.098,0.083),chest(sign*0.135,0.105,0.063),radius:0.005)
+    }
+    for height: Float in [0.12,0.21] {
+      details.oval(chest(0.006,height,0.109),radii:[0.008,0.008,0.004])
+    }
+    let badge = chest(0.136,0.345,0.104)
+    crest.panel(badge+[-0.021,0.019,0],badge+[0.021,0.019,0],badge+[0.016,-0.008,0],
+                badge+[-0.016,-0.008,0],facing:forward)
+    crest.panel(badge+[-0.016,-0.008,0],badge+[0.016,-0.008,0],badge+[0.005,-0.021,0],
+                badge+[-0.005,-0.021,0],facing:forward)
+    root.addChild(shirt.model(color:.init(white:0.94,alpha:1)))
+    root.addChild(collarPoints.model(color:.init(white:0.81,alpha:1)))
+    root.addChild(lapels.model(color:.init(red:0.112,green:0.169,blue:0.278,alpha:1)))
+    root.addChild(details.model(color:.init(red:0.14,green:0.19,blue:0.27,alpha:1)))
+    root.addChild(crest.model(color:.init(red:0.75,green:0.65,blue:0.41,alpha:1)))
   }
 }

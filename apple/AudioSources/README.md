@@ -31,18 +31,19 @@ The archived “Come on!” calls are human recordings, trimmed and levelled as 
 - The woman’s call uses **COME ON** by Legnalegna55. [Recording](https://freesound.org/people/Legnalegna55/sounds/536896/) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
 - The man’s call uses the opening words of **“Come on guys, let’s go!” — Excited Male** by Iceofdoom, from 2.34 to 2.76 seconds of the public preview. [Recording](https://freesound.org/people/Iceofdoom/sounds/499626/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
-## Referee calls
+## Match voices
 
-The opening question and the two coin faces use the original English recording from [Pronunciation Planet’s “Heads or Tails”](https://www.youtube.com/watch?v=49-1xhbc1JA). The phrase at 4.23–5.41 seconds repeats twice. The three aligned takes isolate the voice from the backing track. The result clips use the first and last words of the same take.
+The umpire, line calls, score phrases, handshake, and courtside interview use the
+[Kokoro 82M v1.0 ONNX model (Apache 2.0)](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX).
+The score calls and woman umpire use `af_heart`. The man umpire uses
+`am_michael` for the coin toss. The two handshake roles use `af_bella` and
+`af_nova` for women and `am_liam` and `am_fenrir` for men. The interview uses
+`af_bella`. Clips are level-matched mono 24 kHz PCM and play from the app
+bundle. Common numeric scores through 12 are
+whole takes. Higher scores assemble matching number clips. A device-local name
+recording, when enabled, can still be inserted into a named score announcement.
 
-The out call uses the first pronunciation at 2.77–3.42 seconds of [“How to pronounce OUT in American English” by English with Collins Dictionary](https://www.youtube.com/watch?v=-fWiM8A3Rxg). The four game cues are trimmed, levelled mono PCM at 24 kHz.
-
-
-The `umpire-*.wav` calls use Kokoro 82M’s British English George voice, trimmed and levelled to mono 24 kHz PCM. “Love All” and “One Love” are each synthesized as one phrase. [Kokoro model and Apache 2.0 license](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX)
-
-
-## Score counts and handshake greetings
-
-The score bank uses the same Kokoro British English male voice (`bm_george`) as the opening umpire. Run `python3 Tools/render_score_voice.py MODEL_DIR` from apple with the v1.0 ONNX model, vocabulary and George voice file. The original 22,050 Hz counting clips are superseded. All score assets are 24 kHz mono PCM. Ordinary scores, deuce and advantage use whole phrases. Tiebreaks and extended games compose counts in this same voice. Manual scoring identifies the sides as Player One and Player Two. A personal name recording is an optional, device-local exception, disabled by default. The coin toss, line judge and player greetings are separate from score narration.
-
-The four supplied `good-match-*.wav` and `well-played-*.wav` files play at their original speed during the handshake. Each player uses the recording for their avatar.
+To rebuild, run `python3 Tools/render_score_voice.py MODEL_DIR` from `apple`.
+Use the ONNX model, its [phoneme vocabulary](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/config.json)
+(saved as `vocab.json`), and the six matching voice files from the model
+repository. The script documents the Python dependencies.

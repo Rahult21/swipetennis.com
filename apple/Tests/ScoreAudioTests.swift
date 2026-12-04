@@ -7,8 +7,52 @@ final class ScoreAudioTests: XCTestCase {
       .appendingPathComponent("SwipeTennis/Audio")
     XCTAssertFalse(clips.isEmpty, file:file, line:line)
     for clip in Set(clips) {
-      XCTAssertTrue(FileManager.default.fileExists(atPath:audio.appendingPathComponent(clip+".wav").path),
+      let directory = clip.hasPrefix("score-") ? audio.appendingPathComponent(ScoreAudio.numericClipsFolder) : audio
+      XCTAssertTrue(FileManager.default.fileExists(atPath:directory.appendingPathComponent(clip+".wav").path),
                     "Missing \(clip)", file:file, line:line)
+    }
+  }
+
+  func testCommonNumericScoresUseCompleteTakesAndFinishesUseTheMatchFormat() {
+    for first in 0...12 {
+      for second in 0...12 {
+        let clip = "score-\(first)-\(second)"
+        XCTAssertEqual(ScoreAudio.numericScore(first,second),[clip])
+        check([clip])
+      }
+    }
+    var tie = PracticeScore(format:.tiebreak,firstServer:0)
+    for _ in 0..<7 { tie.award(0) }
+    let score = CourtScoreCall(tie)
+    XCTAssertEqual(score.finishCue,"umpire-match-tiebreak-end")
+    check(score.finishCue.map { [$0] } ?? [])
+    for oneGame in [false,true] {
+      var game = PracticeScore(format:.tennis,oneGame:oneGame)
+      for _ in 0..<(oneGame ? 4 : 24) { game.award(0) }
+      let finish = CourtScoreCall(game).finishCue
+      XCTAssertEqual(finish, oneGame ? "umpire-match-game" : "umpire-match-set")
+      check(finish.map { [$0] } ?? [])
+    }
+  }
+
+  func testUmpireAndHandshakeRecordingsMatchTheOnCourtSpeaker() {
+    let app = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("SwipeTennis")
+    let calls: [RefereeCall] = [.tossQuestion,.heads,.tails,.goodLuckBoth]
+    XCTAssertEqual(TennisVenue.harbor.official,.woman)
+    XCTAssertEqual(TennisVenue.lawn.official,.man)
+    for cue in calls {
+      let woman = cue.recording(for:.woman)
+      let man = cue.recording(for:.man)
+      XCTAssertNotEqual(woman,man)
+      let resources = [app.appendingPathComponent(woman+".wav"),app.appendingPathComponent("Audio/"+woman+".wav")]
+      XCTAssertTrue(resources.contains { FileManager.default.fileExists(atPath:$0.path) })
+      check([man])
+    }
+    for greeting in MatchHandshake.Greeting.allCases {
+      let woman = greeting.recording(for:.sara), man = greeting.recording(for:.raul)
+      XCTAssertNotEqual(woman,man)
+      check([woman,man])
     }
   }
 

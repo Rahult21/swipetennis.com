@@ -2082,6 +2082,34 @@ extension AthletePose {
     return unit(-across*0.34+forward*0.16+arm*0.20+[0,-0.88,0],fallback:[0,-1,0])
   }
 
+  mutating func warmUpForCoinToss(at seconds: Double, side: Int, activity: Float) {
+    let t = Float(seconds) + (side == 0 ? 0 : 0.63)
+    let across = unit(self[.rightHip]-self[.leftHip],fallback:[1,0,0])
+    let forward = simd_cross(CourtPoint3D(0,1,0),across)
+    let transfer = sin(t*4.8)
+    let cycle = t.truncatingRemainder(dividingBy:3.2)
+    let spring = ramp(cycle,2.21,2.35)*(1-ramp(cycle,2.35,2.52))
+    let landing = ramp(cycle,2.39,2.55)*(1-ramp(cycle,2.55,2.79))
+    let hop = 0.043*spring*activity
+    let dip: Float = 0.036 + activity*(0.016*abs(transfer) + 0.051*landing)
+    let shift = across*(0.046*activity*transfer) + forward*0.018 + [0,hop-dip,0]
+    for joint: BodyJoint in [.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,.strings,.racketEdge] {
+      self[joint] += shift
+    }
+    let legs: [(BodyJoint,BodyJoint,BodyJoint)] = [(.leftHip,.leftKnee,.leftShoe),(.rightHip,.rightKnee,.rightShoe)]
+    let geometry = LimbGeometry(upper:0.465,lower:0.445)
+    for (index, joints) in legs.enumerated() {
+      let (hip,knee,shoe) = joints
+      let sign: Float = index == 0 ? -1 : 1
+      let rock = max(0,-sign*transfer)
+      footRoll[index] += activity*(0.28*rock + 0.12*spring)
+      self[shoe].y += hop
+      let ankle = self[shoe]+[0,0.18*max(0,sin(heelPitch+footRoll[index])-sin(heelPitch)),0]
+      let guide = self[knee]+forward*0.12+across*(sign*0.028)
+      self[knee] = geometry.hinge(from:self[hip],to:ankle,guide:guide,fallback:forward)
+    }
+  }
+
   mutating func holdRacketForCoinToss() {
     let across = unit(self[.rightHip]-self[.leftHip],fallback:[1,0,0])
     let forward = simd_cross(CourtPoint3D(0,1,0),across)

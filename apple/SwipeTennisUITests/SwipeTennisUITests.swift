@@ -78,6 +78,35 @@ final class SwipeTennisUITests: XCTestCase {
     serve.name = "Server at the baseline"; serve.lifetime = .keepAlways; add(serve)
   }
 
+  func testHarborCoinTossWithTheWomanUmpire() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    launchReady(app)
+    openPracticeSetup(app)
+    let arena = app.buttons["chooseArena"]
+    for _ in 0..<5 where !arena.isHittable { app.swipeUp() }
+    arena.tap()
+    app.buttons["Harbor Glass · Hard"].tap()
+    let quick = app.buttons["quickGuestPlay"]
+    let formTop = app.navigationBars.firstMatch.frame.maxY+18
+    for _ in 0..<5 where !quick.isHittable || quick.frame.midY < formTop { app.swipeDown() }
+    quick.tap()
+    let start = app.buttons["startPractice"]
+    XCTAssertTrue(start.waitForExistence(timeout:15))
+    start.tap()
+    let heads = app.buttons["coinHeads"]
+    XCTAssertTrue(heads.waitForExistence(timeout:20))
+    waitForHitTarget(heads)
+    let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    opening.name = "Woman umpire at Harbor Glass"; opening.lifetime = .keepAlways; add(opening)
+    heads.tap()
+    let receive = app.buttons["coinReceive"]
+    XCTAssertTrue(receive.waitForExistence(timeout:10))
+    receive.tap()
+    XCTAssertTrue(heads.waitForNonExistence(timeout:10))
+    XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
+  }
+
   func testScoreOnlyResumesNextPointAutomatically() {
     let app = XCUIApplication()
     app.launchArguments = ["-showPointResults","NO","-watchedQuickStartV1","YES"]

@@ -30,6 +30,9 @@ import UIKit
       defaults.set(true, forKey: "courtAudioV2")
     }
     defaults.removeObject(forKey: "grunts")
+    scoreVoice.onPlaybackChanged = { [playback] speaking in
+      playback.queue.async { playback.setScoreSpeaking(speaking) }
+    }
   }
 
   func setLobbyGain(_ gain: Float) {
@@ -117,10 +120,11 @@ import UIKit
     if !bounce { playHit(x:x,gain:gain,blocked:blocked) }
   }
 
-  func announce(_ cue: RefereeCall) {
+  func announce(_ cue: RefereeCall, official: CourtOfficial = .woman) {
     guard soundEnabled else { return }
     let level = volume
-    playback.queue.async { [playback] in playback.announce(cue,volume:level) }
+    let recording = cue.recording(for:official)
+    playback.queue.async { [playback] in playback.announce(cue,recording:recording,volume:level) }
   }
 
   func applaudPoint() {
@@ -168,12 +172,15 @@ import UIKit
   func speakGreeting(_ line: MatchHandshake.Greeting, player: AthleteModel, offset: TimeInterval) {
     stopGreeting()
     guard soundEnabled, volume > 0,
-          let url = Bundle.main.url(forResource: line.recording(for: player), withExtension: "wav"),
+          let url = Bundle.main.url(forResource:line.recording(for:player), withExtension:"wav"),
           let clip = try? AVAudioPlayer(contentsOf: url), offset < clip.duration else { return }
     clip.currentTime = max(0, offset)
     clip.volume = volume
-    greetingPlayer = clip
-    clip.play()
+    if clip.play() {
+      greetingPlayer = clip
+      let remaining = clip.duration-clip.currentTime
+      playback.queue.async { [playback] in playback.duckCrowd(for:remaining) }
+    }
   }
 
   func stopGreeting() {
@@ -283,22 +290,12 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
 
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
   private var refereeEnd: TimeInterval = 0
-  private let networkUmpire = AVSpeechSynthesizer()
 
-  func announce(_ cue: RefereeCall, volume: Float) {
+  func announce(_ cue: RefereeCall, recording: String, volume: Float) {
     guard volume > 0 else { return }
     activateAudio()
-    if cue == .networkRestart {
-      DispatchQueue.main.async { [self] in
-        let call = AVSpeechUtterance(string: "Net. Restarting point. First serve.")
-        call.voice = AVSpeechSynthesisVoice(language: "en-GB")
-        call.volume = volume
-        networkUmpire.speak(call)
-      }
-      return
-    }
-    guard let call = texture(cue.rawValue) else { return }
-    call.volume = cue == .out ? volume * Self.normalHitGain * 0.5 : volume
+    guard let call = texture(recording) else { return }
+    call.volume = cue == .out ? volume * 0.72 : volume
     call.currentTime = 0
     let now = call.deviceCurrentTime
     let ceremony = cue != .out && cue != .doubleFault
@@ -306,7 +303,8 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     let started = start == now ? call.play() : call.play(atTime:start)
     if started {
       if ceremony { refereeEnd = start + call.duration }
-      refereeLog.debug("Playing \(cue.rawValue,privacy:.public)")
+      duckCrowd(for:start-now+call.duration)
+      refereeLog.debug("Playing \(recording,privacy:.public)")
     }
   }
 
@@ -323,12 +321,40 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private var audiencePlayer: AVAudioPlayer?
   private var ovationPlayer: AVAudioPlayer?
   private var playingLongRally = false
+  private var pointCrowdGain: Float = 0
+  private var ovationGain: Float = 0
+  private var scoreSpeaking = false
+  private var speechEndsAt = DispatchTime.now()
+  private var restoreCrowd: DispatchWorkItem?
+  private var crowdFactor: Float { scoreSpeaking || DispatchTime.now() < speechEndsAt ? 0.54 : 1 }
+
+  private func mixCrowd() {
+    let factor = crowdFactor
+    let fade = factor < 1 ? 0.08 : 0.26
+    audiencePlayer?.setVolume(pointCrowdGain*factor,fadeDuration:fade)
+    ovationPlayer?.setVolume(ovationGain*factor,fadeDuration:fade)
+  }
+
+  func setScoreSpeaking(_ speaking: Bool) {
+    scoreSpeaking = speaking
+    mixCrowd()
+  }
+
+  func duckCrowd(for duration: TimeInterval) {
+    speechEndsAt = max(speechEndsAt,.now()+duration)
+    mixCrowd()
+    restoreCrowd?.cancel()
+    let restore = DispatchWorkItem { [weak self] in self?.mixCrowd() }
+    restoreCrowd = restore
+    queue.asyncAfter(deadline:speechEndsAt,execute:restore)
+  }
 
   func applaudPoint(volume: Float) {
     activateAudio()
     audiencePlayer?.stop()
     audiencePlayer = texture("point-applause")
-    audiencePlayer?.volume = volume * 0.50
+    pointCrowdGain = volume * 0.50
+    audiencePlayer?.volume = pointCrowdGain*crowdFactor
     audiencePlayer?.currentTime = 0
     audiencePlayer?.play()
   }
@@ -359,13 +385,18 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     guard seconds < player.duration else { if player.isPlaying { player.stop() }; return }
     if !player.isPlaying || abs(player.currentTime - seconds) > 0.45 {
       player.currentTime = seconds
-      player.volume = volume * 0.83
+      ovationGain = volume * 0.83
+      player.volume = ovationGain*crowdFactor
       player.play()
     }
   }
 
   func stop() {
     refereeEnd = 0
+    scoreSpeaking = false
+    speechEndsAt = .now()
+    restoreCrowd?.cancel()
+    restoreCrowd = nil
     endApplause()
     audio.forEach { $0.stop() }
     textures.values.forEach { $0.forEach { $0.stop() } }

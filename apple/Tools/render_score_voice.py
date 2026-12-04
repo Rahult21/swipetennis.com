@@ -1,94 +1,180 @@
-"""Render the score bank with Kokoro-82M v1.0 ONNX and bm_george.
+"""Render the match voice bank with Kokoro-82M v1.0 ONNX.
 
-Run python3 Tools/render_score_voice.py MODEL_DIR from apple with numpy and
-onnxruntime. MODEL_DIR contains model.onnx, vocab.json and george.bin.
+Use Python with numpy, onnxruntime, misaki[en] and spaCy's en_core_web_sm.
+MODEL_DIR contains model.onnx, vocab.json (the Kokoro config), and the
+voice .bin files listed in apple/AudioSources/README.md.
 """
-import sys
+import argparse
 import json
 from pathlib import Path
 import wave
 
+from misaki import en, espeak
+from num2words import num2words
 import numpy as np
 from onnxruntime import InferenceSession, SessionOptions
 
-root = Path(sys.argv[1])
-out = Path(__file__).resolve().parents[1] / 'SwipeTennis' / 'Audio'
-out.mkdir(exist_ok=True)
-vocab = json.loads((root / 'vocab.json').read_text())['vocab']
-voice = np.fromfile(root / 'george.bin', dtype=np.float32).reshape(-1, 1, 256)
-options = SessionOptions()
-options.intra_op_num_threads = 2
-session = InferenceSession(str(root / 'model.onnx'), sess_options=options, providers=['CPUExecutionProvider'])
-sample_rate = 24000
-# British English phonemes, with the same voice and gain as the opening call.
-numbers = {
-    'zero': 'zˈɪəɹQ', 'one': 'wˈʌn', 'two': 'tˈuː', 'three': 'θɹˈiː',
-    'four': 'fˈɔː', 'five': 'fˈIv', 'six': 'sˈɪks', 'seven': 'sˈɛvᵊn',
-    'eight': 'ˈAt', 'nine': 'nˈIn', 'ten': 'tˈɛn', '11': 'ɪlˈɛvᵊn',
-    '12': 'twˈɛlv', '13': 'θɜːtˈiːn', '14': 'fɔːtˈiːn', '15': 'fɪftˈiːn',
-    '16': 'sɪkstˈiːn', '17': 'sɛvəntˈiːn', '18': 'Atˈiːn', '19': 'nIntˈiːn',
-    '20': 'twˈɛnti', '30': 'θˈɜːti', '40': 'fˈɔːti', '50': 'fˈɪfti',
-    '60': 'sˈɪksti', '70': 'sˈɛvənti', '80': 'ˈAti', '90': 'nˈInti',
-    'hundred': 'hˈʌndɹəd', 'thousand': 'θˈWzənd', 'million': 'mˈɪljən',
-    'billion': 'bˈɪljən', 'trillion': 'tɹˈɪljən', 'quadrillion': 'kwɒdɹˈɪljən',
-    'quintillion': 'kwɪntˈɪljən',
+
+APPLE = Path(__file__).resolve().parents[1]
+APP = APPLE / "SwipeTennis"
+RATE = 24000
+UMPIRE = "af_heart"
+PLAYER_A = "af_bella"
+PLAYER_B = "af_nova"
+MALE_UMPIRE = "am_michael"
+MALE_PLAYER_A = "am_liam"
+MALE_PLAYER_B = "am_fenrir"
+MAX_WHOLE_SCORE = 12
+UNITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+OPENING = {
+    "toss-question": ("Heads or tails?", 0.99),
+    "toss-heads": ("Heads!", 1.01),
+    "toss-tails": ("Tails!", 1.01),
+    "out-call": ("Out!", 1.08),
 }
-calls = {'Count-' + key: (value + '.', 1.0) for key, value in numbers.items()}
-calls.update({
-    'umpire-love-all': ('lˈʌv ˈɔːl.', 1.0),
-    'umpire-one-love': ('wˈʌn lˈʌv.', 1.0),
-    'umpire-love': ('lˈʌv.', .91), 'umpire-all': ('ˈɔːl.', .93),
-    'umpire-games': ('ɡˈAmz.', 1.0), 'umpire-deuce': ('djˈuːs.', 1.0),
-    'umpire-advantage': ('ɐdvˈɑːntɪʤ.', 1.0),
-    'umpire-advantage-server': ('ɐdvˈɑːntɪʤ, sˈɜːvə.', 1.0),
-    'umpire-advantage-receiver': ('ɐdvˈɑːntɪʤ, ɹɪsˈiːvə.', 1.0),
-})
-# Whole point calls retain the natural lift and fall between the two scores.
-points = {'love': 'lˈʌv', 'fifteen': numbers['15'], 'thirty': numbers['30'], 'forty': numbers['40']}
-for first, a in points.items():
-    for second, b in points.items():
-        if first == second:
-            if first in ('love', 'forty'):
+CALLS = {
+    "love-all": ("Love all.", 1.00),
+    "one-love": ("One, love.", 1.01),
+    "love": ("Love.", 1.04),
+    "all": ("All.", 1.04),
+    "games": ("Games.", 1.05),
+    "deuce": ("Deuce.", 0.98),
+    "advantage": ("Advantage.", 1.02),
+    "advantage-server": ("Advantage, server.", 1.02),
+    "advantage-receiver": ("Advantage, receiver.", 1.02),
+    "player-one": ("Player one.", 1.03),
+    "player-two": ("Player two.", 1.03),
+    "match-point": ("Match point.", 1.00),
+    "set-point": ("Set point.", 1.00),
+    "game-point": ("Game point.", 1.00),
+    "break-point": ("Break point.", 1.00),
+    "won-match": ("Won the match!", 1.00),
+    "set": ("Set.", 1.06),
+    "first-serve": ("First serve.", 1.03),
+    "second-serve": ("Second serve.", 1.03),
+    "match-tiebreak": ("Ten point match tie-break. Win by two.", 1.02),
+    "set-tiebreak": ("Set tie-break. First to seven, win by two.", 1.02),
+    "double-fault": ("Double fault.", 1.04),
+    "good-luck-both": ("Good luck to you both!", 1.04),
+    "network-restart": ("Net. Restarting point. First serve.", 1.04),
+    "match-set": ("Game, set, and match!", 0.98),
+    "match-game": ("Game and match!", 0.98),
+    "match-tiebreak-end": ("Tie-break and match!", 0.98),
+}
+GREETINGS = {
+    "good-match-female": ("Great match!", PLAYER_A, 1.00),
+    "well-played-female": ("Thanks. Well played!", PLAYER_B, 1.04),
+    "courtside-interview": ("I stayed on my toes and looked for the open court. Thanks for cheering!", PLAYER_A, 1.03),
+}
+MALE_CLIPS = (
+    (APP / "Audio/toss-question-male.wav", "Heads or tails?", 1.00, MALE_UMPIRE),
+    (APP / "Audio/toss-heads-male.wav", "Heads!", 1.03, MALE_UMPIRE),
+    (APP / "Audio/toss-tails-male.wav", "Tails!", 1.03, MALE_UMPIRE),
+    (APP / "Audio/umpire-good-luck-both-male.wav", "Good luck to you both!", 1.05, MALE_UMPIRE),
+    (APP / "Audio/good-match-male.wav", "Great match!", 1.00, MALE_PLAYER_A),
+    (APP / "Audio/well-played-male.wav", "Thanks. Well played!", 1.05, MALE_PLAYER_B),
+)
+AUDITION = (
+    (APP / "toss-question.wav", *OPENING["toss-question"], UMPIRE),
+    (APP / "toss-heads.wav", *OPENING["toss-heads"], UMPIRE),
+    (APP / "Audio/umpire-good-luck-both.wav", *CALLS["good-luck-both"], UMPIRE),
+    (APP / "Audio/umpire-thirty-fifteen.wav", "Thirty, fifteen.", 1.02, UMPIRE),
+    (APP / "Audio/umpire-deuce.wav", *CALLS["deuce"], UMPIRE),
+    (APP / "Audio/NumericScores/score-7-6.wav", "Seven, six.", 1.02, UMPIRE),
+    (APP / "out-call.wav", *OPENING["out-call"], UMPIRE),
+    (APP / "Audio/umpire-match-set.wav", *CALLS["match-set"], UMPIRE),
+    (APP / "Audio/good-match-female.wav", "Great match!", 1.00, PLAYER_A),
+    (APP / "Audio/well-played-female.wav", "Thanks. Well played!", 1.04, PLAYER_B),
+)
+
+
+class Renderer:
+    def __init__(self, assets):
+        self.vocab = json.loads((assets / "vocab.json").read_text())["vocab"]
+        self.voices = {
+            voice: np.fromfile(assets / (voice + ".bin"), dtype=np.float32).reshape(-1, 1, 256)
+            for voice in (UMPIRE, PLAYER_A, PLAYER_B, MALE_UMPIRE, MALE_PLAYER_A, MALE_PLAYER_B)
+        }
+        self.phonemes = en.G2P(trf=False, british=False, fallback=espeak.EspeakFallback(british=False))
+        options = SessionOptions()
+        options.intra_op_num_threads = 2
+        self.model = InferenceSession(str(assets / "model.onnx"), sess_options=options, providers=["CPUExecutionProvider"])
+
+    def speech(self, text, speed, voice):
+        phonemes, _ = self.phonemes(text)
+        ids = [self.vocab[symbol] for symbol in phonemes]
+        samples = self.model.run(None, {
+            "input_ids": np.asarray([[0, *ids, 0]], dtype=np.int64),
+            "style": self.voices[voice][len(ids)],
+            "speed": np.asarray([speed], dtype=np.float32),
+        })[0].flatten()
+        assert np.isfinite(samples).all(), text
+        active = np.flatnonzero(np.abs(samples) > 0.0015)
+        clip = samples[max(0, active[0]-600):active[-1]+840].copy()
+        clip -= clip.mean()
+        fade = np.linspace(0, 1, 144)
+        clip[:len(fade)] *= fade
+        clip[-len(fade):] *= fade[::-1]
+        frames = clip[:len(clip)//240*240].reshape(-1, 240)
+        levels = np.sqrt(np.mean(frames**2, axis=1))
+        rms = np.sqrt(np.mean(levels[levels > levels.max()*0.125]**2))
+        gain = min(10**(-18/20)/rms, 10**(-2/20)/np.max(np.abs(clip)))
+        return np.pad(clip*gain, (360, 1200))
+
+
+def write(path, clip):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        wav.writeframes(np.round(clip*32767).astype("<i2").tobytes())
+
+
+def bank():
+    for name, (text, speed) in OPENING.items():
+        yield APP / (name + ".wav"), text, speed, UMPIRE
+    for name, (text, speed) in CALLS.items():
+        yield APP / "Audio" / ("umpire-" + name + ".wav"), text, speed, UMPIRE
+    for name, (text, voice, speed) in GREETINGS.items():
+        yield APP / "Audio" / (name + ".wav"), text, speed, voice
+    yield from MALE_CLIPS
+
+    for count in (*range(1, 20), *range(20, 100, 10)):
+        name = UNITS[count] if count < len(UNITS) else str(count)
+        yield APP / "Audio" / ("Count-" + name + ".wav"), num2words(count) + ".", 1.05, UMPIRE
+    for word in ("zero", "hundred", "thousand", "million", "billion", "trillion", "quadrillion", "quintillion"):
+        yield APP / "Audio" / ("Count-" + word + ".wav"), word.capitalize() + ".", 1.05, UMPIRE
+
+    points = ("love", "fifteen", "thirty", "forty")
+    for first in points:
+        for second in points:
+            if first == second and first in ("love", "forty"):
                 continue
-            second, b = 'all', 'ˈɔːl'
-        calls[f'umpire-{first}-{second}'] = (f'{a}, {b}.', 1.0)
+            second = "all" if first == second else second
+            name = f"umpire-{first}-{second}.wav"
+            text = f"{first} all." if second == "all" else f"{first}, {second}."
+            yield APP / "Audio" / name, text.capitalize(), 1.02, UMPIRE
 
-situations = {
-    'player-one': 'plˈAə wˈʌn', 'player-two': 'plˈAə tˈuː',
-    'match-point': 'mˈæʧ pˈɔɪnt', 'set-point': 'sˈɛt pˈɔɪnt',
-    'game-point': 'ɡˈAm pˈɔɪnt', 'break-point': 'bɹˈAk pˈɔɪnt',
-    'won-match': 'wˈʌn ðə mˈæʧ', 'set': 'sˈɛt',
-    'first-serve': 'fˈɜːst sˈɜːv', 'second-serve': 'sˈɛkənd sˈɜːv',
-    'match-tiebreak': 'tˈɛn pɔɪnt mˈæʧ tˈIbɹAk, wˈɪn bI tˈuː',
-    'set-tiebreak': 'sˈɛt tˈIbɹAk, fˈɜːst tə sˈɛvᵊn, wˈɪn bI tˈuː',
-}
-calls.update({'umpire-' + key: (value + '.', 1.0) for key, value in situations.items()})
+    for first in range(MAX_WHOLE_SCORE + 1):
+        for second in range(MAX_WHOLE_SCORE + 1):
+            a = "love" if first == 0 else num2words(first)
+            b = "love" if second == 0 else num2words(second)
+            text = f"{a} all." if a == b else f"{a}, {b}."
+            yield APP / "Audio/NumericScores" / f"score-{first}-{second}.wav", text.capitalize(), 1.02, UMPIRE
 
-for name, (phonemes, speed) in calls.items():
-    ids = [vocab[phoneme] for phoneme in phonemes]
-    audio = session.run(None, {
-        'input_ids': np.asarray([[0, *ids, 0]], dtype=np.int64),
-        'style': voice[len(ids)],
-        'speed': np.asarray([speed], dtype=np.float32),
-    })[0].flatten()
-    assert np.isfinite(audio).all()
-    # Remove model padding, retaining low-level consonants and a small guard on both sides.
-    active = np.flatnonzero(np.abs(audio) > 0.0015)
-    begin = max(0, active[0] - int(sample_rate * 0.025))
-    end = min(len(audio), active[-1] + int(sample_rate * 0.035))
-    clip = audio[begin:end].copy()
-    clip -= clip.mean()
-    fade_size = int(sample_rate * 0.007)
-    fade = np.linspace(0, 1, fade_size)
-    clip[:fade_size] *= fade
-    clip[-fade_size:] *= fade[::-1]
-    frames = clip[:len(clip) // 240 * 240].reshape(-1, 240)
-    frame_rms = np.sqrt(np.mean(frames ** 2, axis=1))
-    rms = np.sqrt(np.mean(frame_rms[frame_rms > frame_rms.max() * 0.125] ** 2))
-    gain = min(10 ** (-18 / 20) / rms, 10 ** (-2 / 20) / np.max(np.abs(clip)))
-    padded = np.pad(clip * gain, (int(sample_rate * 0.025), int(sample_rate * 0.075)))
-    pcm = np.round(padded * 32767).astype('<i2')
-    with wave.open(str(out / (name + '.wav')), 'wb') as wav:
-        wav.setparams((1, 2, sample_rate, 0, 'NONE', 'not compressed'))
-        wav.writeframes(pcm.tobytes())
-    print(f'{name}: {len(pcm) / sample_rate:.2f}s, {20*np.log10(np.max(np.abs(padded))):.1f} dBFS peak')
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model_dir", type=Path)
+    parser.add_argument("--audition", type=Path, help="Render example calls to one WAV without changing the app")
+    args = parser.parse_args()
+    render = Renderer(args.model_dir)
+    if args.audition:
+        lines = [render.speech(text, speed, voice) for _, text, speed, voice in AUDITION]
+        rest = np.zeros(int(RATE*0.38))
+        write(args.audition, np.concatenate([np.concatenate((line, rest)) for line in lines]))
+    else:
+        for path, text, speed, voice in bank():
+            clip = render.speech(text, speed, voice)
+            write(path, clip)
+            print(f"{path.name}: {len(clip)/RATE:.2f}s")

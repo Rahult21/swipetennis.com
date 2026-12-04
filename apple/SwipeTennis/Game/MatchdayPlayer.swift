@@ -265,7 +265,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private let ball = ModelEntity(mesh:.generateSphere(radius:0.0335),materials:[CourtReplayView.tennisBallFelt()])
     private let marker = Entity()
     private let microphone = Entity()
-    private var speech: AVSpeechSynthesizer?
+    private var interview: AVAudioPlayer?
     private var interviewVolume: Float = 0
     private var interviewStarted = false
     private let move: LobbyMove
@@ -376,11 +376,11 @@ struct MatchdayPlayer: UIViewRepresentable {
 
     func animate(_ moving: Bool, volume: Float = 0) {
       interviewVolume = volume
-      if volume == 0 { speech?.stopSpeaking(at:.immediate) }
+      if volume == 0 { interview?.stop() } else { interview?.volume = volume }
       if !moving {
         updates?.cancel()
         updates = nil
-        speech?.stopSpeaking(at:.immediate)
+        interview?.stop()
         drawPose(at:elapsed, moving:false)
       } else if updates == nil {
         updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
@@ -392,7 +392,7 @@ struct MatchdayPlayer: UIViewRepresentable {
             moveTime -= move.duration
             releasePosition = nil
             interviewStarted = false
-            speech?.stopSpeaking(at:.immediate)
+            interview?.stop()
           }
           if elapsed-lastPose >= 1.0/30 {
             drawPose(at:elapsed,moving:true)
@@ -452,13 +452,11 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.orientation = simd_quatf(from:[0,1,0],to:handleAxis)
         if moving && !interviewStarted && t >= 0.7 {
           interviewStarted = true
-          if interviewVolume > 0 {
-            let voice = speech ?? AVSpeechSynthesizer()
-            speech = voice
-            let reply = AVSpeechUtterance(string:"I stayed on my toes and looked for the open court. Thanks for cheering!")
-            reply.rate = 0.49
+          if interviewVolume > 0,
+             let url = Bundle.main.url(forResource:"courtside-interview",withExtension:"wav"),
+             let reply = try? AVAudioPlayer(contentsOf:url) {
             reply.volume = interviewVolume
-            voice.speak(reply)
+            if reply.play() { interview = reply }
           }
         }
       }

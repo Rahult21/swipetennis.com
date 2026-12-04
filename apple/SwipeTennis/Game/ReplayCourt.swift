@@ -643,7 +643,7 @@ enum ReplayAngle: String, CaseIterable {
       box([11.8,0.48,z],[0.62,0.12,2.25],chalk)
       for dz: Float in [-0.82,0.82] { box([11.8,0.22,z+dz],[0.46,0.44,0.085],wall) }
     }
-    ArenaCourtside.build(scenery:scenery,ends:ends)
+    ArenaCourtside.build(scenery:scenery,ends:ends,venue:venue)
     ArenaPromenade.build(in: scenery, venue: venue)
     if let grove = Self.grove(night:night) { scenery.addChild(grove) }
   }
@@ -739,9 +739,12 @@ enum ReplayAngle: String, CaseIterable {
     if toss.server != nil && farewellStart == nil { farewellStart = time }
     let farewell = farewellStart.map { time-$0 }
     let asking = toss.call == nil
-    let lineTime = farewell ?? (asking ? time-(questionStart ?? time)
-      : elapsed-(reduceMotion ? 0 : MatchCoinToss.revealDuration))
-    let duration = (farewell != nil) ? 1.14 : asking ? 1.15 : 0.68
+    let woman = matchVenue.official == .woman
+    let revealTime = reduceMotion ? 0 : MatchCoinToss.revealDuration
+    let resultClip = woman ? 0.69 : 0.76
+    let farewellSpeech = farewell.map { min($0,elapsed-revealTime-resultClip-0.07) }
+    let lineTime = farewellSpeech ?? (asking ? time-(questionStart ?? time) : elapsed-revealTime)
+    let duration = farewell != nil ? (woman ? 1.18 : 1.29) : asking ? (woman ? 1.16 : 1.30) : resultClip
     let emphasis = Float(StrokeAnimation.ease(lineTime/0.12)
       * (1-StrokeAnimation.ease((lineTime-duration+0.2)/0.2)))
     let syllable = Float(abs(sin(lineTime*11.5)*cos(lineTime*2.3)))
@@ -753,7 +756,7 @@ enum ReplayAngle: String, CaseIterable {
     let windup = StrokeAnimation.ease(elapsed/0.10)*(1-StrokeAnimation.ease((elapsed-0.11)/0.09))
     let flick = StrokeAnimation.ease((elapsed-0.10)/0.06)*(1-StrokeAnimation.ease((elapsed-0.20)/0.32))
     let catching = StrokeAnimation.ease((elapsed-0.82)/0.16)*(1-StrokeAnimation.ease((elapsed-1.04)/0.17))
-    let gesture = farewell.map { StrokeAnimation.ease($0/0.22)*(1-StrokeAnimation.ease(($0-0.68)/0.36)) } ?? 0
+    let gesture = farewellSpeech.map { StrokeAnimation.ease($0/0.22)*(1-StrokeAnimation.ease(($0-0.68)/0.36)) } ?? 0
     coinForearm?.orientation = simd_quatf(angle:reduceMotion ? 0 : Float(-0.32*windup+0.61*flick-0.19*catching),axis:[1,0,0])
     welcomingArm?.orientation = simd_quatf(angle:reduceMotion ? 0 : Float(gesture)*0.50,axis:[0.8,0,-0.6])
     let look = reduceMotion ? 0 : Float(0.25*sin((farewell ?? elapsed)*2.3)*Double(reveal)*(1-Double(airborne)))
@@ -773,9 +776,12 @@ enum ReplayAngle: String, CaseIterable {
     } else { tossCoin?.position = hand }
     tossCoin?.orientation = simd_quatf(angle:u * .pi * (toss.result == .tails ? 9 : 8),axis:[0.88,0,0.475])
     if farewell != nil { tossCoin?.isEnabled = false }
-    var poses: [AthletePose] = []
-    for (side, base) in [frame.near,frame.far].enumerated() {
+    let poses = [frame.near,frame.far]
+    let tossFocus = StrokeAnimation.ease(elapsed/0.16)*(1-StrokeAnimation.ease((elapsed-1.12)/0.28))
+    let activity = reduceMotion ? 0 : Float((1-tossFocus)*(1-min(1,gesture)))
+    for (side, base) in poses.enumerated() {
       var player = base
+      player.warmUpForCoinToss(at:time-(questionStart ?? time),side:side,activity:activity)
       player.holdRacketForCoinToss()
       player.gaze = [side == 0 ? 0.65 : -0.65,-0.12+0.40*airborne]
       player.focus = 0.16+0.47*airborne
@@ -787,7 +793,6 @@ enum ReplayAngle: String, CaseIterable {
         player.blink = Float(StrokeAnimation.ease((lid-2.71)/0.06)*(1-StrokeAnimation.ease((lid-2.8)/0.10)))*(1-airborne)
       }
       player.applyBreeze(at:time,position:((base[.leftHip]+base[.rightHip])*0.5).courtPosition,side:side,venue:matchVenue,reduceMotion:reduceMotion)
-      poses.append(player)
       players[side].draw(player,handshake:true)
     }
     ball.isEnabled = false
