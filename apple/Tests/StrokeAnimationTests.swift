@@ -3,6 +3,22 @@ import XCTest
 @testable import TennisCore
 
 final class StrokeAnimationTests: XCTestCase {
+  func testBaselineForehandUsesRacketHalfAndLeavesDefensiveReachAlone() {
+    func stance(_ ball: Double, _ player: Double, side: Int = 0, leftHanded: Bool = false,
+                style: TennisStrokeStyle = .groundstroke, defensive: Bool = false) -> StrokeStance? {
+      StrokeAnimation.baselineStance(ballX:ball,playerX:player,courtSide:side,
+        leftHanded:leftHanded,style:style,defensive:defensive)
+    }
+
+    XCTAssertEqual(stance(6.5,6.0),.forehand)
+    XCTAssertEqual(stance(6.5,6.65),.forehand)
+    XCTAssertEqual(stance(5.6,6.7),.backhand)
+    XCTAssertEqual(stance(1.73,1.58,side:1),.forehand)
+    XCTAssertEqual(stance(1.73,1.58,leftHanded:true),.forehand)
+    XCTAssertNil(stance(6.5,6.65,style:.volley))
+    XCTAssertNil(stance(6.5,6.65,defensive:true))
+  }
+
   func testQuickIncomingBallFlowsOutOfRecoveryWithoutPoseJump() {
     var animation = StrokeAnimation()
     animation.hit(style: .groundstroke)

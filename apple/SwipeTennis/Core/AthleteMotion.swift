@@ -431,11 +431,22 @@ struct AthleteMotion {
     let oldFollow = swing.timeAfterContact != nil
     if hit, let outgoing = game.flight {
       hitPoint = position(outgoing.strikeOrigin ?? game.worldBall)
-      swing.hit(style: outgoing.stroke, stance: outgoing.insideOutForehand == true ? .forehand : nil)
+      let defensive = outgoing.contactQuality == .stretched || outgoing.contactQuality == .diving
+        || outgoing.power != nil
+      let stance = StrokeAnimation.baselineStance(ballX:Double((outgoing.strikeOrigin ?? game.worldBall).x),
+        playerX:player.pos.x,courtSide:side,leftHanded:model.leftHanded,style:outgoing.stroke,defensive:defensive)
+      swing.hit(style:outgoing.stroke,stance:outgoing.insideOutForehand == true ? .forehand : stance)
       transitionStart = nil
     }
     let lateral = Double(((target ?? position(game.worldBall)).x - centre.x) * sign)
-    swing.update(delta: hit ? 0 : dt, lateralBall: lateral, arrival: arrival, incomingStyle: style)
+    let plannedStance = target.flatMap {
+      let reach = game.contactGuide(side).map { player.rallyContact(gap:player.pos.distance(to:$0)) }
+      let defending = reach == .stretched || reach == .diving || game.flight?.defendedAttack == true
+      return StrokeAnimation.baselineStance(ballX:Double(position($0).x),playerX:player.pos.x,
+        courtSide:side,leftHanded:model.leftHanded,style:style,defensive:defending)
+    }
+    swing.update(delta:hit ? 0 : dt,lateralBall:lateral,arrival:arrival,incomingStyle:style,
+                 preferredStance:plannedStance)
     let assisted = side == 0 ? game.assist : nil
     let activePower = assisted?.setup == true ? nil : assisted?.power
       ?? (game.flight?.hitter == side && swing.timeAfterContact != nil ? game.flight?.power : nil)

@@ -12,7 +12,7 @@ struct PlayerCamera {
   let verticalFOV: Float
 
   static func frame(side: Int, player: Vec, trackedX: Float, receiver: Vec?, recovery: Vec?, ball: CourtPoint3D,
-                    aspect: Float, intro: Float, reduceMotion: Bool, style: MatchViewpoint) -> Self {
+                    aspect: Float, intro: Float, reduceMotion: Bool, style: MatchViewpoint, serving: Bool = false) -> Self {
     let sign: Float = side == 0 ? 1 : -1
     let wide = min(1,max(0,(aspect-0.75)/0.55))
     let t = reduceMotion ? 1 : intro
@@ -29,11 +29,14 @@ struct PlayerCamera {
     let nextX = Float((receiver ?? recovery ?? player).x)
     let lookAcross = max(-1.55,min(1.55,(nextX-own.x)*0.30))*(1-0.8*wide)
     let focusX = 4.115+(trackedX-4.115)*trackingWeight+lookAcross
-    let closeTarget = CourtPoint3D(focusX,0.78,own.z-sign*(5.95+1.55*wide))
+    let depth = serving ? 6.8+0.7*wide : 5.95+1.55*wide
+    let closeTarget = CourtPoint3D(focusX,0.78,own.z-sign*depth)
     let goal = broadcastTarget+(closeTarget-broadcastTarget)*amount
-    let closeDir = simd_normalize(CourtPoint3D(0,0.455+0.02*wide,sign))
+    let pitch = serving ? 0.535-0.06*wide : 0.455+0.02*wide
+    let closeDir = simd_normalize(CourtPoint3D(0,pitch,sign))
     let view = simd_normalize(direction+(closeDir-direction)*amount)
-    let fov = (53+5*wide)*(1-amount)+(44+4*wide)*amount
+    let followFOV: Float = serving ? 45+3*wide : 44+4*wide
+    let fov = (53+5*wide)*(1-amount)+followFOV*amount
     let xAxis = simd_normalize(simd_cross([0,1,0],view)), yAxis = simd_cross(view,xAxis)
     let tangent = tan(fov * .pi/360)
     var distance: Float = baseline ? 7.0 : 12.0
@@ -59,6 +62,15 @@ struct PlayerCamera {
       for x: Float in [-0.42,8.65] { include([x,1.95,far],margin:1.08) }
       for point in [receiver,recovery].compactMap({$0}) {
         for dx: Float in [-0.82,0.82] { include(point.world()+[dx,0,sign*0.45],margin:1.13) }
+      }
+    }
+    if serving {
+      // Fit the whole service area so dragging either blue target never moves the camera.
+      let net = Float(PracticeEngine.net)
+      let serviceLine = Float(ServeGeometry.serviceLine)
+      for x: Float in [-0.6,8.83] {
+        include([x,0,net],margin:1.08)
+        include([x,0,net-sign*(serviceLine+0.6)],margin:1.08)
       }
     }
     if reduceMotion {
@@ -99,24 +111,6 @@ struct PlayerCamera {
       frame = frame.including(marker,aspect:aspect,margin:1.18)
     }
     return frame
-  }
-
-  /// A short pre-toss shot from the free-arm side. Fit the service target
-  /// before blending so the aim marker stays available during the setup.
-  func serving(_ pose: AthletePose, side: Int, ball: CourtPoint3D, aim: Vec, aspect: Float, weight: Float) -> Self {
-    let sign: Float = side == 0 ? 1 : -1
-    let hand: Float = pose.leftHanded ? -1 : 1
-    let hip = (pose[.leftHip]+pose[.rightHip])*0.5
-    let playerView = PlayerCamera(eye:hip+[-2.0*sign*hand,1.95,5.8*sign],
-                                  target:target+[0,0.18,0],verticalFOV:verticalFOV)
-      .including(pose,aspect:aspect)
-      .including(aim.world(),aspect:aspect,margin:1.13)
-      .including(ball,aspect:aspect,margin:1.12)
-    return PlayerCamera(eye:eye+(playerView.eye-eye)*weight,
-                        target:target+(playerView.target-target)*weight,verticalFOV:verticalFOV)
-      .including(pose,aspect:aspect)
-      .including(aim.world(),aspect:aspect,margin:1.13)
-      .including(ball,aspect:aspect,margin:1.12)
   }
 
   /// Keep the entire player-side swing inside a narrow portrait frame, even

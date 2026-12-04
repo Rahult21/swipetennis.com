@@ -687,6 +687,7 @@ enum ReplayAngle: String, CaseIterable {
   private var previousIntro: Float = 0
   private var previousAspect: Float = 0
   private var previousDraw = 0.0
+  private var wasServing = false
   func showCheer(_ message: String?) { courtside?.showCheer(message) }
 
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
@@ -802,7 +803,7 @@ enum ReplayAngle: String, CaseIterable {
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
                   contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil,
-                  serveSetup: (pose: AthletePose, target: Vec, weight: Float)? = nil) {
+                  serving: Bool = false) {
     if let walk = salutingWinner, let ovation {
       let frame = MatchCeremony.saluteView(winner:walk.position(at:ovation),side:walk.side,
         aspect:Float(bounds.width/max(1,bounds.height)))
@@ -816,14 +817,12 @@ enum ReplayAngle: String, CaseIterable {
     hideBaselineStand(side == 0 ? 1 : 0)
     let aspect = max(0.32,Float(bounds.width/max(bounds.height,1)))
     let rotated = abs(aspect-previousAspect)>0.04
-    var requested = PlayerCamera.frame(side:side,player:player,trackedX:trackedX,receiver:contact,recovery:recovery,
-      ball:ball,aspect:aspect,intro:intro,reduceMotion:reduceMotion,style:style)
-    if let setup = serveSetup, intro >= 1 {
-      requested = requested.serving(setup.pose,side:side,ball:ball,aim:setup.target,aspect:aspect,weight:setup.weight)
-    }
-    if !freeze || rotated || liveFrame == nil {
+    let requested = PlayerCamera.frame(side:side,player:player,trackedX:trackedX,receiver:contact,recovery:recovery,
+      ball:ball,aspect:aspect,intro:intro,reduceMotion:reduceMotion,style:style,serving:serving)
+    let startingServe = serving && !wasServing
+    if !freeze || rotated || startingServe || liveFrame == nil {
       if let last = liveFrame, intro >= 1, previousIntro >= 1,
-         !rotated, !reduceMotion, previousDraw <= time {
+         !rotated, !startingServe, !reduceMotion, previousDraw <= time {
         let backingUp = simd_distance(requested.eye,requested.target)>simd_distance(last.eye,last.target)
         let k = Float(1-exp(-max(0,min(0.1,time-previousDraw))*(backingUp ? 11 : 4.2)))
         liveFrame = PlayerCamera(eye:last.eye+(requested.eye-last.eye)*k,target:last.target+(requested.target-last.target)*k,
@@ -834,7 +833,7 @@ enum ReplayAngle: String, CaseIterable {
         liveFrame = requested
       }
     }
-    previousDraw = time; previousAspect = aspect; previousIntro = intro
+    previousDraw = time; previousAspect = aspect; previousIntro = intro; wasServing = serving
     if let trackedFrame = liveFrame {
       let frame = freeze || reduceMotion ? trackedFrame : trackedFrame.including(ball,aspect:aspect)
       camera.camera.fieldOfViewInDegrees = frame.verticalFOV

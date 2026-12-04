@@ -45,6 +45,22 @@ struct StrokeAnimation {
     (ballX - playerX) * (courtSide == 0 ? 1 : -1)
   }
 
+  /// Favour the racket side at the baseline, including body balls on that half
+  /// that can be covered with a small adjustment step. Net and emergency shots
+  /// still use the actual reach and the current preparation.
+  static func baselineStance(ballX: Double, playerX: Double, courtSide: Int, leftHanded: Bool,
+                             style: TennisStrokeStyle, defensive: Bool) -> StrokeStance? {
+    guard style == .groundstroke, !defensive else { return nil }
+    let hand = leftHanded ? -1.0 : 1.0
+    let reach = lateralBallOffset(ballX:ballX,playerX:playerX,courtSide:courtSide)*hand
+    if reach > 0.12 { return .forehand }
+    let middle = PracticeEngine.width/2
+    let racketHalf = lateralBallOffset(ballX:ballX,playerX:middle,courtSide:courtSide)*hand
+    if reach >= -0.20 && racketHalf > 0.18 { return .forehand }
+    if reach < -0.20 { return .backhand }
+    return nil
+  }
+
   /// Predict the engine's first pre-bounce contact with its 0.9 m volley reach.
   /// Recomputed as the player moves, so the swing is ready before the ball reaches the body.
   static func volleyContactProgress(flight: BallFlight, player: Vec, side: Int) -> Double? {
@@ -61,7 +77,7 @@ struct StrokeAnimation {
 
   mutating func update(
     delta: Double, lateralBall: Double, arrival: Double?, incomingStyle: TennisStrokeStyle,
-    reach: Double = 30
+    reach: Double = 30, preferredStance: StrokeStance? = nil
   ) {
     if let elapsed = timeAfterContact {
       let next = elapsed + max(0, delta)
@@ -90,7 +106,9 @@ struct StrokeAnimation {
     if !committed {
       contactReach = clamp(reach, 0, 38)
       // A small dead band prevents flickering between poses as a player centres on the ball.
-      if lateralBall < -0.12 {
+      if let preferredStance {
+        stance = preferredStance
+      } else if lateralBall < -0.12 {
         stance = .backhand
       } else if lateralBall > 0.12 {
         stance = .forehand

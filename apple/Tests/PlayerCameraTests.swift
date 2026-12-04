@@ -3,20 +3,27 @@ import simd
 @testable import TennisCore
 
 final class PlayerCameraTests: XCTestCase {
-  func testServeSetupKeepsTossingHandRacketAndAimInFrame() throws {
-    let clip = try XCTUnwrap(StrokeStudioClip(.serve))
-    let frame = try XCTUnwrap(clip.frame(clip.contactTime-0.66))
-    let player = ((frame.near[.leftHip]+frame.near[.rightHip])*0.5).courtPosition
-    let aim = Vec(x:6.4,y:7.1)
-    for aspect: Float in [0.43,0.62,1.3,2.18] {
-      let tracking = PlayerCamera.frame(side:0,player:player,trackedX:Float(player.x),receiver:aim,recovery:nil,
-        ball:frame.ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline)
-      for weight: Float in [0.25,0.5,0.75,1] {
-        let setup = tracking.serving(frame.near,side:0,ball:frame.ball,aim:aim,aspect:aspect,weight:weight)
-        for point in [frame.near[.head],frame.near[.leftShoe],frame.near[.rightShoe],frame.near[.racketEdge],
-                      frame.near[.leftHand],frame.ball,aim.world()] {
-          let p = setup.projected(point,aspect:aspect)
-          XCTAssertLessThan(max(abs(p.x),abs(p.y)),1)
+  func testServiceCameraStaysHighAndFitsEitherBlueTarget() {
+    for side in 0...1 {
+      let sign: Float = side == 0 ? 1 : -1
+      for aspect: Float in [0.43,0.62,1.3,2.18] {
+        for x in [3.43,4.8] {
+          let player = Vec(x:x,y:ServeGeometry.stanceDepth(side))
+          let ball = player.world(height:2.95)
+          let view = PlayerCamera.frame(side:side,player:player,trackedX:Float(x),receiver:nil,recovery:nil,
+            ball:ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline,serving:true)
+          if aspect < 1 {
+            let rally = PlayerCamera.frame(side:side,player:player,trackedX:Float(x),receiver:nil,recovery:nil,
+              ball:ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline)
+            XCTAssertGreaterThan((view.eye-view.target).y/abs(view.eye.z-view.target.z),
+                                 (rally.eye-rally.target).y/abs(rally.eye.z-rally.target.z))
+          }
+          for targetX: Float in [0,4.115,8.23] {
+            for depth: Float in [0.25,Float(ServeGeometry.serviceLine)] {
+              let screen = view.projected([targetX,0,Float(PracticeEngine.net)-sign*depth],aspect:aspect)
+              XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),0.98)
+            }
+          }
         }
       }
     }
