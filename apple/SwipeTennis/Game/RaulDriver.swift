@@ -214,7 +214,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // Fold the support hand around the second grip during a backhand,
     // then release it for the toss, handshake and open-palm lobby poses.
     let restingCurl = min(0.32,p.fingerCurl[0]*0.52)
-    let closure = max(restingCurl,p.supportGrip,p.reactionFist,p.victoryLift)*max(0,1-p.floorBrace)
+    let gripAmount = max(p.supportGrip,p.reactionFist,p.victoryLift)
+    let closure = max(restingCurl,gripAmount)*max(0,1-p.floorBrace)
+    let relaxed = plantedPortrait ? p.relaxedFreeArm*max(0,1-gripAmount) : 0
+    // Relax the fingers in a cascade, letting the little finger curl most.
+    let fan: [Float] = [-0.115,-0.032,0.039,0.112]
+    let restingBend: [Float] = [0.24,0.30,0.38,0.47]
+    let relaxedJointBend: [Float] = [0.43,0.96,0.59]
+    let gripJointBend: [Float] = [0.20,1.04,1.13]
+    posed[17].rotation *= Q(angle:-0.38*relaxed,axis:norm3([0,-1,0.24]))
     let wrist = posed[17]
     for digit in 0..<4 {
       var previous = 17
@@ -222,14 +230,19 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let joint = 25+digit*3+segment
         let parent = posed[previous]
         let pivot = parent.translation + parent.rotation.act(bind[joint]-bind[previous])
-        let bend: Float = segment == 0 ? 0.20 : (segment == 1 ? 1.04 : 1.13)
-        let curl = Q(angle:-closure*bend,axis:norm3([0.35,0,1]))
-        posed[joint] = Transform(scale:.one,rotation:parent.rotation*curl,translation:pivot)
+        let gripBend = closure*gripJointBend[segment]
+        let looseBend = restingBend[digit]*relaxedJointBend[segment]
+        let bend = gripBend+(looseBend-gripBend)*relaxed
+        let curl = Q(angle:-bend,axis:norm3([0.35,0,1]))
+        let turn = segment == 0 ? Q(angle:fan[digit]*relaxed,axis:[1,0,0])*curl : curl
+        posed[joint] = Transform(scale:.one,rotation:parent.rotation*turn,translation:pivot)
         previous = joint
       }
     }
     let thumb = wrist.translation + wrist.rotation.act(bind[37]-bind[17])
-    posed[37] = Transform(scale:.one,rotation:wrist.rotation*Q(angle:0.28*closure,axis:[0,0,1]),translation:thumb)
+    let opposition = Q(angle:0.28*closure-0.13*relaxed,axis:[0,0,1])
+    let thumbRest = Q(angle:-0.14*relaxed,axis:[1,0,0])
+    posed[37] = Transform(scale:.one,rotation:wrist.rotation*thumbRest*opposition,translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }
     for (model, ids) in zip(nodes,indices) { model.jointTransforms = ids.map { posed[$0] } }
