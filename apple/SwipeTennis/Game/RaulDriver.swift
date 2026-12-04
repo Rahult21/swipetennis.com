@@ -13,7 +13,6 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 }
 @MainActor final class RaulDriver {
   let root: Entity
-  var measure: ((Float, Float, SIMD3<Float>, Float) -> Void)?
   private var nodes = [ModelEntity]()
   private static let portraitShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
@@ -60,8 +59,68 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     guard !nodes.isEmpty else { return nil }
   }
 
-  // Retarget the shared match solver to Raul's independent, root-relative joints.
-  func apply(_ p: AthletePose, legs: [SolvedLeg], showRacket: Bool = true) {
+  private typealias Joint = AnatomicalAthlete.Joint
+  // The imported rig faces +Z. The shared anatomical bind faces -Z.
+  private static let courtBasis = Q(angle:.pi,axis:[0,1,0])
+  private static let shaft = norm3([-0.245,-0.964,0.105])
+  private static let racketBasis = basis(norm3(simd_cross(shaft,[1.28,0,1])),shaft)
+  // Grip-to-centre distance measured on the native Strings mesh.
+  static let stringReach: Float = 0.45
+  private static let jointMap: [(Int,Joint)] = [
+    (1,.pelvis),(2,.waist),(3,.chest),(4,.neck),(5,.head),
+    (6,.clavR),(7,.upperArmR),(8,.forearmR),(9,.handR),(10,.thighR),(11,.shinR),(12,.footR),
+    (14,.clavL),(15,.upperArmL),(16,.forearmL),(17,.handL),(18,.thighL),(19,.shinL),(20,.footL),
+  ]
+
+  private func footBasis(_ foot: Int) -> Q {
+    let splay = bind[foot+1]-bind[foot]
+    return Q(angle:.pi-atan2(splay.x,splay.z),axis:[0,1,0])
+  }
+
+  /// Anatomical solver targets in metres, calibrated to the visible skinned asset.
+  var courtAnchors: [AnatomicalAthlete.Joint: CourtPoint3D] {
+    let flip = Self.courtBasis
+    var fit = Dictionary(uniqueKeysWithValues:Self.jointMap.map { ($0.1,flip.act(bind[$0.0])) })
+    fit[.palmR] = flip.act(bind[24])
+    fit[.palmL] = flip.act(bind[17]+[0,-0.065,0.015])
+    fit[.gripAxisR] = flip.act(bind[24]+Self.shaft*0.055)
+    fit[.gripAxisL] = fit[.palmL]! + flip.act(V3(-Self.shaft.x,Self.shaft.y,Self.shaft.z)*0.055)
+    fit[.eyeL] = flip.act(bind[5]+[0.037,0.105,0.086])
+    fit[.eyeR] = flip.act(bind[5]+[-0.037,0.105,0.086])
+    // Flat outsole contact measured at the front and back of each shoe.
+    for (foot,toe,heel) in [(12,Joint.toeR,Joint.heelR),(20,.toeL,.heelL)] {
+      let ankle = flip.act(bind[foot])
+      fit[toe] = ankle+[0,-0.0888,-0.174]
+      fit[heel] = ankle+[0,-0.0888,0.0875]
+    }
+    return fit
+  }
+
+  /// Fit the hand targets to Raul's native string reach before solving the arms.
+  /// Keep the support hand with the corrected handle on a two-handed stroke.
+  static func gripPose(_ pose: AthletePose) -> AthletePose {
+    guard pose.contactWeight > 0 else { return pose }
+    let hand = pose.racketHand
+    let toStrings = pose[.strings]-pose[hand]
+    let reach = simd_length(toStrings)
+    guard reach > 0.001 else { return pose }
+    let shift = toStrings*(1-stringReach/reach)*pose.contactWeight
+    var fit = pose
+    fit[hand] += shift
+    fit[pose.leftHanded ? .grip : .leftHand] += shift*pose.supportGrip
+    return fit
+  }
+
+  static func racketFrame(_ pose: AthletePose, at grip: CourtPoint3D) -> simd_quatf {
+    let frame = pose.racketOrientation(at:grip)
+    let target = pose[.strings]-grip
+    guard pose.contactWeight > 0, simd_length_squared(target) > 0.0001 else { return frame }
+    let steer = Q(from:frame.act([0,1,0]),to:simd_normalize(target))
+    return simd_slerp(frame,steer*frame,pose.contactWeight)
+  }
+
+  func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
+             racketFrame: simd_quatf, showRacket: Bool) {
     let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
     let next = (SIMD4(p.blink, p.smile.x, p.smile.y, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
@@ -74,71 +133,31 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       }
       expression = next
     }
-    let original = (p[.rightHip] + p[.leftHip]) * 0.5
-    let hip = (legs[0].hip + legs[1].hip) * 0.5
-    let shift = hip - original
-    let shoulders = (p[.leftShoulder] + p[.rightShoulder]) * 0.5 + shift
-    let up = norm3(shoulders - hip)
-    let pelvis = basis(p[.leftHip] - p[.rightHip], [0, 1, 0])
-    let torso = p.raulUpperBodyRotation
-    var t = [Transform](repeating: Transform(), count: 25)
-    func put(_ i: Int, _ pos: V3, _ rot: Q) {
-      t[i] = Transform(scale: .one, rotation: rot, translation: pos - hip)
+
+    let origin = solver.solvedJoint(.pelvis).point
+    root.position = origin
+    var posed = [Transform](repeating:Transform(),count:names.count)
+    func put(_ i: Int, _ point: V3, _ rotation: Q) {
+      posed[i] = Transform(scale:.one,rotation:rotation,translation:point-origin)
     }
-    func aim(_ i: Int, _ j: Int, _ start: V3, _ end: V3, _ frame: Q) -> Q {
-      Q(from: norm3(frame.act(bind[j] - bind[i])), to: norm3(end - start)) * frame
+    for (native,joint) in Self.jointMap {
+      let solved = solver.solvedJoint(joint)
+      put(native,solved.point,solved.rotation*Self.courtBasis)
     }
-    root.position = hip
-    put(1, hip, pelvis)
-    put(2, hip + (shoulders - hip) * 0.32, simd_slerp(pelvis, torso, 0.32))
-    // All three joints share one frame, even when the walk rotates past 180°.
-    // Anchor the neck to the shirt so neither gaze nor court side can flip it.
-    put(3, shoulders - up * 0.14, torso)
-    put(4, shoulders + torso.act([0, 0.078, 0]), torso)
-    put(5, shoulders + torso.act([0, 0.156, 0]), torso)
-    for side in 0...1 {
-      let right = side == 0
-      let i = right ? 6 : 14
-      let shoulder = shoulders + torso.act(right ? [-0.194, 0, 0] : [0.194, 0, 0])
-      let elbow = (right ? p[.rightElbow] : p[.leftElbow]) + shift * 0.5
-      let hand = right ? p[.grip] : p[.leftHand]
-      let arm = aim(i + 1, i + 2, shoulder, elbow, torso)
-      let sleeve = simd_slerp(torso, arm, 0.52)
-      let lower = aim(i + 2, i + 3, elbow, hand, arm)
-      let wrist = hand - lower.act(right ? (bind[24] - bind[9]) : V3(0, -0.065, 0.015))
-      put(i, shoulder + sleeve.act(bind[i] - bind[i + 1]), sleeve)
-      put(i + 1, shoulder, arm)
-      put(i + 2, elbow, lower)
-      put(i + 3, wrist, lower)
-      let leg = legs[side]
-      let socket = leg.hip
-      let knee = leg.knee
-      // Raul faces +Z at bind and has a splayed stance. Undo that toe-out
-      // before applying the game's planted heading and heel roll.
-      let toe = bind[i + 7] - bind[i + 6]
-      let foot = leg.rotation * Q(angle: .pi - atan2(toe.x, toe.z), axis: [0, 1, 0])
-      var ankle = leg.ankle
-      let contact = leg.rotation.act([0, -0.089, -0.174])
-      let heel = leg.rotation.act([0, -0.089, 0.087])
-      ankle.y = leg.clearance - min(contact.y, heel.y)
-      let upperLeg = aim(i + 4, i + 5, socket, knee, pelvis)
-      let shin = aim(i + 5, i + 6, knee, ankle, foot)
-      func flex(_ a: V3) -> Float {
-        acos(max(-1, min(1, simd_dot(norm3(knee - socket), norm3(a - knee))))) * 180 / Float.pi
-      }
-      measure?(flex(leg.ankle), flex(ankle), ankle, leg.clearance)
-      put(i + 4, socket, upperLeg)
-      put(i + 5, knee, shin)
-      put(i + 6, ankle, foot)
-      put(i + 7, ankle + foot.act(bind[i + 7] - bind[i + 6]), foot)
-      let hem = socket + upperLeg.act(bind[22 + side] - bind[i + 4])
-      put(22 + side, hem, simd_slerp(pelvis, upperLeg, 0.90))
+    for (foot,footJoint,thigh,thighJoint,hem,hemJoint) in [
+      (12,Joint.footR,10,Joint.thighR,22,Joint.hemR),(20,.footL,18,.thighL,23,.hemL)
+    ] {
+      let ankle = solver.solvedJoint(footJoint)
+      let shoe = ankle.rotation*footBasis(foot)
+      put(foot,ankle.point,shoe)
+      put(foot+1,ankle.point+shoe.act(bind[foot+1]-bind[foot]),shoe)
+      let leg = solver.solvedJoint(thighJoint)
+      let fabric = solver.solvedJoint(hemJoint)
+      let thighFrame = leg.rotation*Self.courtBasis
+      put(hem,leg.point+thighFrame.act(bind[hem]-bind[thigh]),fabric.rotation*Self.courtBasis)
     }
-    let shaft = norm3([-0.245, -0.964, 0.105])
-    let across = norm3(simd_cross(shaft, [1.28, 0, 1]))
-    let racket = p.racketOrientation(at: p[.grip]) * basis(across, shaft).inverse
-    put(24, p[.grip], racket)
-    if !showRacket { t[24].scale = .init(repeating: 0.00001) }
-    for (m, ids) in zip(nodes, indices) { m.jointTransforms = ids.map { t[$0] } }
+    put(24,grip,racketFrame*Self.racketBasis.inverse)
+    if !showRacket { posed[24].scale = .init(repeating:0.00001) }
+    for (model, ids) in zip(nodes,indices) { model.jointTransforms = ids.map { posed[$0] } }
   }
 }

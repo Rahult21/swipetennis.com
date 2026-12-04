@@ -6,17 +6,17 @@ enum BodyJoint: Int, CaseIterable {
   case leftShoulder, rightShoulder, leftElbow, rightElbow, leftHand, grip, head, strings, racketEdge
 }
 
-struct AthletePose {
-  private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
-  /// Raul faces +Z at bind. The shoulders define his heading in court space.
-  var raulUpperBodyRotation: simd_quatf {
-    let across = self[.leftShoulder] - self[.rightShoulder]
-    let spine = (self[.leftShoulder] + self[.rightShoulder]) - (self[.leftHip] + self[.rightHip])
-    let forward = simd_cross(across, spine)
+enum CourtBodyFrame {
+  static func orientation(across: CourtPoint3D, up: CourtPoint3D) -> simd_quatf {
+    let forward = simd_cross(across, up)
     guard simd_length_squared(forward) > 1e-10 else { return simd_quatf(real:1,imag:.zero) }
     let x = simd_normalize(across), z = simd_normalize(forward)
     return simd_quatf(simd_float3x3(columns:(x,simd_cross(z,x),z)))
   }
+}
+
+struct AthletePose {
+  private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
   var leftHanded = false
   var racketHand: BodyJoint { leftHanded ? .leftHand : .grip }
   var contactWeight: Float = 0

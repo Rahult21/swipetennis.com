@@ -6,7 +6,7 @@ import UIKit
 /// Major joints are siblings under an identity root, so recorded positions are
 /// applied directly. Each hand carries its own local finger chains.
 @MainActor final class AnatomicalAthlete {
-  private enum Joint: String, CaseIterable {
+  enum Joint: String, CaseIterable {
     case root, pelvis, chest, neck, head, jaw, upperLip
     case upperArmL, forearmL, handL, thighL, shinL, footL
     case upperArmR, forearmR, handR, thighR, shinR, footR
@@ -29,6 +29,7 @@ import UIKit
   private(set) var palms = [SIMD3<Float>](repeating:.zero,count:2)
   private let walkingHeels: [SIMD3<Float>]
   private let modelScale: Float
+  private let usesMeasuredFit: Bool
   let entity: ModelEntity
   private let rest: [SIMD3<Float>]
   private let bindRotation: [simd_quatf]
@@ -89,10 +90,11 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:]) {
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
+    usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
@@ -112,7 +114,11 @@ import UIKit
     // The baked rigs measure 1.80 m from the outsole to the scalp.
     modelScale = Float(kit.model.heightCM) / 180
     let scale = modelScale
-    rest = bindPoints.map { $0*scale }
+    var landmarks = bindPoints.map { $0*scale }
+    for (joint, point) in fittedAnchors {
+      if let i = keys[joint] { landmarks[i] = point }
+    }
+    rest = landmarks
     copy.scale = SIMD3(repeating:scale)
     bindRotation = transforms.map(\.rotation)
     index = keys
@@ -286,7 +292,12 @@ import UIKit
       copy.model = component
     }
     self.skinSlots = skinSlots
-    walkingHeels = heels
+    if fittedAnchors.isEmpty {
+      walkingHeels = heels
+    } else {
+      walkingHeels = [rest[keys[.heelL]!] - rest[keys[.footL]!],
+                      rest[keys[.heelR]!] - rest[keys[.footR]!]]
+    }
   }
 
   private static func texture(_ name: String) -> MaterialParameters.Texture? {
@@ -634,7 +645,7 @@ import UIKit
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true) {
     var hip = (p[.leftHip]+p[.rightHip])*0.5
-    let capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
+    var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
     let hipAxis = simd_normalize(p[.rightHip]-p[.leftHip])
     let sign: Float = side == 0 ? 1 : -1
     let hipYaw = atan2(-hipAxis.z*sign,hipAxis.x*sign)
@@ -669,6 +680,20 @@ import UIKit
       return (rotation,ankle,toe,heelContact)
     }
     let hittingIndex = p.leftHanded ? 0 : 1
+    let chestLine = simd_normalize(p[.rightShoulder]-p[.leftShoulder])
+    let socketOffset = chestLine*(anchor(p.leftHanded ? .upperArmL : .upperArmR).x-shoulderMid.x)
+    let radius = arms[hittingIndex].upper+arms[hittingIndex].lower+simd_distance(anchor(p.leftHanded ? .handL : .handR),anchor(p.leftHanded ? .palmL : .palmR))
+    if usesMeasuredFit && !handshake && p.contactWeight > 0 {
+      // A short fitted arm can reach farther by transferring weight over
+      // the plant. Move the body before solving both legs against their soles.
+      let ray = p[p.racketHand]-capturedShoulder-socketOffset
+      let distance = simd_length(ray)
+      let amount = min(0.10,max(0,distance-radius+0.015))
+        * p.contactWeight * (1-p.airborneReach) * (1-p.diveWeight)
+      let shift = ray*(amount/max(distance,0.001))
+      hip += shift
+      capturedShoulder += shift
+    }
     let feetTargets = (left:footTarget(0),right:footTarget(1))
     // Start the walk at this model's standing height. The reach solve below
     // lowers the pelvis just enough for the planted heel at each step.
@@ -711,20 +736,14 @@ import UIKit
         if distance > limit { hip -= leg*(1-limit/distance) }
       }
     }
-    let chestLine = simd_normalize(p[.rightShoulder]-p[.leftShoulder])
-    let socket = capturedShoulder+chestLine*(anchor(p.leftHanded ? .upperArmL : .upperArmR).x-shoulderMid.x)
-    let handRay = p[p.racketHand]-socket, handDistance = simd_length(handRay)
-    let radius = arms[hittingIndex].upper+arms[hittingIndex].lower+simd_distance(anchor(p.leftHanded ? .handL : .handR),anchor(p.leftHanded ? .palmL : .palmR))
+    let handRay = p[p.racketHand]-capturedShoulder-socketOffset
+    let handDistance = simd_length(handRay)
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,handDistance-radius+0.015))
     let torso = simd_normalize(capturedShoulder+reachLean-hip)
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
     let up = simd_normalize(shoulder-hip)
-    func basis(_ line: SIMD3<Float>) -> simd_quatf {
-      let x = simd_normalize(line)
-      let z = simd_normalize(simd_cross(x,up))
-      return simd_quatf(simd_float3x3(columns:(x,simd_cross(z,x),z)))
-    }
-    let hips = basis(p[.rightHip]-p[.leftHip]), chest = basis(p[.rightShoulder]-p[.leftShoulder])
+    let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
+    let chest = CourtBodyFrame.orientation(across:p[.rightShoulder]-p[.leftShoulder],up:up)
     let woman = hairStyle.isWoman
     let fistAccent: Float = woman ? p.reactionFist : 0
     let gaze = p.gaze * (1 - 0.36*fistAccent)
@@ -1089,42 +1108,14 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
-        // On a cross-body volley the recorded hand can pass behind the
-        // opposite shoulder. Keep Sara's wrist in front of the shirt
-        // before solving the elbow and placing the racquet on the palm.
-        if hairStyle == .sara && hitting && !handshake {
-          let relative = wristPoint - shoulder
-          let across = -simd_dot(relative, lateral) * (right ? 1 : -1)
-          let height = simd_dot(relative, up)
-          let crossing = min(1, max(0, (across + 0.04) / 0.13))
-          let belowHead = min(1, max(0, (0.32 - height) / 0.14))
-          let depth = simd_dot(relative, anterior)
-          let clearance = max(0, 0.19 - depth) * crossing * belowHead
-          wristPoint += anterior * clearance
-          if clearance > 0 && p.contactWeight > 0 {
-            // A low volley needs room for the full shaft below the hand.
-            let delta = wristPoint - handRotation.act(offset) - p[.strings]
-            let lift = sqrt(max(0, 0.49 * 0.49 - delta.x * delta.x - delta.z * delta.z))
-            if delta.y > 0 {
-              wristPoint.y += max(0, lift - delta.y) * p.contactWeight
-            }
-          }
-        }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
         let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        var e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
+        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
                                         floor:0.047,outward:bend)
-        if hairStyle == .sara && hitting && !handshake,
-           simd_dot(wristPoint - shoulder, lateral) * (right ? 1 : -1) < 0,
-           simd_dot(e - shoulder, anterior) < 0.12 {
-          // The smoothed pole may still trail the wrist behind the collar.
-          // Re-solve on the forward side with both bone lengths fixed.
-          e = arms[index].hinge(from:s, to:wristPoint, guide:s + anterior * 0.25 - up * 0.08, fallback:bend)
-        }
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)
@@ -1293,20 +1284,11 @@ private extension UIColor {
   }
 }
 
-struct SolvedLeg {
-  let hip, knee, ankle: SIMD3<Float>
-  let rotation: simd_quatf
-  let clearance: Float
-}
 extension AnatomicalAthlete {
-  func solvedLeg(right: Bool) -> SolvedLeg {
-    func point(_ j: Joint) -> SIMD3<Float> {
-      transforms[index[j]!].translation*modelScale + entity.position
-    }
-    let i = index[right ? .footR : .footL]!
-    let sole = soles[right ? 1 : 0]
-    return SolvedLeg(hip:point(right ? .thighR : .thighL),knee:point(right ? .shinR : .shinL),
-      ankle:point(right ? .footR : .footL),rotation:transforms[i].rotation*bindRotation[i].inverse,
-      clearance:max(0,min(sole.toe.y,sole.heel.y)))
+  /// A world-space joint centre and the rotation relative to the solver's bind pose.
+  func solvedJoint(_ joint: Joint) -> (point: CourtPoint3D, rotation: simd_quatf) {
+    let i = index[joint]!
+    return (transforms[i].translation*modelScale + entity.position,
+            transforms[i].rotation*bindRotation[i].inverse)
   }
 }

@@ -360,16 +360,18 @@ final class MatchRealismTests: XCTestCase {
     XCTAssertEqual(toeOff,[true,true])
   }
 
-  func testRaulFollowsBothPlayersThroughHandshakeAndExit() {
+  func testSharedBodyFrameTracksBothPlayersThroughHandshakeAndExit() {
     for leader in 0...1 {
       let walk = MatchHandshake(starts:[Vec(x:3,y:20),Vec(x:5,y:3.6)],ball:.zero,firstSpeaker:leader)
       var previous = [SIMD3<Float>?](repeating:nil,count:2)
       for tick in 0...Int(walk.duration*120) {
         let frame = walk.frame(at:Double(tick)/120)
         for (side,pose) in [frame.near,frame.far].enumerated() {
-          let rotation = pose.raulUpperBodyRotation
+          let across = pose[.rightShoulder]-pose[.leftShoulder]
+          let up = (pose[.rightShoulder]+pose[.leftShoulder])-(pose[.rightHip]+pose[.leftHip])
+          let rotation = CourtBodyFrame.orientation(across:across,up:up)
           let forward = rotation.act([0,0,1])
-          let shoulders = simd_normalize(pose[.leftShoulder]-pose[.rightShoulder])
+          let shoulders = simd_normalize(across)
           XCTAssertGreaterThan(simd_dot(rotation.act([1,0,0]),shoulders),0.9999)
           if let last = previous[side] { XCTAssertGreaterThan(simd_dot(last,forward),0.99) }
           previous[side] = forward

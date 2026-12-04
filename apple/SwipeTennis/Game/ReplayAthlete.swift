@@ -8,6 +8,7 @@ import UIKit
   let usesAnatomicalMesh: Bool
   private let raul: RaulDriver?
   private var racketVisible = true
+  private var showingHandshake = false
   private let athlete: AnatomicalAthlete?
   private let fallback: PrimitiveAthlete?
   private let racket: Entity
@@ -18,10 +19,12 @@ import UIKit
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
-    // The approved Raul rig uses Ilan's solved leg positions and contact planes.
+    // Raul's custom mesh consumes the same solver as the tour roster, fitted
+    // to the native asset's joint centres, palm and outsole measurements.
+    let customRig = model == .raul ? RaulDriver() : nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
-    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side)
-    raul = model == .raul && athlete != nil ? RaulDriver() : nil
+    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:])
+    raul = athlete == nil ? nil : customRig
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side
@@ -41,33 +44,29 @@ import UIKit
   }
   func setRacketVisible(_ visible: Bool) {
     racketVisible = visible
-    racket.isEnabled = visible && raul == nil
+    racket.isEnabled = visible && (raul == nil || showingHandshake)
   }
 
   func stringContact(above: Bool) -> CourtPoint3D {
     let normal = racket.orientation.act([0,0,1])
     let sign: Float = (normal.y >= 0) == above ? 1 : -1
-    return racket.position + racket.orientation.act([0,0.49,0]) + normal * (sign * 0.034)
+    let strings = raul == nil || showingHandshake ? 0.49 : RaulDriver.stringReach
+    return racket.position + racket.orientation.act([0,strings,0]) + normal * (sign * 0.034)
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false) {
-    athlete?.pose(p,handshake:handshake,renderMesh:raul == nil)
+    let pose = raul != nil && !handshake ? RaulDriver.gripPose(p) : p
+    athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil)
+    showingHandshake = handshake
+    fallback?.draw(pose,handshake:handshake)
+    racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]
+    racket.orientation = raul == nil || handshake ? pose.racketOrientation(at:racket.position)
+      : RaulDriver.racketFrame(pose,at:racket.position)
     if let raul, let athlete {
-      // Handshakes move the racket into the other hand using the shared prop.
+      // Handshakes use the shared prop in the non-greeting hand.
       racket.isEnabled = handshake && racketVisible
-      raul.apply(p,legs:[athlete.solvedLeg(right:true),athlete.solvedLeg(right:false)],
+      raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
                  showRacket:racketVisible && !handshake)
-    }
-    fallback?.draw(p,handshake:handshake)
-    racket.position = athlete?.palms[p.leftHanded ? 0 : 1] ?? p[p.racketHand]
-    racket.orientation = p.racketOrientation(at:racket.position)
-    if model == .sara && p.contactWeight > 0 && !handshake {
-      let target = p[.strings] - racket.position
-      if simd_length_squared(target) > 0.0001 {
-        let shaft = racket.orientation.act([0,1,0])
-        let aim = simd_quatf(from:shaft, to:simd_normalize(target))
-        racket.orientation = simd_slerp(racket.orientation, aim * racket.orientation, p.contactWeight)
-      }
     }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]
