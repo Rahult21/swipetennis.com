@@ -3,6 +3,10 @@
 
 using namespace metal;
 
+static half portraitZone(float2 point, float2 center, float2 radii) {
+    return half(1.0f - smoothstep(0.0f, 1.0f, length((point - center) / radii)));
+}
+
 [[visible]]
 void tourSkin(realitykit::surface_parameters parameters) {
     constexpr sampler textureSampler(coord::normalized, address::clamp_to_edge,
@@ -37,6 +41,17 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 size(1536, 3584);
     const float2 st = parameters.geometry().uv0();
     float2 pixel = float2(st.x, 1.0f - st.y) * size;
+    // The hair uses its own strip of the shared atlas.
+    if (st.y >= 0.44f && st.y <= 0.70f) {
+        const half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+        const half luminance = dot(pigment, half3(0.2126h, 0.7152h, 0.0722h));
+        auto hair = parameters.surface();
+        hair.set_base_color(mix(pigment, half3(luminance), 0.18h) * complexion);
+        hair.set_roughness(0.57h);
+        hair.set_specular(0.24h);
+        hair.set_metallic(0.0h);
+        return;
+    }
     // Keep the sock cuff opaque where the source photo shows bare skin.
     if (pixel.y > 3310.0f && pixel.y < 3355.0f) {
         auto sock = parameters.surface();
@@ -75,7 +90,7 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     auto surface = parameters.surface();
     const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
-    const half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+    half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
     // Let shade fall from the jaw onto the upper throat and gather
     // softly along the collar, without painting a line across the chin.
     half light = 1.0h;
@@ -83,9 +98,18 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         light = 0.77h + 0.23h*half(smoothstep(854.0f,900.0f,pixel.y))
               - 0.115h*half(smoothstep(898.0f,930.0f,pixel.y));
     }
-    surface.set_base_color(light * pigment * complexion * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
-    surface.set_specular(0.18h);
-    surface.set_roughness(0.68h);
+    half moisture = 0.0h;
+    if (pixel.y < 1022.0f) {
+        const half lips = portraitZone(pixel, float2(768, 514), float2(112, 30));
+        const half luminance = dot(pigment, half3(0.2126h, 0.7152h, 0.0722h));
+        pigment = mix(pigment, half3(luminance), 0.16h * (1.0h - lips));
+        const half forehead = portraitZone(pixel, float2(768, 232), float2(124, 74));
+        const half nose = portraitZone(pixel, float2(768, 375), float2(40, 92));
+        moisture = max(forehead, nose);
+    }
+    surface.set_base_color(light * pigment * complexion * (1.0h + warmth * half3(0.045h,-0.045h,-0.021h)));
+    surface.set_specular(0.18h + 0.12h * moisture);
+    surface.set_roughness(0.68h - 0.18h * moisture);
     surface.set_metallic(0.0h);
 }
 
@@ -105,9 +129,12 @@ void saraComplexion(realitykit::surface_parameters parameters) {
     const half3 color = parameters.textures().base_color().sample(atlas,uv).rgb;
     auto surface = parameters.surface();
     const half3 complexion = half3(parameters.material_constants().base_color_tint());
-    surface.set_base_color(color * complexion * (1.0h + warmth * half3(0.12h,-0.16h,-0.08h)));
-    surface.set_roughness(0.65h);
-    surface.set_specular(0.19h);
+    const half forehead = portraitZone(st, float2(0.25f, 0.90f), float2(0.087f, 0.062f));
+    const half bridge = portraitZone(st, float2(0.25f, 0.775f), float2(0.035f, 0.067f));
+    const half moisture = max(forehead, bridge);
+    surface.set_base_color(color * complexion * (1.0h + warmth * half3(0.07h,-0.073h,-0.035h)));
+    surface.set_roughness(0.67h - 0.17h * moisture);
+    surface.set_specular(0.19h + 0.12h * moisture);
     surface.set_metallic(0.0h);
 }
 
@@ -122,10 +149,10 @@ void saraEye(realitykit::surface_parameters parameters) {
     const half3 pigment = parameters.textures().base_color().sample(atlas, uv).rgb;
     const float dx = min(abs(st.x - 0.138f), abs(st.x - 0.129f));
     const float radius = length(float2(dx, st.y - 0.380f));
-    const half glint = half(1.0f - smoothstep(0.001f, 0.005f, radius));
+    const half glint = half(1.0f - smoothstep(0.0008f, 0.0036f, radius));
     auto surface = parameters.surface();
     surface.set_base_color(pigment);
-    surface.set_emissive_color(half3(0.85h,0.91h,1.0h) * glint);
+    surface.set_emissive_color(half3(0.46h,0.51h,0.56h) * glint);
     surface.set_roughness(0.19h);
     surface.set_specular(0.4h);
     surface.set_metallic(0.0h);

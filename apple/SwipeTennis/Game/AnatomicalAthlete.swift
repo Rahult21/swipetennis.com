@@ -321,8 +321,8 @@ import UIKit
             pbr.clearcoat = .init(floatLiteral:0.38)
             pbr.clearcoatRoughness = .init(floatLiteral:0.14)
           case "Hair", "SaraHair":
-            pbr.roughness = .init(floatLiteral:0.52)
-            pbr.specular = .init(floatLiteral:0.32)
+            pbr.roughness = .init(floatLiteral:0.63)
+            pbr.specular = .init(floatLiteral:0.25)
           case "Fabric", "SaraFabric":
             if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
             if let weave = Self.texture("TourWeaveNormal.png") { pbr.normal = .init(texture:weave) }
