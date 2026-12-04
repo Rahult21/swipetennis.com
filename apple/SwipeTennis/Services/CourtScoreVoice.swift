@@ -25,13 +25,19 @@ import AVFoundation
       if call.gameScore { pending.append(.voice("Games.")) }
       for side in call.order {
         pending.append(side == localSide ? .recording(recording, fallback: names[side]) : .voice(names[side]))
-        pending.append(call.numeric ? .count(call.words[side]) : .voice(call.words[side] + "."))
+        pending.append(call.numeric || call.words[side] == "love" ? .count(call.words[side]) : .voice(call.words[side] + "."))
       }
       if call.deuce { pending.append(.voice("Deuce.")) }
+    } else if let cue = call.recording {
+      if call.gameScore { pending.append(.voice("Games.")) }
+      let phrase = cue == .loveAll ? "Love all." : "One-love."
+      if let url = Bundle.main.url(forResource:cue.rawValue, withExtension:"wav") {
+        pending.append(.recording(url, fallback:phrase))
+      } else { pending.append(.voice(phrase)) }
     } else if call.numeric {
       if call.gameScore { pending.append(.voice("Games.")) }
       pending.append(.count(call.words[call.server]))
-      pending.append(call.words[0] == call.words[1] ? .voice("all.") : .count(call.words[1 - call.server]))
+      pending.append(call.words[0] == call.words[1] ? .count("all") : .count(call.words[1 - call.server]))
     } else {
       pending = [.voice(call.unnamed)]
     }
@@ -52,7 +58,9 @@ import AVFoundation
     case .voice(let text):
       say(text)
     case .count(let word):
-      play(Bundle.main.url(forResource: "Count-" + word, withExtension: "wav"), fallback: word)
+      let resource = word == "love" ? RefereeCall.love.rawValue
+        : word == "all" ? RefereeCall.all.rawValue : "Count-" + word
+      play(Bundle.main.url(forResource: resource, withExtension: "wav"), fallback: word)
     case .recording(let url, let fallback):
       play(url, fallback: fallback)
     }

@@ -162,8 +162,10 @@ import UIKit
       speech.speak(utterance)
     }
   }
+  var scoreVoiceEnabled: Bool { UserDefaults.standard.object(forKey: "matchScoreVoice") as? Bool ?? true }
+
   func announceScore(_ game: PracticeEngine, localSide: Int) {
-    guard soundEnabled, volume > 0, UserDefaults.standard.object(forKey: "matchScoreVoice") as? Bool ?? true else { return }
+    guard soundEnabled, volume > 0, scoreVoiceEnabled else { return }
     scoreVoice.announce(CourtScoreCall(game.scoring), names: [game.name(0), game.name(1)],
                         localSide: localSide, recording: LocalPlayerMedia.shared.nameRecording, volume: volume)
   }
@@ -286,7 +288,7 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private static let normalHitGain: Float = 0.5
 
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
-  private var referee: (cue: RefereeCall, player: AVAudioPlayer)?
+  private var refereeEnd: TimeInterval = 0
 
   func announce(_ cue: RefereeCall, volume: Float) {
     guard volume > 0 else { return }
@@ -294,18 +296,14 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     guard let call = texture(cue.rawValue) else { return }
     call.volume = cue == .out ? volume * Self.normalHitGain * 0.5 : volume
     call.currentTime = 0
-    let started: Bool
-    if cue == .heads || cue == .tails, let previous = referee,
-       previous.cue == .tossQuestion, previous.player.isPlaying {
-      // A quick tap with Reduce Motion can reveal the coin mid-question.
-      let remaining = max(0, previous.player.duration - previous.player.currentTime)
-      started = call.play(atTime: call.deviceCurrentTime + remaining + 0.08)
-    } else {
-      referee?.player.stop()
-      started = call.play()
+    let now = call.deviceCurrentTime
+    let ceremony = cue != .out && cue != .doubleFault
+    let start = ceremony && refereeEnd > now ? refereeEnd + 0.07 : now
+    let started = start == now ? call.play() : call.play(atTime:start)
+    if started {
+      if ceremony { refereeEnd = start + call.duration }
+      refereeLog.debug("Playing \(cue.rawValue,privacy:.public)")
     }
-    referee = (cue, call)
-    if started { refereeLog.debug("Playing \(cue.rawValue,privacy:.public)") }
   }
 
   func playHit(x: Double, gain: Double, volume: Float, blocked: Bool) {
@@ -363,6 +361,7 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   }
 
   func stop() {
+    refereeEnd = 0
     endApplause()
     audio.forEach { $0.stop() }
     textures.values.forEach { $0.forEach { $0.stop() } }

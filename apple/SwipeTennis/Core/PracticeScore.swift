@@ -144,17 +144,25 @@ struct CourtScoreCall: Equatable {
 
   var order: [Int] { [server, 1 - server] }
 
+  var recording: RefereeCall? {
+    if words == ["love", "love"] { return .loveAll }
+    if numeric && words.contains("one") && words.contains("love") { return .oneLove }
+    return nil
+  }
+
   var unnamed: String {
     if deuce { return "Deuce." }
     if let advantage = words.firstIndex(of: "advantage") {
       return advantage == server ? "Advantage, server." : "Advantage, receiver."
     }
     let prefix = gameScore ? "Games. " : ""
+    if recording == .loveAll { return prefix + "Love all." }
+    if recording == .oneLove { return prefix + "One-love." }
     return prefix + (words[0] == words[1] ? "\(words[server]) all." : "\(words[server]), \(words[1 - server]).")
   }
 
   private static func number(_ count: Int) -> String {
-    let words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    let words = ["love", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
     return words.indices.contains(count) ? words[count] : String(count)
   }
 }

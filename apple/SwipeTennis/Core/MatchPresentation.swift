@@ -18,10 +18,27 @@ enum CoinFace: String, Codable { case heads = "Heads", tails = "Tails" }
 
 enum RefereeCall: String {
   case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
+  case doubleFault = "umpire-double-fault", goodLuckBoth = "umpire-good-luck-both"
+  case loveAll = "umpire-love-all", oneLove = "umpire-one-love", love = "umpire-love", all = "umpire-all"
+
+  static func lineCall(from phase: PracticePhase, to game: PracticeEngine) -> Self? {
+    guard phase.isPlaying, !game.phase.isPlaying, game.demo == nil,
+          let impact = game.pointResolution?.impact else { return nil }
+    if game.flight?.serve == true, game.flight?.serveNumber == 2 { return .doubleFault }
+    return impact.isNet ? nil : .out
+  }
+
 }
 
 struct TossAnnouncer {
   private var last: RefereeCall?
+  private var wishedLuck = false
+
+  mutating func finish(_ toss: MatchCoinToss?) -> RefereeCall? {
+    guard toss?.server != nil, !wishedLuck else { return nil }
+    wishedLuck = true
+    return .goodLuckBoth
+  }
 
   mutating func call(for toss: MatchCoinToss, revealing face: CoinFace?) -> RefereeCall? {
     guard toss.result == face else { return nil }
@@ -84,6 +101,9 @@ extension AthletePose {
 }
 
 struct MatchCoinToss: Codable, Equatable {
+  static let revealDuration = 1.13
+  static let farewellDuration = Duration.milliseconds(1450)
+
   var call: CoinFace?
   var result: CoinFace?
   var server: Int?

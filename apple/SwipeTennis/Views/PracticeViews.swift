@@ -274,14 +274,15 @@ struct PracticeGameView: View {
       .accessibilityHidden(game.showsPointResult && !session.paused)
       .overlay(alignment: .bottom) {
         if let toss = game.openingToss, !session.paused {
-          MatchTossPanel(game:game,toss:toss,viewer:nil,announce:session.scene.announceToss) { face in
+          MatchTossPanel(game:game,toss:toss,viewer:nil,announce:session.scene.announceToss,finish:advance) { face in
             session.scene.engine.callCoin(face, side: 0)
             session.snapshot = session.scene.engine
             checkpoint()
           } choose: { serve in
             guard let side = game.openingChooser else { return }
             session.scene.engine.chooseOpeningServe(serve, side: side)
-            advance()
+            session.snapshot = session.scene.engine
+            checkpoint()
           }
         }
       }
@@ -896,6 +897,7 @@ struct MatchTossPanel: View {
   /// A nil viewer shares the device with both players.
   let viewer: Int?
   let announce: (CoinFace?) -> Void
+  var finish: (() -> Void)? = nil
   let call: (CoinFace) -> Void
   let choose: (Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -904,7 +906,9 @@ struct MatchTossPanel: View {
   var body: some View {
     VStack(spacing: 8) {
       Text("Chair umpire").font(.caption.weight(.semibold)).foregroundStyle(.mint)
-      if let result = toss.result, let winner = toss.winner {
+      if toss.server != nil {
+        Text("Good luck both").font(.headline)
+      } else if let result = toss.result, let winner = toss.winner {
         if landed {
           Text(result.rawValue + ". " + (winner != game.openingChooser
             ? game.name(1) + " defers the choice." : game.name(winner) + " won the toss."))
@@ -931,13 +935,18 @@ struct MatchTossPanel: View {
     .foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
     .background(.black.opacity(0.80), in: RoundedRectangle(cornerRadius: 15))
     .padding(.horizontal).padding(.bottom, 6)
+    .task(id: toss.server) {
+      guard toss.server != nil, let finish else { return }
+      do { try await Task.sleep(for:MatchCoinToss.farewellDuration) } catch { return }
+      finish()
+    }
     .task(id: toss.result) {
       landed = false
       guard let face = toss.result else {
         if !Task.isCancelled { announce(nil) }
         return
       }
-      if !reduceMotion { try? await Task.sleep(for: .milliseconds(950)) }
+      if !reduceMotion { try? await Task.sleep(for: .seconds(MatchCoinToss.revealDuration)) }
       guard !Task.isCancelled else { return }
       landed = true
       announce(face)

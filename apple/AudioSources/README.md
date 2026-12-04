@@ -38,6 +38,9 @@ The opening question and the two coin faces use the original English recording f
 The out call uses the first pronunciation at 2.77–3.42 seconds of [“How to pronounce OUT in American English” by English with Collins Dictionary](https://www.youtube.com/watch?v=-fWiM8A3Rxg). The four game cues are trimmed, levelled mono PCM at 24 kHz.
 
 
+The six `umpire-*.wav` calls use Kokoro 82M’s British English George voice, trimmed and levelled to mono 24 kHz PCM. “Love All” and “One Love” are each synthesized as one phrase. [Kokoro model and Apache 2.0 license](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX)
+
+
 ## Score counts and handshake greetings
 
 The eleven `Count-*.wav` files isolate zero through ten from the supplied `counting-zero-to-ten.wav`. They retain the original mono 22,050 Hz PCM. Standard tennis terms and higher counts use the existing announcer.

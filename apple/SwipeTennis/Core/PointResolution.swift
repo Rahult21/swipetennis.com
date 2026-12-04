@@ -55,6 +55,7 @@ struct PointResolution: Codable {
   var baselineWalk: BaselineWalk?
   var wasMatchPoint: Bool?
   var longRally: Bool?
+  var doubleFault: Bool?
 
   init(impact: FaultImpact?, reaction: PointReaction? = nil, celebration: WinnerCelebration? = nil) {
     self.celebration = celebration
@@ -63,7 +64,7 @@ struct PointResolution: Codable {
   }
   var duration: Double {
     let ordinary = celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : (reaction?.duration ?? Self.resultDelay)
-    return max(ordinary,longRally == true ? Self.rallyApplauseDuration : 0)
+    return max(ordinary,longRally == true ? Self.rallyApplauseDuration : 0, doubleFault == true ? 1.32 : 0)
   }
 
   var isWaiting: Bool { elapsed < duration - 0.000001 }
@@ -76,12 +77,14 @@ struct FaultImpact: Codable {
   let direction: Vec
   let speed: Double
   let isNet: Bool
-  var height: Double { isNet ? 0.45 : 0 }
+  let netContactHeight: Double?
+  var height: Double { isNet ? netContactHeight ?? 0.45 : 0 }
 
   init?(flight: BallFlight) {
     guard ["net", "wide", "long"].contains(flight.fault ?? "") else { return nil }
     point = flight.landing
     isNet = flight.fault == "net"
+    netContactHeight = flight.netImpactFraction.map { _ in flight.altitude(at:0.8) }
     let distance = max(0.001, flight.launchPosition.distance(to: flight.landing))
     direction = Vec(x: (flight.landing.x - flight.launchPosition.x) / distance,
       y: (flight.landing.y - flight.launchPosition.y) / distance)

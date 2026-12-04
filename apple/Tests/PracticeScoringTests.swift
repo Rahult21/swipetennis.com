@@ -9,10 +9,12 @@ final class PracticeScoringTests: XCTestCase {
 
   func testCourtScoreUsesTheUpcomingServerAfterATiebreakChange() {
     var score = PracticeScore(format: .tiebreak, firstServer: 0, tiebreakTarget: 12)
+    XCTAssertEqual(CourtScoreCall(score).recording,.loveAll)
     score.award(0)
     var call = CourtScoreCall(score)
     XCTAssertEqual(call.order, [1, 0])
-    XCTAssertEqual(call.unnamed, "zero, one.")
+    XCTAssertEqual(call.recording,.oneLove)
+    XCTAssertEqual(call.unnamed, "One-love.")
     score.award(1)
     XCTAssertEqual(CourtScoreCall(score).unnamed, "one all.")
     for count in ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"] {
@@ -41,7 +43,7 @@ final class PracticeScoringTests: XCTestCase {
     score.award(0)
     let games = CourtScoreCall(score)
     XCTAssertEqual(games.order, [0, 1])
-    XCTAssertEqual(games.unnamed, "Games. one, zero.")
+    XCTAssertEqual(games.unnamed, "Games. One-love.")
   }
 
   func testDefaultNamesAndCustomNamesAcrossOpponentStylesAndLocalPlay() {

@@ -28,6 +28,30 @@ extension Vec {
   }
 }
 
+enum CourtNet {
+  static let middle = PracticeEngine.width / 2
+  static let centerHeight = 0.9144
+  static let postHeight = 1.0668
+  static let strapWidth = 0.0508
+  static let ballRadius = 0.0335
+  // Doubles net posts sit three feet outside each doubles sideline.
+  static let halfSpan = 10.9728 / 2 + 0.9144
+  static let posts = (middle-halfSpan)...(middle+halfSpan)
+
+  static func height(at x: Double) -> Double {
+    let relative = min(1,abs(x-middle)/halfSpan)
+    return centerHeight + (postHeight-centerHeight)*relative*relative
+  }
+
+  static func crossing(from origin: Vec, to landing: Vec) -> (x: Double, fraction: Double)? {
+    let before = origin.y-PracticeEngine.net, after = landing.y-PracticeEngine.net
+    guard before*after < 0 else { return nil }
+    let fraction = before/(before-after)
+    let x = origin.x+(landing.x-origin.x)*fraction
+    return posts.contains(x) ? (x,fraction) : nil
+  }
+}
+
 /// Inside faces of the padded court perimeter in the 3D stadium (metres).
 /// A dead ball can carry deep into the run-off and lose speed against a pad.
 enum CourtRunoff {
@@ -63,7 +87,8 @@ extension BallFlight {
   var initialPathDerivative: Double {
     let horizontal = launchPosition.distance(to: landing)
     let rise = ballisticLob == true ? 4.905*pow(time(at:0.8),2) : Double.pi*loft*1.7
-    let vertical = (fault == "net" ? 0.45 : 0) - Double(launchPoint.y) + rise
+    let vertical = netImpactFraction.map { (rise-Double(launchPoint.y))*$0 }
+      ?? ((fault == "net" ? 0.45 : 0) - Double(launchPoint.y) + rise)
     let factor = initialDragFactor
     return hypot(horizontal*factor,vertical*(ballisticLob == true ? 1 : factor))
   }
@@ -187,9 +212,39 @@ extension BallFlight {
     return Vec(x: a.x+(b.x-a.x)*t, y: a.y+(b.y-a.y)*t)
   }
 
+  /// Build the requested drive, then shorten its original trajectory to the
+  /// instant the ball reaches the tape. The same flight is relayed to peers.
+  mutating func shapeDrive(overNetAt height: Double, speed: Double) -> Bool {
+    guard fault == nil, let crossing = CourtNet.crossing(from:launchPosition,to:landing) else {
+      setRallySpeed(mph:speed)
+      return false
+    }
+    let progress = 0.8*crossing.fraction
+    let chord = Double(launchPoint.y)*(1-crossing.fraction)
+    let arch = 1.7*sin(.pi*crossing.fraction)
+    loft = max(0,(height-chord)/arch)
+    setRallySpeed(mph:speed)
+    guard altitude(at:progress)-CourtNet.ballRadius < CourtNet.height(at:crossing.x) else { return false }
+    let impactTime = time(at:progress)
+    landing = Vec(x:crossing.x,y:PracticeEngine.net)
+    contact = landing
+    duration = impactTime/0.8
+    airDrag = airDrag.map { $0*crossing.fraction }
+    netImpactFraction = crossing.fraction
+    fault = "net"
+    returnedShortBall = false
+    receiverWrongFooted = nil
+    explanation = "The drive caught the net tape."
+    return true
+  }
+
   func altitude(at progress: Double) -> Double {
     if progress <= 0.8 {
       let t = clamp(progress/0.8,0,1), ground: Double = fault == "net" ? 0.45 : 0
+      if let fraction = netImpactFraction {
+        let original = t*fraction
+        return Double(launchPoint.y)*(1-original)+sin(original * .pi)*loft*1.7
+      }
       if ballisticLob == true {
         let elapsed = time(at:progress), hang = time(at:0.8)
         return Double(launchPoint.y)*(1-elapsed/hang) + 4.905*elapsed*(hang-elapsed)

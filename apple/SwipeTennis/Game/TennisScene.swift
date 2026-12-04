@@ -112,6 +112,8 @@ import SwiftUI
   private let missedOpportunityRing = SKShapeNode(ellipseOf: CGSize(width: 43, height: 15))
   private let courtReaction = CourtReaction()
   private var tossAnnouncer = TossAnnouncer()
+  private var tossSession: UUID?
+  private var announcedOpeningGame: Int?
   var suspended = false
   private let world = SKNode(), marks = SKNode(), dynamic = SKNode()
   private var actors: [PlayerFigure] = []
@@ -351,33 +353,42 @@ import SwiftUI
             ], fill: .systemOrange.withAlphaComponent(0.10)))
       }
     }
-    let left = project(Vec(x: -1.65, y: 11.885))
-    let right = project(Vec(x: 9.88, y: 11.885))
-    let net = CGMutablePath()
-    net.move(to: left)
-    net.addLine(to: right)
-    net.addLine(to: CGPoint(x: right.x, y: right.y + 13))
-    net.addLine(to: CGPoint(x: left.x, y: left.y + 13))
-    net.closeSubpath()
-    let mesh = SKShapeNode(path: net)
+    let left = CourtNet.posts.lowerBound, right = CourtNet.posts.upperBound
+    func meshPoint(_ x: Double, upper: Bool) -> CGPoint {
+      let base = project(Vec(x:x,y:PracticeEngine.net))
+      return CGPoint(x:base.x,y:base.y+(upper ? CGFloat(13*CourtNet.height(at:x)/CourtNet.postHeight) : 0))
+    }
+    let meshPath = CGMutablePath(), bandPath = CGMutablePath()
+    meshPath.move(to:meshPoint(left,upper:false))
+    meshPath.addLine(to:meshPoint(right,upper:false))
+    bandPath.move(to:meshPoint(right,upper:true))
+    for tick in (0...24).reversed() {
+      let x = left+(right-left)*Double(tick)/24
+      meshPath.addLine(to:meshPoint(x,upper:true))
+      bandPath.addLine(to:meshPoint(x,upper:true))
+      let thread = CGMutablePath()
+      thread.move(to:meshPoint(x,upper:false)); thread.addLine(to:meshPoint(x,upper:true))
+      let meshLine = SKShapeNode(path:thread)
+      meshLine.strokeColor = .white.withAlphaComponent(0.20)
+      meshLine.lineWidth = 0.5
+      marks.addChild(meshLine)
+    }
+    meshPath.closeSubpath()
+    let mesh = SKShapeNode(path:meshPath)
     mesh.fillColor = .black.withAlphaComponent(0.3)
     mesh.strokeColor = .white.withAlphaComponent(0.5)
     marks.addChild(mesh)
-    for fraction in stride(from: 0.0, through: 1.0, by: 0.04) {
-      let x = left.x + (right.x - left.x) * fraction
-      let path = CGMutablePath()
-      path.move(to: CGPoint(x: x, y: left.y))
-      path.addLine(to: CGPoint(x: x, y: left.y + 13))
-      let n = SKShapeNode(path: path)
-      n.strokeColor = .white.withAlphaComponent(0.15)
-      n.lineWidth = 0.5
-      marks.addChild(n)
-    }
-    let band = SKShapeNode(rectOf: CGSize(width: right.x - left.x, height: 2.5))
-    band.fillColor = .white
-    band.strokeColor = .clear
-    band.position = CGPoint(x: size.width / 2, y: left.y + 13)
+    let band = SKShapeNode(path:bandPath)
+    band.strokeColor = .white
+    band.lineWidth = 2.5
     marks.addChild(band)
+    let strap = CGMutablePath()
+    strap.move(to:meshPoint(CourtNet.middle,upper:false))
+    strap.addLine(to:meshPoint(CourtNet.middle,upper:true))
+    let center = SKShapeNode(path:strap)
+    center.strokeColor = .white
+    center.lineWidth = 2
+    marks.addChild(center)
     for (text, y) in [
       (surface.rawValue.uppercased() + " COURT", 26.0)
     ] {
@@ -583,6 +594,7 @@ import SwiftUI
     if oldPhase.isPlaying && !engine.phase.isPlaying {
       Immersion.shared.finishRally()
     }
+    announceOpening(engine)
     if !oldResultVisible { announcePointIfVisible(engine) }
     if oldPhase == .serveFault && engine.phase == .serving { configureMotion(); trails.removeAll() }
     render()
@@ -662,14 +674,32 @@ import SwiftUI
   }
 
   func announceToss(_ face: CoinFace?) {
+    prepareTossAudio(for:engine)
     guard let toss = engine.openingToss, let cue = tossAnnouncer.call(for:toss,revealing:face) else { return }
     Immersion.shared.announce(cue)
   }
 
+  private func prepareTossAudio(for game: PracticeEngine) {
+    guard tossSession != game.coach.sessionID else { return }
+    tossSession = game.coach.sessionID
+    tossAnnouncer = TossAnnouncer()
+    announcedOpeningGame = nil
+  }
+
+  private func announceOpening(_ game: PracticeEngine) {
+    prepareTossAudio(for:game)
+    guard !spectating else { return }
+    if let farewell = tossAnnouncer.finish(game.matchToss) { Immersion.shared.announce(farewell) }
+    guard announcesScores, Immersion.shared.scoreVoiceEnabled, game.demo == nil,
+          game.scoring.points == [0, 0], game.phase == .serving else { return }
+    let games = game.scoring.games.reduce(0,+)
+    guard announcedOpeningGame != games else { return }
+    announcedOpeningGame = games
+    Immersion.shared.announce(.loveAll)
+  }
+
   private func soundLineCall(from phase: PracticePhase, to game: PracticeEngine) {
-    guard phase.isPlaying, !game.phase.isPlaying, game.demo == nil,
-          game.pointResolution?.impact?.isNet == false else { return }
-    Immersion.shared.announce(.out)
+    if let call = RefereeCall.lineCall(from:phase,to:game) { Immersion.shared.announce(call) }
   }
 
   private func announcePointIfVisible(_ game: PracticeEngine) {
@@ -691,6 +721,7 @@ import SwiftUI
       resetRallyPresentation()
     }
     soundLineCall(from:old.phase,to:value)
+    announceOpening(value)
     if old.coach.sessionID == value.coach.sessionID { announcePointIfVisible(value) }
     if old.phase.isPlaying, (value.phase == .point || value.phase == .finished), value.demo == nil, !value.presentsNetOvation, value.pointResolution?.longRally != true {
       Immersion.shared.applaudPoint()
@@ -724,7 +755,7 @@ import SwiftUI
   func discardReplay() { performance.discardReplay() }
 
   func resetRallyPresentation() {
-    if engine.openingToss == nil { tossAnnouncer = TossAnnouncer() }
+
     Immersion.shared.endApplause()
     aimPreview = nil
     shotDirection = nil

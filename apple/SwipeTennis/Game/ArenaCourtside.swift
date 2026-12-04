@@ -273,7 +273,7 @@ import UIKit
     place(chair,[11.10,2.315,11.80],.pi/2,scenery)
     let official = crew(.toss)
     official.name = "toss-official"
-    official.position = [5.17,0,12.34]
+    official.position = [5.42,0,Float(PracticeEngine.net)+0.35]
     official.orientation = simd_quatf(angle: .pi/2, axis: [0,1,0])
     official.isEnabled = false
     scenery.addChild(official)
@@ -364,10 +364,10 @@ import UIKit
   /// the seat as its origin. Standing and kneeling figures use the sole.
   private static func crew(_ role: Role) -> Entity {
     let shirt = ReplayMeshLines(), skin = ReplayMeshLines(), pants = ReplayMeshLines(), trim = ReplayMeshLines()
-    let tossArm = Entity()
+    let tossArm = Entity(), freeArm = Entity()
     let seated = role == .umpire, kneeling = role == .ball
     let hips: Float = seated ? 0.07 : kneeling ? 0.60 : 0.88
-    let lean: Float = seated ? -0.04 : kneeling ? -0.25 : -0.15
+    let lean: Float = seated ? -0.04 : kneeling ? -0.25 : role == .toss ? -0.07 : -0.15
     let pelvis = CourtPoint3D(0,hips,0)
     shirt.contour(pelvis,rings:[(-0.025,0.16,0.12,0),(0.12,0.145,0.11,lean*0.25),
       (0.34,0.195,0.125,lean*0.75),(0.43,0.214,0.12,lean),(0.51,0.08,0.074,lean)])
@@ -408,12 +408,26 @@ import UIKit
         let palm = Entity()
         palm.name = "coin-palm"; palm.position = hand-elbow+[0,0.029,-0.018]
         tossArm.addChild(palm)
+      } else if role == .toss {
+        let gesture = ReplayMeshLines()
+        let palm = CourtPoint3D(-0.035,-0.18,-0.10)
+        gesture.line(.zero,palm,radius:0.040)
+        gesture.oval(palm,radii:[0.044,0.056,0.032])
+        freeArm.name = "welcome-forearm"
+        freeArm.position = elbow
+        freeArm.addChild(gesture.model(color:UIColor(red:0.55,green:0.33,blue:0.22,alpha:1)))
       } else {
         skin.line(elbow,hand,radius:0.047); skin.oval(hand,radii:[0.042,0.061,0.047])
       }
     }
     let root = Entity()
-    if role == .toss { root.addChild(tossArm) }
+    if role == .toss {
+      root.addChild(tossArm)
+      root.addChild(freeArm)
+      let badge = ReplayMeshLines()
+      badge.box(center:[0.100,hips+0.382,lean-0.123],size:[0.062,0.045,0.008])
+      root.addChild(badge.model(color:UIColor(red:0.96,green:0.89,blue:0.65,alpha:1)))
+    }
     root.addChild(shirt.model(color:kneeling ? .init(red:0.09,green:0.18,blue:0.27,alpha:1) : .init(red:0.46,green:0.70,blue:0.77,alpha:1)))
     root.addChild(pants.model(color:UIColor(red:0.105,green:0.14,blue:0.19,alpha:1)))
     let tone: UIColor = seated || role == .toss ? .init(red:0.55,green:0.33,blue:0.22,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
@@ -421,24 +435,49 @@ import UIKit
     let head = Entity()
     head.name = seated ? "chair-umpire-head" : "crew-head"
     head.position = neck
-    head.addChild(face.model(color:tone)); head.addChild(hair.model(color:board))
+    let faceTone = role == .toss ? UIColor(red:0.64,green:0.405,blue:0.27,alpha:1) : tone
+    head.addChild(face.model(color:faceTone))
+    head.addChild(hair.model(color:board))
     if seated || role == .toss {
       let whites = ReplayMeshLines(), pupils = ReplayMeshLines(), brows = ReplayMeshLines()
+      let glints = ReplayMeshLines(), cheeks = ReplayMeshLines()
       for side: Float in [-1,1] {
-        whites.oval([side*0.038,0.177,-0.094],radii:[0.022,0.010,0.009])
-        pupils.oval([side*0.037,0.177,-0.102],radii:[0.008,0.008,0.004])
-        brows.line([side*0.018,0.195,-0.101],[side*0.059,0.198,-0.085],radius:0.005)
+        whites.oval([side*0.038,0,-0.094],radii:[0.022,0.010,0.009])
+        pupils.oval([side*0.037,0,-0.102],radii:[0.008,0.008,0.005])
+        glints.oval([side*0.037-0.0025,0.003,-0.107],radii:[0.0038,0.0038,0.0022])
+        brows.line([side*0.017,0.199,-0.103],[side*0.038,0.205,-0.100],radius:0.004)
+        brows.line([side*0.038,0.205,-0.100],[side*0.059,0.200,-0.089],radius:0.004)
+        cheeks.oval([side*0.057,0.143,-0.079],radii:[0.019,0.009,0.012])
       }
-      head.addChild(whites.model(color:.init(white:0.91,alpha:1)))
-      head.addChild(pupils.model(color:.init(white:0.08,alpha:1)))
+      let eyes = Entity()
+      eyes.name = "official-eyes"
+      eyes.position.y = 0.177
+      eyes.addChild(whites.model(color:.init(white:0.98,alpha:1)))
+      eyes.addChild(pupils.model(color:.init(white:0.08,alpha:1)))
+      let shine = glints.model(color:.white)
+      shine.model?.materials = [UnlitMaterial(color:UIColor(red:1,green:0.95,blue:0.83,alpha:1))]
+      eyes.addChild(shine)
+      head.addChild(eyes)
+      if role == .toss {
+        head.addChild(cheeks.model(color:UIColor(red:0.68,green:0.42,blue:0.31,alpha:1)))
+      }
       let eyebrows = brows.model(color:.brown)
       eyebrows.name = "official-brows"
       head.addChild(eyebrows)
-      let lips = ReplayMeshLines()
-      lips.oval(.zero,radii:[0.032,0.004,0.008])
-      let mouth = lips.model(color:.init(red:0.27,green:0.09,blue:0.075,alpha:1))
+      let lips = ReplayMeshLines(), teeth = ReplayMeshLines()
+      for i in 0..<8 {
+        func arc(_ index: Int) -> CourtPoint3D {
+          let u = Float(index)/4-1
+          return [0.034*u,0.009*u*u,-0.004+0.009*u*u]
+        }
+        lips.line(arc(i),arc(i+1),radius:0.0038)
+      }
+      teeth.line([-0.019,0.004,-0.004],[0.019,0.004,-0.004],radius:0.0024)
+      let mouth = Entity()
       mouth.name = "official-mouth"
       mouth.position = [0,0.113,-0.101]
+      mouth.addChild(lips.model(color:.init(red:0.21,green:0.068,blue:0.053,alpha:1)))
+      mouth.addChild(teeth.model(color:.init(white:0.96,alpha:1)))
       head.addChild(mouth)
     }
     root.addChild(head)

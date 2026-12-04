@@ -258,7 +258,7 @@ private struct CupMessage: Decodable {
       scene.suspended = !ready; scene.resetClock()
       connection = ready ? (watching ? "Live match" : "Connected")
         : (watching ? "Waiting for players…" : "Waiting for your opponent…")
-      if ready && !watching { announceTossControls(); sendSnapshot(scene.engine) }
+      if ready && !watching { announceTossControls(); sendSnapshot(scene.engine); finishOpeningTossWhenReady() }
     case "snapshot":
       if !isAuthority, let snapshot = message.snapshot {
         if snapshot.phase != .point && snapshot.phase != .ready {
@@ -298,6 +298,10 @@ private struct CupMessage: Decodable {
       if isAuthority, ready, message.point == scene.engine.scoring.points.reduce(0, +), [.ready, .point].contains(scene.engine.phase) {
         if scene.engine.phase == .ready {
           scene.engine.beginCoinToss(guestDefers:scene.engine.settings.local && !guestHasTossControls)
+          if scene.engine.openingToss?.server != nil {
+            finishOpeningTossWhenReady()
+            return
+          }
         }
         scene.setCheer(nil)
         scene.engine.start(); scene.resetRallyPresentation(); scene.resetClock()
@@ -325,20 +329,33 @@ private struct CupMessage: Decodable {
     if isAuthority { applyInput(input, from: side) }
     else if let value = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) { send(["type": "input", "input": value]) }
   }
+  private var openingTossTask: Task<Void,Never>?
+
   private func applyInput(_ input: CupInput, from side: Int) {
     let previous = scene.engine.openingToss
     input.apply(to: &scene.engine, side: side)
     if previous != scene.engine.openingToss {
-      if scene.engine.openingToss?.server != nil {
-        scene.engine.start()
-        scene.resetRallyPresentation()
-        scene.resetClock()
-        waitingForNext = false
-      }
       sendSnapshot(scene.engine)
+      finishOpeningTossWhenReady()
     }
     game = scene.engine
   }
+  private func finishOpeningTossWhenReady() {
+    guard isAuthority, ready, openingTossTask == nil, scene.engine.openingToss?.server != nil else { return }
+    openingTossTask = Task { [weak self] in
+      do { try await Task.sleep(for:MatchCoinToss.farewellDuration) } catch { return }
+      guard let self else { return }
+      openingTossTask = nil
+      guard ready, result == nil, scene.engine.openingToss?.server != nil else { return }
+      scene.engine.start()
+      scene.resetRallyPresentation()
+      scene.resetClock()
+      waitingForNext = false
+      game = scene.engine
+      sendSnapshot(scene.engine)
+    }
+  }
+
   private func announceTossControls() {
     if !isAuthority {
       send(["type":"input", "input":["kind":CupInput.tossCapability,"avatar":AthleteModel.selected.template.rawValue,"tourAvatar":AthleteModel.selected.rawValue,"gestureFirstServe":true]])
@@ -421,6 +438,7 @@ private struct CupMessage: Decodable {
   }
   private func stopConnection() {
     generation = UUID(); receiveTask?.cancel(); heartbeat?.cancel()
+    openingTossTask?.cancel(); openingTossTask = nil
     socket?.cancel(with: .goingAway, reason: nil); socket = nil
     outbox = []; sending = false; connected = false; ready = false
     waitingForNext = false; scene.suspended = true; scene.resetClock()

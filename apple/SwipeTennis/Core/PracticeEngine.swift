@@ -222,6 +222,7 @@ struct BallFlight: Codable {
   var reboundDepth: Double?
   var extendedReboundDuration: Double?
   var ballisticLob: Bool?
+  var netImpactFraction: Double?
   /// Drag coefficient times flight distance. Absent on legacy and demonstration flights.
   var airDrag: Double?
   var elapsed = 0.0
@@ -723,10 +724,9 @@ struct PracticeEngine: Codable {
     let profile = serve ? (serveProfile ?? .standard(serveNumber)) : nil
     if let profile {
       if fault != "net" {
-        let netProgress = (Self.net - origin.y) / (landing.y - origin.y)
-        if netProgress > 0 && netProgress < 1 {
-          let clearance = 1.04 - Double(impact.y) * (1 - netProgress)
-          loft = max(loft, clearance / (1.7 * sin(.pi * netProgress)))
+        if let crossing = CourtNet.crossing(from:origin,to:landing) {
+          let clearance = CourtNet.height(at:crossing.x) + 0.13 - Double(impact.y)*(1-crossing.fraction)
+          loft = max(loft, clearance / (1.7*sin(.pi*crossing.fraction)))
         }
       }
       loft += 0.18 * Double(profile.spin.rawValue)
@@ -962,6 +962,7 @@ struct PracticeEngine: Codable {
     if winner == 0 { awardPowerIfDue(random: random) }
     pointResolution = PointResolution(impact: flight.flatMap(FaultImpact.init), reaction: reaction,
       celebration: WinnerCelebration.select(winner:winner,flight:flight,random:random))
+    if flight?.serve == true, flight?.serveNumber == 2, flight?.fault != nil { pointResolution?.doubleFault = true }
     pointResolution?.longRally = (flight?.rallyReturns ?? max(0,rally-1)) > 8 ? true : nil
     pointResolution?.wasMatchPoint = scoring.isMatchPoint
     if presentsNetOvation, pointResolution?.impact?.isNet != false { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
@@ -1217,7 +1218,6 @@ struct PracticeEngine: Codable {
         aim = Self.aim(side, pickup.projected(from: f.position, toDepth: depth))
       }
     }
-    if side == 0 { assessCoachReturn(incoming: f, aim: aim, kind: kind, clean: fault == nil, explicit: p.aim != nil) }
     players[side].aim = nil
     players[side].tappedLanding = nil
     players[side].swipeDepth = nil
@@ -1289,12 +1289,16 @@ struct PracticeEngine: Codable {
       let apex = max(release + (defensiveLob ? 1.4 : 1.18), defensiveLob ? 3.95 : 3.12)
       // A low contact near the net still needs clearance as it crosses the tape.
       lob.setLobArc(apex: apex)
-      let netProgress = 0.8 * (Self.net - lob.launchPosition.y) / (lob.landing.y - lob.launchPosition.y)
-      if (0.024...0.776).contains(netProgress), lob.altitude(at: netProgress) < 1.12 {
-        let fraction = lob.time(at: netProgress) / lob.time(at: 0.8)
-        let hang = sqrt((1.12 - release * (1 - fraction)) / (4.905 * fraction * (1 - fraction)))
-        let riseSpeed = max(0, 4.905 * hang - release / hang)
-        lob.setLobArc(apex: release + riseSpeed * riseSpeed / 19.62)
+      if let crossing = CourtNet.crossing(from:lob.launchPosition,to:lob.landing),
+         (0.03...0.97).contains(crossing.fraction) {
+        let progress = 0.8*crossing.fraction
+        let clearance = CourtNet.height(at:crossing.x)+0.16
+        if lob.altitude(at:progress) < clearance {
+          let fraction = lob.time(at:progress)/lob.time(at:0.8)
+          let hang = sqrt((clearance-release*(1-fraction))/(4.905*fraction*(1-fraction)))
+          let riseSpeed = max(0,4.905*hang-release/hang)
+          lob.setLobArc(apex:release+riseSpeed*riseSpeed/19.62)
+        }
       }
       flight = lob
     } else if demo == nil {
@@ -1307,7 +1311,22 @@ struct PracticeEngine: Codable {
       }
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
       let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
-      flight?.setRallySpeed(mph: calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1)))
+      let speed = calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
+      if var drive = flight, drive.stroke == .groundstroke, [.cross,.line,.angle].contains(kind),
+         !bot, !controlledFeed, queuedPower == nil, !drive.trainingApproach, !drive.trainingReply,
+         drive.fault == nil, p.swingStrength != nil {
+        let firm = max(0,2*(effort-0.5))
+        let height = 1.04 + (onTime ? 0.09 : 0) - (timing == .slightlyLate ? 0.11 : 0)
+          - (quality == .stretched ? 0.08 : 0) - 0.06*firm
+        if drive.shapeDrive(overNetAt:height,speed:speed) {
+          feedback = Coaching(title:"Caught the net tape.", reason:drive.explanation,
+            tip:"Aim crosscourt for more net clearance, or take the line with cleaner contact.")
+        }
+        flight = drive
+      } else { flight?.setRallySpeed(mph:speed) }
+    }
+    if side == 0 {
+      assessCoachReturn(incoming:f,aim:aim,kind:kind,clean:flight?.fault == nil,explicit:p.aim != nil)
     }
     offerRallyDive()
     registerCoachFlight()

@@ -70,6 +70,64 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testFarewellNeedsAServiceChoiceAndPlaysOnlyOnce() throws {
+    var game = PracticeEngine(settings:.init(local:true))
+    var announcer = TossAnnouncer()
+    game.beginCoinToss()
+    game.callCoin(.heads,side:0,flip:{ true })
+    XCTAssertNil(announcer.finish(game.openingToss))
+    game.chooseOpeningServe(true,side:0)
+    XCTAssertEqual(announcer.finish(game.openingToss),.goodLuckBoth)
+    game.start()
+    XCTAssertNil(announcer.finish(game.matchToss))
+  }
+
+  func testSecondServeOutOrInTheNetCallsDoubleFaultBeforeTheScore() {
+    for reason in ["wide","net"] {
+      for number in [1,2] {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.start()
+        game.launch(0,aim:Vec(x:2,y:7),kind:.cross,fault:reason,serve:true,serveNumber:number)
+        game.phase = .live
+        game.servePreparation = nil
+        for _ in 0..<800 where game.phase == .live { game.step(1/120,random:{ 0.9 }) }
+        let result = RefereeCall.lineCall(from:.live,to:game)
+        XCTAssertEqual(result,number == 2 ? .doubleFault : reason == "wide" ? .out : nil)
+        XCTAssertNil(RefereeCall.lineCall(from:game.phase,to:game))
+        if number == 2 {
+          XCTAssertTrue(game.pointResolution?.doubleFault == true)
+          XCTAssertGreaterThanOrEqual(game.pointResolution?.duration ?? 0,1.30)
+        }
+      }
+    }
+  }
+
+  func testIdenticalLowDriveClearsCenterButClipsHigherDownTheLineTape() throws {
+    XCTAssertEqual(CourtNet.height(at:CourtNet.middle),0.9144,accuracy:1e-6)
+    XCTAssertEqual(CourtNet.height(at:CourtNet.posts.lowerBound),1.0668,accuracy:1e-6)
+    for side in [0,1] {
+      let near = side == 0 ? 22.8 : 0.97, far = side == 0 ? 0.97 : 22.8
+      let source = Vec(x:0.55,y:near)
+      func shot(to x: Double) -> BallFlight {
+        BallFlight(from:source,landing:Vec(x:x,y:far),contact:Vec(x:x,y:far),
+          strikeOrigin:source.world(height:0.90),duration:1,hitter:side,explanation:"",loft:1)
+      }
+      var diagonal = shot(to:7.68)
+      var line = shot(to:0.55)
+      XCTAssertGreaterThan(diagonal.from.distance(to:diagonal.landing),line.from.distance(to:line.landing))
+      XCTAssertFalse(diagonal.shapeDrive(overNetAt:0.970,speed:47))
+      XCTAssertNil(diagonal.fault)
+      XCTAssertTrue(line.shapeDrive(overNetAt:0.970,speed:47))
+      XCTAssertEqual(line.fault,"net")
+      XCTAssertEqual(line.landing.y,PracticeEngine.net,accuracy:1e-7)
+      XCTAssertEqual(try XCTUnwrap(FaultImpact(flight:line)).height,0.970,accuracy:1e-6)
+      let copy = try JSONDecoder().decode(BallFlight.self,from:JSONEncoder().encode(line))
+      XCTAssertEqual(copy.altitude(at:0.8),line.altitude(at:0.8),accuracy:1e-6)
+      var cleanLine = shot(to:0.55)
+      XCTAssertFalse(cleanLine.shapeDrive(overNetAt:1.12,speed:47))
+    }
+  }
+
   func testTossPersistsOneCallAndOnlyTheWinnerCanChooseOnSharedCourt() throws {
     for face in [CoinFace.heads, .tails] {
       for heads in [true,false] {

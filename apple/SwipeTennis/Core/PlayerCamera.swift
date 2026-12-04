@@ -91,6 +91,16 @@ struct PlayerCamera {
                 verticalFOV:opening.verticalFOV+(rail.verticalFOV-opening.verticalFOV)*blend)
   }
 
+  static func coinToss(players: [AthletePose], official: CourtPoint3D, aspect: Float) -> Self {
+    let center = CourtPoint3D(4.59,1.02,Float(PracticeEngine.net))
+    var frame = Self(eye:center+[-4.0,0.86,0.67],target:center,verticalFOV:43)
+    for player in players { frame = frame.including(player,aspect:aspect) }
+    for marker in [official,official+[0,1.87,0],official+[-0.45,2.24,0]] {
+      frame = frame.including(marker,aspect:aspect,margin:1.18)
+    }
+    return frame
+  }
+
   /// Keep the entire player-side swing inside a narrow portrait frame, even
   /// when the follow-through and the outgoing ball occupy opposite edges.
   func including(_ athlete: AthletePose, aspect: Float) -> Self {
