@@ -36,6 +36,29 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 size(1536, 3584);
     const float2 st = parameters.geometry().uv0();
     float2 pixel = float2(st.x, 1.0f - st.y) * size;
+    // Keep the sock cuff opaque where the source photo shows bare skin.
+    if (pixel.y > 3310.0f && pixel.y < 3355.0f) {
+        auto sock = parameters.surface();
+        sock.set_base_color(half3(0.016h,0.019h,0.039h));
+        sock.set_roughness(0.86h);
+        sock.set_specular(0.10h);
+        return;
+    }
+    // Use a common albedo and keep only the fine texture. Let the moving
+    // normals and the court lights shape both sides of the body.
+    if (pixel.y > 2980.0f && pixel.y < 3300.0f) {
+        auto skin = parameters.surface();
+        const half3 source = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+        const half3 local = parameters.textures().base_color().sample(linearAtlas, pixel / size, level(3.0f)).rgb;
+        const half detail = clamp((source.g-local.g)*0.42h,-0.026h,0.026h);
+        const half knee = half(1.0f-smoothstep(0.0f,24.0f,abs(pixel.y-3076.0f)));
+        const half shade = half(0.86f + 0.14f*smoothstep(2999.0f,3035.0f,pixel.y));
+        skin.set_base_color((half3(0.54h,0.247h,0.126h)+detail-knee*half3(0.01h,0.016h,0.010h))*shade);
+        skin.set_roughness(0.73h);
+        skin.set_specular(0.16h);
+        skin.set_metallic(0.0h);
+        return;
+    }
     const float4 expression = parameters.uniforms().custom_parameter();
     const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
     const float lid = (1.0f - smoothstep(38.0f,69.0f,abs(eye.x)))
@@ -52,7 +75,14 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
     const half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
-    surface.set_base_color(pigment * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
+    // Let shade fall from the jaw onto the upper throat and gather
+    // softly along the collar, without painting a line across the chin.
+    half light = 1.0h;
+    if (pixel.x < 1040 && pixel.y >= 800 && pixel.y <= 1022) {
+        light = 0.77h + 0.23h*half(smoothstep(854.0f,900.0f,pixel.y))
+              - 0.115h*half(smoothstep(898.0f,930.0f,pixel.y));
+    }
+    surface.set_base_color(light * pigment * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
     surface.set_specular(0.18h);
     surface.set_roughness(0.68h);
     surface.set_metallic(0.0h);

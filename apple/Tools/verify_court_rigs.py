@@ -6,6 +6,24 @@ import numpy as np
 from pxr import Usd, UsdGeom, UsdSkel
 
 
+def verify_raul_legs(mesh, points):
+    # Compare equivalent cross sections in bind space, before posing.
+    legs = points.reshape(2,49,36,3)
+    uv = np.array(mesh.GetPrim().GetAttribute("primvars:st").Get()).reshape(2,49,36,2)
+    height = legs[:,:,:,1].mean(axis=2)
+    widths = np.ptp(legs[:,:,:,0], axis=2)
+    for side in range(2):
+        shin = (height[side] > .26) & (height[side] < .49)
+        peak = np.argmax(widths[side,shin])
+        assert .35 < height[side,shin][peak] < .43, "Calf volume must sit above mid-shin"
+        assert widths[side,shin][0] < .085, "Calf bulges at the cuff"
+        assert np.max(np.abs(np.diff(widths[side,shin]))) < .018, "Abrupt change in shin width"
+    # Neither leg should pick up the shadow baked into the other photo panel.
+    assert np.max(abs(uv[0,:35,:,0].mean(axis=1)-uv[1,:35,:,0].mean(axis=1))) < .003
+    rows = (1-uv[:,:,:,1])*3584
+    assert rows.min() > 2980 and rows.max() < 3300, "Legs outside Raul's skin shader region"
+
+
 def verify(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None, path
@@ -37,6 +55,8 @@ def verify(path):
         normals = np.array(mesh.GetNormalsAttr().Get())
         assert np.isfinite(points).all() and np.isfinite(normals).all(), prim
         assert np.abs(points).max() < 3, prim
+        if path.stem == 'CourtRaul' and prim.GetName().startswith('Legs_'):
+            verify_raul_legs(mesh, points)
         faces = np.array(mesh.GetFaceVertexIndicesAttr().Get())
         assert faces.min() >= 0 and faces.max() < len(points), prim
         assert sum(mesh.GetFaceVertexCountsAttr().Get()) == len(faces), prim

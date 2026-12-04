@@ -87,12 +87,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   var courtAnchors: [AnatomicalAthlete.Joint: CourtPoint3D] {
     let flip = Self.courtBasis
     var fit = Dictionary(uniqueKeysWithValues:Self.jointMap.map { ($0.1,flip.act(bind[$0.0])) })
+    // His source head pivot sits below the ears. Seat it closer to the
+    // collar in the neck frame so the jaw stays connected as he turns.
+    fit[.head] = flip.act(bind[5]+[0,-0.016,0.006])
     fit[.palmR] = flip.act(Self.palmCenter)
     fit[.palmL] = flip.act([0.263,0.954,0.060])
     fit[.gripAxisR] = flip.act(Self.palmCenter+Self.fingerAxis*0.055)
     fit[.gripAxisL] = fit[.palmL]! + flip.act(norm3([0.35,0,1])*0.055)
-    fit[.eyeL] = flip.act(bind[5]+[0.037,0.105,0.086])
-    fit[.eyeR] = flip.act(bind[5]+[-0.037,0.105,0.086])
+    fit[.eyeL] = fit[.head]! + flip.act([0.037,0.105,0.086])
+    fit[.eyeR] = fit[.head]! + flip.act([-0.037,0.105,0.086])
     // Flat outsole contact measured at the front and back of each shoe.
     for (foot,toe,heel) in [(12,Joint.toeR,Joint.heelR),(20,.toeL,.heelL)] {
       let ankle = flip.act(bind[foot])

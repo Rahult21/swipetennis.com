@@ -114,7 +114,7 @@ The four chapters of the first-run film use the native Stroke studio's **Export 
 swift apple/Tools/make_quick_start.swift /tmp/QuickStart.mp4 serve.mp4 run.mp4 forehand.mp4 backhand.mp4
 ```
 
-## Rebuilding the court fits in build 145
+## Rebuilding the court fits from build 144
 
 Start with clean build 144 assets from commit `0f7e7de`. The fit operations alter bind geometry and should run once. Use Python with NumPy and usd-core from the repository root. The following commands write into a temporary directory for comparison.
 
@@ -128,6 +128,8 @@ cp -R "$old" "$work/tied"
 python3 apple/Tools/tour_hair.py "$old" "$work/tied" IconPlayer Faye Etta Bea
 python3 apple/Tools/finish_court_fit.py "$work/tied" "$work/fitted"
 ```
+
+Build 146 refits Raul’s legs around his ankle, knee and hip pivots. Both legs sample the same strip of fine texture. The leg, sock and neck coordinates in `finish_raul.py` and the `raulPortrait` shader use the original 1536 × 3584 atlas. The collar and the shorter head pivot in `RaulDriver` are fitted together. Run `testCourtAfterSelectingTomasAndRaul` to compare the main Court portraits after selecting each player.
 
 After replacing the player assets, run `python3 apple/Tools/verify_court_rigs.py`. It checks all packages, skeleton transforms, skin weights, finger joints and face indices. Inspect the locker, contact and run previews as well. Raul’s 38-joint skeleton and the joint order in `RaulDriver` must ship together. Sara keeps her own texture atlas, including the hair gathered behind her ears.
 

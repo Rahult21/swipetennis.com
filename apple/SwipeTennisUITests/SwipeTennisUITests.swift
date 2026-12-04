@@ -918,6 +918,31 @@ final class SwipeTennisUITests: XCTestCase {
     add(run)
   }
 
+  func testCourtAfterSelectingTomasAndRaul() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "interview"
+    launchReady(app)
+    for name in ["Tomas","Raul"] {
+      let avatars = app.buttons["playerOutfits"]
+      waitForHitTarget(avatars)
+      avatars.tap()
+      let men = app.scrollViews["menRoster"]
+      XCTAssertTrue(men.waitForExistence(timeout:8))
+      let choice = men.buttons[name]
+      for _ in 0..<5 where !choice.isHittable { men.swipeLeft() }
+      choice.tap()
+      XCTAssertTrue(choice.isSelected)
+      app.navigationBars.buttons.element(boundBy:0).tap()
+      let player = app.descendants(matching:.any)["homeAthlete"].firstMatch
+      let selected = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",name),object:player)
+      XCTAssertEqual(XCTWaiter.wait(for:[selected],timeout:15),.completed)
+      let shown = expectation(description:"Court portrait presented")
+      DispatchQueue.main.asyncAfter(deadline:.now()+2) { shown.fulfill() }
+      wait(for:[shown],timeout:5)
+      captureCareer(name+" selected on Court",app)
+    }
+  }
+
   func testRaulInTheMensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

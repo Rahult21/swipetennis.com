@@ -1,5 +1,5 @@
 """Re-fit the build 144 Raul mesh. Pass original and output USDZ paths.
-Requires numpy and usd-core. Preserve the UVs and portrait. Add support-hand articulation.
+Requires numpy and usd-core. Preserve the portrait, align leg UVs and add support-hand articulation.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,28 +18,93 @@ def finish(mesh, name):
     points = np.array(mesh.GetPointsAttr().Get(), dtype=float)
     skin = UsdSkel.BindingAPI(mesh.GetPrim())
     if name == "Legs":
-        # Ease each calf into the knee and Achilles. Move the belly to
-        # the back of the tibia so the front contour stays almost straight.
+        # Give each shin the same clean strip of skin grain, following the
+        # leg rather than projecting the source photo's cast shadow.
+        st = mesh.GetPrim().GetAttribute("primvars:st")
+        uv = np.array(st.Get()).reshape(-1,36,2)
+        assert len(uv) == 98
+        for tex, ring in zip(uv,points.reshape(-1,36,3)):
+            dx = ring[:,0]-ring[:,0].mean()
+            row = (1-tex[:,1])*3584
+            tex[:,0] = (372-.075*(row-3075) + 19*dx/np.max(abs(dx)))/1536
+        st.Set(Vt.Vec2fArray.FromNumpy(uv.reshape(-1,2)))
+        # Cross sections in millimetres. Fit a smooth profile to both legs
+        # around their own ankle, knee and hip axes. Keep the front of the
+        # tibia straight and carry the calf volume behind it.
+        profile = np.array([
+            # height, half width, front, back
+            [190,30,36,-26], [225,33,37,-35], [260,37,39,-44],
+            [300,43,43,-55], [348,50,46,-67], [390,54,50,-71],
+            [415,53,52,-68], [448,50,55,-57], [480,48,61,-48],
+            [504,50,70,-44], [523,53,78,-43], [541,54,77,-46],
+            [562,56,76,-53], [600,64,80,-65], [650,72,86,-78],
+            [700,76,88,-85], [755,78,90,-90]
+        ],dtype=float)/1000
+        heights = profile[:,0]
+        slopes = np.gradient(profile[:,1:], heights, axis=0)
         for ring in points.reshape(-1, 36, 3):
             x, y, z = ring.mean(0)
-            if y < .25 or y > .81:
+            if y <= heights[0] or y >= .81:
                 continue
-            belly = smooth(.25, .37, y)*(1-smooth(.37, .49, y))
-            ring[:, 0] -= (ring[:, 0]-x)*.265*belly
-            ring[:, 2] -= (ring[:, 2]-z)*.11*belly
-            ring[:, 0] += ((.204-.052*(y-.09)/.43 if x>0 else -.194+.055*(y-.09)/.43)-x)*.68*belly
-            # Leave clearance under the moving hem, including the inner thigh.
+            side = 1 if x>0 else -1
+            ankle, knee, hip = (.2044,.152,.0733) if side>0 else (-.1945,-.139,-.1087)
+            axis = np.interp(y,[.09,.52,.93],[ankle,knee,hip])
+            # Ease over the joint and into the existing thigh below the hem.
+            centre = axis + side*.0035*smooth(.45,.52,y)*(1-smooth(.52,.59,y))
+            centre += side*.004*smooth(.30,.395,y)*(1-smooth(.395,.49,y))
+            centre += (x-centre)*smooth(.54,.69,y)
+            i = np.clip(np.searchsorted(heights,y)-1,0,len(heights)-2)
+            h = heights[i+1]-heights[i]
+            t = np.clip((y-heights[i])/h,0,1)
+            width, front, back = (profile[i,1:]*(1-t)**2*(1+2*t) + profile[i+1,1:]*t*t*(3-2*t)
+                                  + h*t*(1-t)*((1-t)*slopes[i]-t*slopes[i+1]))
+            dx = (ring[:,0]-x)/np.max(abs(ring[:,0]-x))
+            dz = (ring[:,2]-z)/np.max(abs(ring[:,2]-z))
+            # A shallow tibial crest runs down from the kneecap. The
+            # inner calf and outer quad sit at different heights.
+            crest = np.exp(-((dx+side*.16)/.35)**2)*np.maximum(dz,0)
+            relief = .0032*crest*smooth(.265,.355,y)*(1-smooth(.455,.51,y))
+            relief += .0045*np.exp(-((y-.52)/.028)**2)*np.maximum(dz,0)**4
+            relief += .004*np.exp(-((y-.592)/.042)**2)*np.maximum(dz,0)*np.maximum(-side*dx,0)
+            mix = smooth(.19,.24,y)*(1-smooth(.655,.718,y))
+            ring[:,0] += mix*(centre+width*dx-ring[:,0])
+            ring[:,2] += mix*((front+back+(front-back)*dz)/2+relief-ring[:,2])
             ease = smooth(.63, .72, y)*(1-smooth(.76, .81, y))
             ring[:, 0] -= (ring[:, 0]-x)*.095*ease
             ring[:, 2] -= (ring[:, 2]-z)*.065*ease
+    elif name in {"Socks", "SockStripe"}:
+        # Move the knit and stripe together onto the same shin axis.
+        for ring in points.reshape(-1,36,3):
+            x, y, z = ring.mean(0)
+            ankle, knee = (.2044,.152) if x>0 else (-.1945,-.139)
+            shift = smooth(.12,.23,y)
+            ring[:,0] += (ankle+(knee-ankle)*(y-.09)/.43-x)*shift
+            ring[:,0] -= (ring[:,0]-ring[:,0].mean())*.07*shift
+            ring[:,2] -= (ring[:,2]-z)*.06*shift
+    elif name in {"Jersey", "Crew", "ShoulderPiping"}:
+        # A curved crew neckline follows the shoulders. Keep all three
+        # layers on one surface as the chest moves.
+        x,y,z = points.T
+        y -= .008*smooth(1.47,1.53,y)*(1-smooth(.006,.114,abs(x)))*smooth(-.012,.060,z)
+    elif name == "Head":
+        # Round the mandibular angle into the neck without moving the
+        # front of the chin, mouth or upper face.
+        x,y,z = points.T
+        lower = (1-smooth(1.615,1.66,y))*(1-smooth(.046,.102,z))
+        x *= 1-.075*lower
+        y -= .005*lower
     elif name == "Neck":
+        # Broaden the base over the trapezius and carry the side of the
+        # neck up behind the jaw, with the throat just below the chin.
         for ring in points.reshape(-1, 72, 3):
             x, y, z = ring.mean(0)
-            # A rounded sternomastoid taper with the upper end tucked into the jaw.
-            radius = .054 + .016*(1-smooth(1.508, 1.566, y)) + .007*smooth(1.579, 1.624, y)
-            mix = smooth(1.49, 1.535, y)
-            ring[:, 0] *= 1+mix*(radius/np.max(abs(ring[:, 0]))-1)
-            ring[:, 2] += .008*smooth(1.564, 1.61, y)
+            base = 1-smooth(1.502,1.564,y)
+            jaw = smooth(1.563,1.621,y)
+            radius = .057 + .039*base + .005*jaw
+            mix = smooth(1.49,1.527,y)
+            ring[:,0] *= 1+mix*(radius/np.max(abs(ring[:,0]))-1)
+            ring[:,2] += mix*(.006*smooth(1.531,1.56,y) + .009*jaw)
+            ring[:,2] += .004*mix*(1-jaw)*np.exp(-((abs(ring[:,0])-.033)/.012)**2)*smooth(.01,.038,ring[:,2])
     else:
         x, y, z = points.T
         indices = np.array(skin.GetJointIndicesPrimvar().Get()).reshape(-1, 4)
@@ -165,10 +230,10 @@ def bake(source, target):
         changed = set()
         for prim in stage.Traverse():
             name = prim.GetName().split('_')[0]
-            if prim.IsA(UsdGeom.Mesh) and name in {'Legs','Shorts','ShortsTrim','Neck'}:
+            if prim.IsA(UsdGeom.Mesh) and name in {'Legs','Shorts','ShortsTrim','Neck','Head','Socks','SockStripe','Jersey','Crew','ShoulderPiping'}:
                 finish(UsdGeom.Mesh(prim), name)
                 changed.add(name)
-        assert len(changed) == 4
+        assert len(changed) == 10
         support_hand(stage)
         stage.GetRootLayer().Save()
         if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(layer)), str(target)):
