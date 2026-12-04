@@ -893,11 +893,12 @@ enum ReplayAngle: String, CaseIterable {
     }
   }
 
-  func drawStudio(_ frame: RallyFrame, origin: CourtPoint3D, azimuth: Float, stroke: StudioStroke) {
+  func drawStudio(_ frame: RallyFrame, origin: CourtPoint3D, azimuth: Float, stroke: StudioStroke,
+                  wideBall: Bool = false, courtCamera: Bool = false) {
     hideBaselineStand(nil)
     let serve = stroke == .serve
     let pelvis = (frame.near[.leftHip]+frame.near[.rightHip])*0.5
-    let lead = stroke == .chase ? origin+(pelvis-origin)*0.65 : origin
+    let lead = wideBall ? pelvis : stroke == .chase ? origin+(pelvis-origin)*0.65 : origin
     let centre = CourtPoint3D(lead.x,0,lead.z)
     players[0].draw(frame.near); players[1].draw(frame.far)
     ball.orientation = frame.ballRotation
@@ -907,6 +908,18 @@ enum ReplayAngle: String, CaseIterable {
     shadow.isEnabled = true
     shadow.position = [frame.ball.x,0.009,frame.ball.z]
     shadow.scale = [0.18,1,0.13]
+    if courtCamera {
+      let player = Vec(x:Double(pelvis.x),y:Double(pelvis.z))
+      let far = (frame.far[.leftHip]+frame.far[.rightHip])*0.5
+      let receiver = Vec(x:Double(far.x),y:Double(far.z))
+      let aspect = Float(bounds.width/max(1,bounds.height))
+      let view = PlayerCamera.frame(side:0,player:player,trackedX:pelvis.x,receiver:receiver,recovery:nil,
+        ball:frame.ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline)
+      camera.camera.fieldOfViewInDegrees = view.verticalFOV
+      camera.look(at:view.target,from:view.eye,relativeTo:nil)
+      audience?.face(camera:view.eye,view:audienceView)
+      return
+    }
     let height: Float = serve ? 1.52 : 1.10
     let target = centre + CourtPoint3D(0,height,0)
     camera.camera.fieldOfViewInDegrees = 38

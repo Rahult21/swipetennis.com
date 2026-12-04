@@ -1263,6 +1263,45 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testWideBallStudioExportsBothCameraViews() throws {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-athleteModel","Raul"]
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    waitForHitTarget(app.buttons["strokeStudio"])
+    app.buttons["strokeStudio"].tap()
+    let court = app.descendants(matching:.any)["motionStudioCourt"].firstMatch
+    let export = app.buttons["exportStudioMovie"]
+    let share = app.buttons["shareStudioMovie"]
+    let wideBall = app.switches["studioWideBall"]
+    let courtCamera = app.switches["studioCourtCamera"]
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@", "Ready"),object:court)
+    XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:30),.completed)
+    for stroke in ["Forehand","Backhand"] {
+      if !app.buttons[stroke].isHittable { app.swipeDown() }
+      app.buttons[stroke].tap()
+      if wideBall.value as? String == "0" { wideBall.tap() }
+      for angle in ["Back","Court"] {
+        scrollToLockerRow(courtCamera,in:app)
+        if (courtCamera.value as? String == "1") != (angle == "Court") { courtCamera.tap() }
+        let contact = app.buttons["Contact"]
+        scrollToLockerRow(contact,in:app,towardTop:true)
+        contact.tap()
+        let displayed = XCTNSPredicateExpectation(
+          predicate:NSPredicate(format:"value == %@",stroke+"-"+angle+"-Contact"),object:court)
+        XCTAssertEqual(XCTWaiter.wait(for:[displayed],timeout:24),.completed)
+        let frame = XCTAttachment(screenshot:court.screenshot())
+        frame.name = stroke+" "+angle+" at contact"
+        frame.lifetime = .keepAlways
+        add(frame)
+        scrollToLockerRow(export,in:app)
+        export.tap()
+        XCTAssertTrue(share.waitForExistence(timeout:155),"Missing \(stroke) \(angle) movie.")
+      }
+    }
+  }
+
   func testStrokeStudioShowsBothAthletesAtContactAndFinish() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES"]

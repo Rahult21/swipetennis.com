@@ -29,7 +29,7 @@ import SwiftUI
     output = nil; writer = nil; fraction = nil
   }
 
-  func export(clip: StrokeStudioClip, stroke: StudioStroke, azimuth: Float) {
+  func export(clip: StrokeStudioClip, stroke: StudioStroke, azimuth: Float, courtCamera: Bool = false) {
     clear()
     guard let court, let contact = clip.frame(clip.contactTime) else { return }
     do {
@@ -40,7 +40,8 @@ import SwiftUI
         where (try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .distantFuture < dayAgo {
         try? FileManager.default.removeItem(at:file)
       }
-      let url = directory.appendingPathComponent(stroke.rawValue+"-"+UUID().uuidString+".mp4")
+      let name = clip.wideBall ? "Wide-"+stroke.rawValue+(courtCamera ? "-Court" : "-Close-up") : stroke.rawValue
+      let url = directory.appendingPathComponent(name+"-"+UUID().uuidString+".mp4")
       let width = 768, height = 724, fps: Int32 = 30
       let movie = try AVAssetWriter(outputURL:url,fileType:.mp4)
       let input = AVAssetWriterInput(mediaType:.video,outputSettings:[
@@ -89,7 +90,7 @@ import SwiftUI
         }
         let t = min(clip.duration,Double(index)*PointReplay.speed/Double(fps))
         guard let frame = clip.frame(t) else { fail(ExportFailure.encoding); return }
-        court.drawStudio(frame,origin:origin,azimuth:azimuth,stroke:stroke)
+        court.drawStudio(frame,origin:origin,azimuth:azimuth,stroke:stroke,wideBall:clip.wideBall,courtCamera:courtCamera)
         court.whenFrameIsReady { [weak self] image in
           guard let self, self.ticket == id else { return }
           guard let cg = image.cgImage, let pool = pixels.pixelBufferPool else { self.fail(ExportFailure.encoding); return }

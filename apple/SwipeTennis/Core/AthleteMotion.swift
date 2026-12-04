@@ -291,6 +291,8 @@ struct AthleteMotion {
   private var backhandOpenness: Float = 0
   private var stanceSerial: Int?
   private var stanceOffset = CourtPoint3D.zero, plantedOffset = CourtPoint3D.zero
+  private var rallySplit: (serial: Int, direction: Float, landed: Bool)?
+  private var wideDrive: Float = 0
   private var hitPoint = CourtPoint3D.zero
   private var previousStrings: CourtPoint3D?
   private var carryingPalm: CourtPoint3D?
@@ -545,12 +547,14 @@ struct AthleteMotion {
       if stanceSerial != game.contactSerial {
         stanceSerial = game.contactSerial
         backhandOpenness = 0
+        wideDrive = 0
       }
       if arrival > 0.20, let target {
         let lateralRun = abs(Float(player.velocity.x))
         let crossCourt = abs(target.x-centre.x)
         let demand = max(ramp(lateralRun,1.0,3.9),ramp(crossCourt,1.45,3.0))
         backhandOpenness = max(backhandOpenness,demand)
+        wideDrive = max(wideDrive,demand)
       }
     }
     let captureKind: CapturedStroke.Kind
@@ -580,13 +584,46 @@ struct AthleteMotion {
     let lowBall = min(1, max(0, (1.10 - strike.y) / 0.85))
     let low = lowBall * drive
     let split = Float(game.splitProgress(side) ?? 0)
+    let sinceSplit = Float(game.time - game.splitStarted[side])
+    // An ordinary rally hop starts on the other player's strike. Leave
+    // serve returns, manual splits and running volleys on their own clocks.
+    var rallyHop: Float = 0
+    var rallyLoad: Float = 0
+    var landingWidth: Float = 0
+    var landingBias: Float = 0
+    var landRallySplit = false
+    if !reduceMotion, game.phase == .live, let incoming = game.flight, incoming.hitter != side,
+       !incoming.serve, incoming.fault == nil, incoming.power == nil, !atNet,
+       player.netEffort == nil, sinceSplit > 0.35 {
+      let flightTime = Float(incoming.elapsed)
+      let sideOfCourt = Float(incoming.contact.x-player.pos.x)*sign
+      if flightTime < 0.065, speed < 1.60, abs(sideOfCourt) > 1.10,
+         rallySplit?.serial != game.contactSerial {
+        rallySplit = (game.contactSerial,max(-1,min(1,sideOfCourt/0.9)),false)
+      }
+      if let hop = rallySplit, hop.serial == game.contactSerial {
+        let airtime: Float = 0.17
+        if flightTime < airtime {
+          let phase = max(0,flightTime)/airtime
+          rallyHop = 0.062*sin(.pi*phase)
+          landingWidth = 0.060*ramp(phase,0.05,0.89)
+          landingBias = 0.030*hop.direction*ramp(phase,0.28,0.98)
+        } else if !hop.landed {
+          landingWidth = 0.060
+          landingBias = 0.030*hop.direction
+          landRallySplit = true
+          rallySplit?.landed = true
+        }
+        rallyLoad = ramp(flightTime,0.106,0.174)*(1-ramp(flightTime,0.18,0.31))
+      }
+    }
     let waiting = game.phase == .serving && game.servePreparation?.isTossing == false
     let receiver = ReceiverFootwork.pose(game: game, side: side, reduceMotion: reduceMotion)
     // A timed tap and the receiver's split are one physical jump.
     let receiveLift = min(receiver.left.y,receiver.right.y)
     let sinceServeLanding = player.servedAndLandedAt.map { game.time-$0 }
     let recoil = sinceServeLanding.map { Float(ServeMotion.recoveryHop(after:$0)) } ?? 0
-    let hop: Float = reduceMotion ? 0 : max(recoil,0.115*sin(split * .pi)-receiveLift)
+    let hop: Float = reduceMotion ? 0 : max(recoil,0.115*sin(split * .pi)-receiveLift,rallyHop)
     let landing = game.serveLanding.flatMap { $0.server == side ? $0.progress : nil }
     // The landing travels into court at running speed, but it is still part of
     // the service jump. Use one leg action until both shoes can resume footwork.
@@ -665,10 +702,12 @@ struct AthleteMotion {
     let pushOff = readiness * gather * extend * (1 - ramp(time, 0.06, 0.22))
     // The lead knee softens as the server touches down, then returns to standing height.
     let landingLoad = swing.style == .serve ? ramp(time, 0.25, 0.41) * (1 - ramp(time, 0.41, 0.63)) : 0
-    let sinceSplit = Float(game.time - game.splitStarted[side])
     let splitLanding = readiness * ramp(sinceSplit, 0.125, 0.204) * (1 - ramp(sinceSplit, 0.204, 0.34))
     // Absorb the last adjustment step, then drive off that leg before contact.
-    let plantFlex: Float = fullForehand ? 0.025*(1-ramp(time,-0.15,-0.035)) : 0
+    let wideGroundstroke = !blocked && swing.style == .groundstroke && activePower == nil
+      && (arrival != nil || elapsed != nil) ? wideDrive : 0
+    let plantFlex: Float = ((fullForehand ? 0.025 : 0) + 0.037*wideGroundstroke)
+      * (1-ramp(time,-0.16,-0.035))
     // A running pickup has one loading phase. Adding the full groundstroke
     // squat to the lunge put both thighs level with the belt before impact.
     let strokeBend = (depth+plantFlex)*kneeLoad*swingDrive
@@ -676,7 +715,7 @@ struct AthleteMotion {
     let readySet = game.phase == .live && game.flight?.hitter == 1-side
       ? (1-ramp(speed,0.4,1.8))*(1-drive)*(1-serviceWeight) : 0
     let readyBend: Float = model == .sara ? 0.031 : model == .raul ? 0.018 : 0
-    let bend = max(strokeBend,saveBend)+0.016*rush+0.105*landingLoad+0.102*splitLanding
+    let bend = max(strokeBend,saveBend)+0.016*rush+0.105*landingLoad+0.102*splitLanding+0.062*rallyLoad
       + (reduceMotion ? 0 : readySet*readyBend)
     let volleyStep = volley ? drive : 0
     let volleyAngle = strike-centre
@@ -729,6 +768,11 @@ struct AthleteMotion {
     feet.advance(centre: centre, velocity: velocity, destination: position(player.destination.world())+stanceOffset,
       facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
       rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime, readyWidth:readyWidth)
+    if landRallySplit {
+      feet.landSplit(leftOffset:right*(landingBias-landingWidth),rightOffset:right*(landingBias+landingWidth))
+      landingWidth = 0
+      landingBias = 0
+    }
     let recoveryRun = game.phase == .live && game.flight?.hitter == side && !game.followingApproach[side] && abs(player.velocity.x) > 0.9
     let captured = capture.step(speed:speed,remaining:player.pos.distance(to:player.destination),recovering:recoveryRun,dt:Float(dt))
     var pose = AthletePose()
@@ -748,8 +792,8 @@ struct AthleteMotion {
     pose[.rightShoe] = (reduceMotion ? centre + right * stanceWidth : feet.right) + up * ankleHeight
     pose[.leftShoe] += relative(receiver.left)
     pose[.rightShoe] += relative(receiver.right)
-    pose[.leftShoe] -= right * splitWidth
-    pose[.rightShoe] += right * splitWidth
+    pose[.leftShoe] += right * (landingBias-landingWidth-splitWidth)
+    pose[.rightShoe] += right * (landingBias+landingWidth+splitWidth)
     pose[.leftShoe] += (up * 0.18 - reachDirection * 0.45) * dive + forward * (0.19 * jump)
     pose[.rightShoe] += (up * 0.29 - reachDirection * 0.51) * dive + (up * 0.17 - forward * 0.24) * jump
     pose[.leftShoe] += (up * 0.052 - right * 0.115 + forward * 0.042) * scissor
@@ -1421,9 +1465,10 @@ struct AthleteMotion {
       let across = backhand ? Float(0.20) : -0.22
       let carry = ramp(time,0.16,0.31)
       let clearance: Float = backhand ? 0.32-0.085*carry : 0.29-0.15*carry
-      let palm = chest + shoulders*across + up*(backhand ? 0.105+0.066*carry : 0.18+0.065*carry)
+      let finishLift = wideGroundstroke*(backhand ? 0.13 : 0.042)
+      let palm = chest + shoulders*across + up*((backhand ? 0.105+0.066*carry : 0.18+0.065*carry)+finishLift)
         + chestFront*clearance
-      let blade = unit(-shoulders*sideOfBall*0.67 + up*0.45 - chestFront*0.55,fallback:up)
+      let blade = unit(-shoulders*sideOfBall*0.67 + up*(0.45+2*finishLift) - chestFront*0.55,fallback:up)
       let followShaft = unit(shaft,fallback:up)
       shaft = simd_slerp(simd_quatf(real:1,imag:.zero),simd_quatf(from:followShaft,to:blade),(backhand ? 0.55 : 0.72)*wrap).act(followShaft)
       strings += (palm+shaft*0.49-strings)*((backhand ? 0.65 : 0.84)*wrap)

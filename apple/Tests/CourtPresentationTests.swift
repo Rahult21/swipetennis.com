@@ -289,6 +289,25 @@ extension CourtPresentationTests {
       }
     }
   }
+  func testWideGroundstrokesIncludeSplitContactAndInwardRecovery() throws {
+    for stroke in [StudioStroke.forehand,.backhand] {
+      let clip = try XCTUnwrap(StrokeStudioClip(stroke,wideBall:true))
+      let opening = try XCTUnwrap(clip.frame(0))
+      let lifted = try XCTUnwrap(clip.frame(0.085))
+      let impact = try XCTUnwrap(clip.frame(clip.contactTime))
+      let recovered = try XCTUnwrap(clip.frame(clip.duration))
+      func centre(_ frame: RallyFrame) -> Float {
+        (frame.near[.leftHip].x+frame.near[.rightHip].x)*0.5
+      }
+      XCTAssertGreaterThan(min(lifted.near[.leftShoe].y,lifted.near[.rightShoe].y),
+                           min(opening.near[.leftShoe].y,opening.near[.rightShoe].y)+0.035,stroke.rawValue)
+      XCTAssertGreaterThan(abs(centre(impact)-centre(opening)),1.6,stroke.rawValue)
+      XCTAssertEqual(simd_distance(impact.ball,impact.near[.strings]),0,accuracy:0.002,stroke.rawValue)
+      XCTAssertLessThan(abs(centre(recovered)-4.115),abs(centre(impact)-4.115)-0.55,stroke.rawValue)
+      if stroke == .backhand { XCTAssertGreaterThan(impact.near.supportGrip,0.9) }
+    }
+  }
+
   func testQuickStartShowsAnActualRunAndTwoDifferentShotDepths() throws {
     let run = try XCTUnwrap(StrokeStudioClip(.chase))
     let start = try XCTUnwrap(run.frame(0)).near, hit = try XCTUnwrap(run.frame(run.contactTime)).near

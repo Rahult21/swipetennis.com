@@ -35,6 +35,8 @@ struct CourtFootwork {
   private(set) var plantedSide: Float = 0
   private var insideStart = CourtPoint3D.zero, insideGoal = CourtPoint3D.zero
   private var firstStep: Float = 0
+  private var crossing: Float?
+  private var crossStart = CourtPoint3D.zero, crossGoal = CourtPoint3D.zero
   private var collecting: Float = 1
   private(set) var push: Float = 0
 
@@ -53,7 +55,7 @@ struct CourtFootwork {
     left = shuffleLeft
     right = shuffleRight
     if restarted || lateralDriveTime == nil {
-      approachSide = 0; plantedSide = 0; firstStep = 0; push = 0
+      approachSide = 0; plantedSide = 0; firstStep = 0; crossing = nil; push = 0
     }
     if let time = lateralDriveTime, time < 0,
        abs(velocity.x) > max(1.25,abs(velocity.z)*1.3) {
@@ -189,10 +191,10 @@ struct CourtFootwork {
                                     facing: Float, dt: Float) -> Bool {
     let toTarget = destination-centre
     if plantedSide == 0 {
-      guard approachSide != 0, time > -0.43, time < -0.035, runBlend < 0.10,
-            simd_length(toTarget) < 0.39 else { return false }
+      guard approachSide != 0, time > -0.48, time < -0.035, runBlend < 0.27,
+            simd_length(toTarget) < 0.63 else { return false }
       let shoe = approachSide > 0 ? right : left
-      guard shoe.y < 0.025, (shoe.x-centre.x)*facing*approachSide > 0.19 else { return false }
+      guard shoe.y < 0.022, (shoe.x-centre.x)*facing*approachSide > 0.20 else { return false }
       plantedSide = approachSide
       if plantedSide > 0 { right.y = 0 } else { left.y = 0 }
       insideStart = plantedSide > 0 ? left : right
@@ -214,6 +216,20 @@ struct CourtFootwork {
     let outside = outsideRight ? right : left
     let inward: Float = -plantedSide*facing
     let returning = time >= 0 && toTarget.x*inward > 0.18 && abs(toTarget.x) > abs(toTarget.z)*0.7
+    if let phase = crossing {
+      let u = min(1,phase+dt/0.185)
+      var step = crossStart+(crossGoal-crossStart)*(u*u*(3-2*u))
+      step.y += 0.116*sin(.pi*u)
+      if outsideRight { right = step } else { left = step }
+      footPitch[outsideRight ? 1 : 0] *= max(0,1-dt*13)
+      crossing = u
+      if u >= 1 {
+        leftSwings = !outsideRight
+        lateralDirection = -plantedSide
+        plantedSide = 0; firstStep = 0; crossing = nil; push = 0
+      }
+      return true
+    }
     if time > 0.58 || (firstStep == 0 && abs(centre.x-outside.x) > 0.62) ||
        (simd_length(toTarget) > 0.45 && !returning && firstStep == 0) {
       plantedSide = 0; firstStep = 0; push = 0
@@ -249,10 +265,18 @@ struct CourtFootwork {
     footPitch[1-outsideIndex] *= max(0,1-dt*26)
     if outsideRight { left = inside } else { right = inside }
     if firstStep == 1 {
-      // Continue the shuffle from these contacts, collecting the trailing shoe.
-      leftSwings = !outsideRight
-      lateralDirection = -plantedSide
-      plantedSide = 0; firstStep = 0; push = 0
+      if toTarget.x*inward > 1.05 && returning {
+        // The long recovery uses a crossover once the inside step has landed.
+        // Pass on the courtward side of the support shoe and let it stay put.
+        crossStart = outside
+        crossGoal = inside + CourtPoint3D(inward*0.23,0,-facing*0.24)
+        crossing = 0
+        push = 1
+      } else {
+        leftSwings = !outsideRight
+        lateralDirection = -plantedSide
+        plantedSide = 0; firstStep = 0; push = 0
+      }
     }
     return true
   }

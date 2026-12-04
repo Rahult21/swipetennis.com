@@ -1450,7 +1450,16 @@ struct PracticeEngine: Codable {
       let (maxSpeed,acceleration,effort) = runningLimits(i,toward:p.destination,distance:d)
       // A tap can split and queue a run together; the hop must not stall that run.
       let splitting = (!guided || d == 0) && d <= Self.contactRadius && time >= splitStarted[i] && time < splitStarted[i] + 0.18
-      let speed = splitting ? 0 : min(maxSpeed, sqrt(2 * acceleration * d))
+      // Give a fast lateral receiver a longer braking runway for the
+      // final plant when the predicted contact leaves time to settle.
+      let lateral = abs(p.destination.x-p.pos.x) > abs(p.destination.y-p.pos.y)*1.35
+      let earlyArrival = guided && lateral && d < 1.70 && p.velocity.length > 1.65
+        && flight.map { incoming in
+          incoming.hitter != i && !incoming.serve && incoming.power == nil && incoming.fault == nil
+            && incoming.duration-incoming.elapsed > d/maxSpeed+0.23
+        } == true
+      let braking = acceleration*(earlyArrival ? 0.78 : 1)
+      let speed = splitting ? 0 : min(maxSpeed, sqrt(2 * braking * d))
       let desired =
         d > 0.02
         ? Vec(

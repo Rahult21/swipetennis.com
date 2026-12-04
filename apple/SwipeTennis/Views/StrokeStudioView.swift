@@ -13,9 +13,14 @@ struct StrokeStudioView: View {
   @State private var renderedPhase: String?
   @State private var frozenImage: UIImage?
   private var phaseKey: String? { selectedPhase.map { stroke.rawValue + "-" + direction + "-" + $0 } }
-  private var direction: String { abs(orbit) < 0.01 ? angle.rawValue : "Orbit " + String(Int(orbit*180 / .pi)) }
+  private var direction: String {
+    if courtCamera { return "Court" }
+    return abs(orbit) < 0.01 ? angle.rawValue : "Orbit " + String(Int(orbit*180 / .pi))
+  }
   @State private var stroke = StudioStroke.serve
   @State private var angle = LockerAngle.back
+  @State private var wideBall = false
+  @State private var courtCamera = false
   @State private var clip: StrokeStudioClip?
   @State private var offset = 0.0
   @State private var anchor: TimeInterval?
@@ -43,6 +48,10 @@ struct StrokeStudioView: View {
           Picker("Stroke",selection:$stroke) {
             ForEach(StudioStroke.allCases,id:\.self) { Text($0.rawValue) }
           }.pickerStyle(.segmented).disabled(exporter.busy)
+          if stroke.supportsWideBall {
+            Toggle("Wide ball and recovery",isOn:$wideBall)
+              .accessibilityIdentifier("studioWideBall").disabled(exporter.busy)
+          }
           if let clip {
             layout {
               viewport(clip).frame(width:landscape ? width : nil)
@@ -62,22 +71,26 @@ struct StrokeStudioView: View {
         }
       }
     }
-    .onChange(of:stroke,initial:true) { _, choice in
-      exporter.clear()
-      clip = StrokeStudioClip(choice)
-      if let clip {
-        selectedPhase = nil; renderedPhase = nil
-        freeze(reduceMotion ? clip.contactTime : 0)
-        if ready && !reduceMotion { start(clip) }
-      }
-    }
+    .onChange(of:stroke,initial:true) { _, _ in loadClip() }
+    .onChange(of:wideBall) { _, _ in loadClip() }
     .onDisappear { exporter.cancel() }
     .onChange(of:scenePhase) { _,phase in if phase != .active, let clip { exporter.cancel(); freeze(cursor(clip)) } }
   }
 
+  private func loadClip() {
+    exporter.clear()
+    clip = StrokeStudioClip(stroke,wideBall:wideBall)
+    if let clip {
+      if !clip.wideBall { courtCamera = false }
+      selectedPhase = nil; renderedPhase = nil
+      freeze(reduceMotion ? clip.contactTime : 0)
+      if ready && !reduceMotion { start(clip) }
+    }
+  }
+
   private func viewport(_ clip: StrokeStudioClip) -> some View {
     StudioCourt(clip:clip,stroke:stroke,offset:offset,anchor:anchor,looping:repeatStroke,
-                azimuth:angle.radians+orbit,exporter:exporter,phase:ready && orbitBase == nil ? phaseKey : nil,displayed:{ key, image in
+                azimuth:angle.radians+orbit,courtCamera:courtCamera,exporter:exporter,phase:ready && orbitBase == nil ? phaseKey : nil,displayed:{ key, image in
                   if phaseKey == key { frozenImage = image; renderedPhase = key }
                 }) { fitted in
       fittedMesh = fitted; ready = true
@@ -95,6 +108,7 @@ struct StrokeStudioView: View {
     .contentShape(Rectangle())
     .gesture(DragGesture(minimumDistance:8)
       .onChanged { drag in
+        guard !courtCamera else { return }
         if orbitBase == nil { orbitBase = orbit; exporter.clear() }
         orbit = (orbitBase ?? 0) + Float(drag.translation.width)*0.012
       }.onEnded { _ in orbitBase = nil })
@@ -137,9 +151,16 @@ struct StrokeStudioView: View {
         }.onChange(of:t >= clip.duration) { _, ended in if ended { freeze(clip.duration) } }
       }
       .disabled(exporter.busy)
-      Picker("Camera",selection:$angle) {
-        ForEach(LockerAngle.allCases,id:\.self) { Text($0.rawValue) }
-      }.pickerStyle(.segmented).disabled(exporter.busy).onChange(of:angle) { _,_ in orbit = 0; exporter.clear() }
+      if !courtCamera {
+        Picker("Camera",selection:$angle) {
+          ForEach(LockerAngle.allCases,id:\.self) { Text($0.rawValue) }
+        }.pickerStyle(.segmented).disabled(exporter.busy).onChange(of:angle) { _,_ in orbit = 0; exporter.clear() }
+      }
+      if clip.wideBall {
+        Toggle("Court camera",isOn:$courtCamera)
+          .accessibilityIdentifier("studioCourtCamera").disabled(exporter.busy)
+          .onChange(of:courtCamera) { _,_ in exporter.clear() }
+      }
       Text(stroke.cue).font(.subheadline).foregroundStyle(.secondary)
       if let fraction = exporter.fraction {
         HStack {
@@ -152,7 +173,7 @@ struct StrokeStudioView: View {
       } else {
         Button {
           freeze(cursor(clip)); selectedPhase = nil; renderedPhase = nil
-          exporter.export(clip:clip,stroke:stroke,azimuth:angle.radians+orbit)
+          exporter.export(clip:clip,stroke:stroke,azimuth:angle.radians+orbit,courtCamera:courtCamera)
         } label: { Label("Export 0.5× video",systemImage:"film") }
           .disabled(!ready).accessibilityIdentifier("exportStudioMovie")
       }
@@ -178,6 +199,7 @@ private struct StudioCourt: UIViewRepresentable {
   let anchor: TimeInterval?
   let looping: Bool
   let azimuth: Float
+  let courtCamera: Bool
   let exporter: StrokeMovieExport
   let phase: String?
   let displayed: (String,UIImage) -> Void
@@ -192,6 +214,8 @@ private struct StudioCourt: UIViewRepresentable {
     private var start: TimeInterval?
     private var offset = 0.0, angle: Float = 0
     private var looping = false
+    private var courtCamera = false
+    private var lastCourtCamera = false
     private var lastTime = -1.0, lastAngle: Float = .infinity
     var phase: String?
     var wasExporting = false
@@ -231,13 +255,14 @@ private struct StudioCourt: UIViewRepresentable {
       // SwiftUI can deliver the new picker selection before the matching
       // recording. Do not frame the previous run as a stationary forehand.
       guard control.clip.stroke == control.stroke else { return }
-      if stroke != control.stroke {
+      if stroke != control.stroke || clip?.wideBall != control.clip.wideBall {
         clip = control.clip; stroke = control.stroke; lastTime = -1
         if let impact = control.clip.frame(control.clip.contactTime) {
           origin = (impact.near[.leftHip]+impact.near[.rightHip])*0.5
         }
       }
       start = control.anchor; offset = control.offset; angle = control.azimuth; looping = control.looping
+      courtCamera = control.courtCamera
       if start != nil && link == nil {
         let driver = CADisplayLink(target:self,selector:#selector(frame))
         driver.preferredFrameRateRange = .init(minimum:24,maximum:60,preferred:60)
@@ -250,12 +275,14 @@ private struct StudioCourt: UIViewRepresentable {
       guard let view, let clip else { return }
       let elapsed = offset+(start.map { max(0,ProcessInfo.processInfo.systemUptime-$0)*PointReplay.speed } ?? 0)
       let t = looping && start != nil ? PointReplay.loopTime(elapsed,in:0...clip.duration) : min(clip.duration,elapsed)
-      if abs(t-lastTime)<0.00001 && angle == lastAngle { return }
-      if let sample = clip.frame(t), let stroke { view.drawStudio(sample,origin:origin,azimuth:angle,stroke:stroke) }
+      if abs(t-lastTime)<0.00001 && angle == lastAngle && courtCamera == lastCourtCamera { return }
+      if let sample = clip.frame(t), let stroke {
+        view.drawStudio(sample,origin:origin,azimuth:angle,stroke:stroke,wideBall:clip.wideBall,courtCamera:courtCamera)
+      }
       #if targetEnvironment(simulator)
       if link != nil { presentSimulatorFrame(view) }
       #endif
-      lastTime=t; lastAngle=angle
+      lastTime=t; lastAngle=angle; lastCourtCamera=courtCamera
     }
     func stop() {
       link?.invalidate(); link = nil
