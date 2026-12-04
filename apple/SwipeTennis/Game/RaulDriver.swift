@@ -15,15 +15,13 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   var measure: ((Float, Float, SIMD3<Float>, Float) -> Void)?
   private var nodes = [ModelEntity]()
   private var indices = [[Int]]()
-  let side: Int
   private let names = [
     "root", "pelvis", "spine", "chest", "neck", "head", "clavicleR", "upperArmR", "forearmR",
     "handR", "thighR", "shinR", "footR", "toeR", "clavicleL", "upperArmL", "forearmL", "handL",
     "thighL", "shinL", "footL", "toeL", "shortsR", "shortsL", "racket",
   ]
   private var bind = [V3](repeating: .zero, count: 25)
-  init?(side: Int) {
-    self.side = side
+  init?() {
     guard let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
       let asset = try? Entity.load(contentsOf: url)
     else { return nil }
@@ -54,8 +52,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let shoulders = (p[.leftShoulder] + p[.rightShoulder]) * 0.5 + shift
     let up = norm3(shoulders - hip)
     let pelvis = basis(p[.leftHip] - p[.rightHip], [0, 1, 0])
-    let torso = basis(p[.leftShoulder] - p[.rightShoulder], up)
-    let neutral = Q(angle: side == 0 ? .pi : 0, axis: [0, 1, 0])
+    let torso = p.raulUpperBodyRotation
     var t = [Transform](repeating: Transform(), count: 25)
     func put(_ i: Int, _ pos: V3, _ rot: Q) {
       t[i] = Transform(scale: .one, rotation: rot, translation: pos - hip)
@@ -66,13 +63,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     root.position = hip
     put(1, hip, pelvis)
     put(2, hip + (shoulders - hip) * 0.32, simd_slerp(pelvis, torso, 0.32))
+    // All three joints share one frame, even when the walk rotates past 180°.
+    // Anchor the neck to the shirt so neither gaze nor court side can flip it.
     put(3, shoulders - up * 0.14, torso)
-    let headRot =
-      Q(angle: -p.gaze.x, axis: [0, 1, 0]) * neutral * Q(angle: -p.gaze.y * 0.66, axis: [1, 0, 0])
-    let neck = shoulders + simd_slerp(torso, headRot, 0.40).act([0, 0.078, 0])
-    let headBase = neck + norm3(up + V3(0, 1.5, 0)) * 0.078
-    put(4, neck, simd_slerp(torso, headRot, 0.65))
-    put(5, headBase, headRot)
+    put(4, shoulders + torso.act([0, 0.078, 0]), torso)
+    put(5, shoulders + torso.act([0, 0.156, 0]), torso)
     for side in 0...1 {
       let right = side == 0
       let i = right ? 6 : 14

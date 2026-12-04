@@ -302,6 +302,24 @@ final class MatchRealismTests: XCTestCase {
     XCTAssertEqual(toeOff,[true,true])
   }
 
+  func testRaulFollowsBothPlayersThroughHandshakeAndExit() {
+    for leader in 0...1 {
+      let walk = MatchHandshake(starts:[Vec(x:3,y:20),Vec(x:5,y:3.6)],ball:.zero,firstSpeaker:leader)
+      var previous = [SIMD3<Float>?](repeating:nil,count:2)
+      for tick in 0...Int(walk.duration*120) {
+        let frame = walk.frame(at:Double(tick)/120)
+        for (side,pose) in [frame.near,frame.far].enumerated() {
+          let rotation = pose.raulUpperBodyRotation
+          let forward = rotation.act([0,0,1])
+          let shoulders = simd_normalize(pose[.leftShoulder]-pose[.rightShoulder])
+          XCTAssertGreaterThan(simd_dot(rotation.act([1,0,0]),shoulders),0.9999)
+          if let last = previous[side] { XCTAssertGreaterThan(simd_dot(last,forward),0.99) }
+          previous[side] = forward
+        }
+      }
+    }
+  }
+
   func testPlayersReachOnApproachAndTakeTurnsLeadingTheWalkToTheChair() {
     for leader in 0...1 {
       let scene = MatchHandshake(starts:[Vec(x:3,y:20),Vec(x:5,y:3.6)],ball:.zero,firstSpeaker:leader)

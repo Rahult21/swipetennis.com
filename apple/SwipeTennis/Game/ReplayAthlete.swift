@@ -21,7 +21,7 @@ import UIKit
     // The approved Raul rig uses Ilan's solved leg positions and contact planes.
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side)
-    raul = model == .raul && athlete != nil ? RaulDriver(side:poseSide ?? side) : nil
+    raul = model == .raul && athlete != nil ? RaulDriver() : nil
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side

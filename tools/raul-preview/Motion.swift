@@ -10,7 +10,7 @@ extension CourtReplayView {
  func showRaul() {
   try? "".write(to:files.appendingPathComponent("report.txt"),atomically:true,encoding:.utf8)
   players[0].root.isEnabled=false
-  guard let raul=RaulDriver(side:0) else { note("Raul failed to load"); return }
+  guard let raul=RaulDriver() else { note("Raul failed to load"); return }
   court.addChild(raul.root)
   var stats = ""
   raul.measure = { ref,angle,ankle,clearance in
