@@ -431,8 +431,8 @@ struct AthleteMotion {
     let oldFollow = swing.timeAfterContact != nil
     if hit, let outgoing = game.flight {
       hitPoint = position(outgoing.strikeOrigin ?? game.worldBall)
-      let defensive = outgoing.contactQuality == .stretched || outgoing.contactQuality == .diving
-        || outgoing.power != nil
+      let defensive = outgoing.contactQuality == .diving || player.netEffort?.stroke.extended == true
+        || outgoing.power != nil || game.attacking[1-side]
       let stance = StrokeAnimation.baselineStance(ballX:Double((outgoing.strikeOrigin ?? game.worldBall).x),
         playerX:player.pos.x,courtSide:side,leftHanded:model.leftHanded,style:outgoing.stroke,defensive:defensive)
       swing.hit(style:outgoing.stroke,stance:outgoing.insideOutForehand == true ? .forehand : stance)
@@ -440,9 +440,11 @@ struct AthleteMotion {
     }
     let lateral = Double(((target ?? position(game.worldBall)).x - centre.x) * sign)
     let plannedStance = target.flatMap {
-      let reach = game.contactGuide(side).map { player.rallyContact(gap:player.pos.distance(to:$0)) }
-      let defending = reach == .stretched || reach == .diving || game.flight?.defendedAttack == true
-      return StrokeAnimation.baselineStance(ballX:Double(position($0).x),playerX:player.pos.x,
+      let defending = player.netEffort?.stroke.extended == true || game.flight?.defendedAttack == true
+        || game.attacking[1-side] || game.flight?.stroke == .volley || game.flight?.stroke == .overhead
+      let setupX = (arrival ?? 0) > 0.23 && player.receiveFlight == game.contactSerial
+        ? player.destination.x : player.pos.x
+      return StrokeAnimation.baselineStance(ballX:Double(position($0).x),playerX:setupX,
         courtSide:side,leftHanded:model.leftHanded,style:style,defensive:defending)
     }
     swing.update(delta:hit ? 0 : dt,lateralBall:lateral,arrival:arrival,incomingStyle:style,

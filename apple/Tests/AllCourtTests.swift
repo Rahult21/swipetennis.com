@@ -137,7 +137,7 @@ final class AllCourtTests: XCTestCase {
 
   func testBillboardGivesTheNextActionForThePatternAndOutBall() {
     var engine = approach(bounceY: 18.77)
-    XCTAssertEqual(engine.instruction.title, "Swipe in along the yellow line")
+    XCTAssertEqual(engine.instruction.title, "Approach toward green")
     engine.swipeCourt(0, delta: Vec(x: 0, y: -2))
     XCTAssertEqual(engine.instruction.title, "Follow your shot to the net")
     engine.beginSplit(0)

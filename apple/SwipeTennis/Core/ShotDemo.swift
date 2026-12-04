@@ -237,7 +237,7 @@ struct ShotDemoRun {
     if lesson.isFootwork && stage == .receive {
       return "Swipe toward YELLOW and reach it before the ball. Your player returns automatically; then go back to white."
     }
-    if stage == .approachFlight { return "Your shot is away. Swipe forward before it bounces to follow it in." }
+    if stage == .approachFlight { return "Your shot is away. Tap green or swipe toward it to follow your shot in." }
     if stage == .volleyReceive { return "Swipe toward yellow if you need to move. Once in position, tap for a volley before the bounce." }
     if stage == .finishFlight { return "Watch your shot land." }
     return lesson.instruction

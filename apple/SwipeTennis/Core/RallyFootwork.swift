@@ -41,7 +41,11 @@ extension PracticeEngine {
     let chasing = bot && flight?.hitter == 0 && phase == .live
     let effort = bot ? (chasing ? 1+0.5*clamp((distance-2)/5,0,1) : 1) : p.runPace ?? 1
     let gait: Double
-    if !bot && p.receiveFlight == contactSerial {
+    let guidedPositioning = !bot && p.runPace != nil && flight?.hitter == side
+      && (p.recoveryFlight == contactSerial || followingApproach[side])
+    if guidedPositioning && (effort == MovementGuide.automaticPace || effort == MovementGuide.boostedPace) {
+      gait = effort
+    } else if !bot && p.receiveFlight == contactSerial {
       gait = clamp(effort,0.80,1.25)*(p.swingStrength != nil && showsGoldenContact(side) ? 1.25 : 1)
     }
     else if bot { gait = min(1,0.90*effort) }
@@ -54,8 +58,41 @@ extension PracticeEngine {
     let braking = p.velocity.length > 1 && (forwardVelocity < 0 || distance < p.velocity.length*p.velocity.length/18)
     let traction = settings.surface == .clay ? (braking ? 0.71 : 0.96) : settings.surface == .hard ? 1.07 : (braking ? 0.89 : 1)
     let acceleration = 11*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
-    let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),MatchPace.run.lowerBound,MatchPace.run.upperBound)
+    let slowAssist = guidedPositioning && effort == MovementGuide.automaticPace
+    let minimum = slowAssist ? 0 : MatchPace.run.lowerBound
+    let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),minimum,MatchPace.run.upperBound)
     return (pace,acceleration,effort)
+  }
+
+  /// Leave space on the racket side of the body before a reachable
+  /// groundstroke. The original target stays valid for rushed or net replies.
+  func forehandFootworkTarget(_ side: Int, incoming: BallFlight, toward target: Vec) -> Vec {
+    let player = players[side]
+    guard demo == nil, incoming.hitter != side, incoming.fault == nil, incoming.power == nil,
+          incoming.rallyDive == nil, player.netEffort == nil, incoming.kind != .lob,
+          incoming.stroke != .volley, incoming.stroke != .overhead, !incoming.defendedAttack,
+          !BallContactWindow.inServiceBox(target,side:side), incoming.progress < 0.94 else { return target }
+    let hand = ((side == 0) != athleteModel(side).leftHanded) ? 1.0 : -1.0
+    guard var window = BallContactWindow.groundstroke(flight:incoming,player:target),
+          window.exit >= incoming.progress else { return target }
+    var stance = target
+    for _ in 0..<3 {
+      let ball = incoming.worldBall(at:max(window.entry,incoming.progress))
+      guard (Double(ball.x)-Self.width/2)*hand > 0.18 else { return target }
+      let adjustment = (Double(ball.x)-target.x)*hand - 0.42
+      stance = Self.own(side,Vec(x:target.x+hand*clamp(adjustment,-0.72,0.20),y:target.y))
+      guard let contact = BallContactWindow.groundstroke(flight:incoming,player:stance),
+            contact.exit >= incoming.progress else { return target }
+      window = contact
+    }
+    let time = incoming.time(at:window.entry)-incoming.elapsed
+    let alreadyThere = player.pos.distance(to:stance) < 0.20
+    guard alreadyThere || time > 0.18 &&
+      player.pos.distance(to:stance) <= runningReach(side,toward:stance,in:time)+Self.contactRadius else { return target }
+    // Verify the new contact still lies on the open side after moving the stance.
+    let ball = incoming.worldBall(at:max(window.entry,incoming.progress))
+    guard (Double(ball.x)-stance.x)*hand > 0.16 else { return target }
+    return stance
   }
 
   /// Horizontal distance a runner can cover before a specific ball arrives.

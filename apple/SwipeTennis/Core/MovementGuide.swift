@@ -27,16 +27,17 @@ struct MovementGuide: Equatable {
   let kind: MovementGuideKind
   let from: Vec
   let to: Vec
+  static let automaticPace = 0.5
+  static let boostedPace = 1.2
 
-  func acceptsResetFlick(_ delta: Vec, endingAt point: Vec) -> Bool {
-    guard kind == .recover else { return false }
+  func acceptsFlick(_ delta: Vec, endingAt point: Vec) -> Bool {
+    guard kind != .receive, delta.length > 0.03 else { return false }
     if point.distance(to:to) <= PracticeEngine.contactRadius { return true }
     let path = Vec(x:to.x-from.x,y:to.y-from.y)
-    // A compact flick from the player's vicinity can cover the full distance to white.
-    let start = Vec(x:point.x-delta.x,y:point.y-delta.y)
-    return start.distance(to:from) <= PracticeEngine.contactRadius && delta.length > 0
-      && delta.length <= min(1.2,path.length) && delta.x*path.x+delta.y*path.y >= 0.95*delta.length*path.length
+    return path.length > 0.05 && delta.x*path.x+delta.y*path.y >= 0.80*delta.length*path.length
   }
+
+
 }
 
 /// One demonstration per action, at most three during the lifetime of a practice screen.
@@ -78,6 +79,7 @@ extension PracticeEngine {
         || players[side].destination.distance(to: to) > Self.contactRadius
         ? MovementGuide(kind: .receive, from: from, to: to) : nil
     }
+    if let guide = outgoingMovementGuide(side), guide.kind == .approach { return guide }
     if followingApproach[side] { return nil }
     if canFollowShot(side) && flight.returnedShortBall == true && approachAvailable[side] {
       let to = CourtTactics.netCoverage(side: side, opponentContact: flight.contact)
@@ -89,21 +91,64 @@ extension PracticeEngine {
       ? MovementGuide(kind: .recover, from: from, to: to) : nil
   }
 
+  func isApproachDrive(_ flight: BallFlight) -> Bool {
+    guard !flight.serve, flight.fault == nil, flight.power == nil, flight.contactQuality != .diving,
+          flight.stroke == .groundstroke || flight.stroke == .slice || flight.stroke == .drop else { return false }
+    let serviceLine = Self.net - ServeGeometry.serviceLine
+    return abs(abs(flight.launchPosition.y-Self.net)-serviceLine) <= 3
+  }
+
+  func outgoingMovementGuide(_ side: Int) -> MovementGuide? {
+    guard canReset(side), let flight, flight.fault == nil else { return nil }
+    let feet = players[side].pos
+    let assistedApproach = demo == nil && isApproachDrive(flight)
+      && players[side].recoveryFlight != contactSerial
+    if assistedApproach || followingApproach[side] || (demo != nil && approachAvailable[side]) {
+      if attacking[side], players[side].splitForReturn == contactSerial+1 { return nil }
+      let target = followingApproach[side] ? players[side].destination
+        : CourtTactics.netCoverage(side:side,opponentContact:flight.contact)
+      return MovementGuide(kind:.approach,from:feet,to:target)
+    }
+    guard let white = recoveryGuide(side) else { return nil }
+    let player = players[side]
+    let coveringWhite = player.recoveryFlight == contactSerial &&
+      (player.runPace == MovementGuide.automaticPace || player.runPace == MovementGuide.boostedPace)
+    return MovementGuide(kind:.recover,from:feet,to:coveringWhite ? player.destination : white)
+  }
+
+  mutating func startAssistedMovement(_ side: Int) {
+    let player = players[side]
+    guard demo == nil, canReset(side), let flight, !flight.serve, flight.progress < 0.76,
+          player.netEffort == nil, player.positioningAssistFlight != contactSerial else { return }
+    // Let an overhead or volley finish its landing before starting a recovery run.
+    if (flight.stroke == .overhead || flight.stroke == .volley) && flight.elapsed < 0.32 { return }
+    players[side].positioningAssistFlight = contactSerial
+    guard player.recoveryFlight != contactSerial, !followingApproach[side],
+          player.pos.distance(to:player.destination) < 0.20 || player.velocity.length < 0.05,
+          let guide = outgoingMovementGuide(side) else { return }
+    switch guide.kind {
+    case .approach: followShot(side,pace:MovementGuide.automaticPace)
+    case .recover: resetPosition(side,to:guide.to,pace:MovementGuide.automaticPace)
+    case .receive: break
+    }
+  }
+
   func canFollowShot(_ side: Int) -> Bool {
     guard side != 0 || queuedPower == nil else { return false }
     guard phase == .live, let flight, flight.hitter == side, !flight.serve, flight.fault == nil,
-      flight.progress < 0.8, side == 0 || settings.local else { return false }
+      (flight.progress < 0.8 || (demo == nil && isApproachDrive(flight))),
+      side == 0 || settings.local else { return false }
     // A successful approach split closes this exchange, even just before the bounce.
     return !(splitTimed[side] && splitStarted[side] >= time - flight.elapsed && attacking[side])
   }
 
   func offersSwipeApproach(_ side: Int) -> Bool {
     guard canFollowShot(side), let flight else { return false }
-    return flight.returnedShortBall == true || flight.trainingApproach || demo != nil
+    return isApproachDrive(flight) || flight.returnedShortBall == true || flight.trainingApproach || demo != nil
       || (side == 0 && !coach.approaches.isEmpty)
   }
 
-  mutating func followShot(_ side: Int) {
+  mutating func followShot(_ side: Int, pace: Double? = nil) {
     guard canFollowShot(side), let flight else { return }
     if side == 0 { demo?.approached = true }
     if !followingApproach[side] {
@@ -116,13 +161,16 @@ extension PracticeEngine {
     }
     approachAvailable[side] = false
     players[side].recoveryFlight = nil
+    players[side].receiveFlight = nil
+    if let pace { players[side].runPace = pace }
     attacking[side] = true
     followingApproach[side] = true
     if side == 0 {
       for index in coach.approaches.indices { coach.approaches[index].commanded = true }
     }
-    players[side].destination = Self.own(
-      side, CourtTactics.netCoverage(side: side, opponentContact: flight.contact))
+    let target = Self.own(side,CourtTactics.netCoverage(side:side,opponentContact:flight.contact))
+    players[side].destination = target
+    if flight.bounceDestinations != nil { self.flight?.bounceDestinations?[side] = target }
   }
 
   /// Human receivers hold depth on ordinary balls. A short-ball call opens
@@ -192,11 +240,9 @@ extension PracticeEngine {
       guard movementEpoch == nil || movementEpoch == contactSerial else { return }
       switch kind {
       case .receive: receiveAtGuide(side)
-      case .approach: followShot(side)
+      case .approach: followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1)
       case .recover: recoverFromRing(side)
       }
-      // A tap and a flick toward the same circle use the same running gait.
-      players[side].runPace = 1
     }
   }
 }

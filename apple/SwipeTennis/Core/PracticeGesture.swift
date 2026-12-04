@@ -25,7 +25,7 @@ struct PracticeGesture {
   var movementOrigin: Vec?
   var allowsApproach = false
   var incomingShortBall = false
-  var startsOnRecoveryRing = false
+  var startedOnMovementRing: MovementGuideKind?
   private var guidedRunStarted = false
   private var lastTarget: Vec?
   private var lastSent: Double?
@@ -49,7 +49,7 @@ struct PracticeGesture {
   /// opponent strikes during the touch. Previously committed gestures,
   /// including a shot already aimed at a different ball, keep their epoch.
   mutating func refreshReceivingIntent(in game: PracticeEngine) {
-    guard movementEpoch.map({ game.contactSerial == $0 + 1 }) == true, shotEpoch == nil,
+    guard startedOnMovementRing == nil, movementEpoch.map({ game.contactSerial == $0 + 1 }) == true, shotEpoch == nil,
           intent == .reset || (intent == .rally && !positioning),
           game.phase == .live, let incoming = game.shotGestureEpoch(side) else { return }
     intent = .rally
@@ -57,6 +57,7 @@ struct PracticeGesture {
     movementEpoch = game.contactSerial
     movementOrigin = game.players[side].pos
     targetGuide = game.swipeMovementGuide(side)
+    startedOnMovementRing = nil
     allowsApproach = false
     allowsDrop = game.canDrawDrop(side)
     incomingShortBall = game.showsGoldenContact(side)
@@ -167,14 +168,14 @@ struct PracticeGesture {
     if screenStart == nil { screenStart = screen }
     screenTravelled = max(screenTravelled, screenStart!.distance(to: screen))
     if startedAt == nil { startedAt = timestamp }
-    if startsOnRecoveryRing && screenTravelled < Self.tapSlop {
-      return ended ? .guidedMove(.recover) : nil
+    if let startedOnMovementRing, screenTravelled < Self.tapSlop {
+      return ended ? .guidedMove(startedOnMovementRing) : nil
     }
     if intent == .reset {
       guard ended else { return nil }
       if screenTravelled < Self.tapSlop { return .courtTap(point) }
       let delta = Vec(x:point.x-start.x,y:point.y-start.y)
-      if let guide = targetGuide, guide.acceptsResetFlick(delta,endingAt:point) { return .guidedMove(.recover) }
+      if let guide = targetGuide, guide.acceptsFlick(delta,endingAt:point) { return .guidedMove(guide.kind) }
       let forward = delta.y * (side == 0 ? -1 : 1)
       if allowsApproach, forward > 0, abs(delta.x) <= forward * 1.05,
          let timestamp, let startedAt, timestamp - startedAt <= 0.42 {
@@ -443,8 +444,12 @@ extension PracticeEngine {
     guard side != 0 || queuedPower == nil else { return }
     guard acceptsCourtMovement else { return }
     if canReset(side) {
-      if let white = recoveryGuide(side), point.distance(to:white) <= Self.contactRadius {
-        recoverFromRing(side)
+      if let guide = outgoingMovementGuide(side), point.distance(to:guide.to) <= Self.contactRadius {
+        switch guide.kind {
+        case .approach: followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1)
+        case .recover: recoverFromRing(side)
+        case .receive: break
+        }
         return
       }
       if players[side].pos.distance(to:point) <= Self.contactRadius || inSplitWindow(side) { beginSplit(side) }
@@ -511,7 +516,7 @@ extension PracticeEngine {
   func swipeMovementGuide(_ side: Int, onPlayer: Bool = false) -> MovementGuide? {
     let kind: MovementGuideKind, target: Vec
     if let yellow = contactGuide(side) { kind = .receive; target = yellow }
-    else if let white = recoveryGuide(side) { kind = .recover; target = white }
+    else if let guide = outgoingMovementGuide(side) { kind = guide.kind; target = guide.to }
     else { return nil }
     let player = players[side]
     if kind == .receive && (player.receiveFlight == contactSerial ||
@@ -526,9 +531,12 @@ extension PracticeEngine {
   mutating func swipeCourt(_ side: Int, delta: Vec, pace: Double = 1) {
     if canReset(side), delta.length >= 0.2 {
       let feet = players[side].pos, point = Vec(x:feet.x+delta.x,y:feet.y+delta.y)
-      if let guide = swipeMovementGuide(side), guide.acceptsResetFlick(delta,endingAt:point) { recover(side) }
+      if let guide = outgoingMovementGuide(side), guide.acceptsFlick(delta,endingAt:point) {
+        if guide.kind == .approach { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
+        else { recoverFromRing(side) }
+      }
       else if offersSwipeApproach(side), delta.y*(side == 0 ? -1 : 1) >= 0.55,
-              abs(delta.x) <= abs(delta.y)*0.75 { followShot(side) }
+              abs(delta.x) <= abs(delta.y)*0.75 { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
       else { resetPosition(side,to:point,pace:pace) }
       return
     }

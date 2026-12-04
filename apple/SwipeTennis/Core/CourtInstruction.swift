@@ -90,14 +90,8 @@ extension PracticeEngine {
     }
     if flight.hitter == 0, movementGuide(0)?.kind == .approach {
       return CourtInstruction(
-        title: "Swipe in along the yellow line",
-        detail: "Start a new forward swipe now. Finish it before the far bounce.",
-        symbol: "hand.point.up.fill")
-    }
-    if attacking[0] && flight.hitter == 0 && followingApproach[0] {
-      return CourtInstruction(
-        title: "Follow your shot to the net",
-        detail: "Your swipe started the approach. Prepare for the reply.",
+        title: followingApproach[0] ? "Follow your shot to the net" : "Approach toward green",
+        detail: "Tap green or swipe toward it to speed up. Split as the opponent prepares to hit.",
         symbol: "arrow.up.forward")
     }
     if attacking[0] && flight.hitter == 0 {
@@ -127,7 +121,8 @@ extension PracticeEngine {
     if flight.hitter == 0 {
       return CourtInstruction(
         title: "Choose your reset spot",
-        detail: "Tap or swipe to reset. White suggests a position diagonally opposite your opponent.",
+        detail: flight.serve ? "Tap or swipe toward white to recover."
+          : "Your player moves toward white. Tap white or swipe toward it to get there faster.",
         symbol: "arrow.uturn.backward")
     }
     if movementGuide(0)?.kind == .receive {
@@ -141,7 +136,7 @@ extension PracticeEngine {
       return CourtInstruction(
         title: players[0].kind == .line ? "Line shot ready" : "Aim set. Meet the ball.",
         detail: settings.allCourtTraining && players[0].kind == .line
-          ? "After contact, swipe forward on the court to move in."
+          ? "After an approach shot, tap green or swipe toward it to move in faster."
           : "Stay inside yellow. Your swing is automatic.", symbol: "checkmark.circle.fill")
     }
     return CourtInstruction(

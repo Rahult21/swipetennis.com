@@ -192,7 +192,7 @@ import SwiftUI
   private let ballNode = SKShapeNode(circleOfRadius: 4),
     shadow = SKShapeNode(ellipseOf: CGSize(width: 9, height: 4))
   private let contactRings = (0..<2).map { _ in SKShapeNode(circleOfRadius: 13) }
-  private let recoveryRings = (0..<2).map { _ in SKShapeNode(circleOfRadius: 19) }
+  private let movementRings = (0..<2).map { _ in (0..<5).map { _ in SKShapeNode() } }
   private let splitRings = (0..<2).map { _ in SKShapeNode(ellipseOf: CGSize(width: 32, height: 12)) }
   private let targetRing = SKShapeNode(circleOfRadius: 8)
   private let serveRing = SKShapeNode(circleOfRadius: 12)
@@ -211,7 +211,6 @@ import SwiftUI
   private var serveTouches: [UITouch: ServeTouch] = [:]
   private var affirmationTouches: [UITouch: CGPoint] = [:]
   private let approachPath = SKShapeNode(), openCourt = SKShapeNode()
-  private let followLabel = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
   private let swingLabel = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
   private let openLabel = SKLabelNode(fontNamed: "AvenirNext-DemiBold")
   private var swipeCoach = SwipeCoach()
@@ -418,7 +417,11 @@ import SwiftUI
       dynamic.addChild(ring)
     }
     for ring in contactRings { addRing(ring, color: .systemYellow) }
-    for ring in recoveryRings { addRing(ring, color: .white.withAlphaComponent(0.6)) }
+    for ring in movementRings.flatMap({ $0 }) {
+      addRing(ring,color:.white)
+      ring.isHidden = true
+      ring.zPosition = 7
+    }
     for ring in splitRings {
       addRing(ring, color: .white)
       ring.zPosition = 18
@@ -452,7 +455,7 @@ import SwiftUI
     openCourt.zPosition = 1
     dynamic.addChild(approachPath)
     dynamic.addChild(openCourt)
-    for label in [followLabel, openLabel, swingLabel] {
+    for label in [openLabel, swingLabel] {
       label.fontSize = 9
       label.zPosition = 6
       dynamic.addChild(label)
@@ -461,8 +464,6 @@ import SwiftUI
     swingLabel.zPosition = 140
     swingLabel.text = "Swipe to hit"
     swingLabel.fontColor = .white
-    followLabel.text = "FOLLOW"
-    followLabel.fontColor = .systemYellow
     openLabel.text = "OPEN"
     openLabel.fontColor = .systemYellow.withAlphaComponent(0.8)
     shotLine.texture = Self.shotRibbonTexture()
@@ -590,7 +591,7 @@ import SwiftUI
     missPresentation.update(coach: engine.coach, delta: dt)
     if oldMiss != missPresentation.current { publishCoachMiss?(missPresentation.current) }
     visualAids = CourtVisualAids(showAll: engine.demo != nil)
-    let hint = controlledSide == nil ? engine.movementGuide(0) : nil
+    let hint = controlledSide == nil ? engine.movementGuide(0).flatMap { $0.kind == .receive ? $0 : nil } : nil
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
     if !racketContact && engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x, in:view) }
     if !isReplica { soundLineCall(from:oldPhase,to:engine) }
@@ -865,7 +866,7 @@ import SwiftUI
       stadium.showCheer(spectatorCheer)
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
-        contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
+        contact:engine.contactGuide(perspectiveSide),recovery:engine.outgoingMovementGuide(perspectiveSide)?.to,
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
         longRally:engine.pointResolution?.longRally == true, trackingBall:engine.phase == .live,
         salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil, serving:engine.phase == .serving)
@@ -949,9 +950,8 @@ import SwiftUI
       contactRings[side].glowWidth = golden ? 2 : 0
       contactRings[side].alpha = golden && !reduceMotion ? 0.6 + 0.4 * (0.5 + 0.5 * sin(animationTime * 2 * .pi)) : 1
       contactRings[side].isHidden = !visualAids.yellow || !visible || contact == nil
-      recoveryRings[side].isHidden = !visualAids.white || !visible || engine.recoveryGuide(side) == nil
       if let contact, visible { placeRing(contactRings[side], at: contact, radius: PracticeEngine.contactRadius) }
-      if let recovery = engine.recoveryGuide(side), visible { placeRing(recoveryRings[side], at: recovery, radius: 0.7) }
+      drawMovementRings(side:side,visible:visible)
     }
     if let goal = engine.demo?.target, engine.phase == .serving {
       targetRing.isHidden = false
@@ -996,7 +996,7 @@ import SwiftUI
       serveRing.isHidden = true
       servePath.isHidden = true
     }
-    for ring in contactRings + recoveryRings + [serveRing,targetRing] where !ring.isHidden {
+    for ring in contactRings + [serveRing,targetRing] where !ring.isHidden {
       if ring.children.isEmpty {
         for scale in [1.34,1.72] {
           let halo = SKShapeNode(); halo.setScale(scale); halo.lineWidth = 0.9
@@ -1028,22 +1028,37 @@ import SwiftUI
     ring.path = CGPath(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2), transform: &axes)
   }
 
+  private func drawMovementRings(side: Int, visible: Bool) {
+    let rings = movementRings[side]
+    guard visible, let guide = engine.outgoingMovementGuide(side), visualAids.shows(guide.kind) else {
+      rings.forEach { $0.isHidden = true }
+      return
+    }
+    let green = UIColor(red:0.71,green:0.96,blue:0.24,alpha:1)
+    let color = guide.kind == .approach ? green : .white
+    for (index, ring) in rings.enumerated() {
+      ring.isHidden = false
+      let layer = Double(index)
+      let spread = reduceMotion ? 0 : (0.5+0.5*sin(animationTime*2.6-layer*0.48))
+      let radius = 0.23+0.15*layer+spread*0.055*(layer/4)
+      ring.strokeColor = color.withAlphaComponent(max(0.14,0.98-0.19*layer))
+      ring.fillColor = index == 0 ? color.withAlphaComponent(0.22) : .clear
+      ring.lineWidth = index == 0 ? 2.0 : 1.5
+      placeRing(ring,at:guide.to,radius:radius)
+    }
+  }
+
   private func drawTacticalGuides() {
     let active =
       visualAids.yellow && engine.settings.allCourtTraining && !engine.settings.local
       && engine.phase == .live && engine.attacking[0] && engine.flight?.fault == nil
     openCourt.isHidden = !active
     openLabel.isHidden = !active
-    let following = active && engine.followingApproach[0] && engine.canFollowShot(0) && engine.flight?.returnedShortBall == true
-    let guide = engine.movementGuide(0) ?? (following
-      ? MovementGuide(kind: .approach, from: engine.players[0].pos, to: engine.players[0].destination)
-      : nil)
-    let enabled = guide.map { visualAids.shows($0.kind) } ?? false
+    let guide = engine.movementGuide(0).flatMap { $0.kind == .receive ? $0 : nil }
+    let enabled = visualAids.yellow && guide != nil
     let forwardLine = guide.map { $0.to.y < $0.from.y - 0.15 } ?? false
-    // Keep the contact and recovery circles visible. Reserve a netward arrow in matches for a short ball.
-    let showLine = !forwardLine || engine.demo != nil || guide?.kind == .approach || engine.showsGoldenContact(0)
-    approachPath.isHidden = !enabled || guide == nil || !showLine
-    followLabel.isHidden = !enabled || guide?.kind != .approach
+    let showLine = !forwardLine || engine.demo != nil || engine.showsGoldenContact(0)
+    approachPath.isHidden = !enabled || !showLine
     if active {
       let aim = CourtTactics.openCourt(side: 0, opponent: engine.players[1].pos, overhead: false)
       let left = aim.x < 4.115 ? 0.7 : 4.6
@@ -1061,10 +1076,6 @@ import SwiftUI
     if let guide, enabled {
       let from = project(guide.from)
       let to = project(guide.to)
-      approachPath.strokeColor = (guide.kind == .recover ? UIColor.white : .systemYellow)
-        .withAlphaComponent(0.55)
-      followLabel.fontColor = guide.kind == .recover ? .white : .systemYellow
-      followLabel.text = following ? "FOLLOW" : guide.kind == .approach ? "SWIPE IN" : "SWIPE"
       let path = CGMutablePath()
       path.move(to: from)
       path.addLine(to: to)
@@ -1081,7 +1092,6 @@ import SwiftUI
           x: to.x - dx / length * 8 + dy / length * 4,
           y: to.y - dy / length * 8 - dx / length * 4))
       approachPath.path = path
-      followLabel.position = CGPoint(x: (from.x + to.x) / 2 + 26, y: (from.y + to.y) / 2)
     }
   }
 
@@ -1366,15 +1376,16 @@ import SwiftUI
         }
       }
       var side = controlledSide ?? (engine.settings.local && p.y < PracticeEngine.net ? 1 : 0)
-      if visualAids.white, let owner = (0...(engine.settings.local ? 1 : 0)).first(where: { candidate in
-        guard (controlledSide == nil || controlledSide == candidate), engine.canReset(candidate),
-              let mark = engine.recoveryGuide(candidate) else { return false }
-        let center = project(mark)
-        return hypot(finger.x - center.x, finger.y - center.y) <= 25
-      }) {
-        touchGestures[touch] = PracticeGesture(side: owner, intent: .reset, movementEpoch: engine.contactSerial,
-          targetGuide: engine.swipeMovementGuide(owner), movementOrigin: engine.players[owner].pos,
-          allowsApproach: engine.offersSwipeApproach(owner), startsOnRecoveryRing: true)
+      let target = (0...(engine.settings.local ? 1 : 0)).compactMap { candidate -> (Int, MovementGuide)? in
+        guard controlledSide == nil || controlledSide == candidate,
+              let guide = engine.outgoingMovementGuide(candidate), visualAids.shows(guide.kind) else { return nil }
+        let center = project(guide.to)
+        return hypot(finger.x-center.x,finger.y-center.y) <= 25 ? (candidate,guide) : nil
+      }.first
+      if let (owner,guide) = target {
+        touchGestures[touch] = PracticeGesture(side:owner,intent:.reset,movementEpoch:engine.contactSerial,
+          targetGuide:guide,movementOrigin:engine.players[owner].pos,
+          allowsApproach:engine.offersSwipeApproach(owner),startedOnMovementRing:guide.kind)
         applyTouch(touch)
         continue
       }

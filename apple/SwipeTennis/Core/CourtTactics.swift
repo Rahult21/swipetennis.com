@@ -89,19 +89,28 @@ extension PracticeEngine {
   }
 
   mutating func plantApproachAtBounce(_ side: Int) {
-    guard (side == 0 || settings.local), players[side].recoveryFlight != contactSerial, advancingToNet(side), inSplitWindow(side) else { return }
+    guard (side == 0 || settings.local), players[side].recoveryFlight != contactSerial,
+      players[side].positioningAssistFlight != contactSerial, advancingToNet(side), inSplitWindow(side) else { return }
     beginSplit(side)
   }
 
-  mutating func beginSplit(_ side: Int) {
+  mutating func plantAssistedApproach(_ side: Int) {
+    guard players[side].positioningAssistFlight == contactSerial, followingApproach[side],
+          flight?.hitter == side, flight?.fault == nil else { return }
+    beginSplit(side,atOpponentContact:true)
+  }
+
+  mutating func beginSplit(_ side: Int, atOpponentContact: Bool = false) {
     guard phase.isPlaying,
       phase != .serving || servePreparation?.server != side else { return }
-    let atBounce = inSplitWindow(side)
+    let atBounce = atOpponentContact || inSplitWindow(side)
     let serveSplit = phase == .serving && (opponentContactDue(side).map { $0 <= 0.3 } ?? false)
     if atBounce || serveSplit { players[side].splitForReturn = contactSerial + 1 }
     let planting = atBounce && advancingToNet(side)
     if planting {
       players[side].recoveryFlight = nil
+      players[side].runPace = nil
+      if flight?.bounceDestinations != nil { flight?.bounceDestinations?[side] = players[side].pos }
       players[side].destination = players[side].pos
       players[side].velocity = .zero
       followingApproach[side] = false

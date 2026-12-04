@@ -56,7 +56,7 @@ struct StrokeAnimation {
     if reach > 0.12 { return .forehand }
     let middle = PracticeEngine.width/2
     let racketHalf = lateralBallOffset(ballX:ballX,playerX:middle,courtSide:courtSide)*hand
-    if reach >= -0.20 && racketHalf > 0.18 { return .forehand }
+    if reach >= -0.58 && racketHalf > 0.18 { return .forehand }
     if reach < -0.20 { return .backhand }
     return nil
   }
