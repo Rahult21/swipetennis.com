@@ -358,7 +358,7 @@ struct PracticeGameView: View {
         session.restoreInventory(owner: owner)
         if startImmediately && game.phase == .ready { advance() }
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }
-        if account.profile != nil || account.isSignedIn || session.scene.engine.settings.playerName.isEmpty {
+        if game.settings.slamRound == nil && (account.profile != nil || account.isSignedIn || session.scene.engine.settings.playerName.isEmpty) {
           session.scene.engine.settings.playerName = account.displayName
         }
         session.snapshot = session.scene.engine
@@ -382,7 +382,7 @@ struct PracticeGameView: View {
       .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
       .onChange(of: game.coach.records.last?.id) { _, id in
         if id != nil {
-          if game.settings.pressureDay == nil, !game.settings.local, let point = game.coach.records.last { account.enqueue([point], owner: owner) }
+          if game.settings.slamRound == nil, game.settings.pressureDay == nil, !game.settings.local, let point = game.coach.records.last { account.enqueue([point], owner: owner) }
           checkpoint(duringPlay:true)
         }
       }
@@ -393,7 +393,7 @@ struct PracticeGameView: View {
         if winner != nil { checkpoint(duringPlay: true) }
       }
       .onChange(of: session.paused) { _, paused in
-        if paused && game.settings.clubEncounter != nil && saveError == nil { checkpoint() }
+        if paused && game.settings.isCareer && saveError == nil { checkpoint() }
       }
       .onChange(of: game.inventory) { _, _ in checkpoint(duringPlay:true) }
       .sheet(isPresented: Binding(
@@ -418,7 +418,7 @@ struct PracticeGameView: View {
   }
   private func advance() {
     do {
-      if game.phase == .finished && (startImmediately || game.settings.clubEncounter != nil) {
+      if game.phase == .finished && (startImmediately || game.settings.isCareer) {
         try persistCheckpoint(duringPlay: false)
         leaving = true
         session.scene.discardReplay()
@@ -430,7 +430,7 @@ struct PracticeGameView: View {
     } catch { showSaveError(error) }
   }
   private func saveMatch(_ engine: PracticeEngine) throws {
-    if engine.settings.clubEncounter != nil { try career.checkpoint(engine, owner: owner) }
+    if engine.settings.isCareer { try career.checkpoint(engine, owner: owner) }
     else if engine.settings.pressureDay == nil { try slot.save(engine, owner: owner) }
   }
   private func checkpoint(duringPlay: Bool = false) {
@@ -442,7 +442,7 @@ struct PracticeGameView: View {
     let engine = session.scene.engine
     if engine.scoring.winner != nil { try journal.recordPractice(engine, owner: owner) }
     let backgroundFailure: ((Error) -> Void)? = duringPlay && engine.phase != .finished ? showSaveError : nil
-    if engine.settings.clubEncounter != nil {
+    if engine.settings.isCareer {
       try career.checkpoint(engine, owner: owner, onBackgroundFailure:backgroundFailure)
       return
     }
@@ -458,9 +458,9 @@ struct PracticeGameView: View {
     guard !leaving else { return }
     let engine = session.scene.engine
     do {
-      if saving {
+      if saving || engine.settings.slamRound != nil {
         try saveMatch(engine)
-      } else if engine.settings.clubEncounter != nil {
+      } else if engine.settings.isCareer {
         try career.discard(engine.coach.sessionID, owner: owner)
       } else {
         try slot.discard(engine.coach.sessionID, owner: owner)
@@ -545,14 +545,18 @@ struct PracticeSessionSheet: View {
   private var beforeOpening: Bool { game.phase == .ready && game.openingToss == nil }
   private var canSave: Bool { !beforeOpening && game.settings.pressureDay == nil && game.phase != .finished }
   private var title: String {
-    beforeOpening ? (game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
+    beforeOpening ? (game.settings.slamRound ?? game.settings.clubEncounter?.title ?? "Ready to play") : "Match paused"
   }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           VStack(alignment: .leading, spacing: 10) {
-            Label("\(game.settings.surface.rawValue) court · \(game.settings.clubEncounter != nil ? "First to 10 · Win by two" : game.scoring.format == .tennis ? "One set" : "Tiebreak")",
+            if let slam = game.settings.slamEvent, let round = game.settings.slamRound {
+              Text(slam.rawValue + " · " + (beforeOpening ? slam.city : round))
+                .font(.headline).foregroundStyle(.white)
+            }
+            Label("\(game.settings.surface.rawValue) court · \(game.settings.isCareer ? "First to 10 · Win by two" : game.scoring.format == .tennis ? "One set" : "Tiebreak")",
               systemImage: "tennisball").font(.subheadline.weight(.semibold)).foregroundStyle(TennisTheme.lime)
             ForEach(0..<2) { side in
               HStack {
@@ -562,7 +566,7 @@ struct PracticeSessionSheet: View {
                     .accessibilityLabel("Serving")
                 }
                 Spacer()
-                if game.phase != .ready || game.settings.clubEncounter != nil {
+                if game.phase != .ready || game.settings.isCareer {
                   Text(game.scoring.format == .tennis ? "\(game.scoring.games[side])   \(game.scoring.pointLabel(side))" : game.scoring.pointLabel(side))
                     .font(.title3.monospacedDigit()).accessibilityLabel(game.scoring.format == .tennis
                       ? "\(game.scoring.games[side]) games, \(game.scoring.pointLabel(side)) points" : "\(game.scoring.points[side]) points")
@@ -570,7 +574,15 @@ struct PracticeSessionSheet: View {
               }.foregroundStyle(.white)
             }
           }
-          .padding(16).background(Color(red: 0.08,green: 0.23,blue: 0.19), in: RoundedRectangle(cornerRadius: 18))
+          .padding(16).background {
+            let shape = RoundedRectangle(cornerRadius:18)
+            if let event = game.settings.slamEvent { shape.fill(event.backdrop) }
+            else { shape.fill(Color(red:0.08,green:0.23,blue:0.19)) }
+          }
+          if beforeOpening, game.settings.slamRound != nil, let rating = game.settings.botST {
+            Label(game.athleteModel(1).specialty + " · " + STRating.label(rating,tentative:false),
+                  systemImage:"figure.tennis").font(.subheadline)
+          }
           if let encounter = game.settings.clubEncounter, beforeOpening {
             Label(encounter.cue, systemImage: "figure.tennis").font(.subheadline)
             if encounter == .debut && game.phase == .ready {
@@ -591,10 +603,14 @@ struct PracticeSessionSheet: View {
               Text("Save and Exit").frame(maxWidth: .infinity, minHeight: 32)
             }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("saveAndLeave")
           }
-          Button(role: .destructive, action: onDiscard) {
-            Text(beforeOpening ? "Leave court" : "Exit Without Saving")
-              .frame(maxWidth: .infinity, minHeight: 44)
-          }.accessibilityIdentifier("discardMatch")
+          if game.settings.slamRound != nil && !canSave {
+            Button("Return to draw", action:onSave).accessibilityIdentifier("returnToDraw")
+          } else if game.settings.slamRound == nil {
+            Button(role: .destructive, action: onDiscard) {
+              Text(beforeOpening ? "Leave court" : "Exit Without Saving")
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityIdentifier("discardMatch")
+          }
           if beforeOpening {
             Button("How to play", systemImage: "questionmark.circle") { showGuide = true }
               .font(.subheadline.weight(.medium)).buttonStyle(.borderless)
@@ -643,13 +659,14 @@ private struct LiveCoachAward: View {
 struct PointScoreboard: View {
   let score: PracticeScore
   let names: [String]
+  var round: String? = nil
 
   var body: some View {
     Grid(alignment:.trailing, horizontalSpacing:16, verticalSpacing:3) {
       GridRow {
         Color.clear.gridCellUnsizedAxes([.horizontal,.vertical])
         if score.format == .tennis { Text("Games") }
-        Text(score.format == .tennis ? "Points" : "Tiebreak")
+        Text(round ?? (score.format == .tennis ? "Points" : "Tiebreak"))
       }.font(.subheadline.bold()).foregroundStyle(.white.opacity(0.85))
       ForEach(0..<2) { side in
         GridRow {
@@ -678,7 +695,7 @@ struct BetweenPointScore: View {
 
   var body: some View {
     VStack(spacing:8) {
-      PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)])
+      PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)],round:game.settings.slamRound)
       if game.showsAffirmation, let reaction = game.pointResolution?.reaction, let quote = reaction.affirmation {
         VStack(spacing:3) {
           Text(reaction.displayText).font(.title3.italic())
@@ -742,8 +759,9 @@ struct PointResultCard: View {
   private var rows: [CoachPointSummary] { CoachPointSummary.rows(for: game.coach.events) }
   private var nextTitle: String {
     guard game.phase == .finished else { return game.scoring.lastAward == .game ? "Next game" : "Next point" }
+    if game.settings.slamRound != nil { return "Return to draw" }
     if quickMatch { return "Return to Court" }
-    return game.settings.clubEncounter == nil ? "Play again" : "Career recap"
+    return game.settings.isCareer ? "Career recap" : "Play again"
   }
   var body: some View {
     VStack(spacing: compact ? 10 : 14) {

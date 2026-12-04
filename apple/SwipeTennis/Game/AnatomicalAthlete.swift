@@ -39,7 +39,7 @@ import UIKit
     let index, side: Int
     let axis: SIMD3<Float>
     let bend: Float
-    let fist: simd_quatf
+    let grip, fist: simd_quatf
   }
   private var serviceArms = [ServiceArm(),ServiceArm()]
   private var elbowBends = [LimbBend(),LimbBend()]
@@ -76,6 +76,9 @@ import UIKit
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
+  private static let skirtShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
+    .map { CustomMaterial.SurfaceShader(named:"tourSkort",in:$0) }
   private static let skinShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
@@ -170,6 +173,40 @@ import UIKit
         parent = bone; at += direction*simd_length(resting)
       }
     }
+    // Solve the grip once in wrist space. Each phalanx keeps its length and
+    // lands on the cylinder around the shaft, with space for the finger pad.
+    // The thumb comes back across the index, from the other side of the grip.
+    let center = points[keys[.palmL]!] - points[keys[.handL]!]
+    let shaft = simd_normalize(points[keys[.gripAxisL]!] - points[keys[.palmL]!])
+    let thumbTargets: [SIMD3<Float>] = [[0.019,0.036,0.015],[0.028,0.010,-0.009],[0.016,-0.021,-0.003]]
+    var grips: [Int:simd_quatf] = [:]
+    for digit in 1...5 {
+      var parent = simd_quatf(real:1,imag:.zero)
+      var at = digitOffset(digit,1)-center
+      for segment in 1...3 {
+        let bone = digitOffset(digit,min(segment+1,3))
+        let length = simd_length(bone)
+        let target: SIMD3<Float>
+        if digit == 1 {
+          target = thumbTargets[segment-1]*scale
+        } else {
+          let z = simd_dot(at,shaft)
+          let radial = at-z*shaft
+          let from = max(0.001,simd_length(radial))
+          let radius: Float = [0.028,0.025,0.024][segment-1]
+          let slide = simd_dot(bone,shaft)*0.62
+          let chordSquared = length*length - slide*slide
+          let cosine = (from*from+radius*radius-chordSquared)/(2*from*radius)
+          let bend = simd_quatf(angle:-acos(max(-1,min(1,cosine))),axis:shaft)
+          target = bend.act(radial)*(radius/from) + (z+slide)*shaft
+        }
+        let direction = simd_normalize(target-at)
+        let rotation = simd_quatf(from:simd_normalize(bone),to:direction)
+        grips[digit*10+segment] = parent.inverse*rotation
+        parent = rotation
+        at += direction*length
+      }
+    }
     var fingerRig: [Finger] = []
     for (i,path) in copy.jointNames.enumerated() {
       guard let label = path.split(separator:"/").last, label.hasPrefix("digit") else { continue }
@@ -179,12 +216,15 @@ import UIKit
       let right = digits[2] == "R"
       let line = rest[keys[right ? .gripAxisR : .gripAxisL]!]-rest[keys[right ? .palmR : .palmL]!]
       let angles: [Float] = [0.71,1.08,0.77]
-      let bend = angles[segment-1]*(finger == 1 ? 0.32 : 0.95+Float(finger-2)*0.035)
+      let bend = angles[segment-1]*(finger == 1 ? 0.46 : 0.95+Float(finger-2)*0.035)
       let leftFist = fistRotations[finger*10+segment]!
       // The fitted right phalanges mirror the left across the sagittal plane.
-      let fist = right && kit.model.isWoman
-        ? simd_quatf(real:leftFist.real,imag:leftFist.imag*[1,-1,-1]) : leftFist
-      fingerRig.append(Finger(index:i,side:right ? 1 : 0,axis:simd_normalize(line),bend:bend*(right ? 1 : -1),fist:fist))
+      func reflected(_ rotation: simd_quatf) -> simd_quatf {
+        right ? simd_quatf(real:rotation.real,imag:rotation.imag*[1,-1,-1]) : rotation
+      }
+      let grip = reflected(grips[finger*10+segment]!)
+      fingerRig.append(Finger(index:i,side:right ? 1 : 0,axis:simd_normalize(line),
+                              bend:bend*(right ? 1 : -1),grip:grip,fist:reflected(leftFist)))
     }
     fingers = fingerRig
     shoulderMid = (rest[keys[.upperArmL]!] + rest[keys[.upperArmR]!]) * 0.5
@@ -210,7 +250,7 @@ import UIKit
     }
     courses = rings.values.map { ring in
       let centerZ = ring.reduce(Float(0)) { $0+joints[$1.1].z }/Float(ring.count)
-      let t = max(0,min(1,(pelvis.y+0.083-joints[ring[0].1].y)/0.16))
+      let t = max(0,min(1,(pelvis.y+0.083-joints[ring[0].1].y)/0.256))
       let release = t*t*(3-2*t)
       let panels = ring.map { _,i in
         let center = SIMD3<Float>(pelvis.x,joints[i].y,centerZ)
@@ -262,6 +302,9 @@ import UIKit
           return pbr
         }
         let base = Self.material(name,kit:kit)
+        if name == "Skort", kit.skort, let shader = Self.skirtShader,
+           base.baseColor.texture != nil, base.normal.texture != nil,
+           let skirt = try? CustomMaterial(from:base,surfaceShader:shader) { return skirt }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
         guard kit.model.isWoman, exposedSkin,
@@ -529,8 +572,8 @@ import UIKit
        let normal = texture("TourWeaveNormal.png") {
       mat.normal = .init(texture:normal)
     }
-    if ["Shirt","SidePanel","Sleeves","Skort","Shorts","Liner"].contains(name) {
-      mat.roughness = .init(floatLiteral:name == "Shirt" || name == "Sleeves" ? 0.78 : 0.87)
+    if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Skort","Shorts","Liner"].contains(name) {
+      mat.roughness = .init(floatLiteral:name == "TankBinding" ? 0.52 : (name == "Shorts" ? 0.84 : 0.73))
       mat.specular = .init(floatLiteral:0.24)
     }
     if hidden {
@@ -607,6 +650,10 @@ import UIKit
         let normal = rotation.act(panel.outward)
         let wave = ripple.x+(ripple.y-ripple.x)*w
         var at = hip+turn.act(a+(b-a)*w-hip)
+        // Give the lower courses a flared, pressed edge. The waistband
+        // stays anchored when the skirt twists around a bent lead leg.
+        let pleat = cos(12 * atan2(panel.outward.x,panel.outward.z))
+        at += normal * ((0.002 + 0.004*pleat)*q*q*modelScale)
         let pressure = max(0,simd_dot(normal,wind))
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
         at += wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q)
@@ -621,7 +668,7 @@ import UIKit
           // Keep the fitted contour at rest. Only leg motion that actually
           // closes the original gap should push a panel out.
           let upperRadius = min(panel.thighClearance[side],modelScale*(0.100-0.032*along))
-          let hemRadius = modelScale*(0.124-0.028*along)
+          let hemRadius = modelScale*(0.111-0.024*along)
           let radius = upperRadius+(hemRadius-upperRadius)*clearance
           let gap = radius*radius-simd_length_squared(delta)
           if gap > 0 {
@@ -759,8 +806,9 @@ import UIKit
     set(.waist,at:spineMid+middle.act(anchor(.waist)-waistRest),rotation:middle)
     set(.chest,at:shoulder+chest.act(anchor(.chest)-shoulderMid),rotation:chest)
     let neck = shoulder+chest.act(anchor(.neck)-shoulderMid)
-    set(.neck,at:neck,rotation:simd_slerp(chest,head,0.5))
-    let headCenter = neck+head.act(anchor(.head)-anchor(.neck))
+    let neckFrame = simd_slerp(chest,head,0.52)
+    set(.neck,at:neck,rotation:neckFrame)
+    let headCenter = neck+neckFrame.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
     let restingSmile: Float = (woman ? 0.14 : 0.36) * ease
@@ -820,12 +868,12 @@ import UIKit
     func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
       simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])
     }
-    let ruffle = head*bendHair(-(localSway+p.hairSway*0.55)*crown)
+    let ruffle = head*bendHair(-(localSway+p.hairSway*0.55)*crown*(woman ? 0.56 : 1))
     set(.crown,at:headCenter+head.act(anchor(.crown)-anchor(.head)),rotation:ruffle)
     func limited(_ motion: SIMD2<Float>, to radians: Float) -> SIMD2<Float> {
       motion*min(1,radians/max(0.0001,simd_length(motion)))
     }
-    let tail = limited((p.hairSway*1.35+localSway)*tied,to:0.57)
+    let tail = limited((p.hairSway*1.12+localSway)*tied,to:0.43)
     // Gravity keeps a long pony hanging when the head bows over a pickup.
     // The tie still turns with the head, and the free length can swing out.
     let down = SIMD3<Float>(0,-1,0)
@@ -835,7 +883,7 @@ import UIKit
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
     let ripple = SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
-    let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.38)
+    let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.31)
     set(.tailTip,at:tip,rotation:sway*bendHair(tipAngle))
     for (i,lock) in bobLocks.enumerated() {
       let sign: Float = i == 0 ? -1 : 1
@@ -858,7 +906,8 @@ import UIKit
       let drag = localSway * (crownSection ? 0.65 : 0.32) + tipSway * (crownSection ? 0.35 : 0.68)
       var drift = drag + p.hairSway * (crownSection ? 0.58 : 1.02)
       drift *= crownSection ? -crown * 0.92 : (0.18 + 0.61 * tied) * lee
-      let bend = limited(drift + flutter, to: crownSection ? 0.21 : 0.32)
+      let limit: Float = woman ? (crownSection ? 0.115 : 0.19) : (crownSection ? 0.21 : 0.32)
+      let bend = limited(drift + flutter, to:limit)
       transforms[index].rotation = bendHair(bend) * bindRotation[index]
     }
     // Eyes can acquire the ball while the heavier head is still turning.
@@ -1192,10 +1241,10 @@ import UIKit
       let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * (wearsSkort ? 1 : 0.16)
       let flutter = simd_quatf(from:downLeg,to:simd_normalize(downLeg+drift/0.22))
       // The skirt opens around a lifted thigh without twisting with the
-      // patella. The men's panels follow Raul's 90% thigh rotation,
+      // patella. The men's panels follow most of the thigh rotation,
       // with the waistband held by the pelvis in the mesh weights.
       let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-anchor(thigh))),to:downLeg)*hips
-      let shorts = woman ? femur : simd_slerp(hips,femur,0.90)
+      let shorts = woman ? femur : simd_slerp(hips,femur,0.96)
       let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : shorts
       set(right ? .hemR : .hemL,at:h,rotation:flutter*fabric)
       set(shin,at:k,rotation:tibia)
@@ -1211,7 +1260,7 @@ import UIKit
       let load = grounded * (p.plantedFoot == 1-index ? 0.40 : 1)
       let push = max(0, min(1, (feet.act([0,0,1]).y)*3.2))
       let quad = flex*(0.022+0.048*load)
-      let calf = load*(0.025*flex+0.065*push)
+      let calf = load*(0.016*flex+0.035*push)
       transforms[self.index[thigh]!].scale = [1+quad,1,1+0.8*quad]
       transforms[self.index[shin]!].scale = [1+0.70*calf,1,1+calf]
       set(foot,at:ankle,rotation:feet)
@@ -1243,10 +1292,13 @@ import UIKit
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29
-      let curl = p.fingerCurl[finger.side]*(1-easeGrip*p.recoveryBreath)
+      let relaxedCurl = p.fingerCurl[finger.side]*(1-easeGrip*p.recoveryBreath)
+      let holding: Float = handshake ? (finger.side == 0 ? 1 : 0)
+        : finger.side == hittingIndex ? 1 : p.supportGrip
       let fist = finger.side != hittingIndex ? max(p.reactionFist,p.victoryLift) : 0
-      let relaxed = simd_quatf(angle:finger.bend*curl,axis:finger.axis)
-      transforms[finger.index].rotation = simd_slerp(relaxed,finger.fist,fist)*bindRotation[finger.index]
+      let relaxed = simd_quatf(angle:finger.bend*relaxedCurl,axis:finger.axis)
+      let grasp = simd_slerp(relaxed,finger.grip,holding)
+      transforms[finger.index].rotation = simd_slerp(grasp,finger.fist,fist)*bindRotation[finger.index]
     }
     // At the apex the feet are free. Carry the whole jumper the final few
     // centimetres to the recorded strings; there is no bone stretch or foot slide.

@@ -31,7 +31,7 @@ extension CourtPlayer {
 extension PracticeEngine {
   var lateMatch: Bool {
     if scoring.format == .tiebreak {
-      return (scoring.points.max() ?? 0) >= (settings.clubEncounter == nil ? 4 : 5)
+      return (scoring.points.max() ?? 0) >= (settings.isCareer ? 5 : 4)
     }
     return scoring.games.reduce(0, +) >= 5
   }

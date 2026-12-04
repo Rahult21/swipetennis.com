@@ -505,7 +505,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     for (shortcut, title) in [("lobbyPractice","Practice"), ("yourClubs","Clubs"),
-                              ("playerOutfits","Avatar"), ("soloCareer","Road to the Grass Major"),
+                              ("playerOutfits","Avatar"), ("soloCareer","Road to a Grand Slam"),
                               ("quickCup","Quick Cup"), ("lobbyJournal","Journal"), ("lobbyAudio","Audio"),
                               ("lobbyTrophies","Trophies won"), ("lobbyScore","Score a match"), ("lobbyProfile","Settings")] {
       let entry = app.buttons[shortcut]
@@ -801,13 +801,18 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
-  func testSportsCastLockerPortraits() {
+  func testSportsCastLockerPortraits() { captureRoster(faces:false) }
+  func testCareerHeadshots() { captureRoster(faces:true) }
+
+  private func captureRoster(faces: Bool) {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    app.launchArguments = ["-watchedQuickStartV1","YES","-kitSkort","YES","-kitShirt","Sleeveless",
+                           "-kitBottomColor","Match shirt","-kitColor","Lagoon","-kitProp","None"]
     launchReady(app)
     app.buttons["playerOutfits"].tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    if faces { app.buttons["Face"].tap() }
     let groups = [
       ("womenRoster", ["Woman","Mara","Icon player","Etta","Zuri","Lina","Bea","Sylvie","Tessa","Faye","Sara"]),
       ("menRoster", ["Man","Ilan","Nico","Emil","Anton","Luca","Finn","Remy","Tomas","Ellis","MidnightBlue","Raul"])
@@ -816,18 +821,44 @@ final class SwipeTennisUITests: XCTestCase {
       let roster = app.scrollViews[row]
       XCTAssertTrue(roster.waitForExistence(timeout:10))
       for name in names {
-        // XCUI scrolls to the exact button on tap. A full swipe can skip
-        // the first player beyond the visible edge on narrow screens.
         let choice = roster.buttons[name]
         XCTAssertTrue(choice.waitForExistence(timeout:5), name)
+        // A sliver of a button is hittable to XCUI even behind the scroll
+        // mask. Move the centre of its label into view before selecting it.
+        for _ in 0..<5 {
+          let area = roster.frame.insetBy(dx:16,dy:0)
+          let x = choice.frame.midX
+          if area.minX...area.maxX ~= x && choice.isHittable { break }
+          let start = x < area.minX ? 0.27 : 0.73
+          let from = roster.coordinate(withNormalizedOffset:CGVector(dx:start,dy:0.5))
+          let to = roster.coordinate(withNormalizedOffset:CGVector(dx:1-start,dy:0.5))
+          from.press(forDuration:0.12,thenDragTo:to,withVelocity:.slow,thenHoldForDuration:0.15)
+        }
         choice.tap()
         XCTAssertTrue(choice.isSelected, name)
         let label = ["Man":"Theo","Woman":"Asha","MidnightBlue":"Midnight Blue"][name] ?? name
         let ready = XCTNSPredicateExpectation(
-          predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@", label, "Front view"),object:preview)
+          predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@", label, faces ? "Face view" : "Front view"),object:preview)
         XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed,label)
-        let image = XCTAttachment(screenshot:preview.screenshot())
-        image.name = "Roster " + label
+        let image: XCTAttachment
+        if faces {
+          // Export the locker camera's square view at 3× for career cards.
+          let source = preview.screenshot().image
+          let size = CGSize(width:216,height:216)
+          let format = UIGraphicsImageRendererFormat()
+          format.scale = 1
+          format.opaque = true
+          let photo = UIGraphicsImageRenderer(size:size,format:format).jpegData(withCompressionQuality:0.92) { context in
+            context.cgContext.interpolationQuality = .high
+            let side = size.width * source.size.width / source.size.height
+            source.draw(in:CGRect(x:(size.width-side)/2,y:0,width:side,height:size.height))
+          }
+          image = XCTAttachment(data:photo,uniformTypeIdentifier:"public.jpeg")
+          image.name = "Headshot " + label
+        } else {
+          image = XCTAttachment(screenshot:preview.screenshot())
+          image.name = "Roster " + label
+        }
         image.lifetime = .keepAlways
         add(image)
       }
@@ -1087,7 +1118,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments = ["-watchedQuickStartV1","YES","-kitBottomColor","White","-kitShirt","Polo"]
     launchReady(app)
     app.buttons["playerOutfits"].tap()
-    for name in ["Man","Nico","MidnightBlue"] {
+    for name in ["Raul","Man","Nico","MidnightBlue"] {
       let player = app.scrollViews["menRoster"].buttons[name]
       XCTAssertTrue(player.waitForExistence(timeout:10))
       player.tap()
@@ -1100,7 +1131,7 @@ final class SwipeTennisUITests: XCTestCase {
       }
       rendered("Ready")
       for (stroke,angle,phase) in [("Run","Front","Load"),("Run","Back","Contact"),
-                                   ("Forehand","Back","Load"),("Volley","Side","Contact")] {
+                                   ("Forehand","Back","Load"),("Backhand","Front","Contact"),("Volley","Side","Contact")] {
         app.buttons[stroke].tap()
         app.buttons[angle].tap()
         app.buttons[phase].tap()
@@ -1280,6 +1311,252 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  // RealityKit can finish its first drawable after the containing sheet is hittable.
+  // Sample the figure and the metal separately, excluding the header and caption.
+  private func waitForStage(_ name: String, in app: XCUIApplication) {
+    let stage = app.descendants(matching:.any)[name].firstMatch
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == 'Ready'"),object:stage)
+    XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed)
+    // The Metal scene can finish before the simulator composites its
+    // transparent layer. Check detail over the court, below the crowd.
+    let frame = stage.frame
+    let screen = app.frame
+    let areas = name == "championPresentation"
+      ? [CGRect(x:0.19,y:0.59,width:0.25,height:0.29),
+         CGRect(x:0.54,y:0.67,width:0.37,height:0.23)]
+      : [CGRect(x:0.25,y:0.72,width:0.50,height:0.21)]
+    waitForRender(app,in:areas.map { area in
+      CGRect(x:(frame.minX + area.minX*frame.width)/screen.width,
+             y:(frame.minY + area.minY*frame.height)/screen.height,
+             width:area.width*frame.width/screen.width,height:area.height*frame.height/screen.height)
+    })
+  }
+
+  private func waitForRender(_ app: XCUIApplication, in areas: [CGRect]) {
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in
+      guard let image = app.screenshot().image.cgImage else { return false }
+      return areas.allSatisfy { area in
+        let rect = area.applying(.init(scaleX:CGFloat(image.width),y:CGFloat(image.height)))
+        guard let crop = image.cropping(to:rect) else { return false }
+        var pixels = [UInt8](repeating:0,count:64*64)
+        pixels.withUnsafeMutableBytes { bytes in
+          let context = CGContext(data:bytes.baseAddress,width:64,height:64,bitsPerComponent:8,bytesPerRow:64,
+                                  space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue)!
+          context.interpolationQuality = .high
+          context.draw(crop,in:CGRect(x:0,y:0,width:64,height:64))
+        }
+        let edges = (1..<pixels.count).filter { i in
+          i % 64 != 0 && abs(Int(pixels[i])-Int(pixels[i-1])) > 18
+        }
+        return edges.count > 85
+      }
+    },object:app)
+    XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:18),.completed)
+  }
+
+  private func captureCareer(_ name: String, _ app: XCUIApplication) {
+    let shot = XCTAttachment(screenshot:app.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
+
+  func testSlamLengthWithAccessibilityText() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    app.launchArguments = ["-athleteModel","Raul","-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityM"]
+    launchReady(app)
+    waitForHitTarget(app.buttons["soloCareer"])
+    app.buttons["soloCareer"].tap()
+    let picker = app.buttons["journeyLength"]
+    XCTAssertTrue(picker.waitForExistence(timeout:12))
+    for _ in 0..<3 where !picker.isHittable { app.swipeUp() }
+    picker.tap()
+    let long = app.buttons["Long · 20 matches"]
+    waitForHitTarget(long)
+    captureCareer("Larger journey menu",app)
+    long.tap()
+    let start = app.buttons["startJourney"]
+    for _ in 0..<3 where !start.isHittable { app.swipeUp() }
+    waitForHitTarget(start)
+    start.tap()
+    let progress = app.staticTexts.containing(NSPredicate(format:"label CONTAINS '0 of 20'")).firstMatch
+    XCTAssertTrue(progress.waitForExistence(timeout:12))
+    captureCareer("Larger draw",app)
+  }
+
+  func testGrandSlamDrawResumeAndAbandon() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    app.launchArguments += ["-athleteModel","Raul"]
+    launchReady(app)
+    let career = app.buttons["soloCareer"]
+    waitForHitTarget(career)
+    career.tap()
+    let start = app.buttons["startJourney"]
+    waitForHitTarget(start)
+    waitForStage("invitedAthlete",in:app)
+    captureCareer("Raul invitation",app)
+    app.buttons["Medium · 15"].tap()
+    start.tap()
+    let play = app.buttons["playSlam"]
+    waitForHitTarget(play)
+    captureCareer("Draw",app)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '0 of 15'")).firstMatch.exists)
+    play.tap()
+    let begin = app.buttons["startPractice"]
+    waitForHitTarget(begin)
+    begin.tap()
+    chooseOpeningService(app)
+    let next = app.buttons["nextPracticePoint"]
+    XCTAssertTrue(next.waitForExistence(timeout:40))
+    let score = app.staticTexts["resultScore"].label
+    app.terminate()
+    launchReady(app)
+    waitForHitTarget(career)
+    career.tap()
+    waitForHitTarget(play)
+    XCTAssertTrue(play.label.contains("Resume"))
+    play.tap()
+    XCTAssertTrue(next.waitForExistence(timeout:15))
+    XCTAssertEqual(app.staticTexts["resultScore"].label,score)
+    app.terminate()
+    launchReady(app)
+    waitForHitTarget(career)
+    career.tap()
+    let abandon = app.buttons["abandonJourney"]
+    for _ in 0..<8 where !abandon.isHittable { app.swipeUp() }
+    waitForHitTarget(abandon)
+    abandon.tap()
+    app.buttons["End journey"].tap()
+    XCTAssertTrue(start.waitForExistence(timeout:8))
+  }
+
+  func testChooseWomensParisDrawAndScout() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    app.launchArguments = ["-athleteModel","Raul"]
+    launchReady(app)
+    let career = app.buttons["soloCareer"]
+    waitForHitTarget(career)
+    career.tap()
+    let avatar = app.buttons["slamAvatar"]
+    waitForHitTarget(avatar)
+    avatar.tap()
+    let sara = app.buttons["Sara"]
+    waitForHitTarget(sara)
+    captureCareer("Choose a player",app)
+    sara.tap()
+    app.buttons["slamEvent"].tap()
+    app.buttons["Roland-Garros"].tap()
+    app.buttons["Long · 20"].tap()
+    waitForStage("invitedAthlete",in:app)
+    captureCareer("Paris invitation",app)
+    app.buttons["startJourney"].tap()
+    let play = app.buttons["playSlam"]
+    waitForHitTarget(play)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS '0 of 20' AND label CONTAINS 'Women'")).firstMatch.exists)
+    app.buttons["Scout your opponent"].tap()
+    let drill = app.buttons["slamDrill"]
+    XCTAssertTrue(drill.waitForExistence(timeout:5))
+    XCTAssertFalse(app.buttons["startPractice"].exists)
+    captureCareer("Paris scouting",app)
+    play.tap()
+    waitForHitTarget(app.buttons["startPractice"])
+    XCTAssertTrue(app.staticTexts["Sara"].exists)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'Roland-Garros'")).firstMatch.exists)
+    captureCareer("Paris match",app)
+    let back = app.buttons["returnToDraw"]
+    if !back.isHittable { app.swipeUp() }
+    back.tap()
+    waitForHitTarget(play)
+    XCTAssertTrue(play.label.contains("Resume"))
+  }
+
+  func testLobbyPropGrips() {
+    let app = XCUIApplication()
+    for player in ["Raul","Sara","Remy"] {
+      for move in ["interview","racketTaps"] {
+        app.launchArguments = ["-athleteModel",player]
+        app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = move
+        launchReady(app)
+        waitForHitTarget(app.buttons["soloCareer"])
+        let pose = expectation(description:"Prop at full reach")
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.6) { pose.fulfill() }
+        wait(for:[pose],timeout:5)
+        captureCareer(player + " " + move,app)
+        app.terminate()
+      }
+    }
+  }
+
+  func testTitlePointToPermanentTrophy() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = "Wimbledon"
+    app.launchEnvironment["SWIPETENNIS_TEST_SLAM_POINT"] = "1"
+    app.launchArguments = ["-athleteModel","Sara"]
+    launchReady(app)
+    let career = app.buttons["soloCareer"]
+    waitForHitTarget(career)
+    career.tap()
+    let play = app.buttons["playSlam"]
+    waitForHitTarget(play)
+    play.tap()
+    let recap = app.buttons["nextPracticePoint"]
+    XCTAssertTrue(recap.waitForExistence(timeout:90))
+    recap.tap()
+    let done = app.buttons["closeCeremony"]
+    waitForHitTarget(done)
+    done.tap()
+    let finish = app.buttons["abandonJourney"]
+    for _ in 0..<8 where !finish.isHittable { app.swipeUp() }
+    waitForHitTarget(finish)
+    finish.tap()
+    app.buttons["End journey"].tap()
+    XCTAssertTrue(app.buttons["startJourney"].waitForExistence(timeout:8))
+    app.terminate()
+    app.launchEnvironment.removeValue(forKey:"SWIPETENNIS_TEST_TITLE")
+    launchReady(app)
+    waitForHitTarget(career)
+    career.tap()
+    let cabinet = app.buttons["slamCabinet"]
+    scrollToLockerRow(cabinet,in:app)
+    cabinet.tap()
+    let trophy = app.buttons.containing(NSPredicate(format:"label CONTAINS 'Wimbledon' AND label CONTAINS 'Champion'")).firstMatch
+    waitForHitTarget(trophy)
+    waitForRender(app,in:[CGRect(x:0.119,y:0.229,width:0.117,height:0.055)])
+    captureCareer("Trophy cabinet",app)
+    trophy.tap()
+    waitForHitTarget(done)
+    done.tap()
+  }
+
+  func testSlamTrophyCeremonies() {
+    let app = XCUIApplication()
+    for (player,event) in [("Raul","Australian Open"),("Sara","Wimbledon"),("Mara","Roland-Garros"),("Ilan","US Open")] {
+      app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+      app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = event
+      app.launchArguments = ["-athleteModel",player]
+      launchReady(app)
+      let career = app.buttons["soloCareer"]
+      waitForHitTarget(career)
+      captureCareer(player + " lobby",app)
+      career.tap()
+      let show = app.buttons["showCeremony"]
+      waitForHitTarget(show)
+      show.tap()
+      let done = app.buttons["closeCeremony"]
+      waitForHitTarget(done)
+      XCTAssertTrue(app.staticTexts["Champion"].exists)
+      XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'vs bots'")).firstMatch.exists)
+      waitForStage("championPresentation",in:app)
+      captureCareer(event + " ceremony",app)
+      done.tap()
+      app.terminate()
+    }
+  }
+
   func testCareerResumesAtSavedPointAfterQuickPlay() throws {
     let app = XCUIApplication()
     app.launchArguments += ["-watchedQuickStartV1", "YES"]
@@ -1287,6 +1564,9 @@ final class SwipeTennisUITests: XCTestCase {
     let career = app.buttons["soloCareer"]
     XCTAssertTrue(career.waitForExistence(timeout: 10))
     career.tap()
+    let chapterLink = app.buttons["clubChapter"]
+    scrollToLockerRow(chapterLink,in:app)
+    chapterLink.tap()
     let play = app.buttons["playCareerGame"]
     guard play.waitForExistence(timeout: 5) else { throw XCTSkip("The club chapter is already complete on this simulator.") }
     play.tap()
@@ -1307,8 +1587,9 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(next.waitForExistence(timeout: 35))
     app.terminate()
     launchReady(app)
-    XCTAssertTrue(career.label.contains("Continue Career"))
     career.tap()
+    scrollToLockerRow(chapterLink,in:app)
+    chapterLink.tap()
     XCTAssertTrue(play.label.contains("Resume game"))
     play.tap()
     XCTAssertTrue(next.waitForExistence(timeout: 10))
@@ -1347,10 +1628,17 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(clubs.waitForExistence(timeout: 20))
     XCTAssertEqual(clubs.frame.midY, avatar.frame.midY, accuracy: 2)
     XCTAssertLessThan(clubs.frame.maxX, avatar.frame.minX)
-    XCTAssertLessThan(avatar.frame.minY, lesson.frame.minY)
-    XCTAssertLessThan(lesson.frame.midY, app.buttons["How to play"].frame.midY)
+    let career = app.buttons["soloCareer"]
+    XCTAssertEqual(avatar.frame.midY,career.frame.midY,accuracy:2)
+    XCTAssertLessThan(avatar.frame.maxX,career.frame.minX)
     XCTAssertFalse(app.buttons["matchdayFilm"].exists)
     XCTAssertFalse(app.buttons["playPractice"].exists)
+    app.buttons["lobbyPractice"].tap()
+    waitForHitTarget(lesson)
+    let guide = app.descendants(matching:.any)["howToPlay"].firstMatch
+    XCTAssertTrue(guide.waitForExistence(timeout:8))
+    XCTAssertLessThan(lesson.frame.midY,guide.frame.midY)
+    app.navigationBars["Practice"].buttons.element(boundBy:0).tap()
     app.buttons["matchdayQuickMatch"].tap()
     let specialty = app.buttons["matchSpecialty"]
     XCTAssertTrue(specialty.waitForExistence(timeout: 10))

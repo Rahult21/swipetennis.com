@@ -234,8 +234,8 @@ enum ReplayAngle: String, CaseIterable {
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
     if studio {
-      sun.light.intensity = 2450
-      sun.light.color = UIColor(red:1,green:0.93,blue:0.84,alpha:1)
+      sun.light.intensity = 2230
+      sun.light.color = UIColor(red:1,green:0.96,blue:0.91,alpha:1)
     }
     sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-2.8,6.8,18.2] : lightPosition, relativeTo: nil)
     court.addChild(sun)
@@ -243,13 +243,13 @@ enum ReplayAngle: String, CaseIterable {
       court.addChild(scenery)
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = 460
+      fill.light.intensity = 750
       fill.light.color = UIColor(red:0.74,green:0.86,blue:1,alpha:1)
       fill.look(at:[4,1,24],from:[8,2.8,18.6],relativeTo:nil)
       court.addChild(fill)
       let rim = DirectionalLight()
       rim.light.color = UIColor(red:1,green:0.84,blue:0.62,alpha:1)
-      rim.light.intensity = 2350
+      rim.light.intensity = 1740
       rim.look(at:[4,1,24],from:[9,5,31],relativeTo:nil)
       court.addChild(rim)
       environment.lighting.intensityExponent = -0.35

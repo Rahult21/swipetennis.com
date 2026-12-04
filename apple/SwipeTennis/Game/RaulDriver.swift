@@ -24,8 +24,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     "root", "pelvis", "spine", "chest", "neck", "head", "clavicleR", "upperArmR", "forearmR",
     "handR", "thighR", "shinR", "footR", "toeR", "clavicleL", "upperArmL", "forearmL", "handL",
     "thighL", "shinL", "footL", "toeL", "shortsR", "shortsL", "racket",
+    "curl00", "curl01", "curl02", "curl10", "curl11", "curl12",
+    "curl20", "curl21", "curl22", "curl30", "curl31", "curl32", "opposition",
   ]
-  private var bind = [V3](repeating: .zero, count: 25)
+  private lazy var bind = [V3](repeating: .zero, count: names.count)
   init?() {
     guard let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
       let asset = try? Entity.load(contentsOf: url)
@@ -62,6 +64,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private typealias Joint = AnatomicalAthlete.Joint
   // The imported rig faces +Z. The shared anatomical bind faces -Z.
   private static let courtBasis = Q(angle:.pi,axis:[0,1,0])
+  // The sculpted fingers form a tunnel across the palm, from the little
+  // finger to the index. The racket in the source file points down the arm.
+  private static let palmCenter = V3(-0.314,0.951,0.065)
+  private static let fingerAxis = norm3([-0.135,0,1])
   private static let shaft = norm3([-0.245,-0.964,0.105])
   private static let racketBasis = basis(norm3(simd_cross(shaft,[1.28,0,1])),shaft)
   // Grip-to-centre distance measured on the native Strings mesh.
@@ -81,10 +87,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   var courtAnchors: [AnatomicalAthlete.Joint: CourtPoint3D] {
     let flip = Self.courtBasis
     var fit = Dictionary(uniqueKeysWithValues:Self.jointMap.map { ($0.1,flip.act(bind[$0.0])) })
-    fit[.palmR] = flip.act(bind[24])
-    fit[.palmL] = flip.act(bind[17]+[0,-0.065,0.015])
-    fit[.gripAxisR] = flip.act(bind[24]+Self.shaft*0.055)
-    fit[.gripAxisL] = fit[.palmL]! + flip.act(V3(-Self.shaft.x,Self.shaft.y,Self.shaft.z)*0.055)
+    fit[.palmR] = flip.act(Self.palmCenter)
+    fit[.palmL] = flip.act([0.263,0.954,0.060])
+    fit[.gripAxisR] = flip.act(Self.palmCenter+Self.fingerAxis*0.055)
+    fit[.gripAxisL] = fit[.palmL]! + flip.act(norm3([0.35,0,1])*0.055)
     fit[.eyeL] = flip.act(bind[5]+[0.037,0.105,0.086])
     fit[.eyeR] = flip.act(bind[5]+[-0.037,0.105,0.086])
     // Flat outsole contact measured at the front and back of each shoe.
@@ -154,8 +160,29 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let leg = solver.solvedJoint(thighJoint)
       let fabric = solver.solvedJoint(hemJoint)
       let thighFrame = leg.rotation*Self.courtBasis
-      put(hem,leg.point+thighFrame.act(bind[hem]-bind[thigh]),fabric.rotation*Self.courtBasis)
+      // Rotate each leg opening around the same hip pivot as its thigh.
+      let panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
+      put(hem,leg.point+panel.act(bind[hem]-bind[thigh]),panel)
     }
+    // Fold the support hand around the second grip during a backhand,
+    // then release it for the toss, handshake and open-palm lobby poses.
+    let restingCurl = min(0.32,p.fingerCurl[0]*0.52)
+    let closure = max(restingCurl,p.supportGrip,p.reactionFist,p.victoryLift)*max(0,1-p.floorBrace)
+    let wrist = posed[17]
+    for digit in 0..<4 {
+      var previous = 17
+      for segment in 0..<3 {
+        let joint = 25+digit*3+segment
+        let parent = posed[previous]
+        let pivot = parent.translation + parent.rotation.act(bind[joint]-bind[previous])
+        let bend: Float = segment == 0 ? 0.20 : (segment == 1 ? 1.04 : 1.13)
+        let curl = Q(angle:-closure*bend,axis:norm3([0.35,0,1]))
+        posed[joint] = Transform(scale:.one,rotation:parent.rotation*curl,translation:pivot)
+        previous = joint
+      }
+    }
+    let thumb = wrist.translation + wrist.rotation.act(bind[37]-bind[17])
+    posed[37] = Transform(scale:.one,rotation:wrist.rotation*Q(angle:0.28*closure,axis:[0,0,1]),translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }
     for (model, ids) in zip(nodes,indices) { model.jointTransforms = ids.map { posed[$0] } }

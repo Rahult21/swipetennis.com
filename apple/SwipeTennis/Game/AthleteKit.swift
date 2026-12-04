@@ -164,7 +164,7 @@ struct AthleteKit {
     case .mara, .etta, .tessa, .nico, .finn: headwear = .band
     default: headwear = .plain
     }
-    return Self(bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
+    return Self(outfit:dress ? outfit : nil,bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
                 skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
                 color:outfit.color,prop:headwear)
   }
@@ -258,7 +258,7 @@ struct LockerRoom: View {
         }
       }
       Section {
-        LabeledContent("Specialty", value: tour.model.specialty).accessibilityIdentifier("avatarSpecialty")
+        LabeledContent("Bot specialty", value: tour.model.specialty).accessibilityIdentifier("avatarSpecialty")
         HStack {
           Text(tour.model.displayName)
           Spacer()
@@ -266,6 +266,7 @@ struct LockerRoom: View {
                format:.measurement(width:.abbreviated,usage:.personHeight))
             .foregroundStyle(.secondary)
         }
+        Text("Your avatar changes your look. You control every shot.").font(.caption).foregroundStyle(.secondary)
         preview(selection)
           .id(selection)
           .frame(maxWidth:angle == .face ? 250 : .infinity)
@@ -273,7 +274,8 @@ struct LockerRoom: View {
           .frame(maxWidth:.infinity)
           .overlay {
             Rectangle().fill(.clear).contentShape(Rectangle())
-              .simultaneousGesture(DragGesture(minimumDistance: 6)
+              // Give the form's vertical pan time to claim scroll gestures.
+              .simultaneousGesture(DragGesture(minimumDistance: 20)
                 .updating($drag) { value, state, _ in
                   if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
                 }

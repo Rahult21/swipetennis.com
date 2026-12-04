@@ -2,12 +2,55 @@ import SwiftUI
 
 @main struct SwipeTennisApp: App {
   @State private var isLaunching = true
-  @State private var lobbyMove = LobbyMove.allCases.randomElement() ?? .autograph
+  @State private var lobbyMove: LobbyMove = {
+    #if targetEnvironment(simulator)
+    switch ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_LOBBY_MOVE"] {
+    case "interview": return .interview
+    case "racketTaps": return .racketTaps
+    default: break
+    }
+    #endif
+    return LobbyMove.allCases.randomElement() ?? .autograph
+  }()
   @AppStorage("completedQuickStartV1") private var completedQuickStart = false
   @StateObject private var store = AppStore()
   @StateObject private var coachAccount = CoachAccountStore()
   @StateObject private var demos = ShotDemoStore()
-  @StateObject private var career = SoloCareerStore()
+  @StateObject private var career = makeCareer()
+  @MainActor private static func makeCareer() -> SoloCareerStore {
+    #if targetEnvironment(simulator)
+    let environment = ProcessInfo.processInfo.environment
+    if let key = environment["SWIPETENNIS_TEST_CAREER"], let session = UUID(uuidString:key) {
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent(session.uuidString)
+      let store = SoloCareerStore(file:url)
+      let owner = CupAPI.localTestIdentity?.userID ?? DemoProgressArchive.guest
+      if let value = environment["SWIPETENNIS_TEST_TITLE"], let event = GrandSlam(rawValue:value),
+         store.progress(for:owner).slam == nil {
+        do {
+          try store.startSlam(owner:owner,player:.selected,event:event,length:.short)
+          if let journey = store.progress(for:owner).slam {
+            for round in journey.rounds {
+              guard var game = try store.enterSlam(owner:owner,id:journey.id,round:round.id)?.engine else { break }
+              if round.id == journey.rounds.count - 1, environment["SWIPETENNIS_TEST_SLAM_POINT"] == "1" {
+                // Resume on the opponent’s last, long ball. The real engine resolves the title.
+                for _ in 0..<9 { game.scoring.award(0) }
+                game.phase = .live
+                game.launch(1,aim:game.players[0].pos,kind:.cross,fault:"long")
+                try store.checkpoint(game,owner:owner)
+                break
+              }
+              for _ in 0..<10 { game.scoring.award(0) }
+              game.phase = .finished
+              try store.checkpoint(game,owner:owner)
+            }
+          }
+        } catch { assertionFailure(error.localizedDescription) }
+      }
+      return store
+    }
+    #endif
+    return SoloCareerStore()
+  }
   @StateObject private var practiceSlot = makePracticeSlot()
   @StateObject private var cups = CupStore()
   @StateObject private var clubs = ClubStore()

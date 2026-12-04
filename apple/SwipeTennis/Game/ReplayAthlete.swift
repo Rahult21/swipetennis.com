@@ -392,8 +392,8 @@ import UIKit
 
   /// Elliptical cross-sections from the base up. The changing radius gives a
   /// seated spectator a waist, shoulders and jaw without more draw calls.
-  func contour(_ origin: CourtPoint3D, rings: [(y: Float, x: Float, z: Float, lean: Float)]) {
-    let sectors = 10, base = UInt32(vertices.count)
+  func contour(_ origin: CourtPoint3D, rings: [(y: Float, x: Float, z: Float, lean: Float)], sectors: Int = 10) {
+    let base = UInt32(vertices.count)
     for (row,ring) in rings.enumerated() {
       let lo = rings[max(0,row-1)], hi = rings[min(rings.count-1,row+1)]
       for i in 0..<sectors {

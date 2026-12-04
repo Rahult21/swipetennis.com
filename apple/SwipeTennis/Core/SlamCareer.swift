@@ -1,0 +1,256 @@
+import Foundation
+
+enum GrandSlam: String, Codable, CaseIterable {
+  case australian = "Australian Open", french = "Roland-Garros", wimbledon = "Wimbledon", us = "US Open"
+
+  var venue: TennisVenue {
+    switch self { case .australian: .harbor; case .french: .mesa; case .wimbledon: .lawn; case .us: .night }
+  }
+  var city: String {
+    switch self { case .australian: "Melbourne"; case .french: "Paris"; case .wimbledon: "London"; case .us: "New York" }
+  }
+  var scene: String {
+    switch self {
+    case .australian: "The blue courts shimmer in the Melbourne sun."
+    case .french: "Your shoes leave their first marks on the red clay of Paris."
+    case .wimbledon: "Fresh stripes run the length of the grass in London."
+    case .us: "The lights come on over New York. You can hear the crowd from the tunnel."
+    }
+  }
+  var victory: String {
+    switch self {
+    case .australian: "Melbourne rises to its feet"
+    case .french: "Your footprints are the last ones on the clay"
+    case .wimbledon: "A standing ovation on Centre Court"
+    case .us: "New York lights up for you"
+    }
+  }
+}
+
+extension PracticeSettings {
+  var slamEvent: GrandSlam? {
+    guard slamRound != nil else { return nil }
+    return GrandSlam.allCases.first { $0.venue == matchVenue }
+  }
+}
+
+enum SlamLength: Int, CaseIterable, Codable {
+  case short = 10, medium = 15, long = 20
+  var title: String { switch self { case .short: "Short"; case .medium: "Medium"; case .long: "Long" } }
+}
+
+struct SlamTrophy: Identifiable, Codable {
+  let id: UUID
+  let event: GrandSlam
+  let player: AthleteModel
+  let wonAt: Date
+  let finalOpponent: AthleteModel
+  let score: String
+  var title: String {
+    "Swipe Tennis \(event.rawValue) \(player.isWoman ? "Women’s" : "Men’s") Champion"
+  }
+  var inscription: String { "\(wonAt.formatted(date:.long, time:.omitted)) · vs bots" }
+}
+
+struct SlamRound: Codable, Identifiable {
+  let id: Int
+  let title: String
+  let opponent: AthleteModel
+  let rating: Double
+  var attempts = 0
+  var lastScore: String?
+  var winningScore: String?
+  var focus: CoachJournalStats.RuleResult?
+  var drill: DemoLesson {
+    switch focus?.rule {
+    case .shortBallApproach, .changeDirectionApproach: return .approachVolley
+    case .deepCenterLob: return .centerLob
+    case .firstServeBody: return .firstReturn
+    case .secondServeRise: return .secondReturn
+    case .wideServeCross: return .serveWide
+    case .recoveryAndSplit: return .recoverySplit
+    case nil:
+      switch opponent.playStyle {
+      case .bigServer: return .firstReturn
+      case .chipAndCharger, .serveAndVolley: return .centerLob
+      case .pusher, .grinder: return .approachVolley
+      case .junkballer, .shotmaker: return .recoverySplit
+      default: return .crosscourt
+      }
+    }
+  }
+  var scoutingTip: String {
+    switch opponent.playStyle {
+    case .bigServer: "Keep your first return simple. Aim back at the server and get ready for the next ball."
+    case .chipAndCharger, .serveAndVolley: "Watch for a rush to the net. A deep lob can send them back."
+    case .pusher, .grinder: "Stay patient until the ball lands short. Then move in behind your shot."
+    case .junkballer, .shotmaker: "Expect a change of direction. Recover to the white ring and split as the ball lands."
+    case .counterpuncher, .allCourt, .aggressiveBaseliner: "Use the lower middle of the net. A deep crosscourt shot gives you room to recover."
+    }
+  }
+  var difficulty: Difficulty { rating < 4.5 ? .easy : rating < 7 ? .medium : .tough }
+  var ratingLabel: String { STRating.label(rating, tentative:false) }
+
+  func game(player: AthleteModel, event: GrandSlam) -> PracticeEngine {
+    var settings = PracticeSettings(difficulty:difficulty, style:opponent.playStyle.baseStyle,
+      surface:event.venue.surface, allCourtTraining:false, scoring:.tiebreak,
+      playerName:player.displayName, opponentName:opponent.displayName)
+    settings.slamRound = title
+    settings.tournament = true
+    settings.venue = event.venue
+    settings.opponentSpecialty = opponent.playStyle
+    // Fixed per draw. No account rating or player specialty enters the opponent profile.
+    settings.botST = rating
+    let ramp = settings.slamExperience
+    settings.botCapabilities = BotCapabilities(revision:1, run:0.91 + 0.19*ramp,
+      pace:0.91 + 0.18*ramp, reaction:1.16 - 0.36*ramp, error:1.28 - 0.58*ramp, risk:0.9 + 0.2*ramp)
+    var engine = PracticeEngine(settings:settings)
+    engine.playerModels = [player, opponent]
+    return engine
+  }
+}
+
+struct SlamJourney: Codable, Identifiable {
+  let id: UUID
+  let event: GrandSlam
+  let player: AthleteModel
+  private(set) var rounds: [SlamRound]
+  private(set) var active: PracticeEngine?
+  private(set) var playing: Int?
+  var wins: Int { rounds.prefix { $0.winningScore != nil }.count }
+  var complete: Bool { wins == rounds.count }
+  var next: Int? { complete ? nil : wins }
+  var chapter: String {
+    let remaining = rounds.count - wins
+    switch remaining {
+    case 0: return event.victory
+    case 1: return "One more walk through the tunnel. The title is one match away."
+    case 2: return "Four players remain. You’ve earned your place among them."
+    case 3: return "You’re in the last eight. Picture the first return before you walk on court."
+    case 4...6: return "The stands are filling up. Keep the routines that got you here."
+    case 7: return "You qualified! Find your name in the main draw."
+    case 8...9: return "The main draw is \(remaining-7) \(remaining == 8 ? "win" : "wins") away."
+    case 10: return "\(event.scene) Win three qualifiers to enter the main draw."
+    default: return "Your invitation has arrived. Play \(remaining-10) more warm-up \(remaining == 11 ? "match" : "matches") before qualifying."
+    }
+  }
+  var quote: String {
+    if complete { return "Remember the first practice that made you want to play again." }
+    let tries = rounds[wins].attempts
+    if tries > 0 {
+      let retries = ["A loss gives you a clue. What will you try on the next return?",
+                     "Give yourself room over the net. A safe shot can start a brave rally.",
+                     "Take a breath. You get to solve this one ball at a time."]
+      return retries[(tries-1) % retries.count]
+    }
+    let cues = ["Every big court starts with one small target.",
+                "Start your next point with a plan you can say in one breath.",
+                "A mistake is useful when it changes your next choice.",
+                "Your feet can win time before your racquet moves.",
+                "Leave room inside the lines. Make the court feel bigger.",
+                "Read the ball before you choose the swing.",
+                "Try the brave shot you practised, even if you missed it yesterday.",
+                "Finish the swing. Then let the last point go.",
+                "The score can wait until the ball lands.",
+                "Confidence grows every time you try again.",
+                "Choose your target before you start your toss.",
+                "Watch the bounce. Let your feet do the rushing.",
+                "A deep return buys you time to find your balance.",
+                "Recover after every shot. Give your next swing a chance.",
+                "Pick a corner, then give yourself a little room.",
+                "Hear the crowd between points. Hear the ball during them.",
+                "Make your opponent play one more ball.",
+                "You’ve practised this swing. Trust it.",
+                "A steady breath is part of your serve.",
+                "Play the point in front of you."]
+    return cues[wins == 0 ? 0 : min(cues.count-1, cues.count-rounds.count+wins)]
+  }
+
+  init(player: AthleteModel, event: GrandSlam, length: SlamLength) {
+    self.id = UUID()
+    self.player = player
+    self.event = event
+    let pool = AthleteModel.allCases.filter { $0 != player && $0.isWoman == player.isWoman }
+    let stages = ["Qualifier 1", "Qualifier 2", "Final qualifier", "Round of 128", "Round of 64",
+                  "Round of 32", "Round of 16", "Quarterfinal", "Semifinal", "Final"]
+    let lead = length.rawValue - stages.count
+    var draw: [SlamRound] = []
+    // Shuffle backwards so all ten championship opponents are distinct.
+    var bag: [AthleteModel] = []
+    for i in (0..<length.rawValue).reversed() {
+      if bag.isEmpty {
+        bag = pool.shuffled()
+        if bag.last == draw.last?.opponent { bag.swapAt(0,bag.count-1) }
+      }
+      let title = i < lead ? "Warm-up \(i+1)" : stages[i-lead]
+      let rating = (30 + 65 * Double(i) / Double(length.rawValue-1)).rounded() / 10
+      draw.append(.init(id:i,title:title,opponent:bag.removeLast(),rating:rating))
+    }
+    rounds = draw.reversed()
+  }
+
+  mutating func enter(_ index: Int) -> PracticeEngine? {
+    guard rounds.indices.contains(index), index <= wins else { return nil }
+    if let active { return playing == index ? active : nil }
+    playing = index
+    active = rounds[index].game(player:player,event:event)
+    return active
+  }
+
+  mutating func checkpoint(_ game: PracticeEngine) -> SlamTrophy? {
+    guard let index = playing, rounds.indices.contains(index), active?.coach.sessionID == game.coach.sessionID,
+          game.settings.slamRound == rounds[index].title, game.playerModels == [player,rounds[index].opponent]
+    else { return nil }
+    guard let winner = game.scoring.winner else { active = game; return nil }
+    active = nil
+    playing = nil
+    let score = "\(game.scoring.points[0])–\(game.scoring.points[1])"
+    rounds[index].attempts += 1
+    rounds[index].lastScore = score
+    // Retain a single teachable moment, without storing the whole rally log.
+    rounds[index].focus = CoachJournalStats(points:game.coach.records).strongestFirst
+      .last { $0.missed > 0 }
+    guard winner == 0, rounds[index].winningScore == nil else { return nil }
+    rounds[index].winningScore = score
+    guard complete else { return nil }
+    return SlamTrophy(id:id,event:event,player:player,wonAt:.now,finalOpponent:rounds[index].opponent,score:score)
+  }
+}
+
+extension PracticeSettings {
+  /// A specialty is a preference. Experienced opponents take openings
+  /// outside their favourite pattern, even when playing from the baseline.
+  var slamExperience: Double { clamp(((botST ?? 3) - 3) / 6.5,0,1) }
+
+  func slamReply(_ usual: (Vec, ShotKind), incoming: BallFlight, contact: Vec,
+                 opponent: Vec, volley: Bool, random: () -> Double) -> (Vec, ShotKind) {
+    guard slamRound != nil, !volley else { return usual }
+    let centre = PracticeEngine.width/2
+    let net = PracticeEngine.net
+    let depth = PracticeEngine.length
+    let progress = slamExperience
+    let choice = random()
+    // New qualifiers rally with margin and leave more short balls.
+    if choice < 0.32*(1-progress) {
+      let x = centre + (usual.0.x-centre)*0.52
+      let kind: ShotKind = (contact.x-centre)*(x-centre) > 0 ? .line : .cross
+      return (Vec(x:x,y:depth-3.5-random()*1.7),kind)
+    }
+    // Keep the chip-and-charge return. Otherwise change rhythm when
+    // there is room to go around a defender.
+    if incoming.serve && opponentSpecialty == .chipAndCharger { return usual }
+    let short = contact.y > 3.0
+    let stretched = abs(opponent.x-centre) > 1.5
+    let chance = progress * (short || stretched ? 0.53 : 0.31)
+    guard choice > 1-chance else { return usual }
+    let openX = opponent.x < centre ? PracticeEngine.width-0.95 : 0.95
+    if opponent.y < net+4 { return (Vec(x:centre,y:depth-1.6),.lob) }
+    if !incoming.serve && opponent.y > depth-1.0 && short && random() < 0.35 {
+      return (Vec(x:openX,y:net+2.4),.drop)
+    }
+    if (contact.x-centre)*(openX-centre) <= 0 {
+      return (Vec(x:openX,y:net+5.6),.angle)
+    }
+    return (Vec(x:openX,y:depth-3.1),.slice)
+  }
+}

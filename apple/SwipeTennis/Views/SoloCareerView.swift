@@ -2,15 +2,24 @@ import SwiftUI
 
 struct SoloCareerLink: View {
   @EnvironmentObject private var account: CoachAccountStore
+  @EnvironmentObject private var store: SoloCareerStore
   private var owner: String { account.owner }
   var body: some View {
-    NavigationLink { SoloCareerView(owner: owner) } label: {
-      LobbyShortcut("Career", symbol: "flag.checkered")
+    NavigationLink { SlamCareerView(owner: owner) } label: {
+      let run = store.progress(for:owner).slam
+      LobbyShortcut("Career", symbol:run?.complete == true ? "trophy.fill" : "flag.checkered")
+        .overlay(alignment:.bottom) {
+          if let run {
+            ProgressView(value:Double(run.wins),total:Double(run.rounds.count))
+              .tint(TennisTheme.lime).padding(.horizontal,12).accessibilityHidden(true)
+          }
+        }
+        .accessibilityValue(run.map { "\($0.event.rawValue), \($0.wins) wins" } ?? "")
     }.accessibilityIdentifier("soloCareer")
   }
 }
 
-private struct SoloCareerView: View {
+struct SoloCareerView: View {
   @EnvironmentObject private var store: SoloCareerStore
   let owner: String
   @EnvironmentObject private var demos: ShotDemoStore
@@ -82,7 +91,7 @@ private struct SoloCareerView: View {
         }
       }
       if let message = error ?? store.loadError { Text(message).foregroundStyle(.red) }
-    }.navigationTitle("Road to the Grass Major").navigationBarTitleDisplayMode(.inline)
+    }.navigationTitle("Club debut").navigationBarTitleDisplayMode(.inline)
       .onChange(of: owner, initial: true) { _, id in
         do { try store.claimGuest(for: id) }
         catch { self.error = error.localizedDescription }

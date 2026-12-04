@@ -20,6 +20,7 @@ import UIKit
 
   private struct Score: Equatable {
     let player, opponent: String
+    let round: String?
     let games, points: [Int]
     let server: Int
     let format: PracticeScoring
@@ -83,7 +84,7 @@ import UIKit
       umpireHead?.orientation = simd_quatf(angle:yaw,axis:[0,1,0])
     }
     let s = game.scoring
-    let value = Score(player:game.settings.playerName,opponent:game.settings.opponentName,games:s.games,points:s.points,
+    let value = Score(player:game.settings.playerName,opponent:game.settings.opponentName,round:game.settings.slamRound,games:s.games,points:s.points,
                       server:s.server,format:s.format,winner:s.winner)
     if value != score {
       score = value
@@ -91,7 +92,11 @@ import UIKit
         Self.fill(ctx,0,0,1000,290,Self.board)
         Self.fill(ctx,0,0,1000,51,UIColor(red:0.06,green:0.26,blue:0.23,alpha:1))
         let event = s.format == .tiebreak ? "TIEBREAK" : "SINGLES"
-        Self.type(event+"  ·  "+game.settings.matchVenue.rawValue.uppercased(),28,18,8,578,38,.white)
+        if let slam = game.settings.slamEvent, let round = value.round {
+          Self.type((slam.rawValue + "  ·  " + round).uppercased(),24,18,8,578,38,.white)
+        } else {
+          Self.type(event+"  ·  "+game.settings.matchVenue.rawValue.uppercased(),28,18,8,578,38,.white)
+        }
         Self.type("GAMES",26,632,8,150,38,.white,.center)
         Self.type("PTS",26,831,8,144,38,Self.lime,.center)
         Self.fill(ctx,16,169,968,2,UIColor(white:0.35,alpha:1))

@@ -11,6 +11,7 @@ struct ReplayReview: Identifiable {
   let models: [AthleteModel]
   let names: [String]
   let score: PracticeScore
+  let round: String?
   let broadcast: PointBroadcast
   let automatic: Bool
   let stadium: CourtReplayView?
@@ -18,6 +19,7 @@ struct ReplayReview: Identifiable {
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
     score = game.scoring
+    round = game.settings.slamRound
     models = [game.athleteModel(0), game.athleteModel(1)]
     names = [game.name(0), game.name(1)]
     winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
@@ -122,7 +124,7 @@ private struct ReplayPlayback: View {
         playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .overlay(alignment: .top) {
-          PointScoreboard(score:review.score, names:review.names).padding(8)
+          PointScoreboard(score:review.score, names:review.names, round:review.round).padding(8)
         }
         .overlay(alignment: .bottom) {
           if let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {

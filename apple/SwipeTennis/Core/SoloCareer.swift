@@ -92,12 +92,14 @@ struct ClubResult: Identifiable, Codable {
 }
 
 struct SoloCareer: Codable {
+  var slam: SlamJourney?
+  var slamTrophies: [SlamTrophy]?
   var readsByRival: [String: RivalReads]?
   var results: [ClubResult] = []
   var active: PracticeEngine?
   var completedCount: Int { results.filter(\.advanced).count }
   var next: ClubEncounter? { ClubEncounter.allCases.dropFirst(completedCount).first }
-  var started: Bool { active != nil || !results.isEmpty }
+  var started: Bool { slam != nil || active != nil || !results.isEmpty }
   func meetings(with rival: TourRival) -> [ClubResult] { results.filter { $0.encounter.rival == rival } }
   mutating func record(_ game: PracticeEngine, encounter: ClubEncounter) {
     if let memory = game.rivalReads {
@@ -168,9 +170,36 @@ struct SoloCareer: Codable {
     try write(updated)
     return SavedPracticeMatch(owner: owner, engine: game)
   }
+  private func saveCareer(_ career: SoloCareer, owner: String, failure: ((Error) -> Void)? = nil) throws {
+    var updated = saves
+    updated[owner] = career
+    try write(updated,onBackgroundFailure:failure)
+  }
+
+  func startSlam(owner: String, player: AthleteModel, event: GrandSlam, length: SlamLength) throws {
+    var career = progress(for:owner)
+    guard career.slam == nil else { return }
+    career.slam = SlamJourney(player:player,event:event,length:length)
+    try saveCareer(career,owner:owner)
+  }
+
+  func abandonSlam(owner: String, id: UUID) throws {
+    var career = progress(for:owner)
+    guard career.slam?.id == id else { return }
+    career.slam = nil
+    try saveCareer(career,owner:owner)
+  }
+
+  func enterSlam(owner: String, id: UUID, round: Int) throws -> SavedPracticeMatch? {
+    var career = progress(for:owner)
+    guard career.slam?.id == id, let game = career.slam?.enter(round) else { return nil }
+    try saveCareer(career,owner:owner)
+    return SavedPracticeMatch(owner:owner,engine:game)
+  }
+
   private func activeOwner(for sessionID: UUID, owner: String) -> String {
     if owner == DemoProgressArchive.guest, saves[owner]?.active?.coach.sessionID != sessionID,
-       let claimed = saves.first(where: { $0.value.active?.coach.sessionID == sessionID }) {
+       let claimed = saves.first(where: { $0.value.active?.coach.sessionID == sessionID || $0.value.slam?.active?.coach.sessionID == sessionID }) {
       return claimed.key
     }
     return owner
@@ -188,6 +217,14 @@ struct SoloCareer: Codable {
   func checkpoint(_ game: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
     let sessionID = game.coach.sessionID
     let saveOwner = activeOwner(for: sessionID, owner: owner)
+    if game.settings.slamRound != nil {
+      guard var career = saves[saveOwner], career.slam?.active?.coach.sessionID == sessionID else { return }
+      if let trophy = career.slam?.checkpoint(game) {
+        career.slamTrophies = [trophy] + (career.slamTrophies ?? [])
+      }
+      try saveCareer(career,owner:saveOwner,failure:game.scoring.winner == nil ? onBackgroundFailure : nil)
+      return
+    }
     guard var career = saves[saveOwner], career.active?.coach.sessionID == sessionID,
       let encounter = game.settings.clubEncounter, career.next == encounter else { return }
     career.record(game, encounter: encounter)

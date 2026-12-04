@@ -19,11 +19,11 @@ void tourSkin(realitykit::surface_parameters parameters) {
     // Multiply the underlying pigment so the flush follows the selected complexion.
     surface.set_base_color(skin * (1.0h + flush * half3(0.17h, -0.15h, -0.12h)));
     const half visorShade = half(motion.y) * zones.g;
-    surface.set_ambient_occlusion(1.0h - 0.42h * visorShade);
+    surface.set_ambient_occlusion(1.0h - 0.26h * visorShade);
     surface.set_specular(0.20h * (1.0h - 0.28h * zones.b));
     surface.set_roughness(0.68h);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
-    surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.55f)));
+    surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.39f)));
     surface.set_metallic(0.0h);
 }
 
@@ -96,5 +96,31 @@ void saraEye(realitykit::surface_parameters parameters) {
     surface.set_emissive_color(half3(0.85h,0.91h,1.0h) * glint);
     surface.set_roughness(0.19h);
     surface.set_specular(0.4h);
+    surface.set_metallic(0.0h);
+}
+
+// The tour skort's V coordinates run from 0 at the waist to .297 at the
+// folded edge. Keep the piping attached to the same course as it swings.
+[[visible]]
+void tourSkort(realitykit::surface_parameters parameters) {
+    constexpr sampler knit(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv(st.x, 1.0f - st.y);
+    const auto textures = parameters.textures();
+    const half3 tint = half3(parameters.material_constants().base_color_tint());
+    const half3 fabric = textures.base_color().sample(knit, uv).rgb * tint;
+    const float course = min(st.y, 1.0f - st.y);
+    const float edge = min(abs(course - 0.277f), abs(course - 0.289f));
+    const float pixel = max(fwidth(course), 0.0004f);
+    const half piping = half(1.0f - smoothstep(0.0008f, 0.0016f + pixel, edge))
+                        * half(min(1.0f, 0.003f / pixel));
+    const half3 trim = mix(half3(0.74h,0.84h,0.91h), half3(0.13h,0.21h,0.30h),
+                           smoothstep(0.4h,0.85h,tint.g));
+    const half dart = half(smoothstep(0.095f,0.29f,course) * cos(uv.x*75.3982f));
+    auto surface = parameters.surface();
+    surface.set_base_color(mix(fabric*(1.0h+0.088h*dart),trim,0.74h*piping));
+    surface.set_normal(float3(realitykit::unpack_normal(textures.normal().sample(knit,uv).rgb)));
+    surface.set_specular(0.24h+0.10h*piping);
+    surface.set_roughness(0.75h-0.18h*piping);
     surface.set_metallic(0.0h);
 }

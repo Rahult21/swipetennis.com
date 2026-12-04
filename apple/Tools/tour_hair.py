@@ -236,7 +236,9 @@ HAIRLINES = {
     "Tomas": (.005, .19, .014, 1.18), "Ellis": (-.002, -.41, .007, 1.16),
 }
 
-TIED = {"Woman", "Mara", "Lina", "Sylvie", "Tessa", "Zuri"}
+# Keep the short coiled and bob cuts distinct, pulling the long layers
+# into a higher elastic so the athlete's face remains clear on a sprint.
+TIED = {"Woman", "Mara", "Lina", "Sylvie", "Tessa", "Zuri", "IconPlayer", "Faye", "Bea", "Etta"}
 
 
 def groom_guides(stage, joints):
@@ -635,9 +637,9 @@ def court_groom(stage, name, a, scalp, joints):
             widths.append((.0015 if length else .0045)*(1-.87*t))
             bones.append({"head":1-.57*t,crown_bone(angle):.57*t})
         ribbon(line,sides,widths,bones)
-    if icon:
+    if icon and not tied:
         icon_waves(stage, joints, sample, ribbon, clumps, a, part_angle, rng)
-    elif name in LAYERS:
+    elif name in LAYERS and (not tied or name in ("Sylvie","Lina")):
         drop, wave, cycles, temple = LAYERS[name]
         locks = Surface()
         if name not in ("Sylvie","Lina"):
@@ -695,11 +697,13 @@ def court_groom(stage, name, a, scalp, joints):
                 bones.append({"head":1-.62*t*t,crown_bone(angle):.62*t*t})
             ribbon(line,sides,widths,bones,fringe)
         fringe.write(stage,"LooseFringe",joints)
-    if length and name not in ("IconPlayer","Etta","Bea","Faye","Zuri"):
+    if length and tied and name != "Zuri":
         # The tie sits on the occiput. A tapered volume supports a layered
         # mantle of loose ribbons, leaving a continuous silhouette in motion.
         tie_level, offset = {"Woman":(.68,.0),"Mara":(.57,-.23),"Lina":(.87,.15),
-                              "Sylvie":(.54,.04),"Tessa":(.80,-.32)}[name]
+                              "Sylvie":(.54,.04),"Tessa":(.80,-.32),
+                              "IconPlayer":(.48,-.035),"Faye":(.55,.11),
+                              "Etta":(.65,.06),"Bea":(.69,-.14)}[name]
         tie,_ = sample(tie_level,pi+offset)
         tie += [hand*.008,.004+.23*(length-.18),.005]
         a["tailBase"][:] = tie
@@ -910,7 +914,7 @@ def refresh_hair(stage, name):
 
     groom_guides(stage, joints)
     court_groom(stage, name, anchors, scalp, joints)
-    fit_headband(stage,anchors,with_layers=name=="IconPlayer")
+    fit_headband(stage,anchors,with_layers=name=="IconPlayer" and name not in TIED)
     visor_brim(stage,joints)
 
     rest = list(rig.GetRestTransformsAttr().Get())

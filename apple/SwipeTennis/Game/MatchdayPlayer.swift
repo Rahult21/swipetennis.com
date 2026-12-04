@@ -197,16 +197,21 @@ private struct RacketTapSequence {
   }
 }
 
-@MainActor private func lightPortrait(_ anchor: AnchorEntity) {
+@MainActor func lightPortrait(_ anchor: AnchorEntity) {
   let sun = DirectionalLight()
-  sun.light.intensity = 2250
+  sun.light.intensity = 2080
   sun.light.color = UIColor(white:1,alpha:1)
   sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = 490
+  fill.light.intensity = 770
   fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
+  let rim = DirectionalLight()
+  rim.light.intensity = 610
+  rim.light.color = UIColor(red:0.86, green:0.92, blue:1, alpha:1)
+  rim.look(at:[0,1.3,0],from:[-2,4,3],relativeTo:nil)
+  anchor.addChild(rim)
 }
 
 struct MatchdayPlayer: UIViewRepresentable {
@@ -214,11 +219,17 @@ struct MatchdayPlayer: UIViewRepresentable {
   let move: LobbyMove
   let reduceMotion: Bool
   var interviewVolume: Float = 0
+  var presented: (() -> Void)? = nil
 
-  func makeUIView(context: Context) -> Stage { Stage(model:model,move:move) }
+  func makeUIView(context: Context) -> Stage {
+    let stage = Stage(model:model,move:move)
+    stage.presented = presented
+    return stage
+  }
   func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion, volume: interviewVolume) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.animate(false)
+    view.cancelReveal()
     view.scene.anchors.removeAll()
   }
 
@@ -226,6 +237,9 @@ struct MatchdayPlayer: UIViewRepresentable {
     let model: AthleteModel
     private let player: ReplayAthlete
     private var updates: Cancellable?
+    private var reveal: Cancellable?
+    private var warmupFrames = 0
+    var presented: (() -> Void)?
     private let ball = ModelEntity(mesh:.generateSphere(radius:0.0335),materials:[CourtReplayView.tennisBallFelt()])
     private let marker = Entity()
     private let microphone = Entity()
@@ -275,14 +289,20 @@ struct MatchdayPlayer: UIViewRepresentable {
         ball.addChild(stroke)
         ink.append(stroke)
       }
-      let handle = ModelEntity(mesh:.generateBox(size:[0.025,0.116,0.025], cornerRadius:0.009),materials:[graphite])
-      handle.position.y = 0.032
-      let grille = ModelEntity(mesh:.generateSphere(radius:0.024),materials:[SimpleMaterial(color:.gray,roughness:0.93,isMetallic:true)])
-      grille.position.y = 0.106
+      let handle = ModelEntity(mesh:.generateBox(size:[0.029,0.214,0.029], cornerRadius:0.014),materials:[graphite])
+      handle.position.y = 0.046
+      let grille = ModelEntity(mesh:.generateSphere(radius:0.032),materials:[SimpleMaterial(color:.gray,roughness:0.93,isMetallic:true)])
+      grille.position.y = 0.173
       grille.scale = [1,1.15,1]
       microphone.addChild(handle)
       microphone.addChild(grille)
-      microphone.scale = [2,2,2]
+      let metal = SimpleMaterial(color:UIColor(white:0.82,alpha:1),roughness:0.32,isMetallic:true)
+      for (y,radius,height): (Float,Float,Float) in [(0.173,0.0327,0.003),(0.132,0.018,0.009),(-0.057,0.015,0.008)] {
+        let band = ModelEntity(mesh:.generateSphere(radius:radius),materials:[metal])
+        band.scale.y = height/(2*radius)
+        band.position.y = y
+        microphone.addChild(band)
+      }
       anchor.addChild(microphone)
       lightPortrait(anchor)
       camera.camera.fieldOfViewInDegrees = 34
@@ -294,6 +314,30 @@ struct MatchdayPlayer: UIViewRepresentable {
         }
       }
       drawPose(at:0,moving:false)
+      // On a cold launch the custom skin and cloth pipelines can finish
+      // after the basic equipment materials. Reveal the portrait as one unit.
+      layer.opacity = 0.001
+      reveal = scene.subscribe(to:SceneEvents.Update.self) { [weak self] _ in
+        guard let self, window != nil, !bounds.isEmpty else { return }
+        warmupFrames += 1
+        guard warmupFrames >= 6 else { return }
+        cancelReveal()
+        layer.opacity = 1
+        if !UIAccessibility.isReduceMotionEnabled {
+          let fade = CABasicAnimation(keyPath:"opacity")
+          fade.fromValue = 0
+          fade.toValue = 1
+          fade.duration = 0.20
+          layer.add(fade,forKey:"portrait")
+        }
+        presented?()
+        presented = nil
+      }
+    }
+
+    func cancelReveal() {
+      reveal?.cancel()
+      reveal = nil
     }
 
     @available(*, unavailable) required init(frame: CGRect) { fatalError() }
@@ -363,7 +407,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         // Face the gripping hand along the handle of the visible prop.
         pose[.strings] = hand+axis*0.49
         pose[.racketEdge] = pose[.strings]+[0.14,0,0]
-        pose.fingerCurl = [0.23,0.73]
+        pose.fingerCurl = [0.23,0.96]
         LobbyPose.relaxFreeArm(&pose, weight:1, sway:sin(t*1.8))
         pose.jawOpen = lift*max(0,0.25+0.22*sin(18*t)+0.12*sin(29*t))
         pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
@@ -372,7 +416,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         let posed = draw(pose,time:time,moving:moving)
         let palm = player.palm(right:!model.leftHanded,pose:posed)
         microphone.position = palm
-        let handleAxis = simd_normalize(posed[.strings]-posed[posed.racketHand])
+        let handleAxis = simd_normalize(posed[.strings]-palm)
         microphone.orientation = simd_quatf(from:[0,1,0],to:handleAxis)
         if moving && !interviewStarted && t >= 0.7 {
           interviewStarted = true

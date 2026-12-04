@@ -558,6 +558,8 @@ private struct TourCareer: Decodable {
 
 struct TourCareerView: View {
   var trophiesOnly = false
+  @EnvironmentObject private var solo: SoloCareerStore
+  @State private var selectedTrophy: SlamTrophy?
   @EnvironmentObject private var account: CoachAccountStore
   @State private var career: TourCareer?
   @State private var error = ""
@@ -565,8 +567,26 @@ struct TourCareerView: View {
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
   var body: some View {
     CourtMenu(.list) {
+      if let trophies = solo.progress(for:account.owner).slamTrophies, !trophies.isEmpty {
+        Section("Grand Slam champions") {
+          ForEach(trophies) { trophy in
+            Button { selectedTrophy = trophy } label: {
+              HStack(spacing:12) {
+                CabinetSilverware(trophy:trophy).frame(width:56,height:66).allowsHitTesting(false).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:4) {
+                  Text(trophy.title).font(.headline).foregroundStyle(.primary)
+                  Text(trophy.inscription).font(.caption).foregroundStyle(.secondary)
+                  Text("\(trophy.player.displayName) · \(trophy.score) vs \(trophy.finalOpponent.displayName)").font(.caption)
+                }
+                Spacer(minLength:0)
+                Image(systemName:"play.circle.fill").foregroundStyle(TennisTheme.lime).accessibilityHidden(true)
+              }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.accessibilityHint("Replay the championship ceremony")
+          }
+        }
+      }
       if !account.isSignedIn {
-        ContentUnavailableView("Your trophy cabinet", systemImage: "trophy",
+        ContentUnavailableView("Online cups", systemImage: "trophy",
           description: Text("Sign in and win a Quick Cup to add a trophy."))
         CourtMenuLink("Go to Quick Cup") { CupHubView() }
       } else if let c = career {
@@ -612,8 +632,11 @@ struct TourCareerView: View {
         }
       } else if error.isEmpty { ProgressView() }
       if !error.isEmpty { Text(error); Button("Refresh") { Task { await reload() } } }
-    }.navigationTitle(trophiesOnly ? "Trophies won" : "Tour career").task(id:account.identity?.userID) {
+    }.fullScreenCover(item:$selectedTrophy) { SlamCelebration(trophy:$0) }
+      .navigationTitle(trophiesOnly ? "Trophies won" : "Tour career").task(id:account.identity?.userID) {
       career = nil; error = ""; emblem = UserDefaults.standard.string(forKey:preference) ?? "tennisball.fill"
+      do { try solo.claimGuest(for:account.owner) }
+      catch { self.error = error.localizedDescription; return }
       await reload()
     }.refreshable { await reload() }
   }

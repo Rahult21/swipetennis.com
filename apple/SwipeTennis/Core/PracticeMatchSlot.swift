@@ -88,7 +88,7 @@ struct SavedPracticeMatch: Codable, Identifiable {
   }
 
   func save(_ engine: PracticeEngine, owner: String, onBackgroundFailure: ((Error) -> Void)? = nil) throws {
-    guard engine.settings.clubEncounter == nil, engine.phase != .finished, engine.demo == nil,
+    guard !engine.settings.isCareer, engine.phase != .finished, engine.demo == nil,
           engine.phase != .ready || engine.openingToss != nil else { return }
     let match = SavedPracticeMatch(owner: owner, engine: engine)
     try storage.save(match,onBackgroundFailure:onBackgroundFailure)

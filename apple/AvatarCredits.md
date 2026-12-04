@@ -113,3 +113,24 @@ The four chapters of the first-run film use the native Stroke studio's **Export 
 ```sh
 swift apple/Tools/make_quick_start.swift /tmp/QuickStart.mp4 serve.mp4 run.mp4 forehand.mp4 backhand.mp4
 ```
+
+## Rebuilding the court fits in build 145
+
+Start with clean build 144 assets from commit `0f7e7de`. The fit operations alter bind geometry and should run once. Use Python with NumPy and usd-core from the repository root. The following commands write into a temporary directory for comparison.
+
+```sh
+work=$(mktemp -d)
+git archive 0f7e7de apple/SwipeTennis/Players | tar -x -C "$work"
+old="$work/apple/SwipeTennis/Players"
+mkdir "$work/fitted"
+python3 apple/Tools/finish_raul.py "$old/CourtRaul.usdz" "$work/fitted/CourtRaul.usdz"
+cp -R "$old" "$work/tied"
+python3 apple/Tools/tour_hair.py "$old" "$work/tied" IconPlayer Faye Etta Bea
+python3 apple/Tools/finish_court_fit.py "$work/tied" "$work/fitted"
+```
+
+After replacing the player assets, run `python3 apple/Tools/verify_court_rigs.py`. It checks all packages, skeleton transforms, skin weights, finger joints and face indices. Inspect the locker, contact and run previews as well. Raul’s 38-joint skeleton and the joint order in `RaulDriver` must ship together. Sara keeps her own texture atlas, including the hair gathered behind her ears.
+
+The four `Slam*.imageset` stadium backgrounds are original AI-generated illustrations for the invitation and award ceremony. They depict fictional settings inspired by each host city. The player and the award are rendered live in RealityKit. The turned metal cups and the rosewater dish are original interpretations of the championship trophies.
+
+The 23 small `Tour*.imageset` headshots are renders of the shipped athletes. To refresh them on a clean simulator without a custom face, run `testCareerHeadshots` and export its JPEG attachments with `xcresulttool export attachments`. Use the athlete's raw model name without spaces for the asset suffix. Asha maps to Woman and Theo maps to Man. The 216-pixel images keep the picker and draw independent of live 3D renderers. The invitation previews the actual model and kit.
