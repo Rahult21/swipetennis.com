@@ -279,10 +279,12 @@ final class SwipeTennisUITests: XCTestCase {
     let avatar = app.buttons["playerOutfits"]
     waitForHitTarget(avatar)
     avatar.tap()
+    let preview = app.descendants(matching: .any)["kitPreview"].firstMatch
+    let front = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Front view", "Icon player"), object: preview)
+    XCTAssertEqual(XCTWaiter.wait(for: [front], timeout: 20), .completed)
     let face = app.buttons["Face"]
     if !face.isHittable { app.swipeUp() }
     face.tap()
-    let preview = app.descendants(matching: .any)["kitPreview"].firstMatch
     let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Face view", "Icon player"), object: preview)
     XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 20), .completed)
     func hairPixels() throws -> [UInt8] {

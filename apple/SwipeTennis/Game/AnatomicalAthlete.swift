@@ -69,6 +69,9 @@ import UIKit
   private let wearsSkort: Bool
   private let skinSlots: [Int]
   private var shownFlush: Float = -1
+  private static let eyeShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
   private static let skinShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
@@ -224,7 +227,25 @@ import UIKit
         else { return material }
         if name == "Shoe" { shoeIndex = i }
         // Sara's UV atlas is embedded with the mesh, including her clothing.
-        if kit.model == .sara { return material }
+        if kit.model == .sara {
+          guard var pbr = material as? PhysicallyBasedMaterial else { return material }
+          switch name {
+          case "Eye", "SaraEye":
+            if let shader = Self.eyeShader, pbr.baseColor.texture != nil,
+               let eye = try? CustomMaterial(from:pbr,surfaceShader:shader) { return eye }
+            pbr.roughness = .init(floatLiteral:0.18)
+            pbr.clearcoat = .init(floatLiteral:0.38)
+            pbr.clearcoatRoughness = .init(floatLiteral:0.14)
+          case "Hair", "SaraHair":
+            pbr.roughness = .init(floatLiteral:0.52)
+            pbr.specular = .init(floatLiteral:0.32)
+          case "Skin", "SaraSkin":
+            pbr.roughness = .init(floatLiteral:0.64)
+            pbr.specular = .init(floatLiteral:0.21)
+          default: break
+          }
+          return pbr
+        }
         let base = Self.material(name,kit:kit)
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
@@ -308,10 +329,13 @@ import UIKit
         .bronze:UIColor(red:0.79,green:0.64,blue:0.54,alpha:1),
         .umber:UIColor(red:0.64,green:0.47,blue:0.38,alpha:1),
         .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
-      color = tones[kit.skinTone] ?? .white
+      let tone = tones[kit.skinTone] ?? .white
+      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+      tone.getRed(&red,green:&green,blue:&blue,alpha:&alpha)
+      color = UIColor(red:red,green:green * 0.975,blue:blue * 0.95,alpha:alpha)
       image = kit.model.meshName+"Skin.jpg"
-      mat.roughness = .init(floatLiteral:0.76)
-      mat.specular = .init(floatLiteral:0.15)
+      mat.roughness = .init(floatLiteral:0.68)
+      mat.specular = .init(floatLiteral:0.20)
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
     case "Brows","Lashes":
       image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
@@ -411,7 +435,7 @@ import UIKit
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.24)
       mat.specular = .init(floatLiteral:0.28)
-      mat.clearcoat = .init(floatLiteral:0.16)
+      mat.clearcoat = .init(floatLiteral:0.30)
       mat.clearcoatRoughness = .init(floatLiteral:0.23)
     case "Shoe":
       image = kit.model == .midnightBlue && kit.shoe == .midnight ? "MidnightBlueShoes.jpg" : kit.shoe.texture
@@ -814,7 +838,25 @@ import UIKit
     let eyePitch = woman ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
     let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
-      set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
+      if hairStyle == .sara {
+        // Sara has curved eye patches, not spherical eyeballs. Close the
+        // white, lash line and iris together about the same horizontal axis.
+        let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
+        let aperture = max(0.035, (1 - p.blink) * (1.24 - 0.12 * p.focus))
+        let slide = max(-0.0014, min(0.0014, eyeYaw * 0.006 - 0.00045))
+        let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
+        for joint in [lid, eye] {
+          var local = anchor(joint) - anchor(.head)
+          local.y += (anchor(eye).y - anchor(joint).y) * (1 - aperture)
+          if joint == eye {
+            local += SIMD3(slide, eyePitch * 0.002 * aperture, depth - 0.00015) * modelScale
+          }
+          set(joint, at:headCenter + head.act(local), rotation:head)
+          transforms[index[joint]!].scale.y = aperture
+        }
+      } else {
+        set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
+      }
     }
     // The shaft passes through the baked palm landmark, between thumb and
     // curled fingers. The elbow fixes the roll around that shaft.

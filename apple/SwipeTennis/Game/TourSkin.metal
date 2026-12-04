@@ -20,9 +20,55 @@ void tourSkin(realitykit::surface_parameters parameters) {
     surface.set_base_color(skin * (1.0h + flush * half3(0.17h, -0.15h, -0.12h)));
     const half visorShade = half(motion.y) * zones.g;
     surface.set_ambient_occlusion(1.0h - 0.42h * visorShade);
-    surface.set_specular(0.15h * (1.0h - 0.28h * zones.b));
-    surface.set_roughness(0.76h);
+    surface.set_specular(0.20h * (1.0h - 0.28h * zones.b));
+    surface.set_roughness(0.68h);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
     surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.55f)));
+    surface.set_metallic(0.0h);
+}
+
+// Raul's face is painted into the upper panel of his 1536 x 3584 atlas.
+// Work in source pixels to isolate the eyelids, irises and mouth corners.
+[[visible]]
+void raulPortrait(realitykit::surface_parameters parameters) {
+    constexpr sampler linearAtlas(coord::normalized, address::clamp_to_edge,
+                                   filter::linear, mip_filter::linear);
+    const float2 size(1536, 3584);
+    const float2 st = parameters.geometry().uv0();
+    float2 pixel = float2(st.x, 1.0f - st.y) * size;
+    const float4 expression = parameters.uniforms().custom_parameter();
+    const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
+    const float lid = (1.0f - smoothstep(38.0f,69.0f,abs(eye.x)))
+                    * (1.0f - smoothstep(16.0f,46.0f,abs(eye.y)));
+    const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
+    pixel.x -= pupil * expression.w;
+    pixel.y += lid * expression.x * (eye.y < 10.0f ? -30.0f : 18.0f);
+    float2 mouth = pixel - float2(768,514);
+    float corner = 1.0f - smoothstep(0.0f,1.0f,length((abs(mouth)-float2(100,0))/float2(103,67)));
+    pixel.y += corner * 12.0f * (mouth.x < 0 ? expression.y : expression.z);
+    auto surface = parameters.surface();
+    surface.set_base_color(parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb);
+    surface.set_specular(0.18h);
+    surface.set_roughness(0.68h);
+    surface.set_metallic(0.0h);
+}
+
+// Both eye patches use the same atlas scale. A small reflected softbox
+// stays on each iris as its patch follows the gaze and closes with the lid.
+[[visible]]
+void saraEye(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
+                            filter::linear, mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv(st.x, 1.0f - st.y);
+    const half3 pigment = parameters.textures().base_color().sample(atlas, uv).rgb;
+    const float dx = min(abs(st.x - 0.138f), abs(st.x - 0.129f));
+    const float radius = length(float2(dx, st.y - 0.380f));
+    const half glint = half(1.0f - smoothstep(0.001f, 0.005f, radius));
+    auto surface = parameters.surface();
+    surface.set_base_color(pigment);
+    surface.set_emissive_color(half3(0.85h,0.91h,1.0h) * glint);
+    surface.set_roughness(0.19h);
+    surface.set_specular(0.4h);
     surface.set_metallic(0.0h);
 }

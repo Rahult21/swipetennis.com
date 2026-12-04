@@ -3,6 +3,28 @@ import simd
 @testable import TennisCore
 
 final class CourtPresentationTests: XCTestCase {
+  func testLockerIdleKeepsFeetPlantedAndRacketAttachedAcrossTheRoster() {
+    for model in AthleteModel.allCases {
+      var game = PracticeEngine(settings:.init())
+      game.playerModels = AthleteModel.roster(localSide:0, selected:model)
+      var motion = AthleteMotion()
+      let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+      var still = base
+      still.poseForLocker(model:model,closeUp:false,time:nil)
+      XCTAssertEqual(still.blink, 0)
+      for t in [0.0, 1.1, 3.1, 4.7, 10.2] {
+        var pose = base
+        pose.poseForLocker(model:model,closeUp:true,time:t)
+        for foot in [BodyJoint.leftShoe, .rightShoe] {
+          XCTAssertEqual(pose[foot], still[foot])
+        }
+        XCTAssertEqual(simd_distance(pose[.strings],pose[pose.racketHand]), 0.49, accuracy:0.0001)
+        XCTAssertEqual(pose.blink, t == 3.1 ? 1 : 0, accuracy:0.0001)
+        XCTAssertTrue(pose.racketOrientation(at:pose[pose.racketHand]).angle.isFinite)
+      }
+    }
+  }
+
   func testRaulRosterAndSavedMatch() throws {
     let player = AthleteModel.raul
     XCTAssertFalse(player.isWoman)

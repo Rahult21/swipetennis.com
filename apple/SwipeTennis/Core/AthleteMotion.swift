@@ -2186,3 +2186,68 @@ struct WinnerWalk {
     return (pose,position)
   }
 }
+
+extension AthletePose {
+  /// Start from the standing frame every time. Leave the feet planted while
+  /// the weight settles onto one leg, counter-rotating hips and shoulders.
+  mutating func poseForLocker(model: AthleteModel, closeUp: Bool, time: TimeInterval?) {
+    let t = Float((time ?? 0).truncatingRemainder(dividingBy: 3600))
+    let open: Bool
+    let tempo: Float
+    switch model.playStyle {
+    case .shotmaker: (open, tempo) = (model.isWoman, 1.56)
+    case .bigServer, .aggressiveBaseliner: (open, tempo) = (false, 1.78)
+    case .allCourt, .serveAndVolley, .chipAndCharger: (open, tempo) = (true, 1.65)
+    case .grinder, .counterpuncher: (open, tempo) = (false, 1.48)
+    case .pusher, .junkballer: (open, tempo) = (true, 1.32)
+    }
+    let beat = sin(t * tempo)
+    let sway = sin(t * 0.91)
+    let hand: Float = leftHanded ? -1 : 1
+    let shift = hand * ((open ? -0.072 : 0.052) + 0.012 * sway)
+    // Raul's head follows the shirt frame, including in the portrait.
+    let angle: Float = model == .raul ? (closeUp ? -0.18 : -0.12) : (open ? -0.32 : 0.29)
+    let turn = hand * (angle + 0.024 * beat)
+    let pivot = (self[.leftHip] + self[.rightHip]) * 0.5
+    let chest = (self[.leftShoulder] + self[.rightShoulder]) * 0.5
+    for joint in [BodyJoint.leftHip, .rightHip] {
+      let offset = self[joint] - pivot
+      self[joint] = pivot + simd_quatf(angle: -turn * 0.4, axis: [0,1,0]).act(offset)
+        + CourtPoint3D(shift, offset.x * shift, 0)
+    }
+    for joint in [BodyJoint.leftShoulder, .rightShoulder, .leftElbow, .rightElbow,
+                  .leftHand, .grip, .strings, .racketEdge, .head] {
+      let offset = self[joint] - chest
+      self[joint] = chest + simd_quatf(angle: turn, axis: [0,1,0]).act(offset)
+        + CourtPoint3D(shift * 0.55, -offset.x * shift, 0)
+    }
+    let lead: BodyJoint = leftHanded ? .leftShoe : .rightShoe
+    let trail: BodyJoint = leftHanded ? .rightShoe : .leftShoe
+    self[lead].z -= 0.105
+    self[trail].z += 0.075
+    self[trail].x += hand * 0.045
+    let free: BodyJoint = leftHanded ? .grip : .leftHand
+    let elbow: BodyJoint = leftHanded ? .rightElbow : .leftElbow
+    let hip: BodyJoint = leftHanded ? .rightHip : .leftHip
+    if open {
+      self[free] = self[hip] + CourtPoint3D(-hand * 0.094, -0.025, -0.125)
+      self[elbow] = self[hip] + CourtPoint3D(-hand * 0.28, 0.18, 0.09)
+      relaxedFreeArm = 0.75
+      fingerCurl[leftHanded ? 1 : 0] = 0.18
+    } else {
+      self[free] += CourtPoint3D(-hand * 0.01, -0.085, -0.08)
+      self[elbow].x += hand * 0.048
+    }
+    self[racketHand] += CourtPoint3D(hand * 0.05, 0.015 + beat * 0.008, -0.09)
+    let shaft = simd_normalize(CourtPoint3D(hand * (0.54 + sway * 0.035), -0.77, -0.34))
+    self[.strings] = self[racketHand] + shaft * 0.49
+    self[.racketEdge] = self[.strings] + simd_cross(shaft, CourtPoint3D(0.24 * hand,0,1)) * 0.14
+    recoveryBreath = 0.38 + 0.32 * beat
+    let glance = max(0, sin(1.15 * t) - 0.72) * 0.32
+    gaze = [(closeUp ? 0.19 : 0.05) + glance + turn * 0.22, 0.006 + beat * 0.014]
+    eyeTarget = [(closeUp ? 0.18 : 0) + glance, 0.015]
+    smile = (open ? SIMD2<Float>(0.84,0.71) : SIMD2<Float>(0.56,0.72)) + SIMD2(repeating:0.07 * beat)
+    let phase = t.truncatingRemainder(dividingBy: open ? 4.7 : 5.3)
+    blink = max(0, 1 - abs(phase - 3.1) / 0.115)
+  }
+}

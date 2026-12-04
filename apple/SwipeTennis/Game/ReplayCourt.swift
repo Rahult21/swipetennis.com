@@ -230,20 +230,25 @@ enum ReplayAngle: String, CaseIterable {
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
     if studio {
-      sun.light.intensity = 2050
-      sun.light.color = UIColor(white:1,alpha:1)
+      sun.light.intensity = 2450
+      sun.light.color = UIColor(red:1,green:0.93,blue:0.84,alpha:1)
     }
-    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-0.4,5.7,16.2] : lightPosition, relativeTo: nil)
+    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-2.8,6.8,18.2] : lightPosition, relativeTo: nil)
     court.addChild(sun)
     if studio {
       court.addChild(scenery)
-      box([4,-0.055,24],[14,0.1,12],UIColor(red:0.18,green:0.28,blue:0.28,alpha:1))
       environment.background = .color(UIColor(red:0.70,green:0.78,blue:0.77,alpha:1))
       let fill = DirectionalLight()
-      fill.light.intensity = 810
-      fill.light.color = UIColor(red:1,green:0.97,blue:0.98,alpha:1)
+      fill.light.intensity = 460
+      fill.light.color = UIColor(red:0.74,green:0.86,blue:1,alpha:1)
       fill.look(at:[4,1,24],from:[8,2.8,18.6],relativeTo:nil)
       court.addChild(fill)
+      let rim = DirectionalLight()
+      rim.light.color = UIColor(red:1,green:0.84,blue:0.62,alpha:1)
+      rim.light.intensity = 2350
+      rim.look(at:[4,1,24],from:[9,5,31],relativeTo:nil)
+      court.addChild(rim)
+      environment.lighting.intensityExponent = -0.35
       players[1].root.isEnabled = false
     } else {
       audience = GrandstandAudience(night:selected == .night)
@@ -320,7 +325,7 @@ enum ReplayAngle: String, CaseIterable {
     }
   }
 
-  private static func hasCourtPixels(_ frame: CGImage) -> Bool {
+  static func hasCourtPixels(_ frame: CGImage) -> Bool {
     var pixels = [UInt8](repeating: 0, count: 12*12*4)
     return pixels.withUnsafeMutableBytes { buffer in
       guard let context = CGContext(data: buffer.baseAddress, width: 12, height: 12, bitsPerComponent: 8,
@@ -786,29 +791,32 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func portraitCamera(azimuth: Float, closeUp: Bool = false) {
-    portraitBackdrop?.isEnabled = closeUp
-    if closeUp, let eyes = players[0].eyeCenter {
-      if portraitBackdrop == nil {
-        if Self.portraitCourtMap == nil, let image = UIImage(named:"PortraitCourt")?.cgImage {
-          Self.portraitCourtMap = try? TextureResource.generate(from:image,options:.init(semantic:.color))
-        }
-        if let map = Self.portraitCourtMap {
-          var material = UnlitMaterial()
-          material.color = .init(tint:.white,texture:.init(map))
-          let plate = ModelEntity(mesh:.generatePlane(width:4.5,height:3),materials:[material])
-          plate.position = [0,0,-5]
-          camera.addChild(plate)
-          portraitBackdrop = plate
-        }
+    // Keep the outdoor plate behind the athlete as the camera orbits.
+    if portraitBackdrop == nil {
+      if Self.portraitCourtMap == nil, let image = UIImage(named:"PortraitCourt")?.cgImage {
+        Self.portraitCourtMap = try? TextureResource.generate(from:image,options:.init(semantic:.color))
       }
+      if let map = Self.portraitCourtMap {
+        var material = UnlitMaterial()
+        material.color = .init(tint:.white,texture:.init(map))
+        let plate = ModelEntity(mesh:.generatePlane(width:1.5,height:1),materials:[material])
+        camera.addChild(plate)
+        portraitBackdrop = plate
+      }
+    }
+    let aspect = Float(bounds.width / max(1, bounds.height))
+    let size: Float = closeUp ? 2.2 : max(4.2, 2.12 * aspect)
+    portraitBackdrop?.scale = .init(repeating:size)
+    portraitBackdrop?.position = [0,closeUp ? 0 : -0.05,-5]
+    if closeUp, let eyes = players[0].eyeCenter {
       let target = eyes + CourtPoint3D(0,-0.025,0)
       camera.camera.fieldOfViewInDegrees = 18
       camera.look(at:target,from:target+[1.31*sin(azimuth),0.036,-1.31*cos(azimuth)],relativeTo:nil)
       return
     }
     camera.camera.fieldOfViewInDegrees = 35
-    let target = CourtPoint3D(4.115, 0.98, 24.6)
-    let eye = target + CourtPoint3D(3.42 * sin(azimuth), 0.26, -3.42 * cos(azimuth))
+    let target = CourtPoint3D(4.115, 0.965, 24.6)
+    let eye = target + CourtPoint3D(3.38 * sin(azimuth), -0.09, -3.38 * cos(azimuth))
     camera.look(at:target,from:eye,relativeTo:nil)
   }
 

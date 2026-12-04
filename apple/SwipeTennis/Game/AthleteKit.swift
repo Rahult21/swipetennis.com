@@ -196,10 +196,6 @@ struct LockerRoom: View {
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.scenePhase) private var phase
-  @State private var previewStart = Date.now
-  @State private var portrait: UIImage?
   @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
@@ -227,18 +223,9 @@ struct LockerRoom: View {
   @ViewBuilder private func preview(_ selection: [String]) -> some View {
     if visible {
       let face = angle == .face
-      let moving = face && !reduceMotion && phase == .active
-      let cameraAngle: Float = face ? 0.34 : angle.radians + orbit + Float(drag) * 0.012
-      TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
-        let windTime: TimeInterval? = moving ? context.date.timeIntervalSince(previewStart) : nil
-        KitPreview(azimuth: cameraAngle, closeUp: face, windTime: windTime) { image in
-          if face { portrait = image }
-          if renderedKit != selection { renderedKit = selection }
-        }
-      }.overlay {
-        if face, renderedKit == selection, let portrait {
-          Image(uiImage: portrait).resizable().scaledToFit().accessibilityHidden(true)
-        }
+      let cameraAngle: Float = face ? 0.18 : angle.radians + orbit + Float(drag) * 0.012
+      LockerPortrait(face:face, cameraAngle:cameraAngle) {
+        renderedKit = selection
       }
     } else { Color.clear }
   }
@@ -282,7 +269,7 @@ struct LockerRoom: View {
         preview(selection)
           .id(selection)
           .frame(maxWidth:angle == .face ? 250 : .infinity)
-          .frame(height:angle == .face ? 250 : 220)
+          .frame(height:250)
           .frame(maxWidth:.infinity)
           .overlay {
             Rectangle().fill(.clear).contentShape(Rectangle())
@@ -389,6 +376,38 @@ struct LockerRoom: View {
       }
       .navigationDestination(isPresented:$showingStudio) { StrokeStudioView() }
       .onAppear { visible = true }
-      .onDisappear { visible = false; renderedKit = nil; portrait = nil }
+      .onDisappear { visible = false; renderedKit = nil }
+  }
+}
+
+// Limit frame updates to the image. The surrounding Form and its menus
+// should only be notified when a newly selected kit is ready to display.
+private struct LockerPortrait: View {
+  let face: Bool
+  let cameraAngle: Float
+  let ready: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var phase
+  @State private var previewStart = Date.now
+  @State private var portrait: UIImage?
+  @State private var inView = true
+
+  var body: some View {
+    let moving = !reduceMotion && phase == .active && inView
+    TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
+      let windTime = moving ? context.date.timeIntervalSince(previewStart) : nil
+      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime) { image in
+        if portrait == nil { ready() }
+        portrait = image
+      }
+    }
+    .overlay {
+      if let portrait {
+        Image(uiImage:portrait).resizable().scaledToFit().accessibilityHidden(true)
+      }
+    }
+    .onGeometryChange(for: Bool.self) { geometry in
+      geometry.frame(in:.global).minY >= 128
+    } action: { inView = $0 }
   }
 }

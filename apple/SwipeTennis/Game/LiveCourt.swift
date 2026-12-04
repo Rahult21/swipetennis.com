@@ -53,15 +53,19 @@ struct KitPreview: UIViewRepresentable {
 
   final class Coordinator {
     var base: RallyFrame?
+    var model = AthleteModel.defaultSelection
     var windTime: TimeInterval?
+    var capturedAngle: Float?
     var rendered = false
     var takingSnapshot = false
   }
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   func makeUIView(context: Context) -> CourtReplayView {
-    let models = previewKit.map { AthleteModel.roster(localSide: 0, selected: $0.model) }
+    let selected = previewKit?.model ?? AthleteKit.current(side:0,localSide:0).model
+    let models = AthleteModel.roster(localSide:0, selected:selected)
     let view = CourtReplayView(surface: .grass, studio: true, models: models, previewKit: previewKit)
+    context.coordinator.model = selected
     var game = PracticeEngine(settings: .init())
     game.playerModels = models
     game.players[0].pos = Vec(x:4.115,y:24.6)
@@ -73,13 +77,13 @@ struct KitPreview: UIViewRepresentable {
       pose.jawOpen = 0
       pose.lipRound = 0
       pose.focus = 0
-      pose.smile = SIMD2(repeating:0.30)
-      pose.gaze = closeUp ? [0.12,0.035] : .zero
+      pose.contactWeight = 0
       context.coordinator.base = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
       updatePose(view, in: context.coordinator)
     }
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
     let holder = context.coordinator
+    holder.capturedAngle = azimuth
     view.whenFrameIsReady { [weak holder] image in
       holder?.rendered = true
       ready(image)
@@ -94,15 +98,16 @@ struct KitPreview: UIViewRepresentable {
     // Posing the studio resets the replay camera. Frame the close-up
     // after updating the rig so each captured wind phase uses the same view.
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
-    guard moved, closeUp, holder.rendered, !holder.takingSnapshot else { return }
+    guard moved || holder.capturedAngle != azimuth, holder.rendered, !holder.takingSnapshot else { return }
+    holder.capturedAngle = azimuth
     holder.takingSnapshot = true
-    // The Face card uses the studio's drawable image, including on
+    // The locker uses the studio's drawable image, including on
     // platforms that cannot composite the live Metal surface into a Form.
     view.snapshot(saveToHDR: false) { [weak holder] image in
       Task { @MainActor in
         guard let holder else { return }
         holder.takingSnapshot = false
-        if let image { ready(image) }
+        if let image, let frame = image.cgImage, CourtReplayView.hasCourtPixels(frame) { ready(image) }
       }
     }
   }
@@ -110,6 +115,7 @@ struct KitPreview: UIViewRepresentable {
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
     guard let base = holder.base else { return }
     var pose = base.near
+    pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime)
     if let windTime {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }

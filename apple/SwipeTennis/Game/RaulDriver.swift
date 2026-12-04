@@ -1,6 +1,7 @@
 import Foundation
 import RealityKit
 import simd
+import Metal
 
 private typealias V3 = SIMD3<Float>
 private typealias Q = simd_quatf
@@ -14,6 +15,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   var measure: ((Float, Float, SIMD3<Float>, Float) -> Void)?
   private var nodes = [ModelEntity]()
+  private static let portraitShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named: "raulPortrait", in: $0) }
+  private var faces: [(ModelEntity, Int)] = []
+  private var expression = SIMD4<Float>.zero
   private var indices = [[Int]]()
   private let names = [
     "root", "pelvis", "spine", "chest", "neck", "head", "clavicleR", "upperArmR", "forearmR",
@@ -35,6 +41,16 @@ private func basis(_ x: V3, _ y: V3) -> Q {
           return
         }
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
+        if let shader = Self.portraitShader, var component = model.model {
+          for (slot, material) in component.materials.enumerated() {
+            guard let base = material as? PhysicallyBasedMaterial, base.baseColor.texture != nil,
+                  var face = try? CustomMaterial(from: base, surfaceShader: shader) else { continue }
+            face.custom.value = .zero
+            component.materials[slot] = face
+            faces.append((model, slot))
+          }
+          model.model = component
+        }
         nodes.append(model)
         indices.append(ids)
       }
@@ -46,6 +62,18 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 
   // Retarget the shared match solver to Raul's independent, root-relative joints.
   func apply(_ p: AthletePose, legs: [SolvedLeg], showRacket: Bool = true) {
+    let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
+    let next = (SIMD4(p.blink, p.smile.x, p.smile.y, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
+    if next != expression {
+      for (node, slot) in faces {
+        guard var component = node.model,
+              var face = component.materials[slot] as? CustomMaterial else { continue }
+        face.custom.value = next
+        component.materials[slot] = face
+        node.model = component
+      }
+      expression = next
+    }
     let original = (p[.rightHip] + p[.leftHip]) * 0.5
     let hip = (legs[0].hip + legs[1].hip) * 0.5
     let shift = hip - original
