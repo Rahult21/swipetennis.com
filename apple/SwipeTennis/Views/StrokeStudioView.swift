@@ -228,6 +228,9 @@ private struct StudioCourt: UIViewRepresentable {
     func configure(_ control: StudioCourt, view: CourtReplayView) {
       self.view = view
       if wasExporting { lastTime = -1; wasExporting = false }
+      // SwiftUI can deliver the new picker selection before the matching
+      // recording. Do not frame the previous run as a stationary forehand.
+      guard control.clip.stroke == control.stroke else { return }
       if stroke != control.stroke {
         clip = control.clip; stroke = control.stroke; lastTime = -1
         if let impact = control.clip.frame(control.clip.contactTime) {

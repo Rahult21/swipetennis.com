@@ -1201,9 +1201,11 @@ import UIKit
       let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * (wearsSkort ? 1 : 0.16)
       let flutter = simd_quatf(from:downLeg,to:simd_normalize(downLeg+drift/0.22))
       // The skirt opens around a lifted thigh without twisting with the
-      // patella. Close-fitting shorts follow the whole thigh rotation.
+      // patella. The men's panels follow Raul's 90% thigh rotation,
+      // with the waistband held by the pelvis in the mesh weights.
       let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-anchor(thigh))),to:downLeg)*hips
-      let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : femur
+      let shorts = woman ? femur : simd_slerp(hips,femur,0.90)
+      let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : shorts
       set(right ? .hemR : .hemL,at:h,rotation:flutter*fabric)
       set(shin,at:k,rotation:tibia)
       setBendArc(right ? (.hipCapInnerR,.hipCapR,.hipCapOuterR) : (.hipCapInnerL,.hipCapL,.hipCapOuterL),

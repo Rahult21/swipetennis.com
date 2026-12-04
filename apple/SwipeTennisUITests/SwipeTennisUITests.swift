@@ -1081,6 +1081,39 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testMensShortsThroughRunAndPlant() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES","-kitBottomColor","White","-kitShirt","Polo"]
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    for name in ["Man","Nico","MidnightBlue"] {
+      let player = app.scrollViews["menRoster"].buttons[name]
+      XCTAssertTrue(player.waitForExistence(timeout:10))
+      player.tap()
+      XCTAssertTrue(player.isSelected)
+      app.buttons["strokeStudio"].tap()
+      let court = app.descendants(matching:.any)["motionStudioCourt"].firstMatch
+      func rendered(_ key:String) {
+        let frame = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@",key),object:court)
+        XCTAssertEqual(XCTWaiter.wait(for:[frame],timeout:30),.completed,key)
+      }
+      rendered("Ready")
+      for (stroke,angle,phase) in [("Run","Front","Load"),("Run","Back","Contact"),
+                                   ("Forehand","Back","Load"),("Volley","Side","Contact")] {
+        app.buttons[stroke].tap()
+        app.buttons[angle].tap()
+        app.buttons[phase].tap()
+        rendered([stroke,angle,phase].joined(separator:"-"))
+        let picture = XCTAttachment(screenshot:court.screenshot())
+        picture.name = [name,stroke,angle,phase].joined(separator:" ")
+        picture.lifetime = .keepAlways
+        add(picture)
+      }
+      app.navigationBars.buttons.element(boundBy:0).tap()
+    }
+  }
+
   func testStudioCanRepeatServeAndFreezeTheLanding() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","Man","-kitColor","Chalk",

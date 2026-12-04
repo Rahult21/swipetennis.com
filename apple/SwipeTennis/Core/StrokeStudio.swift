@@ -17,6 +17,7 @@ enum StudioStroke: String, CaseIterable {
 }
 
 struct StrokeStudioClip {
+  let stroke: StudioStroke
   let recording: PointReplay
   let start, impact, end: Double
   var duration: Double { end-start }
@@ -24,6 +25,7 @@ struct StrokeStudioClip {
   func frame(_ time: Double) -> RallyFrame? { recording.frame(at:start+clamp(time,0,duration)) }
 
   init?(_ stroke: StudioStroke) {
+    self.stroke = stroke
     var game: PracticeEngine
     if stroke == .serve {
       game = TrainingFeed.serve(.wide,surface:.hard)
