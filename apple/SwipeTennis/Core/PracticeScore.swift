@@ -166,3 +166,86 @@ struct CourtScoreCall: Equatable {
     return words.indices.contains(count) ? words[count] : String(count)
   }
 }
+
+/// All score tokens resolve to the same bundled umpire. Even a win-by-two
+/// tiebreak that exceeds the recorded numbers never enters system speech.
+enum ScoreAudio {
+  private static let units = ["zero", "one", "two", "three", "four", "five",
+                              "six", "seven", "eight", "nine", "ten"]
+  private static let scales = ["", "thousand", "million", "billion", "trillion",
+                               "quadrillion", "quintillion"]
+
+  static func number(_ value: Int) -> [String] {
+    if value == 0 { return ["umpire-love"] }
+    var remaining = value, group = 0
+    var result = [String]()
+    while remaining > 0 {
+      var n = remaining % 1000
+      var part = [String]()
+      if n >= 100 {
+        part += ["Count-" + units[n / 100], "Count-hundred"]
+        n %= 100
+      }
+      if n >= 20 {
+        part.append("Count-\(n / 10 * 10)")
+        n %= 10
+      }
+      if n > 0 { part.append("Count-" + (n <= 10 ? units[n] : String(n))) }
+      if group > 0 && !part.isEmpty { part.append("Count-" + scales[group]) }
+      result = part + result
+      remaining /= 1000
+      group += 1
+    }
+    return result
+  }
+
+  static func word(_ word: String) -> [String] {
+    switch word {
+    case "fifteen": return ["Count-15"]
+    case "thirty": return ["Count-30"]
+    case "forty": return ["Count-40"]
+    case "love", "advantage": return ["umpire-" + word]
+    default: return number(Int(word) ?? units.firstIndex(of:word) ?? 0)
+    }
+  }
+
+  static func player(_ side: Int) -> String { side == 0 ? "umpire-player-one" : "umpire-player-two" }
+
+  static func score(_ call: CourtScoreCall) -> [String] {
+    let prefix = call.gameScore ? ["umpire-games"] : []
+    if let recording = call.recording { return prefix + [recording.rawValue] }
+    if call.deuce { return ["umpire-deuce"] }
+    if let side = call.words.firstIndex(of:"advantage") {
+      return [side == call.server ? "umpire-advantage-server" : "umpire-advantage-receiver"]
+    }
+    let first = call.words[call.server], second = call.words[1-call.server]
+    if call.numeric {
+      return prefix + word(first) + (first == second ? ["umpire-all"] : word(second))
+    }
+    return ["umpire-\(first)-\(first == second ? "all" : second)"]
+  }
+
+  static func manual(_ match: TennisMatch) -> [String] {
+    if let winner = match.winner { return [player(winner), "umpire-won-match"] }
+    if let tie = match.tiebreak {
+      let a = tie.points[0], b = tie.points[1]
+      let score = number(a) + (a == b ? ["umpire-all"] : number(b))
+      return score + (tie.isMatch ? ["umpire-match-tiebreak"] : match.pointOpportunity.map {
+        [player($0.side), "umpire-" + $0.call]
+      } ?? ["umpire-set-tiebreak"])
+    }
+    let p = match.points
+    if p[0] == p[1] && p[0] >= 3 { return ["umpire-deuce"] }
+    let score: [String]
+    if p[0] >= 3 && p[1] >= 3 {
+      let leader = p[0] > p[1] ? 0 : 1
+      score = [leader == match.server ? "umpire-advantage-server" : "umpire-advantage-receiver"]
+    } else {
+      let words = ["love","fifteen","thirty","forty"]
+      score = ["umpire-\(words[p[0]])-\(p[0] == p[1] ? "all" : words[p[1]])"]
+    }
+    if let next = match.pointOpportunity { return score + [player(next.side), "umpire-" + next.call] }
+    return score + ["umpire-set"] + number(match.sets.count+1)
+      + [match.serveAttempt == 1 ? "umpire-first-serve" : "umpire-second-serve"]
+  }
+}

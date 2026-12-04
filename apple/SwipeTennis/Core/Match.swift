@@ -88,9 +88,7 @@ struct TennisMatch: Codable, Identifiable {
     }
     return ["0", "15", "30", "40"][min(3, points[player])]
   }
-  var situation: String {
-    if let winner { return "\(players[winner].name) won the match" }
-    if tiebreak?.isMatch == true { return "10-point match tiebreak · win by two" }
+  var pointOpportunity: (side: Int, call: String)? {
     for p in 0...1 {
       var next = self
       next.advance(p)
@@ -100,7 +98,16 @@ struct TennisMatch: Codable, Identifiable {
         : next.sets.count > sets.count
           ? "SET POINT"
           : next.games[p] > games[p] ? (p == server ? "GAME POINT" : "BREAK POINT") : ""
-      if !label.isEmpty { return "\(players[p].name) · \(label)" }
+      if !label.isEmpty { return (p, label.lowercased().replacingOccurrences(of:" ",with:"-")) }
+    }
+    return nil
+  }
+  var situation: String {
+    if let winner { return "\(players[winner].name) won the match" }
+    if tiebreak?.isMatch == true { return "10-point match tiebreak · win by two" }
+    if let next = pointOpportunity {
+      let label = next.call.replacingOccurrences(of:"-",with:" ").uppercased()
+      return "\(players[next.side].name) · \(label)"
     }
     return points[0] == points[1] && points[0] >= 3
       ? "Deuce"

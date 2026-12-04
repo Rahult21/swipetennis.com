@@ -187,7 +187,7 @@ struct LiveMatchView: View {
         }
       }
       .onChange(of: match.log.count) { _, _ in
-        Immersion.shared.point("\(match.pointLabel(0)), \(match.pointLabel(1)). \(match.situation)")
+        Immersion.shared.point(match)
       }
   }
   private var manual: some View {

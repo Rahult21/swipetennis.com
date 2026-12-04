@@ -6,6 +6,7 @@ struct NamePronunciationView: View {
   @Environment(\.scenePhase) private var scenePhase
   @ObservedObject private var media = LocalPlayerMedia.shared
   @StateObject private var recording = PronunciationRecorder()
+  @AppStorage("usePersonalScoreRecording") private var usePersonalRecording = false
   @State private var confirmRemoval = false
 
   var body: some View {
@@ -23,6 +24,7 @@ struct NamePronunciationView: View {
         .disabled(recording.requesting)
         .accessibilityIdentifier("recordPronunciation")
         if let url = media.nameRecording {
+          Toggle("Include my recording in score calls", isOn:$usePersonalRecording)
           Button(recording.isPlaying ? "Stop Preview" : "Play Recording", systemImage: recording.isPlaying ? "stop.fill" : "play.fill") {
             recording.preview(url)
           }.disabled(recording.isRecording).accessibilityIdentifier("playPronunciation")
@@ -30,7 +32,7 @@ struct NamePronunciationView: View {
             .disabled(recording.isRecording)
         }
       } footer: {
-        Text("Say your name once. Your recording is used in match score calls and stays on this iPhone.")
+        Text("The umpire calls scores in one voice. Turn on your recording to hear your own voice for your name. The recording stays on this iPhone.")
       }
       if let error = recording.error {
         Text(error).foregroundStyle(.red)

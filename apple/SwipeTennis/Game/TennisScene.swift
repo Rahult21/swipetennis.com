@@ -705,7 +705,7 @@ import SwiftUI
   private func announcePointIfVisible(_ game: PracticeEngine) {
     guard game.showsPointResult, announcedPoint != game.feedback.id else { return }
     announcedPoint = game.feedback.id
-    if !spectating { Immersion.shared.point(game.scoreAnnouncement, announce: false) }
+    if !spectating { Immersion.shared.point() }
     if announcesScores { Immersion.shared.announceScore(game, localSide: controlledSide ?? 0) }
   }
 

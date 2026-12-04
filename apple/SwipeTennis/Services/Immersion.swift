@@ -10,7 +10,6 @@ import UIKit
   private let playback = CourtFeedbackPlayback()
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var hapticEngine: CHHapticEngine?
-  private var speech: AVSpeechSynthesizer?
   private var greetingPlayer: AVAudioPlayer?
   private let scoreVoice = CourtScoreVoice()
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
@@ -151,23 +150,19 @@ import UIKit
     playback.queue.async { [playback] in playback.updateOvation(at:seconds,playing:playing,volume:level,longRally:longRally) }
   }
 
-  func point(_ text: String, announce: Bool = true) {
+  func point(_ match: TennisMatch? = nil) {
     if hapticsEnabled { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    if announce && UserDefaults.standard.bool(forKey: "voice") {
-      let speech = self.speech ?? AVSpeechSynthesizer()
-      self.speech = speech
-      speech.stopSpeaking(at: .immediate)
-      let utterance = AVSpeechUtterance(string: text)
-      utterance.rate = 0.48
-      speech.speak(utterance)
+    if let match, UserDefaults.standard.bool(forKey: "voice") {
+      scoreVoice.play(ScoreAudio.manual(match), volume: 1)
     }
   }
   var scoreVoiceEnabled: Bool { UserDefaults.standard.object(forKey: "matchScoreVoice") as? Bool ?? true }
 
   func announceScore(_ game: PracticeEngine, localSide: Int) {
     guard soundEnabled, volume > 0, scoreVoiceEnabled else { return }
-    scoreVoice.announce(CourtScoreCall(game.scoring), names: [game.name(0), game.name(1)],
-                        localSide: localSide, recording: LocalPlayerMedia.shared.nameRecording, volume: volume)
+    let recording = UserDefaults.standard.bool(forKey:"usePersonalScoreRecording")
+      ? LocalPlayerMedia.shared.nameRecording : nil
+    scoreVoice.announce(CourtScoreCall(game.scoring), localSide:localSide, recording:recording, volume:volume)
   }
 
   func speakGreeting(_ line: MatchHandshake.Greeting, player: AthleteModel, offset: TimeInterval) {
@@ -209,7 +204,6 @@ import UIKit
   }
   func stop() {
     finishRally()
-    speech?.stopSpeaking(at:.immediate)
     scoreVoice.stop()
     stopGreeting()
     lastOvation = nil
