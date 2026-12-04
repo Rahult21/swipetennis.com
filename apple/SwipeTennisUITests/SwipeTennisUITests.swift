@@ -1547,6 +1547,47 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(play.label.contains("Resume"))
   }
 
+  func testAntonsWritingWristStaysVisibleOnCourt() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-athleteModel","Anton","-kitBottomColor","White"]
+    app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
+
+    for (time,phase) in [("3.25","Lowering the marker"),("6.1","Resting after the toss")] {
+      app.launchEnvironment["SWIPETENNIS_TEST_AUTOGRAPH_TIME"] = time
+      launchReady(app)
+      let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+      XCTAssertTrue(hero.waitForExistence(timeout:15))
+      XCTAssertEqual(hero.label,"Player signing a tennis ball")
+      // The writing wrist lies directly below the white wristband. When
+      // it intersects the white shorts, this patch contains no skin.
+      let visible = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in
+        guard let frame = app.screenshot().image.cgImage,
+              let crop = frame.cropping(to:CGRect(x:0.357*CGFloat(frame.width),y:0.441*CGFloat(frame.height),
+                                                  width:0.028*CGFloat(frame.width),height:0.011*CGFloat(frame.height)))
+        else { return false }
+        let size = 32
+        var rgba = [UInt8](repeating:0,count:size*size*4)
+        return rgba.withUnsafeMutableBytes { bytes in
+          guard let rgb = CGColorSpace(name:CGColorSpace.sRGB),
+                let bitmap = CGContext(data:bytes.baseAddress,width:size,height:size,
+                                       bitsPerComponent:8,bytesPerRow:size*4,space:rgb,
+                                       bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+          bitmap.draw(crop,in:CGRect(x:0,y:0,width:size,height:size))
+          var skin = 0
+          for i in stride(from:0,to:bytes.count,by:4) {
+            let r = Int(bytes[i]), g = Int(bytes[i+1]), b = Int(bytes[i+2])
+            if r > 110 && (22...105).contains(r-g) && r-b > 42 && g-b > 10 { skin += 1 }
+          }
+          return skin > size*size/6
+        }
+      },object:app)
+      XCTAssertEqual(XCTWaiter.wait(for:[visible],timeout:15),.completed,phase)
+      captureCareer("Anton · " + phase,app)
+      app.terminate()
+    }
+  }
+
   func testLobbyPropGrips() {
     let app = XCUIApplication()
     for player in ["Raul","Sara","Remy"] {

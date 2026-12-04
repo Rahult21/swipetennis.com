@@ -30,7 +30,9 @@ private struct Autograph {
     let hips = CourtPoint3D(0.014*load,0.934-0.022*load,0)
     let chest = hips+CourtPoint3D(-0.008*load,0.496+0.003*cos(t*2 * .pi/7.2),-0.034)
     let ballHand = chest+CourtPoint3D(-0.155+0.100*lift,-0.46+0.26*lift+0.44*toss,-0.105-0.17*lift-0.33*toss)
-    let writingRest = chest+CourtPoint3D(0.245,-0.556,-0.056)
+    // Leave a clear path past the widest part of the shorts. The
+    // fitted wrist sits behind the palm, so the marker also needs depth.
+    let writingRest = chest+CourtPoint3D(0.334,-0.545,-0.139)
     let writingTarget = ballHand+CourtPoint3D(0.079,0.072,-0.031)+Self.inkPoint(signature)
     let writingHand = writingRest+(writingTarget-writingRest)*contact
     let leg = LimbGeometry(upper:0.465,lower:0.445)
@@ -54,7 +56,10 @@ private struct Autograph {
     pose[.racketEdge] = pose[.strings]+[0.06,-0.075,0.092]
     pose.fingerCurl = [0.67-0.51*toss,0.78]
     pose.supportGrip = contact
-    LobbyPose.relaxFreeArm(&pose, weight:(1-lift)*(1-toss), sway:sin(t*2 * .pi/7.2))
+    let resting = (1-lift)*(1-toss)
+    LobbyPose.relaxFreeArm(&pose, weight:resting, sway:sin(t*2 * .pi/7.2))
+    pose[.leftElbow] += [-0.017,0,-0.008]*resting
+    pose[.leftHand] += [-0.044,0,-0.028]*resting
     pose.contactWeight = contact
     pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
@@ -399,7 +404,17 @@ struct MatchdayPlayer: UIViewRepresentable {
 
     private func drawPose(at time: Double, moving: Bool) {
       let clipTime = moving ? moveTime : move.stillTime
-      if move == .autograph { drawAutograph(time:clipTime,moving:moving); return }
+      if move == .autograph {
+        #if targetEnvironment(simulator)
+        if let value = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_AUTOGRAPH_TIME"],
+           let frame = Double(value), (0..<move.duration).contains(frame) {
+          drawAutograph(time:frame,moving:false)
+          return
+        }
+        #endif
+        drawAutograph(time:clipTime,moving:moving)
+        return
+      }
 
       marker.isEnabled = false
       microphone.isEnabled = move == .interview
