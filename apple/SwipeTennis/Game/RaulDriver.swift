@@ -28,7 +28,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     "curl20", "curl21", "curl22", "curl30", "curl31", "curl32", "opposition",
   ]
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  init?() {
+  init?(kit: AthleteKit) {
     guard let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
       let asset = try? Entity.load(contentsOf: url)
     else { return nil }
@@ -42,13 +42,36 @@ private func basis(_ x: V3, _ y: V3) -> Q {
           return
         }
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
-        if let shader = Self.portraitShader, var component = model.model {
+        if var component = model.model {
+          let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
           for (slot, material) in component.materials.enumerated() {
-            guard let base = material as? PhysicallyBasedMaterial, base.baseColor.texture != nil,
-                  var face = try? CustomMaterial(from: base, surfaceShader: shader) else { continue }
-            face.custom.value = .zero
-            component.materials[slot] = face
-            faces.append((model, slot))
+            guard var base = material as? PhysicallyBasedMaterial else { continue }
+            let label: String
+            if #available(iOS 18.0, *), let name = material.name { label = name }
+            else { label = slot < parts.count ? parts[slot] : model.name }
+            if AnatomicalAthlete.accessorySurfaces.contains(label) {
+              component.materials[slot] = AnatomicalAthlete.material(label,kit:kit)
+              continue
+            }
+            let part = label.split(separator:"_").first.map(String.init) ?? label
+            if part == "Wristbands", kit.accessories.terryWristbands {
+              component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
+              continue
+            }
+            if kit.color != .navy, ["Jersey","Crew","Sleeves","ShoulderPiping","FlankPiping","Hem","Cuffs"].contains(part) {
+              component.materials[slot] = AnatomicalAthlete.material("Shirt",kit:kit)
+              continue
+            }
+            if kit.skinTone != .honey, ["Head","Neck","Ears","EarInset","Helix","Arms","Palms","Fingers","Thumbs","Legs"].contains(part) {
+              base.baseColor.tint = kit.skinTone.pigment
+            }
+            component.materials[slot] = base
+            if let shader = Self.portraitShader, base.baseColor.texture != nil,
+               var face = try? CustomMaterial(from:base,surfaceShader:shader) {
+              face.custom.value = .zero
+              component.materials[slot] = face
+              faces.append((model,slot))
+            }
           }
           model.model = component
         }

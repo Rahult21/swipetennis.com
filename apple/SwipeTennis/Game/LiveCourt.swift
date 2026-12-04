@@ -12,7 +12,7 @@ struct LiveCourt: UIViewRepresentable {
     let stadium: CourtReplayView
     let controls = SKView()
     init(scene: TennisScene) {
-      stadium = CourtReplayView(surface:scene.engine.settings.surface,venue:scene.engine.settings.matchVenue,localSide:scene.spectating ? -1 : scene.perspectiveSide,models:scene.engine.playerModels)
+      stadium = CourtReplayView(surface:scene.engine.settings.surface,venue:scene.engine.settings.matchVenue,localSide:scene.spectating ? -1 : scene.perspectiveSide,models:scene.engine.playerModels,matchAppearance:scene.engine.avatarAppearance)
       super.init(frame:.zero)
       addSubview(stadium); addSubview(controls)
       controls.allowsTransparency = true

@@ -277,6 +277,12 @@ import UIKit
         if name == "Shoe" { shoeIndex = i }
         // Sara's UV atlas is embedded with the mesh, including her clothing.
         if kit.model == .sara {
+          if Self.accessorySurfaces.contains(name) { return Self.material(name,kit:kit) }
+          if name == "Wristband" {
+            var band = Self.material(name,kit:kit)
+            if !kit.accessories.terryWristbands { Self.hide(&band) }
+            return band
+          }
           guard var pbr = material as? PhysicallyBasedMaterial else { return material }
           switch name {
           case "Eye", "SaraEye":
@@ -289,10 +295,12 @@ import UIKit
             pbr.roughness = .init(floatLiteral:0.52)
             pbr.specular = .init(floatLiteral:0.32)
           case "Fabric", "SaraFabric":
+            if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
             if let weave = Self.texture("TourWeaveNormal.png") { pbr.normal = .init(texture:weave) }
             pbr.roughness = .init(floatLiteral:0.79)
             pbr.specular = .init(floatLiteral:0.24)
           case "Skin", "SaraSkin":
+            if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
             if let shader = Self.saraSkinShader, pbr.baseColor.texture != nil,
                let skin = try? CustomMaterial(from:pbr,surfaceShader:shader) { return skin }
             pbr.roughness = .init(floatLiteral:0.64)
@@ -312,7 +320,7 @@ import UIKit
               let zones = Self.texture(kit.model.meshName+"SkinZones.png"),
               var skin = try? CustomMaterial(from:base,surfaceShader:shader) else { return base }
         skin.custom.texture = .init(zones)
-        skin.custom.value = [0,kit.prop == .visor ? 1 : 0,0,0]
+        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,0,0]
         skinSlots.append(i)
         return skin
       }
@@ -376,26 +384,20 @@ import UIKit
     }
   }
 
-  private static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
+  static let accessorySurfaces: Set<String> = ["SatinBow","Headband","Visor","TennisJewelry","VarsityCrew","VarsityKnee"]
+
+  static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
     let body = kit.model.isWoman ? "Woman" : "Man"
     var mat = PhysicallyBasedMaterial()
     mat.roughness = .init(floatLiteral:0.8)
     var color = UIColor.white
     var image: String?
     var hidden = false
-    let surface = name == "Wristband" && kit.wristband == .none ? "Skin" : name
+    let surface = name == "Wristband" && kit.wristband == .none && !kit.accessories.terryWristbands ? "Skin" : name
     switch surface {
     case "Skin","TankSkin","CrewSkin","HairRoots":
       hidden = (name == "TankSkin" && kit.shirt != .sleeveless) || (name == "CrewSkin" && kit.shirt == .sleeveless)
-      let tones: [SkinTone:UIColor] = [.porcelain:.white,
-        .honey:UIColor(red:0.91,green:0.81,blue:0.72,alpha:1),
-        .bronze:UIColor(red:0.79,green:0.64,blue:0.54,alpha:1),
-        .umber:UIColor(red:0.64,green:0.47,blue:0.38,alpha:1),
-        .espresso:UIColor(red:0.46,green:0.33,blue:0.28,alpha:1)]
-      let tone = tones[kit.skinTone] ?? .white
-      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-      tone.getRed(&red,green:&green,blue:&blue,alpha:&alpha)
-      color = UIColor(red:red,green:green * 0.975,blue:blue * 0.95,alpha:alpha)
+      color = kit.skinTone.pigment
       image = kit.model.meshName+"Skin.jpg"
       mat.roughness = .init(floatLiteral:0.68)
       mat.specular = .init(floatLiteral:0.20)
@@ -410,7 +412,7 @@ import UIKit
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
       mat.roughness = .init(floatLiteral:0.38)
     case "Hair","Waves":
-      hidden = kit.prop != .plain
+      hidden = kit.headwear != .plain
       image = name == "Hair" ? "IconPlayerHair.png" : "IconWaves.png"
       color = UIColor(red:1,green:0.92,blue:0.84,alpha:1)
       mat.faceCulling = .none
@@ -439,7 +441,7 @@ import UIKit
       case .ellis: rgb = (99,66,47)
       }
       let strands = name == "GroomStrands" || name == "LooseFringe"
-      hidden = name == "LooseFringe" && kit.prop != .plain
+      hidden = name == "LooseFringe" && kit.headwear != .plain
       let brightness: CGFloat = name == "SweepFibres" ? 1.08 : strands ? 1.18 : (name == "GroomBase" ? 1.11 : 0.95)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
                       blue:CGFloat(rgb.2)*brightness/255,alpha:1)
@@ -470,6 +472,17 @@ import UIKit
       color = UIColor(red:0.90,green:0.77,blue:0.55,alpha:1)
       mat.metallic = .init(floatLiteral:0.68)
       mat.roughness = .init(floatLiteral:0.28)
+    case "TennisJewelry":
+      color = UIColor(red:1.0,green:0.83,blue:0.52,alpha:1)
+      mat.metallic = .init(floatLiteral:0.66)
+      mat.roughness = .init(floatLiteral:0.30)
+      hidden = !kit.accessories.tennisJewelry
+    case "SatinBow":
+      color = UIColor(red:0.68,green:0.28,blue:0.43,alpha:1)
+      mat.roughness = .init(floatLiteral:0.31)
+      mat.specular = .init(floatLiteral:0.44)
+      mat.faceCulling = .none
+      hidden = !kit.accessories.satinBow
     case "TourCord":
       color = kit.color.tint
       image = "TourWeave.jpg"
@@ -481,7 +494,14 @@ import UIKit
       color = kit.model.isWoman ? kit.color.tint : UIColor(white:0.12,alpha:1)
       mat.roughness = .init(floatLiteral:0.93)
     case "Wristband":
-      color = kit.wristband == .match ? kit.color.tint : .white
+      mat.faceCulling = .none
+      if kit.accessories.terryWristbands {
+        color = UIColor(red:0.68,green:0.82,blue:0.75,alpha:1)
+        image = "TourWeave.jpg"
+        if let terry = texture("TerryNormal.png") { mat.normal = .init(texture:terry) }
+      } else {
+        color = kit.wristband == .match ? kit.color.tint : .white
+      }
       mat.roughness = .init(floatLiteral:0.95)
     case "Teeth":
       image = "CourtTeeth.jpg"
@@ -504,6 +524,10 @@ import UIKit
       image = kit.model == .midnightBlue && kit.shoe == .midnight ? "MidnightBlueShoes.jpg" : kit.shoe.texture
     case "Sock":
       color = UIColor(white:0.90,alpha:1)
+    case "VarsityCrew","VarsityKnee":
+      image = "VarsitySock.jpg"
+      hidden = kit.accessories.socks != (name == "VarsityCrew" ? .crew : .knee)
+      mat.faceCulling = .none
     case "Shorts","Liner","Skort":
       switch kit.bottomColor {
       case .graphite: color = UIColor(red:0.22,green:0.26,blue:0.31,alpha:1)
@@ -539,14 +563,15 @@ import UIKit
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo
     case "Headband":
-      if kit.model.isWoman && kit.prop == .band { color = kit.color.tint }
-      if kit.prop == .visor { color = visorTint(kit.model) }
+      mat.faceCulling = .none
+      if kit.model.isWoman && kit.headwear == .band { color = kit.color.tint }
+      if kit.headwear == .visor { color = kit.accessories.retroVisor ? .init(red:0.49,green:0.23,blue:0.16,alpha:1) : visorTint(kit.model) }
       image = "TourWeave.jpg"
-      hidden = kit.prop == .plain
+      hidden = kit.headwear == .plain
     case "Visor":
       image = "TourWeave.jpg"
-      color = visorTint(kit.model)
-      hidden = kit.prop != .visor
+      color = kit.accessories.retroVisor ? .init(red:0.97,green:0.83,blue:0.63,alpha:1) : visorTint(kit.model)
+      hidden = kit.headwear != .visor
       mat.faceCulling = .none
     default: break
     }
@@ -576,12 +601,14 @@ import UIKit
       mat.roughness = .init(floatLiteral:name == "TankBinding" ? 0.52 : (name == "Shorts" ? 0.84 : 0.73))
       mat.specular = .init(floatLiteral:0.24)
     }
-    if hidden {
-      mat.blending = .transparent(opacity:.init(floatLiteral:0))
-      mat.opacityThreshold = 0.99
-      if #available(iOS 18.0, *) { mat.writesDepth = false }
-    }
+    if hidden { hide(&mat) }
     return mat
+  }
+
+  static func hide(_ material: inout PhysicallyBasedMaterial) {
+    material.blending = .transparent(opacity:.init(floatLiteral:0))
+    material.opacityThreshold = 0.99
+    if #available(iOS 18.0, *) { material.writesDepth = false }
   }
 
   private func anchor(_ joint: Joint) -> SIMD3<Float> { rest[index[joint]!] }

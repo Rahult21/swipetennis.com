@@ -319,7 +319,7 @@ enum PracticePhase: String, Codable { case ready, serving, serveFault, live, poi
 struct PracticeEngine: Codable {
   // The saved match contains simulation state. Guided lessons have a separate progress store.
   private enum CodingKeys: String, CodingKey {
-    case baseModels = "playerModels", tourModels, diveRotation
+    case baseModels = "playerModels", tourModels, diveRotation, avatarAppearance
     case settings, players, scoring, phase, flight, pointResolution, servePreparation, serveLanding
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
@@ -334,6 +334,7 @@ struct PracticeEngine: Codable {
   var settings: PracticeSettings
   private var baseModels: [AthleteModel]?
   private var tourModels: [AthleteModel]?
+  var avatarAppearance: MatchAvatarAppearance?
   var playerModels: [AthleteModel]? {
     get { tourModels ?? baseModels }
     set {
@@ -400,6 +401,7 @@ struct PracticeEngine: Codable {
       }
     }
     playerModels = AthleteModel.roster(localSide:0,selected:.selected)
+    avatarAppearance = .current()
   }
   func name(_ side: Int) -> String { settings.name(side) }
   func athleteModel(_ side: Int) -> AthleteModel {

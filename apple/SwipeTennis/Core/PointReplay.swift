@@ -49,6 +49,7 @@ struct PointReplay {
   static let tick = 1.0 / 120
   static let speed = 0.5
   private(set) var playerModels: [AthleteModel]?
+  private(set) var avatarAppearance: MatchAvatarAppearance?
   private(set) var frames: [RallyFrame] = []
   private(set) var strikes: [RecordedStrike] = []
   private(set) var bounceTimes: [Double] = []
@@ -98,7 +99,10 @@ struct PointReplay {
       (game.pointResolution?.elapsed ?? .infinity) <= PointResolution.resultDelay
     guard active else { gap = true; return }
     if gap { cuts.insert(frames.count); gap = false }
-    if frames.isEmpty { playerModels = [game.athleteModel(0),game.athleteModel(1)] }
+    if frames.isEmpty {
+      playerModels = [game.athleteModel(0),game.athleteModel(1)]
+      avatarAppearance = game.avatarAppearance
+    }
     frames.append(frame)
     if let mark = frame.bounce, mark.serial != recordedBounce {
       recordedBounce = mark.serial
@@ -119,6 +123,8 @@ struct PointReplay {
 
   func suffix(from first: Int, through end: Int? = nil) -> Self {
     var clip = Self()
+    clip.playerModels = playerModels
+    clip.avatarAppearance = avatarAppearance
     clip.decisions = decisions
     clip.heights = heights
     clip.serviceRetry = serviceRetry

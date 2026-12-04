@@ -77,6 +77,53 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testTourWardrobesHaveDistinctClothingAndCoverEachBackground() {
+    for women in [true,false] {
+      let roster = AthleteModel.allCases.filter { $0.isWoman == women }
+      XCTAssertEqual(Set(roster.map(\.background)),Set(TourBackground.allCases))
+    }
+    let signatures = AthleteModel.allCases.map { model in
+      let kit = AvatarWardrobe.tour(model)
+      return [kit.shirt.rawValue,kit.color.rawValue,kit.bottoms.rawValue,
+              kit.headwear.rawValue,kit.shoe.rawValue,kit.wristband.rawValue].joined(separator:"/")
+    }
+    XCTAssertEqual(Set(signatures).count,AthleteModel.allCases.count)
+  }
+
+  func testCustomSlotsKeepTheirOwnNamesAndBaseRigs() {
+    var locker = AvatarLockerState()
+    let woman = SavedAvatar(model:.tessa,name:"Sidney",wardrobe:.tour(.tessa))
+    let man = SavedAvatar(model:.nico,name:"Court Blue",wardrobe:.tour(.nico))
+    locker.save(woman)
+    locker.save(man)
+    XCTAssertEqual(locker.active(for:.nico),man)
+    XCTAssertNil(locker.active(for:.tessa))
+    XCTAssertEqual(AvatarLockerState(data:locker.data),locker)
+    locker.activeCustom = nil
+    XCTAssertNil(locker.active(for:.nico))
+    XCTAssertEqual(locker.slot(women:true),woman)
+    locker.save(woman)
+    locker.delete(women:true)
+    XCTAssertNil(locker.active(for:.tessa))
+    XCTAssertEqual(locker.slot(women:false),man)
+    XCTAssertTrue(woman.model.leftHanded)
+  }
+
+  func testMatchKeepsItsOutfitAcrossSaveAndReplay() throws {
+    var engine = PracticeEngine(settings:.init())
+    var look = AvatarWardrobe.tour(.tessa)
+    look.color = .violet
+    engine.avatarAppearance = MatchAvatarAppearance(model:.tessa,wardrobe:look)
+    let restored = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(engine))
+    XCTAssertEqual(restored.avatarAppearance?.model,.tessa)
+    XCTAssertEqual(restored.avatarAppearance?.wardrobe,look)
+    engine.phase = .live
+    var replay = PointReplay()
+    replay.record(RallyFrame(near:AthletePose(),far:AthletePose(),ball:.zero),game:engine,hit:false)
+    XCTAssertEqual(replay.suffix(from:0).avatarAppearance?.wardrobe,look)
+  }
+
+
   func testSplitLandingWidensFeetAndAbsorbsWeightBeforeReturningUpright() {
     for side in 0...1 {
       var game = PracticeEngine(settings:.init(local:true))

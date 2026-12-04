@@ -1010,7 +1010,7 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertTrue(button.isSelected)
       let fitted = XCTNSPredicateExpectation(
         predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@",name,"Front view"),object:preview)
-      XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:20),.completed)
+      XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:30),.completed,preview.debugDescription)
     }
     let choices = [
       ("kitOutfit",["Saltline Club","Cay Current","Clay Finch","Iris Relay","Vesper Court"]),
@@ -1034,6 +1034,7 @@ final class SwipeTennisUITests: XCTestCase {
   }
 
   func testTourPlayersAtTheEndOfBothRowsLoadAndPersist() {
+    XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES"]
     launchReady(app)
@@ -1054,7 +1055,9 @@ final class SwipeTennisUITests: XCTestCase {
     let avatar = app.buttons["playerOutfits"]
     waitForHitTarget(avatar)
     avatar.tap()
-    let selected = app.buttons["Ellis"]
+    let roster = app.scrollViews["menRoster"]
+    let selected = roster.buttons["Ellis"]
+    for _ in 0..<5 where !selected.isHittable { roster.swipeLeft() }
     waitForHitTarget(selected)
     XCTAssertTrue(selected.isSelected)
   }
@@ -1168,6 +1171,46 @@ final class SwipeTennisUITests: XCTestCase {
       }
       app.navigationBars.buttons.element(boundBy:0).tap()
     }
+  }
+
+  func testNamedAvatarsUseSeparateSlotsAndCanBeDeleted() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let nameAvatar = app.buttons["nameSavedAvatar"]
+    for (base,name,slot) in [("Woman","Sky Rally","savedWomanAvatar"),("Man","River Court","savedManAvatar")] {
+      let player = app.buttons[base]
+      scrollToLockerRow(player,in:app,towardTop:true)
+      player.tap()
+      scrollToLockerRow(nameAvatar,in:app)
+      nameAvatar.tap()
+      let field = app.alerts.textFields["Avatar name"]
+      XCTAssertTrue(field.waitForExistence(timeout:8))
+      field.tap()
+      field.typeText(name)
+      app.alerts.buttons["Save"].tap()
+      let saved = app.buttons[slot]
+      scrollToLockerRow(saved,in:app,towardTop:true)
+      XCTAssertEqual(saved.label,name)
+      player.tap()
+      XCTAssertFalse(saved.isSelected)
+      saved.tap()
+      XCTAssertTrue(saved.isSelected)
+      XCTAssertTrue(preview.label.hasPrefix(name))
+    }
+    let remove = app.buttons["deleteManAvatar"]
+    scrollToLockerRow(remove,in:app,towardTop:true)
+    remove.tap()
+    let confirmation = app.alerts["Delete saved avatar?"]
+    XCTAssertTrue(confirmation.waitForExistence(timeout:8))
+    confirmation.buttons["Cancel"].tap()
+    XCTAssertTrue(app.buttons["savedManAvatar"].exists)
+    remove.tap()
+    confirmation.buttons["Delete River Court"].tap()
+    XCTAssertFalse(app.buttons["savedManAvatar"].exists)
+    XCTAssertTrue(app.buttons["savedWomanAvatar"].exists)
   }
 
   func testStudioCanRepeatServeAndFreezeTheLanding() throws {

@@ -11,19 +11,27 @@ extension KitColor {
     }
   }
 }
-enum SkinTone: String, CaseIterable {
-  case porcelain = "Porcelain", honey = "Honey", bronze = "Bronze", umber = "Umber", espresso = "Espresso"
-
-  var tint: UIColor {
+extension SkinTone {
+  var pigment: UIColor {
     let rgb: (CGFloat, CGFloat, CGFloat)
     switch self {
-    case .porcelain: rgb = (0.89, 0.71, 0.60)
-    case .honey: rgb = (0.79, 0.55, 0.39)
-    case .bronze: rgb = (0.68, 0.42, 0.29)
-    case .umber: rgb = (0.48, 0.285, 0.19)
-    case .espresso: rgb = (0.32, 0.18, 0.14)
+    case .porcelain: rgb = (1,1,1)
+    case .ivory: rgb = (0.97,0.91,0.85)
+    case .sand: rgb = (0.94,0.86,0.76)
+    case .honey: rgb = (0.91,0.81,0.72)
+    case .bronze: rgb = (0.79,0.64,0.54)
+    case .copper: rgb = (0.75,0.57,0.49)
+    case .chestnut: rgb = (0.67,0.51,0.45)
+    case .umber: rgb = (0.64,0.47,0.38)
+    case .espresso: rgb = (0.46,0.33,0.28)
     }
-    return UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+    return UIColor(red:rgb.0,green:rgb.1,blue:rgb.2,alpha:1)
+  }
+
+  var tint: UIColor {
+    var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+    pigment.getRed(&red,green:&green,blue:&blue,alpha:&alpha)
+    return UIColor(red:red*0.87,green:green*0.69,blue:blue*0.59,alpha:1)
   }
 }
 
@@ -34,51 +42,8 @@ enum LockerAngle: String, CaseIterable {
   }
 }
 
-enum KitBottomColor: String, CaseIterable { case graphite = "Graphite", white = "White", match = "Match shirt" }
-
-enum Wristband: String, CaseIterable { case chalk = "White", match = "Match shirt", none = "None" }
-
-enum MatchOutfit: String, CaseIterable {
-  case saltline = "Saltline Club", cay = "Cay Current", ember = "Clay Finch"
-  case iris = "Iris Relay", navy = "Vesper Court"
-
-  var cut: TennisKit {
-    switch self {
-    case .saltline, .navy: return .polo
-    case .cay, .iris: return .sleeveless
-    case .ember: return .crew
-    }
-  }
-  var color: KitColor {
-    switch self {
-    case .saltline: return .white
-    case .cay: return .tide
-    case .ember: return .ember
-    case .iris: return .violet
-    case .navy: return .navy
-    }
-  }
-  var bottom: KitBottomColor { self == .navy || self == .ember ? .white : .match }
-}
-
-enum CourtShoe: String, CaseIterable {
-  case chalk = "Chalkstep One", coral = "Emberstride", tide = "Tidecourt"
-  case lilac = "Lilac Sprint", midnight = "Midnight Rally"
+extension CourtShoe {
   var texture: String { self == .chalk ? "CourtShoes.jpg" : "Shoe-"+rawValue+".jpg" }
-}
-
-enum RacketFinish: String, CaseIterable {
-  case classic = "Nightjar 98", cay = "Cayline 100", ember = "Redwing Tour"
-  case iris = "Iris Orbit", frost = "Glacier Six"
-  var color: KitColor {
-    switch self {
-    case .classic: return .navy
-    case .cay: return .tide
-    case .ember: return .ember
-    case .iris: return .violet
-    case .frost: return .white
-    }
-  }
 }
 
 private extension AthleteModel {
@@ -93,89 +58,44 @@ struct AthleteKit {
   var outfit: MatchOutfit?
   var usesMidnightBlueTrim: Bool { model == .midnightBlue && shirt == .crew && color == .navy && outfit == nil }
   var customFace: CustomFaceAsset?
+  var accessories = KitAccessories()
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
   var preferredSkort: Bool?
   var skort: Bool { model.wearsSkort(preference:preferredSkort) }
   var skinTone = SkinTone.bronze
   let model: AthleteModel, shirt: TennisKit, color: KitColor, prop: KitProp
-  @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil) -> Self {
-    let d = UserDefaults.standard
-    let selfModel = AthleteModel.selected
-    let local = side == localSide
-    let model = modelOverride ?? AthleteModel.roster(localSide:localSide,selected:selfModel)[side]
-    var kit = Self.tour(model)
-    if model == .sara {
-      if local { kit.racket = RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic }
-      return kit
-    }
-    if !local {
-      let playerColor = KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? Self.tour(selfModel).color
-      let otherColor: KitColor = playerColor == kit.color ? (playerColor == .ember ? .navy : .ember) : kit.color
-      return Self(shoe:kit.shoe,bottomColor:kit.bottomColor,wristband:kit.wristband,skinTone:kit.skinTone,model:model,
-                  shirt:kit.shirt,color:otherColor,prop:kit.prop)
-    }
-    let face = LocalPlayerMedia.shared.face
-    return Self(shoe:CourtShoe(rawValue:d.string(forKey:"kitShoes") ?? "") ?? kit.shoe,
-                racket:RacketFinish(rawValue:d.string(forKey:"kitRacket") ?? "") ?? .classic,
-                outfit:MatchOutfit(rawValue:d.string(forKey:"tourOutfit") ?? kit.outfit?.rawValue ?? ""),
-                customFace:face?.model == model && face?.enabled == true ? face : nil,
-                bottomColor:KitBottomColor(rawValue:d.string(forKey:"kitBottomColor") ?? "") ?? kit.bottomColor,
-                wristband:Wristband(rawValue:d.string(forKey:"kitWrist") ?? "") ?? kit.wristband,
-                preferredSkort:d.object(forKey:"kitSkort") == nil ? nil : d.bool(forKey:"kitSkort"),
-                skinTone:SkinTone(rawValue:d.string(forKey:"kitSkin") ?? "") ?? kit.skinTone,model:model,
-                shirt:TennisKit(rawValue:d.string(forKey:"kitShirt") ?? "") ?? kit.shirt,
-                color:KitColor(rawValue:d.string(forKey:"kitColor") ?? "") ?? kit.color,
-                prop:KitProp(rawValue:d.string(forKey:"kitProp") ?? "") ?? kit.prop)
+  var headwear: KitProp { accessories.retroVisor ? .visor : prop }
+
+  static func dressed(_ model: AthleteModel, _ look: AvatarWardrobe, face: CustomFaceAsset? = nil) -> Self {
+    Self(shoe:look.shoe,racket:look.racket,outfit:look.outfit,customFace:face,accessories:look.accessories,
+         bottomColor:look.bottoms,wristband:look.wristband,preferredSkort:look.skort,skinTone:look.skinTone,
+         model:model,shirt:look.shirt,color:look.color,prop:look.headwear)
   }
 
-  static func tour(_ model: AthleteModel) -> Self {
-    if model == .sara {
-      return Self(bottomColor:.white,skinTone:.honey,model:model,shirt:.polo,color:.white,prop:.plain)
+  @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil,
+                                 matchAppearance: MatchAvatarAppearance? = nil) -> Self {
+    let selected = AthleteModel.selected
+    let model = modelOverride ?? AthleteModel.roster(localSide:localSide,selected:selected)[side]
+    if side == localSide {
+      let look = if let matchAppearance, matchAppearance.model == model {
+        matchAppearance.wardrobe
+      } else {
+        AvatarLockerState.wardrobe(for:model)
+      }
+      let face = LocalPlayerMedia.shared.face
+      return dressed(model,look,face:face?.model == model && face?.enabled == true ? face : nil)
     }
-    if model == .midnightBlue || model == .raul {
-      return Self(shoe:.midnight,wristband:.match,skinTone:.honey,model:model,shirt:.crew,color:.navy,prop:.plain)
+    var look = AvatarWardrobe.tour(model)
+    let playerColor = matchAppearance?.wardrobe.color ?? AvatarLockerState.wardrobe(for:selected).color
+    if playerColor == look.color {
+      look.color = playerColor == .ember ? .navy : .ember
+      look.outfit = nil
     }
-    if model == .iconPlayer {
-      let outfit = MatchOutfit.saltline
-      return Self(outfit:outfit,bottomColor:outfit.bottom,skinTone:.honey,model:model,
-                  shirt:outfit.cut,color:outfit.color,prop:.visor)
-    }
-    let dress = model.isWoman
-    let tone: SkinTone
-    switch model {
-    case .mara, .zuri: tone = .espresso
-    case .ilan, .etta, .finn, .remy: tone = .honey
-    case .nico, .tomas: tone = .umber
-    case .bea, .sylvie, .anton, .emil: tone = .porcelain
-    default: tone = .bronze
-    }
-    let outfit: MatchOutfit
-    switch model {
-    case .woman, .mara, .finn, .remy: outfit = .cay
-    case .etta, .sylvie, .emil, .tomas: outfit = .saltline
-    case .zuri, .anton: outfit = .iris
-    case .bea, .tessa, .nico, .ellis: outfit = .ember
-    default: outfit = .navy
-    }
-    let headwear: KitProp
-    switch model {
-    case .woman, .lina: headwear = .visor
-    case .mara, .etta, .tessa, .nico, .finn: headwear = .band
-    default: headwear = .plain
-    }
-    return Self(outfit:dress ? outfit : nil,bottomColor:dress ? outfit.bottom : outfit == .saltline ? .white : .graphite,
-                skinTone:tone,model:model,shirt:dress ? .sleeveless : .polo,
-                color:outfit.color,prop:headwear)
+    return dressed(model,look)
   }
-}
-// Key-path bindings retain identity across navigation and preview updates.
-// A stored choice takes precedence over the active athlete's tour outfit.
-private extension Optional where Wrapped: Hashable {
-  subscript(tourDefault fallback: Wrapped) -> Wrapped {
-    get { self ?? fallback }
-    set { self = newValue }
-  }
+
+  static func tour(_ model: AthleteModel) -> Self { dressed(model,.tour(model)) }
 }
 struct LockerRoom: View {
   @EnvironmentObject private var account: CoachAccountStore
@@ -183,50 +103,76 @@ struct LockerRoom: View {
   @State private var mediaError: String?
   @State private var removingFace = false
   @AppStorage("athleteModel") private var model = AthleteModel.defaultSelection.rawValue
-  @AppStorage("kitSkort") private var savedSkort: Bool?
-  @AppStorage("kitShirt") private var savedShirt: String?
-  @AppStorage("kitColor") private var savedColor: String?
-  @AppStorage("kitProp") private var savedProp: String?
-  @AppStorage("kitSkin") private var savedSkin: String?
-  @AppStorage("kitBottomColor") private var savedBottoms: String?
-  @AppStorage("kitWrist") private var savedWristband: String?
-  @AppStorage("kitRacket") private var racket = RacketFinish.classic.rawValue
-  @AppStorage("kitShoes") private var savedShoe: String?
-  @AppStorage("tourOutfit") private var outfit: String?
+  @AppStorage(AvatarLockerState.key) private var lockerData = Data()
+  @State private var namingAvatar = false
+  @State private var customName = ""
+  @State private var deletingAvatar: SavedAvatar?
   @State private var angle = LockerAngle.front
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
   @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
-  private var tour: AthleteKit { .tour(AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection) }
-  private var outfitSelection: String { outfit ?? tour.outfit?.rawValue ?? "" }
-  private var prop: String { savedProp ?? tour.prop.rawValue }
-  private var skin: String { savedSkin ?? tour.skinTone.rawValue }
-  private var color: String { savedColor ?? tour.color.rawValue }
-  private var skort: Bool { tour.model.wearsSkort(preference:savedSkort) }
-  private var shirt: String { savedShirt ?? tour.shirt.rawValue }
-  private var bottoms: String { savedBottoms ?? tour.bottomColor.rawValue }
-  private var wristband: String { savedWristband ?? tour.wristband.rawValue }
-  private var shoe: String { savedShoe ?? tour.shoe.rawValue }
+  private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
+  private var locker: AvatarLockerState { AvatarLockerState(data:lockerData) }
+  private var currentCustom: SavedAvatar? { locker.active(for:base) }
+  private var name: String { currentCustom?.name ?? base.displayName }
+  private var look: AvatarWardrobe {
+    currentCustom?.wardrobe ?? (lockerData.isEmpty ? AvatarLockerState.wardrobe(for:base) : .tour(base))
+  }
+  private var kit: AthleteKit {
+    let face = media.face?.model == base && media.face?.enabled == true ? media.face : nil
+    return .dressed(base,look,face:face)
+  }
+  private var fixedCut: Bool { base == .sara || base == .raul }
   private var previewLabel: String {
-    switch tour.model {
-    case .sara: "Sara, white polo and skort, \(racket)"
-    case .raul: "Raul, midnight blue kit"
-    default: "\(tour.model.displayName), \(skin) skin, \(color) \(shirt), \(skort ? "skort" : "shorts"), \(prop), \(outfitSelection.isEmpty ? "individual pieces" : outfitSelection), \(racket), \(shoe)"
-    }
+    "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(look.shirt.rawValue), "
+    + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
+    + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
   }
   private var appearance: [String] {
-    let faceID = media.face?.model == tour.model && media.face?.enabled == true ? media.face?.id.uuidString : nil
-    return [model, shirt, color, prop, skin, wristband, bottoms, String(skort), racket, shoe, outfitSelection, faceID ?? ""]
+    [model,lockerData.base64EncodedString(),kit.customFace?.id.uuidString ?? ""]
+  }
+  private func selectBase(_ athlete: AthleteModel) {
+    var state = locker
+    state.activeCustom = nil
+    lockerData = state.data
+    model = athlete.rawValue
+  }
+  private func selectCustom(_ avatar: SavedAvatar) {
+    var state = locker
+    state.activeCustom = avatar.model
+    lockerData = state.data
+    model = avatar.model.rawValue
+  }
+  private func store(_ look: AvatarWardrobe, named name: String? = nil) {
+    var state = locker
+    let alternate = state.slot(women:base.isWoman)?.name ?? account.profile?.displayName ?? "Custom \(base.displayName)"
+    state.save(SavedAvatar(model:base,name:name ?? alternate,wardrobe:look))
+    lockerData = state.data
+  }
+  private func binding<Value>(_ key: WritableKeyPath<AvatarWardrobe,Value>, piece: Bool = false) -> Binding<Value> {
+    Binding(get: { look[keyPath:key] }, set: { value in
+      var edited = look
+      edited[keyPath:key] = value
+      if piece { edited.outfit = nil }
+      store(edited)
+    })
+  }
+  private func migrateWardrobe() {
+    guard lockerData.isEmpty else { return }
+    let defaults = UserDefaults.standard
+    if AvatarWardrobe.legacyKeys.contains(where:{ defaults.object(forKey:$0) != nil }) {
+      store(look)
+    } else {
+      lockerData = locker.data
+    }
   }
   @ViewBuilder private func preview(_ selection: [String]) -> some View {
     if visible {
       let face = angle == .face
       let cameraAngle: Float = face ? 0.18 : angle.radians + orbit + Float(drag) * 0.012
-      LockerPortrait(face:face, cameraAngle:cameraAngle) {
-        renderedKit = selection
-      }
+      LockerPortrait(face:face,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }
 
@@ -240,33 +186,56 @@ struct LockerRoom: View {
             ScrollViewReader { row in
               ScrollView(.horizontal) {
                 HStack {
+                  if let saved = locker.slot(women:women) {
+                    HStack(spacing:4) {
+                      Button(saved.name) { selectCustom(saved) }
+                        .accessibilityIdentifier(women ? "savedWomanAvatar" : "savedManAvatar")
+                        .buttonStyle(.bordered)
+                        .tint(currentCustom == saved ? .accentColor : .secondary)
+                        .accessibilityAddTraits(currentCustom == saved ? .isSelected : [])
+                      Button { deletingAvatar = saved } label: {
+                        Image(systemName:"minus.circle")
+                          .font(.caption)
+                          .frame(width:28,height:34)
+                      }
+                      .buttonStyle(.plain)
+                      .foregroundStyle(.secondary)
+                      .accessibilityLabel("Delete \(saved.name)")
+                      .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
+                    }.id(women ? "savedWoman" : "savedMan")
+                  }
                   ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { athlete in
-                    Button(athlete.displayName) { model = athlete.rawValue }
+                    Button(athlete.displayName) { selectBase(athlete) }
                       .id(athlete.rawValue)
                       .accessibilityIdentifier(athlete.rawValue)
-                      .buttonStyle(.bordered).tint(model == athlete.rawValue ? .accentColor : .secondary)
-                      .accessibilityAddTraits(model == athlete.rawValue ? .isSelected : [])
+                      .buttonStyle(.bordered).tint(currentCustom == nil && model == athlete.rawValue ? .accentColor : .secondary)
+                      .accessibilityAddTraits(currentCustom == nil && model == athlete.rawValue ? .isSelected : [])
                   }
                 }
               }
               .accessibilityIdentifier(women ? "womenRoster" : "menRoster")
               .onAppear {
-                if tour.model.isWoman == women { row.scrollTo(model,anchor:.center) }
+                if locker.slot(women:women) == nil, base.isWoman == women {
+                  row.scrollTo(model,anchor:.center)
+                }
               }
             }
           }
         }
       }
       Section {
-        LabeledContent("Bot specialty", value: tour.model.specialty).accessibilityIdentifier("avatarSpecialty")
+        LabeledContent("Bot specialty", value: base.specialty).accessibilityIdentifier("avatarSpecialty")
         HStack {
-          Text(tour.model.displayName)
+          Text(name)
           Spacer()
-          Text(Measurement(value:Double(tour.model.heightCM),unit:UnitLength.centimeters),
+          Text(Measurement(value:Double(base.heightCM),unit:UnitLength.centimeters),
                format:.measurement(width:.abbreviated,usage:.personHeight))
             .foregroundStyle(.secondary)
         }
-        Text("Your avatar changes your look. You control every shot.").font(.caption).foregroundStyle(.secondary)
+        LabeledContent {
+          Text(base.background.rawValue).multilineTextAlignment(.trailing)
+        } label: { Text("Background") }
+        .accessibilityIdentifier("avatarBackground")
         preview(selection)
           .id(selection)
           .frame(maxWidth:angle == .face ? 250 : .infinity)
@@ -292,73 +261,84 @@ struct LockerRoom: View {
         }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom, 8)
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
-      if tour.model == .sara {
-        Section("Match kit") {
-          LabeledContent("Outfit", value: "White polo and skort")
-          Picker("Racquet", selection: $racket) {
-            ForEach(RacketFinish.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
-          }.accessibilityIdentifier("kitRacket")
-        }
-      } else if tour.model == .raul {
-        Section("Match kit") { Text("Raul wears a fixed midnight blue kit with his own racquet.") }
-      } else {
-        Section("Custom avatar") {
+      Section("Custom avatar") {
+        Button(currentCustom == nil ? "Name and save avatar" : "Rename saved avatar") {
+          customName = currentCustom?.name ?? ""
+          namingAvatar = true
+        }.accessibilityIdentifier("nameSavedAvatar")
+        if !fixedCut {
           CourtMenuLink("Fit a new face") {
-            CustomAvatarView(model: tour.model) {
-              angle = .face
-              orbit = 0
-            }
+            CustomAvatarView(model:base) { angle = .face; orbit = 0 }
           }.accessibilityIdentifier("customAvatarEditor")
-          if let face = media.face {
-            if face.model != tour.model {
-              Button("Select \(face.model.displayName) with custom face") {
-                model = face.model.rawValue
-                angle = .face
-              }
-            }
-            Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
-              do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
-              catch { mediaError = error.localizedDescription }
-            })).accessibilityIdentifier("useCustomFace")
-            Button("Remove custom face", role: .destructive) { removingFace = true }
-          }
-          if let mediaError { Text(mediaError).foregroundStyle(.red) }
         }
-        Section("Match kit") {
+        if let face = media.face {
+          if face.model != base {
+            Button("Select \(face.model.displayName) with custom face") {
+              selectBase(face.model)
+              angle = .face
+            }
+          }
+          Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
+            do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
+            catch { mediaError = error.localizedDescription }
+          })).accessibilityIdentifier("useCustomFace")
+          Button("Remove custom face", role: .destructive) { removingFace = true }
+        }
+        if let mediaError { Text(mediaError).foregroundStyle(.red) }
+      }
+      Section("Match kit") {
+        if !fixedCut {
           Picker("Dress & outfit", selection:Binding(
-            get: { outfitSelection },
+            get: { look.outfit?.rawValue ?? "" },
             set: { value in
-              outfit = value
-              guard let look = MatchOutfit(rawValue:value) else { return }
-              savedShirt = look.cut.rawValue
-              savedColor = look.color.rawValue
-              savedBottoms = look.bottom.rawValue
+              var edited = look
+              edited.outfit = MatchOutfit(rawValue:value)
+              if let outfit = edited.outfit {
+                edited.shirt = outfit.cut
+                edited.color = outfit.color
+                edited.bottoms = outfit.bottom
+              }
+              store(edited)
             })) {
             Text("Individual pieces").tag("")
             ForEach(MatchOutfit.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) }
           }.accessibilityIdentifier("kitOutfit")
-          Picker("Racquet",selection:$racket) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitRacket")
-          Picker("Shoes",selection:$savedShoe[tourDefault:tour.shoe.rawValue]) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("kitShoes")
+          Picker("Shoes",selection:binding(\.shoe)) { ForEach(CourtShoe.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+            .accessibilityIdentifier("kitShoes")
         }
-        Section("Outfit") {
-          Picker("Skin tone", selection: $savedSkin[tourDefault:tour.skinTone.rawValue]) {
-            ForEach(SkinTone.allCases, id: \.self) { tone in
-              Label { Text(tone.rawValue) } icon: { Circle().fill(Color(uiColor:tone.tint)) }.tag(tone.rawValue)
-            }
+        Picker("Racquet",selection:binding(\.racket)) { ForEach(RacketFinish.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+          .accessibilityIdentifier("kitRacket")
+      }
+      Section("Outfit") {
+        Picker("Skin tone",selection:binding(\.skinTone)) {
+          ForEach(SkinTone.allCases,id:\.self) { tone in
+            Label { Text(tone.rawValue) } icon: { Circle().fill(Color(uiColor:tone.tint)) }.tag(tone)
           }
-          .accessibilityIdentifier("kitSkinTone")
-          Picker("Shirt", selection:$savedShirt[tourDefault:tour.shirt.rawValue]) { ForEach(TennisKit.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-          if tour.model.isWoman {
-            Picker("Bottoms",selection:$savedSkort[tourDefault:tour.skort]) { Text("Shorts").tag(false); Text("Skort").tag(true) }
+        }.accessibilityIdentifier("kitSkinTone")
+        Picker("Color",selection:binding(\.color,piece:true)) { ForEach(KitColor.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+        if !fixedCut {
+          Picker("Shirt",selection:binding(\.shirt,piece:true)) { ForEach(TennisKit.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+          if base.isWoman {
+            Picker("Bottoms",selection:binding(\.skort)) { Text("Shorts").tag(false); Text("Skort").tag(true) }
               .accessibilityIdentifier("kitBottoms")
           } else {
             LabeledContent("Bottoms",value:"Shorts")
           }
-          Picker("Color", selection:$savedColor[tourDefault:tour.color.rawValue]) { ForEach(KitColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-          Picker("Bottoms color",selection:$savedBottoms[tourDefault:tour.bottomColor.rawValue]) { ForEach(KitBottomColor.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-          Picker("Wristbands", selection:$savedWristband[tourDefault:tour.wristband.rawValue]) { ForEach(Wristband.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
-          Picker("Headwear", selection:$savedProp[tourDefault:tour.prop.rawValue]) { ForEach(KitProp.allCases,id:\.rawValue) { Text($0.rawValue).tag($0.rawValue) } }
+          Picker("Bottoms color",selection:binding(\.bottoms)) { ForEach(KitBottomColor.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+          Picker("Wristbands",selection:binding(\.wristband)) { ForEach(Wristband.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+            .disabled(look.accessories.terryWristbands)
+          Picker("Headwear",selection:binding(\.headwear)) { ForEach(KitProp.allCases,id:\.self) { Text($0.rawValue).tag($0) } }
+            .disabled(look.accessories.retroVisor)
         }
+      }
+      Section("Accessories") {
+        Toggle("Satin hair bow & ribbons",isOn:binding(\.accessories.satinBow)).accessibilityIdentifier("kitSatinBow")
+        Toggle("Retro sun visor",isOn:binding(\.accessories.retroVisor)).accessibilityIdentifier("kitRetroVisor")
+        Toggle("Dainty tennis jewelry",isOn:binding(\.accessories.tennisJewelry)).accessibilityIdentifier("kitTennisJewelry")
+        Picker("Varsity-striped socks",selection:binding(\.accessories.socks)) {
+          ForEach(VarsitySocks.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+        }.accessibilityIdentifier("kitVarsitySocks")
+        Toggle("Chic terry wristbands",isOn:binding(\.accessories.terryWristbands)).accessibilityIdentifier("kitTerryWristbands")
       }
       Section {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)
@@ -370,6 +350,28 @@ struct LockerRoom: View {
           catch { mediaError = error.localizedDescription }
         }
       }
+      .alert("Name your avatar",isPresented:$namingAvatar) {
+        TextField("Avatar name",text:$customName)
+        Button("Cancel",role:.cancel) {}
+        Button("Save") {
+          let trimmed = customName.trimmingCharacters(in:.whitespacesAndNewlines)
+          guard !trimmed.isEmpty else { return }
+          store(look,named:String(trimmed.prefix(32)))
+        }.disabled(customName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+      }
+      .alert("Delete saved avatar?",isPresented:Binding(
+        get: { deletingAvatar != nil }, set: { if !$0 { deletingAvatar = nil } }),
+        presenting:deletingAvatar) { avatar in
+        Button("Delete \(avatar.name)",role:.destructive) {
+          var state = locker
+          state.delete(women:avatar.model.isWoman)
+          lockerData = state.data
+          deletingAvatar = nil
+        }
+        Button("Cancel",role:.cancel) { deletingAvatar = nil }
+      } message: { avatar in
+        Text("Remove \(avatar.name) from the saved avatar slot?")
+      }
       .toolbar {
         ToolbarItem(placement:.topBarTrailing) {
           Button { showingStudio = true } label: { Label("Stroke studio",systemImage:"figure.tennis") }
@@ -377,7 +379,7 @@ struct LockerRoom: View {
         }
       }
       .navigationDestination(isPresented:$showingStudio) { StrokeStudioView() }
-      .onAppear { visible = true }
+      .onAppear { visible = true; migrateWardrobe() }
       .onDisappear { visible = false; renderedKit = nil }
   }
 }
@@ -387,6 +389,7 @@ struct LockerRoom: View {
 private struct LockerPortrait: View {
   let face: Bool
   let cameraAngle: Float
+  let kit: AthleteKit
   let ready: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var phase
@@ -398,7 +401,7 @@ private struct LockerPortrait: View {
     let moving = !reduceMotion && phase == .active && inView
     TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
       let windTime = moving ? context.date.timeIntervalSince(previewStart) : nil
-      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime) { image in
+      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,previewKit:kit) { image in
         if portrait == nil { ready() }
         portrait = image
       }

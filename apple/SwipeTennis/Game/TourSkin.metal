@@ -33,6 +33,7 @@ void tourSkin(realitykit::surface_parameters parameters) {
 void raulPortrait(realitykit::surface_parameters parameters) {
     constexpr sampler linearAtlas(coord::normalized, address::clamp_to_edge,
                                    filter::linear, mip_filter::linear);
+    const half3 complexion = half3(parameters.material_constants().base_color_tint());
     const float2 size(1536, 3584);
     const float2 st = parameters.geometry().uv0();
     float2 pixel = float2(st.x, 1.0f - st.y) * size;
@@ -53,7 +54,7 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const half detail = clamp((source.g-local.g)*0.42h,-0.026h,0.026h);
         const half knee = half(1.0f-smoothstep(0.0f,24.0f,abs(pixel.y-3076.0f)));
         const half shade = half(0.86f + 0.14f*smoothstep(2999.0f,3035.0f,pixel.y));
-        skin.set_base_color((half3(0.54h,0.247h,0.126h)+detail-knee*half3(0.01h,0.016h,0.010h))*shade);
+        skin.set_base_color((half3(0.54h,0.247h,0.126h)+detail-knee*half3(0.01h,0.016h,0.010h))*shade*complexion);
         skin.set_roughness(0.73h);
         skin.set_specular(0.16h);
         skin.set_metallic(0.0h);
@@ -82,7 +83,7 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         light = 0.77h + 0.23h*half(smoothstep(854.0f,900.0f,pixel.y))
               - 0.115h*half(smoothstep(898.0f,930.0f,pixel.y));
     }
-    surface.set_base_color(light * pigment * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
+    surface.set_base_color(light * pigment * complexion * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
     surface.set_specular(0.18h);
     surface.set_roughness(0.68h);
     surface.set_metallic(0.0h);
@@ -103,7 +104,8 @@ void saraComplexion(realitykit::surface_parameters parameters) {
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,min(cheek,min(nose,ear))));
     const half3 color = parameters.textures().base_color().sample(atlas,uv).rgb;
     auto surface = parameters.surface();
-    surface.set_base_color(color * (1.0h + warmth * half3(0.12h,-0.16h,-0.08h)));
+    const half3 complexion = half3(parameters.material_constants().base_color_tint());
+    surface.set_base_color(color * complexion * (1.0h + warmth * half3(0.12h,-0.16h,-0.08h)));
     surface.set_roughness(0.65h);
     surface.set_specular(0.19h);
     surface.set_metallic(0.0h);

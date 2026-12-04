@@ -160,6 +160,16 @@ enum TennisVenue: String, Codable, CaseIterable {
   }
 }
 
+enum TourBackground: String, CaseIterable {
+  case indigenousAmerican = "American Indian / Alaska Native"
+  case asian = "Asian"
+  case black = "Black / African American"
+  case latino = "Hispanic or Latino"
+  case mena = "Middle Eastern or North African (MENA)"
+  case pacificIslander = "Native Hawaiian / Pacific Islander"
+  case white = "White"
+}
+
 enum AthleteModel: String, CaseIterable, Codable {
   case woman = "Woman", mara = "Mara", iconPlayer = "Icon player", etta = "Etta", zuri = "Zuri"
   case lina = "Lina", bea = "Bea", sylvie = "Sylvie", tessa = "Tessa", faye = "Faye", sara = "Sara"
@@ -174,6 +184,18 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .woman: "Asha"
     case .man: "Theo"
     default: rawValue
+    }
+  }
+  // Fictional player biographies. Background and complexion are independent.
+  var background: TourBackground {
+    switch self {
+    case .etta, .luca: return .indigenousAmerican
+    case .woman, .remy: return .asian
+    case .mara, .zuri, .ellis, .midnightBlue: return .black
+    case .iconPlayer, .faye, .nico, .raul: return .latino
+    case .lina, .ilan, .sara: return .mena
+    case .tessa, .tomas: return .pacificIslander
+    case .bea, .sylvie, .man, .emil, .anton, .finn: return .white
     }
   }
   var specialty: String { playStyle.title }
@@ -255,9 +277,9 @@ enum AthleteModel: String, CaseIterable, Codable {
   var isWoman: Bool { [.woman,.mara,.iconPlayer].contains(template) }
   var meshName: String { "Court" + (self == .iconPlayer ? "IconPlayer" : rawValue) }
 }
-enum TennisKit: String, CaseIterable { case crew = "Crew neck", polo = "Polo", sleeveless = "Sleeveless" }
-enum KitColor: String, CaseIterable { case tide = "Lagoon", navy = "Midnight", ember = "Ember", violet = "Iris", white = "Chalk" }
-enum KitProp: String, CaseIterable { case band = "Headband", visor = "Visor", plain = "None" }
+enum TennisKit: String, CaseIterable, Codable { case crew = "Crew neck", polo = "Polo", sleeveless = "Sleeveless" }
+enum KitColor: String, CaseIterable, Codable { case tide = "Lagoon", navy = "Midnight", ember = "Ember", violet = "Iris", white = "Chalk" }
+enum KitProp: String, CaseIterable, Codable { case band = "Headband", visor = "Visor", plain = "None" }
 
 extension PracticeSettings {
   var matchVenue: TennisVenue { venue.flatMap { $0.surface == surface ? $0 : nil } ?? .standard(surface) }

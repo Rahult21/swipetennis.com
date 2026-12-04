@@ -63,7 +63,7 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func makeUIView(context: Context) -> Stage {
-    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels), ownsSurface:liveStadium == nil, replay:replay)
+    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance), ownsSurface:liveStadium == nil, replay:replay)
     if let celebration {
       let model = replay.playerModels?.indices.contains(winner) == true ? replay.playerModels?[winner] : nil
       let gesture: WinnerCelebration
@@ -184,7 +184,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
-       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil) {
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil) {
     matchVenue = venue ?? .standard(surface)
     let sphere = MeshResource.generateSphere(radius: 1)
     let markColor: UIColor = surface == .clay ? UIColor(red:0.49,green:0.245,blue:0.14,alpha:1)
@@ -205,7 +205,7 @@ enum ReplayAngle: String, CaseIterable {
     players = [0, 1].map { side in
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
       let kit = (side == localSide ? previewKit : nil)
-        ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model)
+        ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit,footShadow:footShadow)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
@@ -884,7 +884,7 @@ enum ReplayAngle: String, CaseIterable {
 
   func updateRoster(_ game: PracticeEngine, localSide: Int) {
     for side in players.indices where players[side].model != game.athleteModel(side) {
-      let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:game.athleteModel(side))
+      let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:game.athleteModel(side),matchAppearance:game.avatarAppearance)
       let replacement = ReplayAthlete(side:side,sphere:.generateSphere(radius:1),
                                      shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit,footShadow:Self.shadowStamp(opacity:0.66))
       players[side].root.removeFromParent()
