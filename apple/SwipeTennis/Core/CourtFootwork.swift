@@ -39,6 +39,7 @@ struct CourtFootwork {
   private var crossStart = CourtPoint3D.zero, crossGoal = CourtPoint3D.zero
   private var collecting: Float = 1
   private(set) var push: Float = 0
+  var isTakingRecoveryStep: Bool { firstStep > 0 || crossing != nil }
 
   /// Take ownership of both ground contacts at the end of a receiver's hop.
   /// Subsequent strides pick each shoe up from its actual landing spot.
@@ -68,7 +69,8 @@ struct CourtFootwork {
       return
     }
     shuffle(centre:centre,velocity:velocity,destination:destination,facing:facing,
-            strideBias:strideBias,rightBias:rightStrideBias,dt:dt,readiness:readiness,surface:surface,readyWidth:readyWidth)
+            strideBias:strideBias,rightBias:rightStrideBias,dt:dt,readiness:readiness,surface:surface,
+            readyWidth:readyWidth,closingForStroke:lateralDriveTime.map { (-0.76 ... -0.12).contains($0) } ?? false)
     shuffleLeft = left
     shuffleRight = right
     if restarted {
@@ -135,10 +137,13 @@ struct CourtFootwork {
     let across = CourtPoint3D(cos(runYaw)*facing,0,-sin(runYaw)*facing)
     // Cadence is bounded. Extra distance comes from stride length and a flight
     // phase between toe-off and the opposite foot's next ground contact.
-    let stepsPerSecond = min(5.15, 3.10+strideSpeed*0.19)
+    let lateralRally = lateral && lateralDriveTime != nil
+    let stepsPerSecond = min(5.15,3.10+strideSpeed*0.19+(lateralRally ? 0.24 : 0))
     let period = 2/stepsPerSecond
     gaitPhase = (gaitPhase+dt/period).truncatingRemainder(dividingBy:1)
-    let support = max(0.21,0.43-strideSpeed*0.015)
+    // Stay closer to the court on a baseline chase so a player can brake or
+    // change direction. A full sprint forward still uses longer flight.
+    let support = min(0.49,max(0.21,0.43-strideSpeed*0.015)+(lateralRally ? 0.10 : 0))
     let reach = strideSpeed*period*support*0.5
     let stepPhase = gaitPhase.truncatingRemainder(dividingBy:0.5)
     let compression = stepPhase < support ? sin(.pi*stepPhase/support) : 0
@@ -162,7 +167,7 @@ struct CourtFootwork {
         let arc = sin(.pi*flight)
         // Recover the heel early, then lower the shoe as the knee swings
         // forward. A long, high float made ordinary chases look like bounds.
-        lift = min(0.275,0.135+0.019*strideSpeed)*arc*(1.26-0.66*flight)
+        lift = min(0.275,0.135+0.019*strideSpeed)*arc*(1.26-0.66*flight)*(lateralRally ? 0.72 : 1)
         pitch = 0.47*(1-eased)-0.13*eased+0.36*arc
       }
       var shoe = centre+lane+direction*travel+CourtPoint3D(0,lift,0)
@@ -218,8 +223,10 @@ struct CourtFootwork {
     let returning = time >= 0 && toTarget.x*inward > 0.18 && abs(toTarget.x) > abs(toTarget.z)*0.7
     if let phase = crossing {
       let u = min(1,phase+dt/0.185)
+      let arc = sin(.pi*u)
       var step = crossStart+(crossGoal-crossStart)*(u*u*(3-2*u))
-      step.y += 0.116*sin(.pi*u)
+      step.y += 0.096*arc
+      step.z -= 0.070*facing*arc
       if outsideRight { right = step } else { left = step }
       footPitch[outsideRight ? 1 : 0] *= max(0,1-dt*13)
       crossing = u
@@ -282,7 +289,8 @@ struct CourtFootwork {
   }
 
   private mutating func shuffle(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, rightBias: CourtPoint3D, dt: Float, readiness: Float, surface: CourtSurface, readyWidth: Float) {
+    facing: Float, strideBias: CourtPoint3D, rightBias: CourtPoint3D, dt: Float, readiness: Float,
+    surface: CourtSurface, readyWidth: Float, closingForStroke: Bool) {
     let base = CourtPoint3D((Self.setHalfWidth(readiness) + readyWidth) * facing, 0, (0.025 + 0.03 * readiness) * facing)
     guard let last = previous, simd_distance(centre, last) < 1.8 else {
       previous = centre; left = centre - base; right = centre + base
@@ -301,6 +309,12 @@ struct CourtFootwork {
       length = lateral ? min(0.57, 0.15 + speed * 0.13)
         : retreat ? min(0.48,0.19+speed*0.085) : min(0.78, 0.21 + speed * 0.13)
       if surface == .grass { length *= 0.84 }
+      if closingForStroke, lateral, speed > 1.15, remaining < 1.45 {
+        // Trade the long reaching step for a quicker closing step. Once
+        // lifted, the shoe keeps this landing target until it touches down.
+        let compact = min(1,max(0,(1.45-remaining)/0.87))
+        length *= 1-0.24*compact
+      }
       let lead = moving ? velocity / speed * min(remaining, length * 1.15) : .zero
       let goals = (left: centre - base + lead + strideBias, right: centre + base + lead + rightBias)
       let leftGap = simd_distance(left, goals.left), rightGap = simd_distance(right, goals.right)

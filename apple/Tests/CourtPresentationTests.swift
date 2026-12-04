@@ -289,6 +289,35 @@ extension CourtPresentationTests {
       }
     }
   }
+  func testRallySplitOpensTowardTheBallForEveryAvatar() {
+    for model in AthleteModel.allCases {
+      for side in 0...1 {
+        let receiverY = side == 0 ? 22.6 : PracticeEngine.length-22.6
+        let senderY = side == 0 ? 1.0 : PracticeEngine.length-1.0
+        let bounceY = side == 0 ? 21.2 : PracticeEngine.length-21.2
+        for direction in [-1.0,1.0] {
+          var game = PracticeEngine(settings:.init(local:true,surface:.hard,allCourtTraining:false))
+          game.playerModels = side == 0 ? [model,.man] : [.man,model]
+          game.phase = .live
+          game.players[side].pos = Vec(x:4.115,y:receiverY)
+          game.players[1-side].pos = Vec(x:4.115,y:senderY)
+          for slot in game.players.indices { game.players[slot].destination = game.players[slot].pos }
+          game.launch(1-side,aim:Vec(x:4.115+direction*2.5,y:bounceY),kind:.cross)
+          var motion = AthleteMotion(model:model)
+          let ready = motion.sample(game:game,side:side,hit:false,dt:0,reduceMotion:false)
+          game.flight?.elapsed = 0.116
+          game.time += 0.116
+          let split = motion.sample(game:game,side:side,hit:false,dt:PointReplay.tick,reduceMotion:false)
+          let centre = (split[.leftShoe].x+split[.rightShoe].x-ready[.leftShoe].x-ready[.rightShoe].x)*0.5
+          XCTAssertGreaterThan(centre*Float(direction),0.013,model.displayName)
+          let readyWidth = abs(ready[.rightShoe].x-ready[.leftShoe].x)
+          let splitWidth = abs(split[.rightShoe].x-split[.leftShoe].x)
+          XCTAssertGreaterThan(splitWidth,readyWidth+0.08,model.displayName)
+        }
+      }
+    }
+  }
+
   func testWideGroundstrokesIncludeSplitContactAndInwardRecovery() throws {
     for stroke in [StudioStroke.forehand,.backhand] {
       let clip = try XCTUnwrap(StrokeStudioClip(stroke,wideBall:true))
@@ -305,6 +334,8 @@ extension CourtPresentationTests {
       XCTAssertEqual(simd_distance(impact.ball,impact.near[.strings]),0,accuracy:0.002,stroke.rawValue)
       XCTAssertLessThan(abs(centre(recovered)-4.115),abs(centre(impact)-4.115)-0.55,stroke.rawValue)
       if stroke == .backhand { XCTAssertGreaterThan(impact.near.supportGrip,0.9) }
+      XCTAssertGreaterThan(recovered.near.supportGrip,0.80,stroke.rawValue)
+      XCTAssertGreaterThan(recovered.near[.strings].y-recovered.near[.grip].y,0.24,stroke.rawValue)
     }
   }
 

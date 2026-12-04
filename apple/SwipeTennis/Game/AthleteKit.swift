@@ -48,7 +48,8 @@ extension CourtShoe {
 
 private extension AthleteModel {
   func wearsSkort(preference: Bool?) -> Bool {
-    isWoman && (preference ?? true)
+    // Sara's dress is baked into her mesh, including in saved kits.
+    self == .sara || (isWoman && (preference ?? true))
   }
 }
 

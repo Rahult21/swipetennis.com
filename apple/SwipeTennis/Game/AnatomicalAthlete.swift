@@ -62,7 +62,16 @@ import UIKit
     let panels: [SkirtPanel]
     let release: Float
   }
+  private struct ClothInfluence {
+    let joint: Int
+    let weightedBindPoint: SIMD4<Float>
+  }
+  private struct ClothProbe {
+    let influences: [ClothInfluence]
+  }
   private let courses: [SkirtCourse]
+  private let clothProbes: [ClothProbe]
+  private static var probesByModel: [AthleteModel:[ClothProbe]] = [:]
   private let bobLocks: [Int]
   private let groomGuides: [Int?]
   private let seams: [Seam]
@@ -260,14 +269,34 @@ import UIKit
         let gaps = SIMD2(distanceToThigh(at,.thighL,.shinL),distanceToThigh(at,.thighR,.shinR))
         return SkirtPanel(joint:i,point:at,outward:radial,rightShare:0.5+(at.x-pelvis.x)/(2*halfWidth),thighClearance:gaps)
       }
-      return SkirtCourse(panels:panels,release:release)
+      return SkirtCourse(panels:panels.sorted {
+        Self.clothAzimuth($0.outward) < Self.clothAzimuth($1.outward)
+      },release:release)
     }
     let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
     var skinSlots: [Int] = []
+    var probes: [ClothProbe] = []
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
+      if kit.skort, #available(iOS 18.0, *) {
+        if let cached = Self.probesByModel[kit.model] {
+          probes = cached
+        } else {
+          let bodyMaterials: Set<String> = kit.model == .sara ? ["Skin","SaraSkin"] : ["Skin","Liner"]
+          let materialSlots = Set(component.materials.indices.filter { i in
+            let label = component.materials[i].name ?? (i < parts.count ? parts[i] : "")
+            return bodyMaterials.contains(label)
+          })
+          // Each kit clones the same bind mesh, regardless of the outfit or
+          // custom fit. Reuse its samples when opening another court view.
+          let bindHip = (bindPoints[keys[.thighL]!].y+bindPoints[keys[.thighR]!].y)*0.5
+          probes = Self.clothProbes(mesh:component.mesh,slots:materialSlots,bindNames:copy.jointNames,
+                                    standardJoints:keys,hip:bindHip)
+          Self.probesByModel[kit.model] = probes
+        }
+      }
       var shoeIndex: Int?
       component.materials = component.materials.enumerated().map { i, material in
         let name: String
@@ -342,6 +371,7 @@ import UIKit
       }
       copy.model = component
     }
+    clothProbes = probes
     self.skinSlots = skinSlots
     if fittedAnchors.isEmpty {
       walkingHeels = heels
@@ -650,6 +680,80 @@ import UIKit
     return rotation
   }
 
+  private static func clothAzimuth(_ point: SIMD3<Float>) -> Float {
+    atan2(point.x,point.z)
+  }
+
+  @available(iOS 18.0, *)
+  private static func clothProbes(mesh: MeshResource, slots: Set<Int>, bindNames: [String],
+                                  standardJoints: [Joint:Int], hip: Float) -> [ClothProbe] {
+    let geometry = mesh.contents
+    let runtime = Dictionary(uniqueKeysWithValues:bindNames.enumerated().map { ($0.element,$0.offset) })
+    var result: [ClothProbe] = []
+    var cells: Set<SIMD3<Int32>> = []
+    for model in geometry.models {
+      for part in model.parts where slots.contains(part.materialIndex) {
+        let rig = geometry.skeletons.first { $0.id == part.skeletonID }
+          ?? (geometry.skeletons.count == 1 ? geometry.skeletons.first : nil)
+        guard let rig, let weights = part.jointInfluences.map({ Array($0.influences) }) else { continue }
+        let positions = Array(part.positions)
+        guard !positions.isEmpty, !weights.isEmpty, weights.count.isMultiple(of:positions.count) else { continue }
+        let stride = weights.count/positions.count
+        let names = rig.joints.map { String($0.name.split(separator:"/").last ?? "") }
+        for (vertex,p) in positions.enumerated() {
+          guard abs(p.x) < 0.31, p.y > hip-0.30, p.y < hip+0.10 else { continue }
+          let influences = weights[(vertex*stride)..<((vertex+1)*stride)].filter { $0.weight > 0.001 }
+          guard influences.allSatisfy({ names.indices.contains($0.jointIndex) }) else { continue }
+          let onLeg = influences.reduce(Float(0)) { sum, influence in
+            let name = names[influence.jointIndex]
+            let leg = name.hasPrefix("thigh") || name.hasPrefix("shin")
+              || name.hasPrefix("hipCap") || name.hasPrefix("kneeCap")
+            return sum+(leg ? influence.weight : 0)
+          }
+          // Drape bones already move with the skirt. They cannot act as an
+          // obstacle for its collision solver or it will push against itself.
+          guard onLeg > 0.45, !influences.contains(where:{ names[$0.jointIndex].hasPrefix("drape") }) else { continue }
+          let cell = SIMD3<Int32>(Int32(floor(p.x/0.029)), Int32(floor(p.y/0.026)), Int32(floor(p.z/0.029)))
+          if cells.contains(cell) { continue }
+          let points = influences.compactMap { influence -> ClothInfluence? in
+            let source = rig.joints[influence.jointIndex]
+            let joint = runtime[source.name] ?? Joint(rawValue:names[influence.jointIndex]).flatMap { standardJoints[$0] }
+            guard let joint else { return nil }
+            let local = source.inverseBindPoseMatrix*SIMD4<Float>(p,1)
+            return ClothInfluence(joint:joint,weightedBindPoint:local*influence.weight)
+          }
+          if points.count == influences.count {
+            cells.insert(cell)
+            result.append(ClothProbe(influences:points))
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  private static let clothSectors = 24
+
+  private static func clothSector(_ radial: SIMD3<Float>) -> Int {
+    let angle = clothAzimuth(radial) + .pi
+    return Int(angle*Float(clothSectors)/(2*Float.pi))%clothSectors
+  }
+
+  private func skirtObstacles(relativeTo hip: SIMD3<Float>, rotation: simd_quatf) -> [[SIMD3<Float>]] {
+    var sectors = [[SIMD3<Float>]](repeating:[],count:Self.clothSectors)
+    guard !clothProbes.isEmpty else { return sectors }
+    let joints = transforms.map(\.matrix)
+    let inverse = rotation.inverse
+    for probe in clothProbes {
+      let posed = probe.influences.reduce(SIMD4<Float>.zero) { accumulated,binding in
+        accumulated+joints[binding.joint]*binding.weightedBindPoint
+      }
+      let point = inverse.act(SIMD3<Float>(posed.x,posed.y,posed.z)*modelScale-hip)
+      sectors[Self.clothSector(point)].append(point)
+    }
+    return sectors
+  }
+
   /// Each course of pleats wraps around both thighs. The front panels can
   /// ride up on a bent lead knee while the back stays down over the other leg.
   private func poseSkirt(hip: SIMD3<Float>, hips: simd_quatf, up: SIMD3<Float>,
@@ -664,10 +768,13 @@ import UIKit
     }
     let left = leg(.thighL,.shinL), right = leg(.thighR,.shinR)
     let thighs = [left,right]
+    let obstacles = skirtObstacles(relativeTo:hip,rotation:hips)
+    let inverse = hips.inverse
     for course in courses {
       let q = course.release
       let l = simd_slerp(hips,left.swing,q*0.70), r = simd_slerp(hips,right.swing,q*0.70)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
+      var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float)] = []
       for panel in course.panels {
         let out = hips.act(panel.outward)
         let a = left.at+l.act(panel.point-left.bind), b = right.at+r.act(panel.point-right.bind)
@@ -685,34 +792,80 @@ import UIKit
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
         at += wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q)
         at += up*((wave*0.085+pressure*0.19)*q*q)
-        for (side,thigh) in thighs.enumerated() {
-          let along = max(0,min(1,simd_dot(at-thigh.at,thigh.line)*thigh.inverseLengthSquared))
-          let delta = at-(thigh.at+thigh.line*along)
-          // The thigh needs extra clearance while the two legs scissor.
-          // Keep the fitted waistband pinned and release the upper pleats
-          // as soon as they are below it.
-          let clearance = q*q*(3-2*q)
-          // Keep the fitted contour at rest. Only leg motion that actually
-          // closes the original gap should push a panel out.
-          let upperRadius = min(panel.thighClearance[side],modelScale*(0.100-0.032*along))
-          let hemRadius = modelScale*(0.111-0.024*along)
-          let radius = upperRadius+(hemRadius-upperRadius)*clearance
-          let gap = radius*radius-simd_length_squared(delta)
-          if gap > 0 {
-            // Push along the cloth normal to keep neighbouring pleats ordered.
-            let offset = simd_dot(delta,normal)
-            let outward = max(0,sqrt(offset*offset+gap)-offset)
-            // Outer seams carry less ease than the front and back panels.
-            let sideSeam = abs(panel.outward.x)
-            let allowance = modelScale*(0.075-0.023*sideSeam*sideSeam)
-            at += normal*min(allowance,outward)*clearance
+        let horizontal = out-up*simd_dot(out,up)
+        let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
+        let release = min(1,max(0,(q-0.10)/0.65))
+        let ease = release*release*(3-2*release)
+        // When a knee lifts forward, the nearby portion of the hem rides up
+        // over that thigh. In a wide stance it clears sideways instead.
+        var lift: Float = 0
+        for thigh in thighs {
+          let axis = thigh.line*sqrt(thigh.inverseLengthSquared)
+          let flex = min(1,max(0,(simd_dot(axis,up)+0.88)/0.58))
+          let facesPanel = max(0,simd_dot(axis,radial))
+          lift = max(lift,1.85*flex*facesPanel*ease)
+        }
+        let outward = simd_normalize(radial+up*lift)
+        let sideSeam = abs(panel.outward.x)
+        let allowance = modelScale*(0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
+        var correction: Float = 0
+        for _ in 0..<2 {
+          for (side,thigh) in thighs.enumerated() {
+            let fromHip = at+outward*correction-thigh.at
+            let t = simd_dot(fromHip,thigh.line)*thigh.inverseLengthSquared
+            let along = max(0,min(1,t))
+            let delta = fromHip-thigh.line*along
+            // The upper liner is wider than the skin-only debug capsule.
+            // As the course releases, give the outside quad room to spread.
+            let hemRadius = modelScale*(0.136-0.050*along)
+            let restRadius = min(panel.thighClearance[side],hemRadius)
+            let radius = restRadius+(hemRadius-restRadius)*ease
+            let gap = radius*radius-simd_length_squared(delta)
+            let axis = t > 0 && t < 1 ? simd_normalize(thigh.line) : SIMD3<Float>.zero
+            let direction = outward-axis*simd_dot(outward,axis)
+            let rate = max(0.055,simd_length_squared(direction))
+            let offset = simd_dot(delta,direction)
+            let discriminant = offset*offset+gap*rate
+            // Use the outer intersection even if the panel begins on the
+            // inside of a leg that's swung past it during a forward lunge.
+            guard discriminant > 0, correction < allowance else { continue }
+            let needed = (sqrt(discriminant)-offset)/rate
+            correction = min(allowance,correction+max(0,needed))
           }
         }
-        // At the end of a slide the free courses puddle against the court.
-        // Keep the moving pleats just above the playing surface.
+        if ease > 0.01, !clothProbes.isEmpty {
+          let local = inverse.act(at-hip)
+          let direction = inverse.act(outward)
+          let tangent = SIMD3<Float>(-panel.outward.z,0,panel.outward.x)
+          let heightAxis = simd_cross(direction,tangent)
+          let sector = Self.clothSector(local)
+          let n = Self.clothSectors
+          let span = modelScale*(0.092+0.025*lift)
+          let width = modelScale*(0.048+0.028*q)
+          for offset in -2...2 {
+            for point in obstacles[(sector+offset+n)%n] {
+              let delta = point-local
+              let height = 1-abs(simd_dot(delta,heightAxis))/span
+              let near = 1-abs(simd_dot(delta,tangent))/width
+              if height > 0, near > 0 {
+                let over = (simd_dot(delta,direction)+modelScale*0.022)*height*near*2.4
+                correction = max(correction,min(allowance,over))
+              }
+            }
+          }
+        }
+        fitted.append((panel.joint,at,outward,turn*rotation,correction))
+      }
+      for i in fitted.indices {
+        let guide = fitted[i], count = fitted.count
+        // Give both neighbours some ease around a loaded leg so individual
+        // pleats cannot spike out while the rest of the hem stays flat.
+        let left = fitted[(i+count-1)%count].offset
+        let right = fitted[(i+1)%count].offset
+        var at = guide.point+guide.outward*max(guide.offset,max(left,right)*0.36)
         at.y = max(0.013*modelScale,at.y)
-        transforms[panel.joint].translation = at/modelScale
-        transforms[panel.joint].rotation = turn*rotation
+        transforms[guide.index].translation = at/modelScale
+        transforms[guide.index].rotation = guide.rotation
       }
     }
   }
@@ -1273,7 +1426,8 @@ import UIKit
       let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-anchor(thigh))),to:downLeg)*hips
       let shorts = woman ? femur : simd_slerp(hips,femur,0.96)
       let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : shorts
-      set(right ? .hemR : .hemL,at:h,rotation:flutter*fabric)
+      let hem: Joint = right ? .hemR : .hemL
+      set(hem,at:h,rotation:flutter*fabric)
       set(shin,at:k,rotation:tibia)
       setBendArc(right ? (.hipCapInnerR,.hipCapR,.hipCapOuterR) : (.hipCapInnerL,.hipCapL,.hipCapOuterL),
            at:h,from:hips,to:femur)
@@ -1289,6 +1443,11 @@ import UIKit
       let quad = flex*(0.022+0.048*load)
       let calf = load*(0.016*flex+0.035*push)
       transforms[self.index[thigh]!].scale = [1+quad,1,1+0.8*quad]
+      if !wearsSkort {
+        // The shorts follow the same leg volume as the body when the knee
+        // loads, avoiding skin through the front panel on a wide plant.
+        transforms[self.index[hem]!].scale = [1+quad,1,1+0.8*quad]
+      }
       transforms[self.index[shin]!].scale = [1+0.70*calf,1,1+calf]
       set(foot,at:ankle,rotation:feet)
       soles[index] = SoleContact(toe: ankle+feet.act(target.toe), heel: ankle+feet.act(target.heel))
