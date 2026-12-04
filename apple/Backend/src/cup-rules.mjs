@@ -204,5 +204,5 @@ export function forfeitMatch(cup, game, userID, reason = 'forfeit') {
 }
 export function publicCup(cup) {
   const {restrictedTo, leagueOrder, activitySyncedAt, ...visible} = cup;
-  return {...visible, standings: leagueOrder ? standings(cup) : undefined, matches: cup.matches.map(({snapshot, lastSavedAt, missingSince, pointEpoch, netRecovery, restartPoint, ...game}) => game)};
+  return {...visible, standings: leagueOrder ? standings(cup) : undefined, matches: cup.matches.map(({snapshot, lastSavedAt, missingSince, pointEpoch, netRecovery, restartPoint, latestCheer, ...game}) => game)};
 }

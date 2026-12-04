@@ -419,6 +419,9 @@ struct CupMatchView: View {
         .accessibilityAction(named: "Lob") { session.input(CupInput(kind: "shot", shot: .lob)) }
         .accessibilityAction(named: "Approach the net") { session.input(CupInput(kind: "approach")) }
       if review == nil {
+        if let message = session.spectatorBoard {
+          ClubCheerSign(message: message, top: 54)
+        }
         if let result = session.result, highlightFinished {
           courtCard {
             Image(systemName: result.winnerID == gamePlayerID ? "trophy.fill" : "tennisball").font(.largeTitle)

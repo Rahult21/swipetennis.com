@@ -85,6 +85,10 @@ export class CupRoom {
       'SELECT 1 FROM club_members WHERE club_id=? AND user_id=?'
     ).bind(this.cup.clubID, userID).first();
   }
+  spectatorBoard(game, closing) {
+    const watching = this.sockets(game.id).some(ws => ws !== closing && ws.deserializeAttachment().watching);
+    return {type: 'spectator-board', watching, text: watching ? game.latestCheer ?? null : null};
+  }
   async cheer(ws, meta, game, message) {
     if (!meta.watching || !await this.canWatch(meta.userID)) throw cupError(403, 'Only club spectators can send cheers.');
     const state = game.snapshot;
@@ -98,6 +102,10 @@ export class CupRoom {
       throw cupError(409, 'You can send one cheer per point.');
     }
     const text = cheerText(message.text);
+    // Keep the current billboard through WebSocket reconnects and room hibernation.
+    const matches = this.cup.matches.map(match => match === game ? {...game, latestCheer: text} : match);
+    await this.ctx.storage.put('cup', {...this.cup, matches});
+    game.latestCheer = text;
     this.cheers ??= new Map();
     if (!this.cheers.has(game.id)) this.cheers.set(game.id, new Map());
     this.cheers.get(game.id).set(meta.userID, point);
@@ -290,7 +298,11 @@ export class CupRoom {
             const online = this.connected(game);
             this.send(server, {type: 'presence', ready: this.humans(game).every(id => online.has(id)),
               epoch: game.pointEpoch ?? 0, restartPoint: game.restartPoint});
-          } else { await this.presence(game); }
+            this.broadcast(this.spectatorBoard(game), game.id);
+          } else {
+            if (this.cup.clubID) this.send(server, this.spectatorBoard(game));
+            await this.presence(game);
+          }
           return new Response(null, {status: 101, webSocket: client});
         }
         return json(publicCup(this.cup));
@@ -405,9 +417,10 @@ export class CupRoom {
   async webSocketClose(ws) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const meta = ws.deserializeAttachment();
-      if (meta?.watching) return;
       const game = this.cup?.matches.find(m => m.id === meta?.matchID);
-      if (game) {
+      if (game && meta?.watching) {
+        this.broadcast(this.spectatorBoard(game, ws), game.id);
+      } else if (game) {
         const id = meta?.userID;
         if (!this.connected(game).has(id)) game.nextReady = (game.nextReady ?? []).filter(ready => ready !== id);
         await this.presence(game);

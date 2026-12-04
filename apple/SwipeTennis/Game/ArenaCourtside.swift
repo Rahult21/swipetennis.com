@@ -8,8 +8,10 @@ import UIKit
   private let flags: [(pole: Entity, panels: [Entity])]
   private var windFrame: Int?
   private let scores: [ModelEntity]
-  private let cheerBoards: [ModelEntity]
+  private let cheerBoards: [ModelEntity?]
+  private let sideAds: [Entity?]
   private var cheer: String?
+  private var cheerSide: Int?
   private let radars: [ModelEntity]
   private let umpireHead: Entity?
   private var headYaw: Float = 0
@@ -36,7 +38,8 @@ import UIKit
       (0...1).compactMap { end in court.findEntity(named: "ad-ticker-\(ad)-\(end)") as? ModelEntity }
     }
     umpireHead = court.findEntity(named:"chair-umpire-head")
-    cheerBoards = (0...1).compactMap { court.findEntity(named:"club-cheer-\($0)") as? ModelEntity }
+    cheerBoards = (0...1).map { court.findEntity(named: "club-cheer-\($0)") as? ModelEntity }
+    sideAds = (0...1).map { court.findEntity(named: "ad-ticker-4-\($0)")?.parent }
     scores = (0...1).compactMap { court.findEntity(named:"match-score-\($0)") as? ModelEntity }
     radars = (0...1).compactMap { court.findEntity(named:"ball-radar-\($0)") as? ModelEntity }
   }
@@ -128,34 +131,33 @@ import UIKit
     }
   }
 
-  func showCheer(_ message: String?) {
-    guard cheer != message else { return }
+  func showCheer(_ message: String?, side: Int) {
+    let visibleSide = message == nil ? nil : side
+    guard cheer != message || cheerSide != visibleSide else { return }
     cheer = message
-    guard let message else {
-      for board in cheerBoards { board.parent?.isEnabled = false }
-      return
+    cheerSide = visibleSide
+    for index in cheerBoards.indices {
+      cheerBoards[index]?.parent?.isEnabled = index == visibleSide
+      sideAds[index]?.isEnabled = index != visibleSide
     }
-    let material = Self.ink(width: 1100, height: 250) { context in
-      Self.fill(context, 0, 0, 1100, 250, Self.board)
+    guard let message, let board = cheerBoards[side] else { return }
+    board.model?.materials = [Self.ink(width: 1100, height: 300) { context in
+      Self.fill(context, 0, 0, 1100, 300, Self.board)
       Self.fill(context, 0, 0, 1100, 7, Self.lime)
-      Self.type("FROM THE CLUB STANDS", 32, 24, 13, 1052, 52, Self.lime, .center)
+      Self.type("FROM THE CLUB STANDS", 38, 24, 15, 1052, 52, Self.lime, .center)
       let centered = NSMutableParagraphStyle()
       centered.alignment = .center
       centered.lineBreakMode = .byWordWrapping
       let attributes: [NSAttributedString.Key: Any] = [
-        .font: UIFont.systemFont(ofSize: 46, weight: .bold), .foregroundColor: UIColor.white, .paragraphStyle: centered
+        .font: UIFont.systemFont(ofSize: 58, weight: .bold), .foregroundColor: UIColor.white, .paragraphStyle: centered
       ]
       let text = message as NSString
       let height = text.boundingRect(with: CGSize(width: 1052, height: CGFloat.greatestFiniteMagnitude),
                                      options: .usesLineFragmentOrigin, attributes: attributes, context: nil).height
-      text.draw(with: CGRect(x: 24, y: 62 + max(0, (174 - height) / 2), width: 1052, height: 174),
+      text.draw(with: CGRect(x: 24, y: 72 + max(0, (208 - height) / 2), width: 1052, height: 208),
                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes, context: nil)
-      Self.diodeGrid(context, width: 1100, height: 250)
-    }
-    for board in cheerBoards {
-      board.model?.materials = [material]
-      board.parent?.isEnabled = true
-    }
+      Self.diodeGrid(context, width: 1100, height: 300)
+    }]
   }
 
   private func showSpeed(_ reading: Int?) {
@@ -292,10 +294,6 @@ import UIKit
       for (ad,offset) in [(0,Float(-9.94)),(1,Float(9.94))] {
         adPanel(stand,at:pos(offset,1.14,-9.68),yaw:yaw,width:9.42,height:2.09,ad:ad,end:end)
       }
-      let fanBoard = panel(stand, at: pos(0, 3.60, -9.68), yaw: yaw, width: 9.65, height: 1.61,
-                           material: .init(color: board), name: "club-cheer-\(end)")
-      fanBoard.findEntity(named: "club-cheer-\(end)")?.isEnabled = true
-      fanBoard.isEnabled = false
       for (ad,offset) in [(2,Float(-8.3)),(3,Float(8.3))] {
         adPanel(stand,at:pos(offset,0.74,-0.70),yaw:yaw-offset*0.045,width:4.7,height:1.39,ad:ad,end:end)
       }
@@ -326,7 +324,15 @@ import UIKit
     scenery.addChild(sidelineChairs.model(color:board))
     for sign: Float in [-1,1] {
       let x = 4.115+sign*12.6
-      adPanel(scenery,at:[x,0.72,11.885-sign*5.1],yaw:-sign * .pi/2,width:5.85,height:1.36,ad:4,end:sign < 0 ? 0 : 1)
+      let side = sign > 0 ? 0 : 1
+      let z = 11.885 - sign * 5.1
+      let yaw = -sign * .pi / 2
+      adPanel(scenery,at:[x,0.72,z],yaw:yaw,width:5.85,height:1.36,ad:4,end:side)
+      let name = "club-cheer-\(side)"
+      let fanBoard = panel(scenery, at: [4.115 + sign * 14.84, 1.86, z], yaw: yaw,
+                           width: 13.2, height: 3.6, material: .init(color: board), name: name)
+      fanBoard.findEntity(named: name)?.isEnabled = true
+      fanBoard.isEnabled = false
       place(attendant,[4.115+sign*8.45,0,11.885+sign*0.55],sign * .pi/2,scenery)
     }
   }

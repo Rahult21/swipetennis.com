@@ -729,7 +729,6 @@ import SwiftUI
   func resetForNetworkPoint() {
     touchGestures.removeAll()
     serveTouches.removeAll()
-    setCheer(nil)
     resetRallyPresentation()
     resetClock()
   }
@@ -843,7 +842,7 @@ import SwiftUI
 
   func setCheer(_ text: String?) {
     spectatorCheer = text
-    stadium?.showCheer(text)
+    stadium?.showCheer(text, side: perspectiveSide)
   }
 
   private func render() {
@@ -863,7 +862,7 @@ import SwiftUI
       let sharedScreen = engine.settings.local && controlledSide == nil
       let style: MatchViewpoint = spectating || sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
-      stadium.showCheer(spectatorCheer)
+      stadium.showCheer(spectatorCheer, side: perspectiveSide)
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.outgoingMovementGuide(perspectiveSide)?.to,

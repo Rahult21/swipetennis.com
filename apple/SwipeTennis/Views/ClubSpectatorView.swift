@@ -22,6 +22,9 @@ struct ClubSpectatorView: View {
       LiveCourt(scene: session.scene).ignoresSafeArea().allowsHitTesting(false)
         .accessibilityLabel("Live tournament court")
         .accessibilityValue(session.game.scoreSummary)
+      if let message = session.spectatorBoard {
+        ClubCheerSign(message: message, top: 100)
+      }
       VStack(spacing: 8) {
         HStack {
           Button("Draw", systemImage: "chevron.left") { dismiss() }
@@ -47,7 +50,7 @@ struct ClubSpectatorView: View {
         }
         let point = session.game.scoring.points.reduce(0, +)
         Text(session.sentCheerForPoint == point ? "Cheer sent to the court."
-          : session.canCheer ? "\(wordCount)/10 words · Shown on the court billboard"
+          : session.canCheer ? "\(wordCount)/10 words · Shown on the right wall"
           : "Cheers open after each point.")
           .font(.caption).foregroundStyle(wordCount > 10 || message.unicodeScalars.count > 100 ? .red : .secondary)
         if let error = session.error { Text(error).font(.caption).foregroundStyle(.red) }
@@ -63,5 +66,34 @@ struct ClubSpectatorView: View {
       else { session.suspend() }
     }
     .onChange(of: session.sentCheerForPoint) { _, point in if point != nil { cheer = "" } }
+  }
+}
+
+/// A readable view of the wall sign when the live camera crops the sideline.
+struct ClubCheerSign: View {
+  let message: String
+  let top: CGFloat
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text("FROM THE CLUB STANDS")
+        .font(.caption2.bold()).tracking(1).foregroundStyle(TennisTheme.lime)
+      Text(message)
+        .font(.title3.weight(.heavy))
+        .foregroundStyle(.white)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .padding(12)
+    .frame(maxWidth: 240, alignment: .leading)
+    .background(Color(red: 0.025, green: 0.07, blue: 0.082), in: RoundedRectangle(cornerRadius: 8))
+    .overlay {
+      RoundedRectangle(cornerRadius: 8).strokeBorder(TennisTheme.lime.opacity(0.65))
+    }
+    .padding(.trailing, 12)
+    .padding(.top, top)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+    .allowsHitTesting(false)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("clubCheerSign")
   }
 }

@@ -97,6 +97,7 @@ private struct CupMessage: Decodable {
   var point: Int?
   var message: String?
   var text: String?
+  var watching: Bool?
 }
 
 @MainActor final class CupMatchSession: ObservableObject {
@@ -109,6 +110,7 @@ private struct CupMessage: Decodable {
   @Published private(set) var error: String?
   @Published private(set) var reconnectDeadline: Date?
   @Published private(set) var sentCheerForPoint: Int?
+  @Published private(set) var spectatorBoard: String?
   @Published private(set) var networkNotice: String?
   let scene: TennisScene
   let watching: Bool
@@ -316,18 +318,14 @@ private struct CupMessage: Decodable {
       lastPong = .now
     case "snapshot":
       if !isAuthority, (message.epoch ?? pointEpoch) == pointEpoch, let snapshot = message.snapshot {
-        if snapshot.phase != .point && snapshot.phase != .ready {
-          waitingForNext = false
-          if snapshot.phase != .finished { scene.setCheer(nil) }
-        }
+        if snapshot.phase != .point && snapshot.phase != .ready { waitingForNext = false }
         if watching { scene.queueSpectatorFrame(snapshot) }
         else { scene.receiveCupSnapshot(snapshot) }
       }
+    case "spectator-board":
+      setSpectatorBoard(message.watching == true ? message.text ?? "Spectators are watching" : nil)
     case "cheer":
-      if message.point == scene.engine.scoring.points.reduce(0, +),
-         [.point, .finished].contains(scene.engine.phase), let text = message.text {
-        scene.setCheer(text)
-      }
+      if let text = message.text { setSpectatorBoard(text) }
     case "cheer-sent":
       sentCheerForPoint = message.point
     case "input":
@@ -359,13 +357,17 @@ private struct CupMessage: Decodable {
             return
           }
         }
-        scene.setCheer(nil)
         scene.engine.start(); scene.resetRallyPresentation(); scene.resetClock()
         game = scene.engine; sendSnapshot(scene.engine)
       }
     case "error": error = message.message
     default: break
     }
+  }
+  private func setSpectatorBoard(_ text: String?) {
+    guard spectatorBoard != text else { return }
+    spectatorBoard = text
+    scene.setCheer(text)
   }
   var canCheer: Bool {
     let point = game.scoring.points.reduce(0, +)

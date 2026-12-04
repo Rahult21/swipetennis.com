@@ -688,7 +688,7 @@ enum ReplayAngle: String, CaseIterable {
   private var previousAspect: Float = 0
   private var previousDraw = 0.0
   private var wasServing = false
-  func showCheer(_ message: String?) { courtside?.showCheer(message) }
+  func showCheer(_ message: String?, side: Int) { courtside?.showCheer(message, side: side) }
 
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
 

@@ -79,11 +79,17 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
     assert.match((await host.receive('error')).message,/advance/);
   }
   let watcher;
+  const emptyBoard = {type:'spectator-board',watching:false,text:null};
+  const watchingBoard = {type:'spectator-board',watching:true,text:null};
+  const cheerBoard = {...watchingBoard,text:'What a point!'};
   if (spectator) {
     await assert.rejects(connect(cup, match, host.account, 'watch'), /403/);
     await assert.rejects(connect(cup, match, accounts[4], 'watch'), /404/);
     watcher = await connect(cup, match, spectator, 'watch');
     assert.equal(watcher.welcome.authority, false);
+    assert.deepEqual(await host.receive('spectator-board'), emptyBoard);
+    assert.deepEqual(await host.receive('spectator-board'), watchingBoard);
+    assert.deepEqual(await watcher.receive('spectator-board'), watchingBoard);
     await watcher.receive('presence', value => value.ready);
     watcher.send({type:'input',input:{kind:'tap',point:{x:4,y:24}}});
     assert.match((await watcher.receive('error')).message, /cannot control/);
@@ -100,6 +106,16 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
       }
     }
     await advance(total++);
+    if (watcher && score === 2) {
+      host.send({type:'snapshot',epoch,snapshot:snapshot([1,0],'live')});
+      await watcher.receive('snapshot', message => message.snapshot.phase === 'live');
+      watcher.ws.close();
+      assert.deepEqual(await host.receive('spectator-board'), emptyBoard);
+      watcher = await connect(cup, match, spectator, 'watch');
+      assert.equal(watcher.welcome.snapshot.phase, 'live');
+      assert.deepEqual(await host.receive('spectator-board'), cheerBoard);
+      assert.deepEqual(await watcher.receive('spectator-board'), cheerBoard);
+    }
     if (bot) await delay(1050);
     if (score === 4 && guest && match.id === 'semi-1') {
       const second = {...snapshot([3,0],'serving'), servePreparation:{number:2}};
@@ -136,7 +152,11 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
       assert.deepEqual(await watcher.receive('cheer'), cheer);
       assert.equal((await watcher.receive('cheer-sent')).point, 1);
       watcher.ws.close();
+      assert.deepEqual(await host.receive('spectator-board'), emptyBoard);
       watcher = await connect(cup, match, spectator, 'watch');
+      assert.deepEqual(await host.receive('spectator-board'), cheerBoard);
+      assert.deepEqual(await watcher.receive('spectator-board'), cheerBoard);
+      assert(!Object.hasOwn(watcher.welcome.cup.matches.find(m => m.id === match.id), 'latestCheer'));
       watcher.send({type:'cheer',point:1,text:'Again!'});
       assert.match((await watcher.receive('error')).message, /one cheer/);
     }
