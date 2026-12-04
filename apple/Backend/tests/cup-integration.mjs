@@ -26,7 +26,7 @@ async function api(path, account = accounts[0], body, status = 200, method = bod
 }
 async function connect(cup, match, account, endpoint = 'socket') {
   const url = new URL(`cups/${cup.code}/matches/${match.id}/${endpoint}`, origin); url.protocol = 'ws:';
-  const ws = new WebSocket(url, {headers: {Authorization: `Bearer ${account.token}`}});
+  const ws = new WebSocket(url, {headers: {Authorization: `Bearer ${account.token}`, 'X-Cup-Net':'1'}});
   const queue = [], waiting = [];
   ws.on('message', data => {
     const value = JSON.parse(data.toString());
@@ -54,6 +54,7 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
   for (const account of players) clients.push(await connect(cup, match, account));
   for (const client of clients) await client.receive('presence', value => value.ready);
   const host = clients.find(c => c.account.id === match.authorityID), guest = clients.find(c => c !== host);
+  let epoch = 0;
   const bot = modernBot && cup.participants.find(p => p.id === match.playerIDs[1] && p.kind === 'bot');
   const snapshot = (points,phase) => {
     const frame = state(points, clients.length === 2, phase);
@@ -69,7 +70,7 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
     const input = await host.receive('input'); assert.equal(input.side, 1); assert.equal(input.input.kind, 'tap');
   }
   async function advance(point) {
-    for (const client of clients) client.send({type:'next',point});
+    for (const client of clients) client.send({type:'next',point,epoch});
     for (const client of clients) await client.receive('advance',message=>message.point===point);
   }
   if (guest) {
@@ -94,13 +95,35 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
     if (score === 7) {
       for (let lost = 1; lost <= loserPoints; lost++) {
         await advance(total++);
-        host.send({type:'snapshot',snapshot:snapshot([6,lost],'point')});
+        host.send({type:'snapshot',epoch,snapshot:snapshot([6,lost],'point')});
         if (guest) await guest.receive('snapshot',message=>message.snapshot.scoring.points[1] === lost);
       }
     }
     await advance(total++);
     if (bot) await delay(1050);
-    host.send({type: 'snapshot', snapshot: snapshot([score, score === 7 ? loserPoints : 0], score === 7 ? 'finished' : 'point')});
+    if (score === 4 && guest && match.id === 'semi-1') {
+      const second = {...snapshot([3,0],'serving'), servePreparation:{number:2}};
+      host.send({type:'snapshot',epoch,snapshot:second});
+      await guest.receive('snapshot',message=>message.snapshot.servePreparation?.number===2);
+      guest.ws.close();
+      const interrupted = await host.receive('presence',message=>!message.ready && message.restartPoint===3);
+      assert.equal(interrupted.epoch,1);
+      const replacement = await connect(cup, match, guest.account);
+      const restart = await host.receive('presence',message=>message.ready && message.restartPoint===3);
+      assert.deepEqual(restart.snapshot.scoring.points,[3,0]);
+      assert.equal(restart.snapshot.servePreparation.number,2);
+      // The old point, and a second serve on the new point, cannot cross the restart boundary.
+      host.send({type:'snapshot',epoch,snapshot:snapshot([4,0],'point')});
+      epoch = restart.epoch;
+      host.send({type:'snapshot',epoch,snapshot:second});
+      host.send({type:'snapshot',epoch,snapshot:{...second,servePreparation:{number:1}}});
+      const reset = await replacement.receive('snapshot');
+      assert.equal(reset.epoch,epoch);
+      assert.equal(reset.snapshot.servePreparation.number,1);
+      assert.deepEqual(reset.snapshot.scoring.points,[3,0]);
+      guest.ws = replacement.ws; guest.receive = replacement.receive; guest.send = replacement.send;
+    }
+    host.send({type: 'snapshot', epoch, snapshot: snapshot([score, score === 7 ? loserPoints : 0], score === 7 ? 'finished' : 'point')});
     if (guest) await guest.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
     if (watcher) await watcher.receive('snapshot', message => message.snapshot.scoring.points[0] === score);
     if (watcher && score === 1) {
@@ -138,6 +161,12 @@ try {
   sql(accounts.map(a => `INSERT INTO users VALUES('${a.id}','cup-test-${a.id}','${a.name}',${Date.now()});
     INSERT INTO auth_sessions VALUES('${createHash('sha256').update(a.token).digest('hex')}','${a.id}',${Date.now() + 600000});`).join('\n'));
   await api('cups', null, undefined, 401);
+  const profiles = await api('cups/bots', null);
+  for (const [level, rating] of [['easy',3],['medium',5.4],['hard',7.5]]) {
+    const tier = profiles.filter(bot=>bot.level===level);
+    assert.equal(tier.length,5);
+    assert(tier.every(bot=>bot.rating===rating && bot.capabilities.revision===1));
+  }
   for (const account of accounts) assert.deepEqual((await api('me', account)).stRating,
     {points:4,humanMatches:0,wins:0,tentative:true,verifiedOpponents:0,beatHardBot:false});
   const requestID = randomUUID();

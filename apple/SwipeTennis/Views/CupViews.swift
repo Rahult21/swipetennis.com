@@ -2,7 +2,7 @@ import SwiftUI
 import SpriteKit
 import Charts
 
-private struct CupCourt: Identifiable {
+struct CupCourt: Identifiable {
   let cup: QuickCup
   let match: CupMatch
   let identity: CoachIdentity
@@ -98,7 +98,7 @@ struct CupHubView: View {
         Section {
           Text("First to seven points, win by two. Standard tennis, with no match powers. Cups have their own trophies and do not affect Coachability standings.")
           Text("Ranked human matches carry the most STR weight. Completed AI matches can make a small adjustment. Yellow appears from the incoming ball's path after your human opponent makes contact; swipe toward it to receive. After your shot, tap or swipe to your reset spot. White suggests diagonal coverage.")
-          Text("Play together while the cup is open. Join or reconnect within 60 seconds of your opponent entering the court. Cups close after 24 hours.")
+          Text("Play together while the cup is open. Join or reconnect within 60 seconds of your opponent entering the court. Tournaments close after 24 hours without activity.")
         }.font(.subheadline).foregroundStyle(.secondary)
       }
       if let error = cups.error {
@@ -213,8 +213,8 @@ struct CupHubView: View {
             podium(placement, in: cup)
           }
         }
-      } else if ["expired", "cancelled"].contains(cup.status) {
-        Section { Label("Cup \(cup.status)", systemImage: "clock.badge.xmark") }
+      } else if ["expired", "cancelled", "abandoned"].contains(cup.status) {
+        Section { Label(cup.closureMessage, systemImage: cup.status == "abandoned" ? "cloud.rain" : "clock.badge.xmark") }
       }
       if cup.format == .roundRobin {
         league(cup)
@@ -289,7 +289,7 @@ struct CupHubView: View {
             Image(systemName: player.isBot ? "cpu" : "person.fill").foregroundStyle(TennisTheme.accent)
             VStack(alignment: .leading, spacing: 2) {
               Text(player.name).fontWeight(match.winnerID == id ? .bold : .regular)
-              if player.isBot { Text("\(player.botST.map { "STR " + $0.formatted() } ?? cup.level.title) AI · \(player.botStyle.rawValue)").font(.caption).foregroundStyle(.secondary) }
+              if player.isBot { Text(player.botLabel(defaultLevel: cup.level) + " · " + player.botStyle.rawValue).font(.caption).foregroundStyle(.secondary) }
               else {
                 Text(match.ratingChanges?.first(where: { $0.userID == id })?.summary ?? (player.stRating ?? STRating()).label)
                   .font(.caption).foregroundStyle(.secondary)
@@ -301,7 +301,7 @@ struct CupHubView: View {
           Text(match.score.indices.contains(index) ? "\(match.score[index])" : "–").monospacedDigit()
         }
       }
-      if match.complete, match.playerIDs.contains(account.identity?.userID ?? ""), match.playerIDs.allSatisfy({ cup.player($0)?.isBot == false }) {
+      if cup.allowsRematches, match.reason == "played", match.complete, match.playerIDs.contains(account.identity?.userID ?? ""), match.playerIDs.allSatisfy({ cup.player($0)?.isBot == false }) {
         Button(match.rematchRequestedBy.map { $0 == account.identity?.userID ? "Open rematch" : "Accept rematch" } ?? "Rematch") { Task { await cups.rematch(account,cup:cup,match:match) } }.disabled(cups.busy)
       }
       if let reason = match.reason, reason != "played" {
@@ -356,7 +356,7 @@ struct CupMatchView: View {
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void,
        onRematch: (() async -> String?)? = nil) {
     title = match.title
-    requestRematch = match.playerIDs.allSatisfy { cup.player($0)?.isBot == false } ? onRematch : nil
+    requestRematch = cup.allowsRematches && match.playerIDs.allSatisfy { cup.player($0)?.isBot == false } ? onRematch : nil
     _session = StateObject(wrappedValue: CupMatchSession(cup: cup, match: match, identity: identity, onCup: onCup))
   }
   private var game: PracticeEngine { session.game }
@@ -364,6 +364,44 @@ struct CupMatchView: View {
     session.result != nil && highlightFinished && review == nil && !rematching && scenePhase == .active
   }
   var body: some View {
+    courtContent.statusBarHidden(true)
+    .task(id: returnToDraw) {
+      guard returnToDraw else { return }
+      do { try await Task.sleep(for: .seconds(6)) } catch { return }
+      if !Task.isCancelled && returnToDraw { dismiss() }
+    }
+    .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
+    .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
+    .accessibilityHidden(review != nil)
+    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil), initial:true) { _, visible in
+      if visible && offersReplay && shownHighlight != game.feedback.id && review == nil {
+        pendingHighlight = game.feedback.id
+        review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
+      }
+    }
+    .overlay {
+      if let active = review {
+        PointReplayView(review:active) {
+          session.scene.returnFromReplay()
+          if let pendingHighlight { shownHighlight = pendingHighlight; self.pendingHighlight = nil }
+          review = nil
+        }.id(active.id)
+      }
+    }
+    .background(TennisTheme.green).tint(TennisTheme.accent)
+    .onAppear { session.scene.reduceMotion = reduceMotion; session.connect(); UIApplication.shared.isIdleTimerDisabled = true }
+    .onDisappear { session.close(); UIApplication.shared.isIdleTimerDisabled = false }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { session.resume(); UIApplication.shared.isIdleTimerDisabled = true }
+      else { session.suspend(); UIApplication.shared.isIdleTimerDisabled = false }
+    }
+    .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
+    .confirmationDialog("Leave this match?", isPresented: $leaving, titleVisibility: .visible) {
+      Button("Forfeit match", role: .destructive) { session.forfeit() }
+      Button("Return to draw") { dismiss() }
+    } message: { Text("Forfeiting gives your opponent the win. If you leave the court, you have 60 seconds to reconnect.") }
+  }
+  private var courtContent: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: showCourtMenu && !game.settings.local, reviewing:review != nil).ignoresSafeArea()
         .accessibilityLabel("Tournament court. \(game.scoreSummary)")
@@ -433,7 +471,11 @@ struct CupMatchView: View {
           courtCard {
             Text(game.phase == .ready ? "Ready for the \(title.lowercased())?" : game.feedback.title).font(.title3.bold())
             if game.phase != .ready { Text(game.feedback.reason).font(.subheadline) }
-            Text(game.phase == .ready ? "Swipe toward yellow to receive and white to recover. A short swipe starts the run; use a fresh swipe from your moving player to choose a shot." : game.scoreSummary)
+            if game.phase == .ready, let rating = game.settings.botST {
+              Text(game.name(1) + " · STR " + rating.formatted(.number.precision(.fractionLength(1...2))))
+                .font(.subheadline)
+            }
+            Text(game.phase == .ready ? "Swipe toward yellow to receive. Tap or swipe toward white to recover. Use a fresh swipe from your moving player to choose a shot." : game.scoreSummary)
               .font(.subheadline).foregroundStyle(.secondary)
             if game.phase == .point && game.showsPointResult {
               Toggle("Show point results", isOn:$showPointResults)
@@ -483,42 +525,11 @@ struct CupMatchView: View {
             .frame(maxHeight: .infinity, alignment: .bottom).allowsHitTesting(false)
         }
       }
-    }.statusBarHidden(true)
-    .task(id: returnToDraw) {
-      guard returnToDraw else { return }
-      do { try await Task.sleep(for: .seconds(6)) } catch { return }
-      if !Task.isCancelled && returnToDraw { dismiss() }
-    }
-    .onChange(of: showCourtMenu) { _, _ in session.scene.resetClock() }
-    .onChange(of: session.result?.id) { _, result in if result != nil { showCourtMenu = false } }
-    .accessibilityHidden(review != nil)
-    .onChange(of:game.showsPointResult || (game.phase == .finished && session.result != nil), initial:true) { _, visible in
-      if visible && offersReplay && shownHighlight != game.feedback.id && review == nil {
-        pendingHighlight = game.feedback.id
-        review = ReplayReview(clip:session.scene.performance.replay,game:game,side:session.side,automatic:true,stadium:session.scene.stadium)
+      if let notice = session.networkNotice {
+        Text(notice).font(.callout.bold()).padding(10).background(.regularMaterial, in: Capsule())
+          .padding(.top, 70).frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false).zIndex(2)
       }
     }
-    .overlay {
-      if let active = review {
-        PointReplayView(review:active) {
-          session.scene.returnFromReplay()
-          if let pendingHighlight { shownHighlight = pendingHighlight; self.pendingHighlight = nil }
-          review = nil
-        }.id(active.id)
-      }
-    }
-    .background(TennisTheme.green).tint(TennisTheme.accent)
-    .onAppear { session.scene.reduceMotion = reduceMotion; session.connect(); UIApplication.shared.isIdleTimerDisabled = true }
-    .onDisappear { session.close(); UIApplication.shared.isIdleTimerDisabled = false }
-    .onChange(of: scenePhase) { _, phase in
-      if phase == .active { session.resume(); UIApplication.shared.isIdleTimerDisabled = true }
-      else { session.suspend(); UIApplication.shared.isIdleTimerDisabled = false }
-    }
-    .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
-    .confirmationDialog("Leave this match?", isPresented: $leaving, titleVisibility: .visible) {
-      Button("Forfeit match", role: .destructive) { session.forfeit() }
-      Button("Return to draw") { dismiss() }
-    } message: { Text("Forfeiting gives your opponent the win. If you leave the court, you have 60 seconds to reconnect.") }
   }
   @ViewBuilder private var replayButton: some View {
     if !session.waitingForNext && offersReplay {

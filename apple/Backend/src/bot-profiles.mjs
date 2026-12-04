@@ -3,6 +3,31 @@ import {day, expectedSQL, opponents, practiceLimit, practiceWeights, shown, tent
 
 const capabilityKeys = ['run', 'pace', 'reaction', 'error', 'risk'];
 
+const displayRating = value => Math.round(value * 100) / 100;
+const capabilities = row => ({revision: row.revision, ...Object.fromEntries(
+  capabilityKeys.map(key => [key, row[key + '_scale']]))});
+
+export async function botProfiles(db) {
+  const {results} = await db.prepare('SELECT * FROM bot_profiles ORDER BY target, style').all();
+  return results.map(row => ({level: row.level, style: row.style, rating: displayRating(row.rating),
+    capabilities: capabilities(row)}));
+}
+
+export async function refreshBotRatings(db, cup) {
+  const bots = cup.participants.filter(player => player.kind === 'bot');
+  if (!bots.length) return false;
+  const profiles = await botProfiles(db);
+  let changed = false;
+  for (const bot of bots) {
+    const rating = profiles.find(row => row.level === bot.level && row.style === bot.style)?.rating;
+    if (rating != null && rating !== bot.currentBotST) {
+      bot.currentBotST = rating;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export async function attachBotProfiles(db, cup) {
   const {results} = await db.prepare('SELECT * FROM bot_profiles').all();
   const humans = cup.participants.filter(player => player.kind === 'human');
@@ -14,9 +39,9 @@ export async function attachBotProfiles(db, cup) {
       ? choices.reduce((best,row) => Math.abs(row.rating-target) < Math.abs(best.rating-target) ? row : best)
       : choices.find(row => row.level === bot.level);
     bot.level = profile.level;
-    bot.botST = Math.round(profile.rating * 100) / 100;
-    bot.capabilities = {revision: profile.revision, ...Object.fromEntries(
-      capabilityKeys.map(key => [key, profile[key + '_scale']]))};
+    bot.botST = displayRating(profile.rating);
+    bot.currentBotST = bot.botST;
+    bot.capabilities = capabilities(profile);
   }
 }
 

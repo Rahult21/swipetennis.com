@@ -283,10 +283,20 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
 
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
   private var refereeEnd: TimeInterval = 0
+  private let networkUmpire = AVSpeechSynthesizer()
 
   func announce(_ cue: RefereeCall, volume: Float) {
     guard volume > 0 else { return }
     activateAudio()
+    if cue == .networkRestart {
+      DispatchQueue.main.async { [self] in
+        let call = AVSpeechUtterance(string: "Net. Restarting point. First serve.")
+        call.voice = AVSpeechSynthesisVoice(language: "en-GB")
+        call.volume = volume
+        networkUmpire.speak(call)
+      }
+      return
+    }
     guard let call = texture(cue.rawValue) else { return }
     call.volume = cue == .out ? volume * Self.normalHitGain * 0.5 : volume
     call.currentTime = 0

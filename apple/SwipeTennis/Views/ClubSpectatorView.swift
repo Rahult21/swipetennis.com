@@ -31,6 +31,7 @@ struct ClubSpectatorView: View {
           Text(session.connection).font(.caption).foregroundStyle(.secondary)
         }
         Text(session.game.scoreSummary).font(.subheadline.bold()).monospacedDigit()
+        if let notice = session.networkNotice { Text(notice).font(.caption.bold()) }
       }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .padding(.horizontal, 12).padding(.top, 4)
         .frame(maxHeight: .infinity, alignment: .top)

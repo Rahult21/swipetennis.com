@@ -7,6 +7,10 @@ struct PracticeSetupView: View {
   @EnvironmentObject private var demos: ShotDemoStore
   @State private var training: TrainingExercise?
   @State private var settings = PracticeSettings()
+  @State private var botProfiles: [CupBotProfile] = []
+  private var selectedBot: CupBotProfile? {
+    botProfiles.first { $0.level == CupLevel(settings.difficulty) && BotStyle(cupKey: $0.style) == settings.style }
+  }
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var presentedMatch: SavedPracticeMatch?
   private var savedMatch: SavedPracticeMatch? { slot.match(for: account.owner, displayName: account.profile?.displayName) }
@@ -62,6 +66,8 @@ struct PracticeSetupView: View {
               Label(style.rawValue, systemImage: style.symbol).tag(style)
             }
           }.pickerStyle(.navigationLink)
+          let rating = selectedBot?.rating ?? CupLevel(settings.difficulty).startingBotSTR
+          LabeledContent("Opponent STR", value: rating.formatted(.number.precision(.fractionLength(1...2))))
         }
       } header: { Text("Opponent") } footer: {
         Text(settings.local ? "Local two-player results stay off the public leaderboard."
@@ -105,6 +111,7 @@ struct PracticeSetupView: View {
         settings = store.data.practice
         settings.playerName = account.displayName
       }
+      .task { if let profiles: [CupBotProfile] = try? await account.request("cups/bots", authenticated: false) { botProfiles = profiles } }
       .onChange(of: account.displayName) { _, name in settings.playerName = name }
       .onChange(of: demos.progress.unlocksCourt) { _, unlocked in if !unlocked { presentedMatch = nil } }
       .sensoryFeedback(.selection, trigger: settings.difficulty)
@@ -121,7 +128,12 @@ struct PracticeSetupView: View {
   }
   private func openNewMatch() {
     let owner = account.identity?.userID ?? DemoProgressArchive.guest
-    presentedMatch = SavedPracticeMatch(owner: owner, engine: PracticeEngine(settings: settings))
+    var matchSettings = settings
+    if !matchSettings.local {
+      matchSettings.botST = selectedBot?.rating
+      matchSettings.botCapabilities = selectedBot?.capabilities
+    }
+    presentedMatch = SavedPracticeMatch(owner: owner, engine: PracticeEngine(settings: matchSettings))
   }
   private func takeCourt(using selected: PracticeSettings) {
     demos.activate(userID: account.identity?.userID)

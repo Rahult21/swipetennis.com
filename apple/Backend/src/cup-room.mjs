@@ -1,7 +1,7 @@
-import {completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, advanceCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
+import {eliminationTournament, tournamentIdleTime, completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, advanceCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
-import {attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from './bot-profiles.mjs';
+import {attachBotProfiles, refreshBotRatings, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from './bot-profiles.mjs';
 import {shown} from './st-rating-policy.mjs';
 
 const needsRating = (cup, game) => !game.stSettled && (eligibleSTMatch(cup,game) || eligibleBotMatch(cup,game));
@@ -43,6 +43,7 @@ export class CupRoom {
         for (const id of this.humans(game)) {
           this.cup.participants.find(p => p.id === id).stRating = await ratingFor(this.env.DB, id);
         }
+        if (eligibleBotMatch(this.cup, game)) await refreshBotRatings(this.env.DB, this.cup);
         game.stSettled = true; changed = true;
       } catch {
         // Keep the bracket usable during a transient database outage, then retry.
@@ -60,6 +61,7 @@ export class CupRoom {
     if (this.cup.clubSyncPending) {
       try {
         await writeClubMatches(this.env.DB, this.cup);
+        this.cup.activitySyncedAt = Date.now();
         this.cup.clubSyncPending = false;
         changed = true;
       } catch (error) {
@@ -104,7 +106,7 @@ export class CupRoom {
     this.send(ws, {type: 'cheer-sent', point});
   }
   async presence(game) {
-    if (game.status === 'complete') return;
+    if (game.status === 'complete' || this.cup.status !== 'playing') return;
     const online = this.connected(game), humans = this.humans(game), now = Date.now();
     game.missingSince ??= {};
     for (const id of humans) {
@@ -113,10 +115,16 @@ export class CupRoom {
     }
     // Both players must be connected. Never substitute a bot into a human's match.
     const deadline = Object.values(game.missingSince).length ? Math.min(...Object.values(game.missingSince)) + reconnectWindow : null;
-    this.broadcast({type: 'presence', matchID: game.id, ready: humans.every(id => online.has(id)),
-      connected: [...online], deadline}, game.id);
+    const ready = humans.every(id => online.has(id));
+    if (!ready) this.interruptPoint(game);
+    const presence = {type: 'presence', matchID: game.id, ready, connected: [...online], deadline,
+      epoch: game.pointEpoch ?? 0, restartPoint: game.restartPoint};
+    for (const ws of this.sockets(game.id)) {
+      const host = ws.deserializeAttachment().userID === game.authorityID;
+      this.send(ws, ready && host && game.restartPoint != null ? {...presence, snapshot: game.snapshot} : presence);
+    }
     const point = game.snapshot?.scoring?.points?.reduce((a, b) => a + b, 0) ?? 0;
-    if (humans.every(id => online.has(id)) && game.advancePoint === point
+    if (ready && game.restartPoint == null && game.advancePoint === point
       && (!game.snapshot || ['ready', 'point'].includes(game.snapshot.phase))) {
       this.broadcast({type: 'advance', point}, game.id);
     }
@@ -128,6 +136,24 @@ export class CupRoom {
       ? Object.values(m.missingSince ?? {}).map(time => time + reconnectWindow) : []);
     if (this.cup.clubSyncPending || this.pendingTrophy() || this.cup.matches.some(game => needsRating(this.cup, game))) deadlines.push(Date.now() + 30000);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, Math.min(this.cup.expiresAt, ...deadlines)));
+  }
+  markActivity(now = Date.now()) {
+    if ((this.cup.size ?? 4) <= 2 || !['lobby', 'playing'].includes(this.cup.status)) return;
+    this.cup.expiresAt = now + tournamentIdleTime;
+  }
+  async expireIfIdle(now = Date.now()) {
+    if (now < this.cup.expiresAt || !['lobby', 'playing'].includes(this.cup.status)) return;
+    this.cup.status = (this.cup.size ?? 4) > 2 ? 'abandoned' : 'expired';
+    if (this.cup.status === 'abandoned') this.cup.reason = 'rain';
+    await this.announce();
+    for (const ws of this.sockets()) ws.close(1000, 'Cup closed');
+  }
+  interruptPoint(game) {
+    if (!game.netRecovery || game.restartPoint != null || !game.snapshot ||
+        !['serving', 'serveFault', 'live'].includes(game.snapshot.phase)) return;
+    game.pointEpoch = (game.pointEpoch ?? 0) + 1;
+    game.restartPoint = game.score.reduce((a, b) => a + b, 0);
+    game.nextReady = [];
   }
   setCourtNames(game, state) {
     if (!state?.settings) return;
@@ -169,17 +195,17 @@ export class CupRoom {
           return json(publicCup(this.cup));
         }
         if (!this.cup) throw cupError(404, 'Cup not found. Check the eight-character invite code.');
-        if (Date.now() >= this.cup.expiresAt && !['complete', 'cancelled', 'expired'].includes(this.cup.status)) {
-          this.cup.status = 'expired'; await this.announce();
-        }
+        await this.expireIfIdle();
         if (path === '/join') {
           if (this.cup.size === 8 && data.clientVersion !== 3) throw cupError(409, 'Update SwipeTennis for eight-player cups.');
+          const count = this.cup.participants.length;
           joinCup(this.cup, user, data);
+          if (this.cup.participants.length > count) this.markActivity();
           if (this.cup.size === 2 && this.cup.participants.length === 2 && this.cup.status === 'lobby') {
             this.cup.participants.forEach(p => { p.ready = true; });
             startCup(this.cup, this.cup.hostID);
           }
-          await this.announce();
+          await this.announce(); await this.schedule();
           return json(publicCup(this.cup));
         }
         const member = this.cup.participants.find(p => p.id === user.id);
@@ -189,15 +215,23 @@ export class CupRoom {
         if (path === '/' || path.endsWith('/socket') || watcher) await this.refreshNames();
         if (path === '/' && request.method === 'GET') {
           await this.settleRatings();
+          if (this.cup.participants.some(p => p.kind === 'bot') && Date.now() - (this.botRatingsReadAt ?? 0) >= 60000) {
+            this.botRatingsReadAt = Date.now();
+            try {
+              if (await refreshBotRatings(this.env.DB, this.cup)) await this.save();
+            } catch { /* Keep the frozen match profile when ratings are temporarily unavailable. */ }
+          }
           return json(publicCup(this.cup));
         }
         if (path === '/rematch-offer' && request.method === 'POST') {
           const game = this.cup.matches.find(m => m.id === data.match && m.status === 'complete' && m.playerIDs.includes(user.id));
-          if (!game || this.humans(game).length !== 2) throw cupError(403, 'This match cannot offer a rematch.');
+          if (eliminationTournament(this.cup) || !game || this.humans(game).length !== 2) throw cupError(403, 'This match cannot offer a rematch.');
           if (!game.rematchRequestedBy) { game.rematchRequestedBy = user.id; await this.announce(); }
         } else if (path === '/ready') {
           if (this.cup.status !== 'lobby') throw cupError(409, 'The draw has already started.');
-          member.ready = data.ready === true; await this.announce();
+          const ready = data.ready === true;
+          if (member.ready !== ready) this.markActivity();
+          member.ready = ready; await this.announce(); await this.schedule();
         } else if (path === '/start') {
           if (this.cup.status === 'lobby') {
             const draw = structuredClone(this.cup);
@@ -206,13 +240,15 @@ export class CupRoom {
             if (deferPlay && draw.participants.some(p => p.kind === 'bot')) await attachBotProfiles(this.env.DB, draw);
             if (deferPlay) advanceCup(draw);
             this.cup = draw;
+            this.markActivity();
           } else { startCup(this.cup, user.id); }
-          await this.announce();
+          await this.announce(); await this.schedule();
         } else if (path === '/leave' || path === '/delete-account') {
           if (this.cup.status === 'lobby') {
             this.cup.participants = this.cup.participants.filter(p => p.id !== user.id);
             if (this.cup.hostID === user.id) this.cup.status = 'cancelled';
-          } else {
+          } else if (this.cup.status === 'playing') {
+            this.markActivity();
             member.withdrawn = true;
             for (const game of [...this.cup.matches]) forfeitMatch(this.cup, game, user.id);
           }
@@ -231,20 +267,29 @@ export class CupRoom {
           }
           if (this.cup.status !== 'playing' || game.status === 'complete') throw cupError(409, 'This match has ended.');
           const pair = new WebSocketPair(), [client, server] = Object.values(pair);
-          for (const ws of this.sockets(game.id).filter(ws => ws.deserializeAttachment().userID === user.id)) ws.close(1000, 'Reconnected on another connection');
+          const net = request.headers.get('X-Cup-Net') === '1';
+          const previous = this.sockets(game.id).filter(ws => ws.deserializeAttachment().userID === user.id);
+          if (!watcher && game.authorityID === user.id) {
+            game.netRecovery = net;
+            if (!net) delete game.restartPoint;
+          }
+          if (!watcher && previous.length) this.interruptPoint(game);
+          for (const ws of previous) ws.close(1000, 'Reconnected on another connection');
           this.ctx.acceptWebSocket(server);
-          server.serializeAttachment({userID: user.id, matchID: game.id, watching: watcher, expiresAt: Date.now() + 1800000,
+          server.serializeAttachment({userID: user.id, matchID: game.id, watching: watcher, net, expiresAt: Date.now() + 1800000,
             window: Date.now(), count: 0});
           if (game.status !== 'live') {
-            game.status = 'live'; game.startedAt = Date.now();
+            game.status = 'live'; game.startedAt ??= Date.now();
+            this.markActivity();
             await this.announce();
           }
           this.send(server, {type: 'welcome', cup: publicCup(this.cup), matchID: game.id,
             side: watcher ? 0 : game.playerIDs.indexOf(user.id),
-            authority: !watcher && game.authorityID === user.id, snapshot: game.snapshot ?? null});
+            authority: !watcher && game.authorityID === user.id, snapshot: game.snapshot ?? null, epoch: game.pointEpoch ?? 0});
           if (watcher) {
             const online = this.connected(game);
-            this.send(server, {type: 'presence', ready: this.humans(game).every(id => online.has(id))});
+            this.send(server, {type: 'presence', ready: this.humans(game).every(id => online.has(id)),
+              epoch: game.pointEpoch ?? 0, restartPoint: game.restartPoint});
           } else { await this.presence(game); }
           return new Response(null, {status: 101, webSocket: client});
         }
@@ -256,7 +301,7 @@ export class CupRoom {
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
         const meta = ws.deserializeAttachment(), now = Date.now();
-        if (!meta || now > meta.expiresAt) { ws.close(1008, 'Please reconnect'); return; }
+        if (!meta || ws.readyState !== 1 || now > meta.expiresAt) { ws.close(1008, 'Please reconnect'); return; }
         if (typeof raw !== 'string' || raw.length > 128000) throw cupError(413, 'Match message too large.');
         if (now - meta.window >= 1000) { meta.window = now; meta.count = 0; }
         if (++meta.count > 90) { ws.close(1008, 'Too many match messages'); return; }
@@ -271,10 +316,12 @@ export class CupRoom {
         }
         if (game.status === 'complete' || this.cup.status !== 'playing') return;
         if (message.type === 'forfeit') {
+          this.markActivity(now);
           forfeitMatch(this.cup, game, meta.userID); await this.announce(); return;
         }
         const allHere = this.humans(game).every(id => this.connected(game).has(id));
-        if (!allHere) return;
+        if (!allHere || (meta.net && (message.epoch ?? 0) !== (game.pointEpoch ?? 0))) return;
+        if (game.restartPoint != null && message.type !== 'snapshot') return;
         if (message.type === 'input') {
           if (!message.input || JSON.stringify(message.input).length > 2000) throw cupError(400, 'Invalid control.');
           for (const peer of this.sockets(game.id).filter(peer => peer.deserializeAttachment().userID === game.authorityID)) {
@@ -296,7 +343,9 @@ export class CupRoom {
               game.ratedPlayStarted = true;
             }
             game.nextReady = []; game.advancePoint = point;
-            this.broadcast({type: 'advance', point}, game.id); await this.save();
+            this.markActivity(now);
+            this.broadcast({type: 'advance', point}, game.id);
+            await this.save(); await this.schedule();
           }
         } else if (message.type === 'snapshot') {
           if (meta.userID !== game.authorityID) throw cupError(403, 'Only the match host can send court state.');
@@ -323,15 +372,31 @@ export class CupRoom {
           if (completedScore(state.scoring.points) !== (state.phase === 'finished')) {
             throw cupError(409, 'Match phase and tiebreak result disagree.');
           }
+          const restarted = game.restartPoint != null;
+          if (restarted) {
+            if (scored || state.phase !== 'serving' || state.servePreparation?.number !== 1) return;
+            delete game.restartPoint;
+          }
           if (scored) game.nextReady = [];
+          const changedPhase = state.phase !== game.snapshot?.phase;
+          if (scored || state.contactSerial !== game.snapshot?.contactSerial ||
+              (changedPhase && state.phase !== 'ready')) {
+            this.markActivity(now);
+          }
           observeBotSnapshot(this.cup, game, state.settings);
           this.setCourtNames(game, state);
           game.snapshot = state; game.score = state.scoring.points;
-          for (const peer of this.sockets(game.id).filter(peer => peer !== ws)) this.send(peer, message);
+          const frame = JSON.stringify(message);
+          for (const peer of this.sockets(game.id).filter(peer => peer !== ws)) {
+            try { peer.send(frame); } catch { /* Presence handles closed sockets. */ }
+          }
           if (state.phase === 'finished') {
             recordResult(this.cup, game.id, meta.userID, state.scoring.points); await this.announce();
-          } else if (change[0] + change[1] > 0 || now - (game.lastSavedAt ?? 0) >= 2000) {
-            game.lastSavedAt = now; await this.save();
+          } else if (scored || restarted || changedPhase || now - (game.lastSavedAt ?? 0) >= 2000) {
+            game.lastSavedAt = now;
+            if (this.cup.clubID && now - (this.cup.activitySyncedAt ?? 0) >= 300000) {
+              await this.announce();
+            } else { await this.save(); }
           }
         }
       } catch (error) { this.send(ws, {type: 'error', message: error.status ? error.message : 'Match connection could not be updated.'}); }
@@ -355,9 +420,7 @@ export class CupRoom {
       if (!this.cup) return;
       await this.settleRatings();
       if (Date.now() >= this.cup.expiresAt) {
-        if (!['complete', 'cancelled'].includes(this.cup.status)) this.cup.status = 'expired';
-        await this.announce();
-        for (const ws of this.sockets()) ws.close(1000, 'Cup closed');
+        await this.expireIfIdle();
         // Retain results for 30 days, then remove the room and its account index.
         if (Date.now() >= this.cup.expiresAt + 30 * 86400000 && !this.cup.clubSyncPending && !this.pendingTrophy() && !this.cup.matches.some(g => !g.stSettled && eligibleSTMatch(this.cup,g))) {
           await this.env.DB.prepare('DELETE FROM cup_memberships WHERE cup_code=?').bind(this.cup.code).run();
@@ -369,9 +432,14 @@ export class CupRoom {
       for (const game of [...this.cup.matches].filter(m => m.status === 'live')) {
         const online = this.connected(game);
         const absent = this.humans(game).filter(id => !online.has(id) && Date.now() - (game.missingSince?.[id] ?? Date.now()) >= reconnectWindow);
-        if (absent.length === 1) forfeitMatch(this.cup, game, absent[0], 'disconnect');
-        else if (absent.length > 1) {
-          // With nobody present, stop the cup instead of inventing a winner.
+        if (absent.length && online.size === 0 && (this.cup.size ?? 4) > 2) {
+          // A deserted court can reopen until the tournament's inactivity deadline.
+          game.status = 'waiting';
+          game.missingSince = {};
+          game.nextReady = [];
+        } else if (absent.length === 1 && online.size > 0) {
+          forfeitMatch(this.cup, game, absent[0], 'disconnect');
+        } else if (absent.length === this.humans(game).length) {
           this.cup.status = 'cancelled';
           for (const ws of this.sockets()) ws.close(1000, 'Both players left');
         }

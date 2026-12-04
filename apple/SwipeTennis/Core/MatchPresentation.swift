@@ -18,6 +18,7 @@ enum CoinFace: String, Codable { case heads = "Heads", tails = "Tails" }
 
 enum RefereeCall: String {
   case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
+  case networkRestart = "umpire-network-restart"
   case doubleFault = "umpire-double-fault", goodLuckBoth = "umpire-good-luck-both"
   case loveAll = "umpire-love-all", oneLove = "umpire-one-love", love = "umpire-love", all = "umpire-all"
 

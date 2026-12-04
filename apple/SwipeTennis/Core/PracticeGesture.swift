@@ -25,6 +25,7 @@ struct PracticeGesture {
   var movementOrigin: Vec?
   var allowsApproach = false
   var incomingShortBall = false
+  var startsOnRecoveryRing = false
   private var guidedRunStarted = false
   private var lastTarget: Vec?
   private var lastSent: Double?
@@ -90,7 +91,9 @@ struct PracticeGesture {
     let shortFlick = shotEpoch != nil && targetGuide == nil && distance < 20 && elapsed < 0.20
     let slowDrag = !shortFlick && elapsed >= 0.09 && pathSpeed < 160
     let heldDrag = elapsed >= Self.flickDuration && (pathSpeed <= 320 || needsHoldSample(at: time))
-    if screenTravelled >= Self.tapSlop && (slowDrag || heldDrag) {
+    let isShortBallStroke = incomingShortBall && shotEpoch != nil && elapsed < Self.flickDuration
+      && distance >= 24 && distance >= pathLength * 0.90
+    if screenTravelled >= Self.tapSlop && (heldDrag || (slowDrag && !incomingShortBall)) {
       positioning = true
     }
     // A forward movement cue on a short ball commits the whole diagonal run.
@@ -133,8 +136,7 @@ struct PracticeGesture {
     if ended, screenTravelled < Self.tapSlop { return elapsed < Self.flickDuration ? .courtTap(point) : nil }
     // A compact cue sends the feet to yellow. A full, straight stroke on a
     // short ball also queues the racket while the player is still running.
-    let approachSwing = incomingShortBall && shotEpoch != nil && distance >= 40 && distance >= pathLength*0.94
-    if !approachSwing, elapsed < Self.flickDuration, distance >= 8, speed >= 160, distance >= pathLength * 0.9,
+    if !isShortBallStroke, elapsed < Self.flickDuration, distance >= 8, (speed >= 160 || forwardApproach), distance >= pathLength * 0.9,
        let guide = targetGuide, guide.kind == .receive {
       let dx = point.x - start.x, dy = point.y - start.y
       let tx = guide.to.x - guide.from.x, ty = guide.to.y - guide.from.y
@@ -165,17 +167,19 @@ struct PracticeGesture {
     if screenStart == nil { screenStart = screen }
     screenTravelled = max(screenTravelled, screenStart!.distance(to: screen))
     if startedAt == nil { startedAt = timestamp }
+    if startsOnRecoveryRing && screenTravelled < Self.tapSlop {
+      return ended ? .guidedMove(.recover) : nil
+    }
     if intent == .reset {
       guard ended else { return nil }
       if screenTravelled < Self.tapSlop { return .courtTap(point) }
       let delta = Vec(x:point.x-start.x,y:point.y-start.y)
+      if let guide = targetGuide, guide.acceptsResetFlick(delta,endingAt:point) { return .guidedMove(.recover) }
       let forward = delta.y * (side == 0 ? -1 : 1)
-      if allowsApproach, forward > 0, abs(delta.x) <= forward * 0.75,
-         targetGuide.map({ point.distance(to: $0.to) > PracticeEngine.contactRadius }) ?? true,
+      if allowsApproach, forward > 0, abs(delta.x) <= forward * 1.05,
          let timestamp, let startedAt, timestamp - startedAt <= 0.42 {
         return .guidedMove(.approach)
       }
-      if let guide = targetGuide, guide.acceptsResetFlick(delta,endingAt:point) { return .move(guide.to) }
       return .move(PracticeEngine.own(side,point))
     }
     if intent == .rally, let timestamp {
@@ -439,11 +443,12 @@ extension PracticeEngine {
     guard side != 0 || queuedPower == nil else { return }
     guard acceptsCourtMovement else { return }
     if canReset(side) {
-      let here = players[side].pos
-      let white = recoveryGuide(side)
-      let target = white.flatMap { point.distance(to:$0) <= Self.contactRadius ? $0 : nil } ?? point
-      if here.distance(to:point) <= Self.contactRadius || inSplitWindow(side) { beginSplit(side) }
-      resetPosition(side,to:target)
+      if let white = recoveryGuide(side), point.distance(to:white) <= Self.contactRadius {
+        recoverFromRing(side)
+        return
+      }
+      if players[side].pos.distance(to:point) <= Self.contactRadius || inSplitWindow(side) { beginSplit(side) }
+      resetPosition(side,to:point)
       return
     }
     let readyAtNet = canTapNetShot(side)

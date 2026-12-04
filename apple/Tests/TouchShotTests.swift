@@ -240,11 +240,10 @@ final class TouchShotTests: XCTestCase {
         let chest = (pose[.rightShoulder]+pose[.leftShoulder])*0.5
         let across = simd_normalize(pose[.rightShoulder]-pose[.leftShoulder])
         let front = simd_normalize(simd_cross([0,1,0],across))
-        // The hitting elbow leads around the front of the ribs while the
-        // free hand extends behind the shoulder to balance the stroke.
         XCTAssertGreaterThan(simd_dot(pose[.rightElbow]-chest,front),0.10)
-        XCTAssertLessThan(simd_dot(pose[.leftHand]-pose[.leftShoulder],front),-0.05)
-        XCTAssertGreaterThan(simd_distance(pose[.leftHand],pose[.leftShoulder]),0.43)
+        let axis = simd_normalize(pose[.strings]-pose[.grip])
+        XCTAssertLessThan(simd_distance(pose[.leftHand],pose[.grip]+axis*0.095),0.035)
+        XCTAssertGreaterThan(pose.supportGrip,0.65)
       }
       let axis = simd_normalize(pose[.strings]-pose[.grip])
       for dt in [-0.05, -0.025, 0.025, 0.05, 0.085] {

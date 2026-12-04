@@ -104,6 +104,10 @@ import SwiftUI
   var onCupFrame: ((PracticeEngine) -> Void)?
   private var networkPublishAt = 0.0
   private var replicaTransition: CupFrameTransition?
+  private var spectatorFrames: [PracticeEngine] = []
+  private var spectatorDelay = 0.18
+  private var spectatorInterval = 0.0
+  private var spectatorIdle = 0.0
   private var lastHostTime: Double?
   private var freshSnapshot = false
   var publish: ((PracticeEngine) -> Void)?
@@ -534,6 +538,7 @@ import SwiftUI
     let oldBounce = engine.bounceSerial
     var racketContact = false
     if isReplica {
+      if spectating { advanceSpectatorFrames(dt) }
       if engine.needsSimulation || freshSnapshot { accumulator += dt }
       while accumulator >= PointReplay.tick {
         let advanced = replicaTransition?.advance(PointReplay.tick,game:&engine) ?? false
@@ -709,6 +714,51 @@ import SwiftUI
     if announcesScores { Immersion.shared.announceScore(game, localSide: controlledSide ?? 0) }
   }
 
+  func resetCupPlayback() {
+    spectatorFrames.removeAll()
+    spectatorDelay = 0.18
+    spectatorInterval = 0
+    spectatorIdle = 0
+    replicaTransition = nil
+    lastHostTime = nil
+    accumulator = 0
+  }
+
+  func resetForNetworkPoint() {
+    touchGestures.removeAll()
+    serveTouches.removeAll()
+    setCheer(nil)
+    resetRallyPresentation()
+    resetClock()
+  }
+
+  func queueSpectatorFrame(_ value: PracticeEngine) {
+    if spectatorFrames.count >= 18 { spectatorFrames.removeFirst(spectatorFrames.count - 17) }
+    spectatorFrames.append(value)
+  }
+
+  private func advanceSpectatorFrames(_ dt: Double) {
+    guard !spectatorFrames.isEmpty else {
+      spectatorInterval = max(0, spectatorInterval - dt)
+      spectatorIdle += dt
+      if spectatorIdle > 0.12 { spectatorDelay = 0.18 }
+      return
+    }
+    spectatorIdle = 0
+    if spectatorDelay > 0 {
+      spectatorDelay -= dt
+      return
+    }
+    spectatorInterval -= dt
+    // Show at least one render of each contact or phase during a packet burst.
+    guard spectatorInterval <= 0 else { return }
+    let previous = lastHostTime
+    let sample = spectatorFrames.removeFirst()
+    receiveCupSnapshot(sample)
+    let interval = previous.map { clamp(sample.time - $0, 1.0 / 60, 0.13) } ?? 1.0 / 30
+    spectatorInterval += interval
+  }
+
   func receiveCupSnapshot(_ value: PracticeEngine) {
     let old = engine
     engine = value
@@ -716,6 +766,10 @@ import SwiftUI
     lastHostTime = value.time
     freshSnapshot = true
     replicaTransition?.advance(0,game:&engine)
+    if old.phase.isPlaying && value.phase == .serving && value.servePreparation?.number == 1
+      && old.contactSerial != value.contactSerial {
+      resetForNetworkPoint()
+    }
     if old.phase == .point && value.phase != .point || old.phase == .ready && value.phase != .ready
       || old.openingToss == nil && value.openingToss != nil {
       resetRallyPresentation()
@@ -1310,7 +1364,19 @@ import SwiftUI
           continue
         }
       }
-      var side = controlledSide ?? (engine.settings.local && p.y < 11.885 ? 1 : 0)
+      var side = controlledSide ?? (engine.settings.local && p.y < PracticeEngine.net ? 1 : 0)
+      if visualAids.white, let owner = (0...(engine.settings.local ? 1 : 0)).first(where: { candidate in
+        guard (controlledSide == nil || controlledSide == candidate), engine.canReset(candidate),
+              let mark = engine.recoveryGuide(candidate) else { return false }
+        let center = project(mark)
+        return hypot(finger.x - center.x, finger.y - center.y) <= 25
+      }) {
+        touchGestures[touch] = PracticeGesture(side: owner, intent: .reset, movementEpoch: engine.contactSerial,
+          targetGuide: engine.swipeMovementGuide(owner), movementOrigin: engine.players[owner].pos,
+          allowsApproach: engine.offersSwipeApproach(owner), startsOnRecoveryRing: true)
+        applyTouch(touch)
+        continue
+      }
       if SlicePath.isNetPost(p), let receiver = (0...1).first(where: { (controlledSide == nil || controlledSide == $0) && engine.canChooseShot($0) }) {
         side = receiver
         touchGestures[touch] = PracticeGesture(side: side, intent: .slice, movementEpoch: engine.contactSerial,

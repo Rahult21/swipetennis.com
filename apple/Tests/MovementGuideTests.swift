@@ -36,6 +36,7 @@ final class MovementGuideTests: XCTestCase {
     engine.players[0].pos = Vec(x: 2, y: 16)
     engine.players[0].destination = engine.players[0].pos
     let original = engine.players[0].destination
+    let opponentStrike = engine.players[1].pos
     engine.launch(1, aim: Vec(x: 5, y: 20), kind: .lob)
     for _ in 0..<20 { engine.step(1 / 120) }
     XCTAssertEqual(engine.players[0].destination, original)
@@ -45,7 +46,7 @@ final class MovementGuideTests: XCTestCase {
     XCTAssertEqual(engine.players[0].destination, PracticeEngine.own(0, engine.intercept(0)))
     engine.recover(0)
     XCTAssertFalse(engine.attacking[0])
-    XCTAssertEqual(engine.players[0].destination, PracticeEngine.recovery(0, engine.players[1].pos))
+    XCTAssertEqual(engine.players[0].destination, PracticeEngine.recovery(0, opponentStrike))
   }
 
   func testCoachShowsEachMovementOnceAndNeverMoreThanThreeTimes() {

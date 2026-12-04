@@ -39,10 +39,13 @@ struct ClubHistory: Decodable {
     let player0, player1, reason: String?
     let score0, score1, bot0, bot1: Int
     let completedAt: Double?
+    let rematchAllowed: Bool?
+    var allowsRematch: Bool { rematchAllowed ?? (kind == "challenge" || matchID.hasPrefix("round-")) }
     var ongoing: Bool { completedAt == nil && drawStatus == "playing" }
     var played: Bool { reason == "played" }
     var vs: String { name0 + " vs " + name1 }
     var result: String {
+      if !played && drawStatus == "abandoned" { return "Abandoned due to rain" }
       switch reason {
       case "simulated": return "\(score0)–\(score1) · Simulated"
       case "forfeit": return "Forfeit"
@@ -96,6 +99,7 @@ struct ClubDetails: Decodable {
   let draws: [ClubDraw]
   let board: ClubBoard
   let history: ClubHistory
+  let liveMatches: [ClubHistory.Match]?
 }
 
 struct ClubDirectory: Decodable {

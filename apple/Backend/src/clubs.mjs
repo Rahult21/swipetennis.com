@@ -174,20 +174,23 @@ async function stats(db, club, now, start, week) {
     season: quarter(now), seasons: [...new Set([quarter(now),...seasons.map(r=>Date.UTC(Number(r.year),r.month,1))])],
     recap:{week,biggest:card(upsets[0]),closest:card(closest),player:awarded ?? null}};
 }
-async function history(db, id, offset) {
+async function history(db, id, offset, liveAt = null) {
   const result = await rows(db, `SELECT h.code,h.match_id AS matchID,h.player0,h.player1,h.bot0,h.bot1,h.score0,h.score1,
     h.winner,h.status,h.reason,h.completed_at AS completedAt,d.title,d.kind,d.status AS drawStatus,
+    (d.kind='challenge' OR EXISTS (SELECT 1 FROM club_matches r WHERE r.code=d.code AND r.match_id LIKE 'round-%')) AS rematchAllowed,
     COALESCE(p.display_name,CASE WHEN h.bot0=1 THEN h.name0 WHEN h.player0 IS NULL THEN 'Deleted player' ELSE h.name0 END) name0,
     COALESCE(q.display_name,CASE WHEN h.bot1=1 THEN h.name1 WHEN h.player1 IS NULL THEN 'Deleted player' ELSE h.name1 END) name1
     FROM club_matches h JOIN club_draws d ON h.code=d.code LEFT JOIN player_profiles p ON p.user_id=h.player0
-    LEFT JOIN player_profiles q ON q.user_id=h.player1 WHERE d.club_id=? AND (h.completed_at IS NOT NULL OR d.status='playing')
+    LEFT JOIN player_profiles q ON q.user_id=h.player1 WHERE d.club_id=?1 AND
+      (CASE WHEN ?2 IS NULL THEN (h.completed_at IS NOT NULL OR d.status='playing')
+        ELSE h.status='live' AND d.status='playing' AND d.expires_at>?2 AND d.kind='tournament' END)
     ORDER BY (h.completed_at IS NULL AND d.status='playing') DESC,
       (h.completed_at IS NULL) ASC,h.completed_at DESC,h.started_at DESC,d.created_at DESC,h.code,h.match_id
-    LIMIT 31 OFFSET ?`, id, offset);
-  return {matches:result.slice(0,30).map(m=>({...m,id:m.code+':'+m.matchID})), more:result.length>30};
+    LIMIT 31 OFFSET ?3`, id, liveAt, offset);
+  return {matches:result.slice(0,30).map(m=>({...m,rematchAllowed:!!m.rematchAllowed,id:m.code+':'+m.matchID})), more:result.length>30};
 }
 async function detail(db, club, actor, now, start, week) {
-  const [people, requests, draws, board, matches] = await Promise.all([
+  const [people, requests, draws, board, matches, live] = await Promise.all([
     rows(db,`SELECT ${personFields},COALESCE(${shown('r.points','r.practice_offset')},4) AS rank,
       NOT EXISTS(SELECT 1 FROM clubs WHERE admin_id=u.id) AS canAdmin
       FROM club_members m JOIN users u ON u.id=m.user_id LEFT JOIN player_profiles p ON p.user_id=u.id
@@ -196,14 +199,15 @@ async function detail(db, club, actor, now, start, week) {
       LEFT JOIN player_profiles p ON p.user_id=u.id WHERE a.club_id=? AND a.kind='request' ORDER BY a.created_at,u.id`,club.id) : [],
     rows(db,`SELECT code,title,kind,status,host_id AS hostID,opponent_id AS opponentID,
       EXISTS(SELECT 1 FROM cup_memberships m WHERE m.cup_code=d.code AND m.user_id=?) AS enrolled
-      FROM club_draws d WHERE club_id=? AND expires_at>? AND status IN ('lobby','playing')
-      AND (kind='tournament' OR host_id=? OR opponent_id=?) ORDER BY created_at DESC`,actor,club.id,now,actor,actor),
+      FROM club_draws d WHERE club_id=? AND ((expires_at>? AND status IN ('lobby','playing'))
+        OR (expires_at>? AND status='abandoned'))
+      AND (kind='tournament' OR host_id=? OR opponent_id=?) ORDER BY created_at DESC`,actor,club.id,now,now-7*day,actor,actor),
     stats(db,club.id,now,start,week),
-    history(db,club.id,0)
+    history(db,club.id,0), history(db,club.id,0,now)
   ]);
   const peopleDTO = ({id,rank,canAdmin,...p}) => ({id,name:personName(p),rank,canAdmin:!!canAdmin});
   return {club, members:people.map(peopleDTO), requests:requests.map(peopleDTO),
-    draws:draws.map(draw=>({...draw,enrolled:!!draw.enrolled})), board, history:matches};
+    draws:draws.map(draw=>({...draw,enrolled:!!draw.enrolled})), board, history:matches, liveMatches:live.matches};
 }
 async function registerDraw(db, {code, clubID, host, opponent, kind, title, now}) {
   await db.prepare(`INSERT OR IGNORE INTO club_draws VALUES(?,?,?,?,?,?,'creating',?,?)`)

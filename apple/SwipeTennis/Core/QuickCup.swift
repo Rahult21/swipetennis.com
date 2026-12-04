@@ -35,6 +35,7 @@ enum CupLevel: String, Codable, CaseIterable, Identifiable {
   case easy, medium, hard
   var id: String { rawValue }
   var title: String { rawValue.capitalized }
+  var startingBotSTR: Double { self == .easy ? 3 : self == .medium ? 5.4 : 7.5 }
   var difficulty: Difficulty { self == .easy ? .easy : self == .medium ? .medium : .tough }
   init(_ difficulty: Difficulty) { self = difficulty == .easy ? .easy : difficulty == .medium ? .medium : .hard }
 }
@@ -54,6 +55,25 @@ struct CupStanding: Codable, Identifiable {
   let wins, losses, differential: Int
 }
 
+extension BotStyle {
+  init(cupKey: String?) {
+    switch cupKey {
+    case "aggressive": self = .aggressive
+    case "volley": self = .volley
+    case "allcourt": self = .allcourt
+    case "retriever": self = .retriever
+    default: self = .baseline
+    }
+  }
+}
+
+struct CupBotProfile: Decodable {
+  let level: CupLevel
+  let style: String
+  let rating: Double
+  let capabilities: BotCapabilities
+}
+
 struct CupPlayer: Codable, Identifiable {
   let id: String
   let name: String
@@ -61,20 +81,18 @@ struct CupPlayer: Codable, Identifiable {
   let ready: Bool
   var level: CupLevel?
   var botST: Double?
+  var currentBotST: Double?
   var capabilities: BotCapabilities?
   var style: String?
   var stRating: STRating?
   var avatar: String?
   var isBot: Bool { kind == "bot" }
-  var botStyle: BotStyle {
-    switch style {
-    case "aggressive": return .aggressive
-    case "volley": return .volley
-    case "allcourt": return .allcourt
-    case "retriever": return .retriever
-    default: return .baseline
-    }
+  func botLabel(defaultLevel: CupLevel) -> String {
+    let tier = level ?? defaultLevel
+    let rating = currentBotST ?? botST ?? tier.startingBotSTR
+    return "STR " + rating.formatted(.number.precision(.fractionLength(1...2))) + " · " + tier.title + " AI"
   }
+  var botStyle: BotStyle { BotStyle(cupKey: style) }
 }
 struct CupMatch: Codable, Identifiable {
   let id: String
@@ -124,7 +142,11 @@ struct QuickCup: Codable, Identifiable {
   var id: String { code }
   var inviteURL: URL { URL(string: "https://swipetennis.com/cup/\(code)")! }
   var isLobby: Bool { status == "lobby" }
-  var isClosed: Bool { ["complete", "cancelled", "expired"].contains(status) }
+  var isClosed: Bool { ["complete", "cancelled", "expired", "abandoned"].contains(status) }
+  var allowsRematches: Bool { capacity == 2 || format == .roundRobin }
+  var closureMessage: String {
+    status == "abandoned" ? "Tournament abandoned due to rain." : "This cup has \(status)."
+  }
   var surfaceValue: CourtSurface { surface == "grass" ? .grass : surface == "clay" ? .clay : .hard }
   func player(_ id: String?) -> CupPlayer? { participants.first { $0.id == id } }
   func avatar(for player: CupPlayer) -> AthleteModel? {
@@ -143,7 +165,7 @@ struct QuickCup: Codable, Identifiable {
     var settings = PracticeSettings(local: far?.isBot == false, difficulty: (far?.level ?? level).difficulty,
       style: far?.botStyle ?? .baseline, surface: surfaceValue, allCourtTraining: false,
       scoring: .tiebreak, playerName: near?.name ?? "Player", opponentName: far?.name ?? "Opponent")
-    settings.botST = far?.botST
+    if let far, far.isBot { settings.botST = far.botST ?? (far.level ?? level).startingBotSTR }
     settings.botCapabilities = far?.capabilities
     settings.tournament = true
     return PracticeEngine(settings: settings)

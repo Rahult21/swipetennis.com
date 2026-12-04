@@ -84,7 +84,7 @@ extension PracticeEngine {
       return from.distance(to: to) > 0.5
         ? MovementGuide(kind: .approach, from: from, to: to) : nil
     }
-    let to = recoveryTarget(side)
+    guard let to = recoveryGuide(side) else { return nil }
     return from.distance(to: to) > 0.5
       ? MovementGuide(kind: .recover, from: from, to: to) : nil
   }
@@ -193,7 +193,7 @@ extension PracticeEngine {
       switch kind {
       case .receive: receiveAtGuide(side)
       case .approach: followShot(side)
-      case .recover: if recoveryGuide(side) != nil { recover(side) }
+      case .recover: recoverFromRing(side)
       }
       // A tap and a flick toward the same circle use the same running gait.
       players[side].runPace = 1

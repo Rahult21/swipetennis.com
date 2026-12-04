@@ -2,6 +2,26 @@ import XCTest
 @testable import TennisCore
 
 final class QuickCupTests: XCTestCase {
+  func testNetworkRestartKeepsTheScoreAndServerAndStartsWithFirstServe() {
+    var game = PracticeEngine(settings: .init(local: true, scoring: .tiebreak))
+    game.scoring.award(0)
+    game.scoring.award(1)
+    game.phase = .point
+    game.start(random: { 0.5 })
+    let server = game.scoring.server, oldContact = game.contactSerial
+    let previousSide = game.scoring.serveFromRight
+    game.servePreparation?.number = 2
+    game.phase = .serveFault
+    game.restartNetworkPoint()
+    XCTAssertEqual(game.scoring.points, [1, 1])
+    XCTAssertEqual(game.scoring.server, server)
+    XCTAssertEqual(game.scoring.serveFromRight, previousSide)
+    XCTAssertEqual(game.servePreparation?.number, 1)
+    XCTAssertEqual(game.phase, .serving)
+    XCTAssertGreaterThan(game.contactSerial, oldContact)
+    XCTAssertNil(game.flight)
+  }
+
   func testCalibratedBotAndDailyPressureScoresSurviveRoundTrip() throws {
     var settings = PracticeSettings(scoring:.tiebreak)
     settings.botST = 4

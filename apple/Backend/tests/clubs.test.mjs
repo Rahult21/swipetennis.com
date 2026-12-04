@@ -121,6 +121,11 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     let d = await api('a',path);
     assert.deepEqual(d.history.matches.map(m=>m.reason),[null,'simulated']);
     assert.equal(d.board.wins.length,0);
+    assert.deepEqual(d.liveMatches,[]);
+    human.status = 'live';
+    human.startedAt = Date.now();
+    await room.announce();
+    assert.deepEqual((await api('a',path)).liveMatches.map(match=>match.matchID),[human.id]);
     sql.exec("INSERT INTO st_ratings(user_id,points) VALUES('b',4),('a',7) ON CONFLICT(user_id) DO UPDATE SET points=excluded.points");
     const sockets = human.playerIDs.map(userID => ({
       readyState:1, meta:{userID,matchID:human.id,expiresAt:Date.now()+60000,window:Date.now(),count:0},
@@ -149,12 +154,19 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     await api('c','/cups/'+challenge.code+'/join',{},404);
     const duel = await api('a','/cups/'+challenge.code+'/join',{});
     assert.equal(duel.status,'playing');
-    const rematch = await api('a','/cups/rematch',{code:tournament.code,match:human.id});
+    assert.equal((await api('a','/cups/rematch',{code:tournament.code,match:human.id},403)).error,
+      'Elimination matches do not offer rematches.');
+    const duelRoom = rooms.get(duel.code);
+    recordResult(duelRoom.cup,'final',duelRoom.cup.matches[0].authorityID,[7,5]);
+    await duelRoom.announce();
+    assert.equal((await api('a',path)).history.matches.find(m=>m.code===tournament.code && m.matchID===human.id).rematchAllowed,false);
+    const rematch = await api('a','/cups/rematch',{code:duel.code,match:'final'});
     assert.equal(rematch.clubID,club);
     assert.ok((await api('b','/clubs')).challenges.find(c=>c.code===rematch.code));
-    const accepted = await api('b','/cups/rematch',{code:tournament.code,match:human.id});
+    const accepted = await api('b','/cups/rematch',{code:duel.code,match:'final'});
     assert.equal(accepted.code,rematch.code);
     assert.equal(accepted.status,'playing');
+    sql.prepare('DELETE FROM club_matches WHERE code=?').run(duel.code);
 
     // Keep five human matches in the preceding season and the played
     // Saturday semifinal in the current quarter.

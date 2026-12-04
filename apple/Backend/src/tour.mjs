@@ -1,4 +1,4 @@
-import {cupError, division, validCode} from './cup-rules.mjs';
+import {cupError, division, eliminationTournament, validCode} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
 import {digest} from './apple-auth.mjs';
 
@@ -48,6 +48,7 @@ export async function findDraw(db, account, room, data) {
 export async function rematchDraw(account,room,data,register = async () => {}) {
   if (!validCode(data.code)) throw cupError(400,'Unknown draw.');
   const source = await read(await room(data.code,'/'));
+  if (eliminationTournament(source)) throw cupError(403, 'Elimination matches do not offer rematches.');
   const match = source.matches.find(m => m.id === data.match && m.status === 'complete' && m.playerIDs.includes(account.id));
   if (!match || !match.playerIDs.every(id => source.participants.some(p=>p.id===id && p.kind==='human'))) throw cupError(403,'Choose a completed human match.');
   const code = await codeFor('rematch/'+source.code+'/'+match.id);

@@ -2,6 +2,8 @@
 export const cupError = (status, message) => Object.assign(new Error(message), {status});
 export const levels = ['easy', 'medium', 'hard'];
 export const styles = ['baseline', 'aggressive', 'volley', 'allcourt', 'retriever'];
+export const tournamentIdleTime = 24 * 60 * 60 * 1000;
+export const eliminationTournament = cup => (cup.size ?? 4) > 2 && cup.format !== 'roundRobin';
 export const validCode = code => /^[A-HJ-NP-Z2-9]{8}$/.test(code);
 export function displayName(value) {
   return String(value ?? '').normalize('NFKC').replace(/[\p{C}<>]/gu, '').trim().slice(0, 24) || 'Player';
@@ -201,6 +203,6 @@ export function forfeitMatch(cup, game, userID, reason = 'forfeit') {
   delete game.snapshot; advanceCup(cup);
 }
 export function publicCup(cup) {
-  const {restrictedTo, leagueOrder, ...visible} = cup;
-  return {...visible, standings: leagueOrder ? standings(cup) : undefined, matches: cup.matches.map(({snapshot, lastSavedAt, missingSince, ...game}) => game)};
+  const {restrictedTo, leagueOrder, activitySyncedAt, ...visible} = cup;
+  return {...visible, standings: leagueOrder ? standings(cup) : undefined, matches: cup.matches.map(({snapshot, lastSavedAt, missingSince, pointEpoch, netRecovery, restartPoint, ...game}) => game)};
 }

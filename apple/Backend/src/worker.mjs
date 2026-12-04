@@ -3,6 +3,7 @@ import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntrie
 import {career, findDraw, playerJournal, rematchDraw} from './tour.mjs';
 import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from './clubs.mjs';
 import {validCode, matchSocket} from './cup-rules.mjs';
+import {botProfiles} from './bot-profiles.mjs';
 import {ratingFor, tentativeMatches, minimumOpponents, ratingAlgorithm} from './st-ratings.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
@@ -62,6 +63,7 @@ export default {
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
       if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 2, journalVersion: 1});
+      if (path === '/cups/bots' && request.method === 'GET') return json(await botProfiles(env.DB));
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
         clubSpectating: true, stRankings: true, stTentativeMatches: tentativeMatches, stMinimumOpponents: minimumOpponents, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
@@ -79,6 +81,7 @@ export default {
         const roomRequest = (code, action, payload) => {
           const headers = {'X-Cup-User': cupUserHeader(account)};
           if (request.headers.get('Upgrade')) headers.Upgrade = request.headers.get('Upgrade');
+          if (request.headers.get('X-Cup-Net') === '1') headers['X-Cup-Net'] = '1';
           if (payload !== undefined) headers['Content-Type'] = 'application/json';
           return env.CUPS.get(env.CUPS.idFromName(code)).fetch(new Request(`https://cup${action}`, {
             method: payload === undefined ? 'GET' : 'POST', headers,

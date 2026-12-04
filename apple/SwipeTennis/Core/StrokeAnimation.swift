@@ -142,7 +142,7 @@ struct StrokeAnimation {
     if style == .drop || style == .slice {
       return StrokePose(grip: Vec(x: sign * 16, y: style == .drop ? 30 : 37),
         racketAngle: -sign * 0.3, shoulderTurn: -sign * 0.5,
-        kneeBend: 0.7, weightShift: -sign * 1.5, supportHandOnGrip: false)
+        kneeBend: 0.7, weightShift: -sign * 1.5, supportHandOnGrip: stance == .backhand)
     }
     return StrokePose(
       grip: Vec(x: sign * 15, y: style == .volley ? 30 : 26),
@@ -168,7 +168,7 @@ struct StrokeAnimation {
     if style == .drop || style == .slice {
       return StrokePose(grip: Vec(x: sign * (style == .drop ? 16 : 23), y: 21),
         racketAngle: -sign * 1.0, shoulderTurn: sign * 0.28,
-        kneeBend: 0.45, weightShift: sign * 2, supportHandOnGrip: false)
+        kneeBend: 0.45, weightShift: sign * 2, supportHandOnGrip: stance == .backhand)
     }
     return StrokePose(
       grip: Vec(x: -sign * 9, y: style == .lob ? 41 : 35),

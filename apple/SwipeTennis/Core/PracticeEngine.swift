@@ -194,6 +194,7 @@ struct CourtPlayer: Codable {
   var splitForReturn: Int?
   var servedAndLandedAt: Double?
   var lastReturn: ReturnDecision?
+  var lastHittingPosition: Vec?
   var netEffort: NetEffort?
   var energy: Double?
   var runPace: Double?
@@ -467,20 +468,20 @@ struct PracticeEngine: Codable {
     Vec(x: landing.x, y: landing.y + (receiver == 0 ? bounceSpacing : -bounceSpacing))
   }
 
-  static func recovery(_ side: Int, _ opponent: Vec, speed: Double = 0) -> Vec {
+  static func recovery(_ side: Int, _ opponent: Vec) -> Vec {
     let center = width / 2
+    let baseline = side == 0 ? length : 0
+    let end = side == 0 ? 1.0 : -1.0
     let x = center + clamp(center - opponent.x, -recoveryOffsetLimit, recoveryOffsetLimit)
-    let opponentDepth = side == 0 ? opponent.y : length - opponent.y
-    // Ease through the baseline as the opponent accelerates into a run.
-    let runningSpeed = 2.2
-    let speedLimitedDepth = recoveryOffsetLimit * (1 - speed / runningSpeed)
-    let depth = clamp(min(opponentDepth, speedLimitedDepth), -recoveryOffsetLimit, recoveryOffsetLimit)
-    return Vec(x: x, y: side == 0 ? length + depth : -depth)
+    let distance = length + 6 * 0.3048
+    let lateral = min(distance, abs(x - opponent.x))
+    let depth = opponent.y + end * sqrt(distance * distance - lateral * lateral)
+    return Vec(x: x, y: clamp(depth, baseline - recoveryOffsetLimit, baseline + recoveryOffsetLimit))
   }
 
   func recoveryTarget(_ side: Int) -> Vec {
     let opponent = players[1-side]
-    return Self.recovery(side, opponent.pos, speed: opponent.velocity.length)
+    return Self.recovery(side, opponent.lastHittingPosition ?? opponent.pos)
   }
 
   private static let lobTargets = [
@@ -579,6 +580,14 @@ struct PracticeEngine: Codable {
     if flight?.bounceDestinations != nil { flight?.bounceDestinations?[side] = target }
   }
 
+  mutating func recoverFromRing(_ side: Int) {
+    guard canReset(side), let white = recoveryGuide(side) else { return }
+    if players[side].pos.distance(to: white) <= Self.contactRadius && inSplitWindow(side) {
+      beginSplit(side)
+    }
+    recover(side)
+  }
+
   mutating func recover(_ side: Int) {
     if canReset(side), let white = recoveryGuide(side) { resetPosition(side,to:white); return }
     guard committedRun(side) == nil else { return }
@@ -611,6 +620,12 @@ struct PracticeEngine: Codable {
     }
     move(side, to: destination)
   }
+  mutating func restartNetworkPoint() {
+    contactSerial += 1
+    phase = .point
+    start()
+  }
+
   mutating func start(random: () -> Double = { Double.random(in: 0..<1) }) {
     guard phase == .ready || phase == .point else { return }
     guard phase != .ready || matchToss == nil || matchToss?.server != nil else { return }
@@ -623,7 +638,10 @@ struct PracticeEngine: Codable {
       players[i].splitForReturn = nil
       players[i].servedAndLandedAt = nil
       players[i].lastReturn = nil
+      players[i].lastHittingPosition = nil
       players[i].netEffort = nil
+      players[i].receiveFlight = nil
+      players[i].recoveryFlight = nil
       players[i].runPace = nil
       players[i].swingStrength = nil
       players[i].swipeDepth = nil
@@ -681,6 +699,7 @@ struct PracticeEngine: Codable {
     trainingApproach: Bool = false, trainingReply: Bool = false, finalizeFlight: Bool = true
   ) {
     let from = players[side].pos
+    if fault == nil { players[side].lastHittingPosition = from }
     // The next flight leaves the exact 3D point reached by the incoming ball on this tick.
     let impact = serve ? serviceImpact(at: from, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
       : flight.flatMap { $0.hitter != side ? $0.worldBall(at: $0.progress) : nil } ?? from.world(height: 0.93)

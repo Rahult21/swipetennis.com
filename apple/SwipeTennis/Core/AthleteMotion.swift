@@ -1593,7 +1593,8 @@ struct AthleteMotion {
     let preparedDrive = swing.style == .groundstroke && !blocked && dive == 0 && (arrival != nil || elapsed != nil)
     let armReach: Float = preparedDrive ? 0.615 + 0.035*release : volley && dive == 0 ? 0.60 : 0.66
     let handleToStrings: Float = 0.49
-    let twoHands = backhand && swing.style == .groundstroke && swing.pose.supportHandOnGrip && !saving && !blocked && rest < 0.05
+    let twoHands = swing.stance == .backhand && swing.style != .serve && swing.style != .overhead
+      && (arrival != nil || elapsed != nil) && rest < 0.98
     func makeRoom(at shoulder: BodyJoint, handle: Float) {
       let ray = strings-pose[shoulder], distance = simd_length(ray)
       let extra = distance-armReach-handle
@@ -1709,9 +1710,9 @@ struct AthleteMotion {
     if let measured, !backhand && swing.style != .serve && swing.style != .overhead {
       offHand += (pose[.leftShoulder]+relative(measured.support)*0.62-offHand)*motionWeight*0.65
     }
-    let supportDistance: Float = backhand && (elapsed != nil || arrival != nil) ? 0.095 : 0.20
-    if swing.pose.supportHandOnGrip && !saving { offHand = pose[.grip] + shaft*supportDistance }
-    if slice && (arrival != nil || elapsed != nil) {
+    let supportDistance: Float = twoHands ? 0.095 : 0.20
+    if twoHands || (swing.pose.supportHandOnGrip && !saving) { offHand = pose[.grip] + shaft*supportDistance }
+    if slice && !twoHands && (arrival != nil || elapsed != nil) {
       let release = ramp(time,-0.245,-0.085)*(1-ramp(time,0.22,0.56))
       let throat = pose[.grip]+shaft*0.20
       // Release the throat and spread the free arm as the hitting hand
@@ -1719,12 +1720,12 @@ struct AthleteMotion {
       let balance = pose[.leftShoulder]-shoulders*0.40-up*0.22-chestFront*0.22
       offHand = throat+(balance-throat)*release
     }
-    if swing.style == .lob && (elapsed != nil || arrival != nil) {
+    if swing.style == .lob && !twoHands && (elapsed != nil || arrival != nil) {
       let extend = ramp(time,-0.33,-0.11)*(1-ramp(time,0.18,0.43))
       let balance = pose[.leftShoulder]-shoulders*0.28+chestFront*0.13-up*0.32
       offHand += (balance-offHand)*extend
     }
-    if forehand && !blocked && (arrival != nil || elapsed != nil) {
+    if forehand && !twoHands && !blocked && (arrival != nil || elapsed != nil) {
       let onThroat = 1-ramp(time,-0.48,-0.32)
       let fold = ramp(time,-0.15,0.085)
       let balance = pose[.leftShoulder] + right*0.38 + forward*0.28 - up*0.13
@@ -1745,18 +1746,19 @@ struct AthleteMotion {
       }
       offHand += (pumping-offHand)*chase
     }
-    if saving {
+    if saving && !twoHands {
       let balance = pose[.leftShoulder]-shoulders*0.22+chestFront*0.16-up*0.44-reachDirection*0.035
       let release = ramp(effortTime,-0.32,-0.14)*(1-ramp(effortTime,0.16,0.36))
       offHand += (balance-offHand)*release
     }
-    if dive > 0 { offHand += (pose[.leftShoulder] - shoulders*0.18 + chestFront*0.20 - up*0.26 - offHand)*dive }
-    if landingBrace > 0 {
+    if dive > 0 && !twoHands { offHand += (pose[.leftShoulder] - shoulders*0.18 + chestFront*0.20 - up*0.26 - offHand)*dive }
+    let handBrace = twoHands ? 0 : landingBrace
+    if handBrace > 0 {
       var brace = pose[.leftShoulder] + reachDirection*(0.13+0.10*airborneDive)
       brace.y = 0.046
-      offHand += (brace-offHand)*landingBrace
+      offHand += (brace-offHand)*handBrace
     }
-    offHand += (local(-0.29, 0.85, 0.06) - offHand) * rest
+    if !twoHands { offHand += (local(-0.29, 0.85, 0.06) - offHand) * rest }
     if let service {
       let t = Float(service.tossProgress ?? 0)
       let fold = ramp(t,0.68,0.95)
@@ -1779,7 +1781,7 @@ struct AthleteMotion {
       offHand += (folded-offHand)*tuck
     }
     if side == 0 && game.flight?.acknowledge == true && game.isResolvingPoint { offHand = local(-0.24, 2.03, 0.12) }
-    if receiver.readyHands > 0 {
+    if receiver.readyHands > 0 && !twoHands {
       let throat = pose[.grip]+shaft*0.20
       offHand += (throat-offHand)*receiver.readyHands
     }
@@ -1794,15 +1796,15 @@ struct AthleteMotion {
     }
     pose[.leftHand] = offHand
     let onHandle = max(0,1-simd_distance(offHand,pose[.grip]+shaft*supportDistance)/0.10)
-    pose.supportGrip = service == nil && swing.style != .serve && landingBrace == 0 ? onHandle : 0
+    pose.supportGrip = service == nil && swing.style != .serve && handBrace == 0 ? onHandle : 0
     pose.fingerCurl = [0.46+0.42*onHandle+0.06*chaseCarry,0.88+0.10*drive]
     if let service {
       let t = Float(service.tossProgress ?? 0)
       pose.fingerCurl.x = 0.44-0.34*ramp(t,0.12,0.42)+0.21*ramp(t,0.60,0.94)
     }
     pose.diveWeight = airborneDive
-    pose.floorBrace = landingBrace
-    pose.fingerCurl.x *= 1-0.84*landingBrace
+    pose.floorBrace = handBrace
+    pose.fingerCurl.x *= 1-0.84*handBrace
     var rightPole = unit(right-up*0.5-forward,fallback:right)
     var leftPole = unit(-right-up*0.5-forward,fallback:-right)
     if let measured {

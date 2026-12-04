@@ -204,6 +204,7 @@ private struct ClubView: View {
   @EnvironmentObject private var clubs: ClubStore
   @Environment(\.dismiss) private var dismiss
   @State private var detail: ClubDetails?
+  @State private var liveCourt: CupCourt?
   @State private var matches = ClubHistory()
   @State private var tab = "Club"
   @State private var season = 0.0
@@ -237,7 +238,7 @@ private struct ClubView: View {
     .navigationTitle(name)
     .task(id: account.owner) {
       while !Task.isCancelled {
-        if cupCode == nil && !busy { await load() }
+        if cupCode == nil && liveCourt == nil && !busy { await load() }
         do { try await Task.sleep(for: .seconds(15)) } catch { return }
       }
     }
@@ -251,6 +252,9 @@ private struct ClubView: View {
     .confirmationDialog("Leave this club?", isPresented: $confirmLeave) {
       Button("Leave club", role: .destructive) { update("leave", [:]) }
     }
+    .fullScreenCover(item: $liveCourt, onDismiss: { Task { await load() } }) { context in
+      ClubSpectatorView(cup: context.cup, match: context.match, identity: context.identity, onCup: { _ in })
+    }
     .sheet(isPresented: $tournament) {
       NavigationStack { ClubTournamentForm(error: $tournamentError) { fields in await openDraw(fields) } }
     }
@@ -262,12 +266,44 @@ private struct ClubView: View {
   }
 
   @ViewBuilder private func overview(_ detail: ClubDetails) -> some View {
-    ClubNameRow(club: detail.club)
-    Section("Club play") {
-      Button("Create tournament", systemImage: "trophy") { tournamentError = nil; tournament = true }
-      ForEach(detail.draws.filter { $0.status == "lobby" || $0.enrolled }) { draw in
+    let live = detail.liveMatches ?? detail.history.matches.filter { $0.kind == "tournament" && $0.status == "live" && $0.ongoing }
+    if !live.isEmpty {
+      Section("Live matches") {
+        ForEach(live) { match in
+          let playing = match.player0 == me || match.player1 == me
+          Button {
+            if playing { cupCode = match.code }
+            else { Task { await watch(match) } }
+          } label: {
+            Label {
+              VStack(alignment: .leading) {
+                Text(match.vs)
+                Text(match.title + (playing ? " · Open draw" : " · Watch live"))
+                  .font(.caption).foregroundStyle(.secondary)
+              }
+            } icon: { Image(systemName: playing ? "tennis.racket" : "play.rectangle") }
+          }.accessibilityIdentifier("clubLive-" + match.id)
+        }
+      }
+    }
+    let current = detail.draws.filter { $0.kind == "tournament" && $0.status != "abandoned" }
+    Section("Current tournaments") {
+      ForEach(current) { draw in
         Button { cupCode = draw.code } label: {
-          Label(draw.title + (draw.status == "playing" ? " · In progress" : ""), systemImage: draw.kind == "challenge" ? "tennis.racket" : "trophy")
+          Label(draw.title + (draw.status == "playing" ? " · In progress" : ""), systemImage: "trophy")
+        }
+      }
+      Button("Create tournament", systemImage: "trophy") { tournamentError = nil; tournament = true }
+    }
+    ClubNameRow(club: detail.club)
+    let otherDraws = detail.draws.filter { $0.kind == "challenge" || $0.status == "abandoned" }
+    if !otherDraws.isEmpty {
+      Section("Club play") {
+        ForEach(otherDraws) { draw in
+          Button { cupCode = draw.code } label: {
+            Label(draw.title + (draw.status == "abandoned" ? " · Abandoned due to rain" : ""),
+              systemImage: draw.status == "abandoned" ? "cloud.rain" : "tennis.racket")
+          }
         }
       }
     }
@@ -386,7 +422,7 @@ private struct ClubView: View {
           if (match.ongoing || match.drawStatus == "complete") && (match.player0 == me || match.player1 == me) {
             Button(match.ongoing ? "Open draw" : "Tournament results") { cupCode = match.code }
           }
-          if let opponent = match.opponent(of: me), detail.members.contains(where: { $0.id == opponent }) {
+          if match.allowsRematch, let opponent = match.opponent(of: me), detail.members.contains(where: { $0.id == opponent }) {
             Button("Rematch") { challenge(opponent) }
           }
         }
@@ -400,6 +436,20 @@ private struct ClubView: View {
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
     let date = Date(timeIntervalSince1970: start / 1000)
     return "\(calendar.component(.year, from: date)) · Season \((calendar.component(.month, from: date) + 2) / 3)"
+  }
+
+  private func watch(_ row: ClubHistory.Match) async {
+    guard let identity = account.identity else { return }
+    do {
+      let cup: QuickCup = try await account.request("cups/" + row.code, authenticated: true)
+      guard let match = cup.matches.first(where: { $0.id == row.matchID && $0.status == "live" }),
+            cup.status == "playing" else {
+        error = "That match is no longer live."
+        await load()
+        return
+      }
+      liveCourt = CupCourt(cup: cup, match: match, identity: identity, watching: true)
+    } catch { self.error = error.localizedDescription }
   }
 
   private func load() async {

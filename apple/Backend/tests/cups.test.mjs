@@ -74,7 +74,7 @@ test('Public cup responses exclude full simulation checkpoints and private timin
   const game = publicCup(cup).matches[0];
   assert(!('snapshot' in game)); assert(!('missingSince' in game)); assert(!('lastSavedAt' in game));
 });
-test('Reconnect alarm awards a missing player a loss, while two missing players cancel the cup', async () => {
+test('Reconnect alarm forfeits a missing opponent and parks a deserted tournament court', async () => {
   for (const bothMissing of [false, true]) {
     const cup = fullCup(), game = cup.matches[0];
     cup.expiresAt = Date.now() + 86400000;
@@ -86,7 +86,20 @@ test('Reconnect alarm awards a missing player a loss, while two missing players 
       blockConcurrencyWhile(fn) { this.pending = fn(); return this.pending; }};
     const room = new CupRoom(ctx, {}); await ctx.pending;
     await room.alarm();
-    if (bothMissing) assert.equal(cup.status, 'cancelled');
+    if (bothMissing) {
+      assert.equal(cup.status, 'playing');
+      assert.equal(game.status, 'waiting');
+      assert.equal(game.winnerID, null);
+      const activeAt = Date.now();
+      room.markActivity(activeAt);
+      assert.equal(cup.expiresAt, activeAt + 86400000);
+      await room.expireIfIdle(activeAt + 86400000 - 1);
+      assert.equal(cup.status, 'playing');
+      cup.expiresAt = Date.now() - 1;
+      await room.alarm();
+      assert.equal(cup.status, 'abandoned');
+      assert.equal(cup.reason, 'rain');
+    }
     else { assert.equal(game.winnerID, game.playerIDs[1]); assert.equal(game.reason, 'disconnect'); }
   }
 });
