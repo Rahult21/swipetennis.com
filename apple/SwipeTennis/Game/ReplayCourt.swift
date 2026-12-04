@@ -64,7 +64,20 @@ enum ReplayAngle: String, CaseIterable {
 
   func makeUIView(context: Context) -> Stage {
     let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels), ownsSurface:liveStadium == nil, replay:replay)
-    if let celebration { stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration) }
+    if let celebration {
+      let model = replay.playerModels?.indices.contains(winner) == true ? replay.playerModels?[winner] : nil
+      let gesture: WinnerCelebration
+      if celebration == .fistPump || celebration == .risingFist {
+        switch model {
+        case .raul: gesture = .fistPump
+        case .sara: gesture = .risingFist
+        default: gesture = celebration
+        }
+      } else {
+        gesture = celebration
+      }
+      stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:gesture)
+    }
     return stage
   }
 
@@ -187,12 +200,13 @@ enum ReplayAngle: String, CaseIterable {
       return dot
     }
     let stamp = Self.shadowStamp()
+    let footShadow = studio ? nil : Self.shadowStamp(opacity:0.66)
     shadow = stamp
     players = [0, 1].map { side in
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
       let kit = (side == localSide ? previewKit : nil)
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model)
-      return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit)
+      return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit,footShadow:footShadow)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])
@@ -220,7 +234,7 @@ enum ReplayAngle: String, CaseIterable {
       sun.light.color = UIColor(red:0.84,green:0.90,blue:1,alpha:1)
       sun.light.intensity = 1840; lightPosition = [-13,16,29]
       let rim = DirectionalLight()
-      rim.light.intensity = 1180
+      rim.light.intensity = 980
       rim.light.color = UIColor(red:1,green:0.91,blue:0.80,alpha:1)
       rim.look(at:[4,0,12],from:[19,15,-7],relativeTo:nil)
       court.addChild(rim)
@@ -255,6 +269,19 @@ enum ReplayAngle: String, CaseIterable {
       environment.lighting.intensityExponent = -0.35
       players[1].root.isEnabled = false
     } else {
+      let fill = DirectionalLight()
+      fill.light.color = selected == .mesa ? UIColor(red:0.81,green:0.90,blue:1,alpha:1)
+        : UIColor(red:1,green:0.94,blue:0.86,alpha:1)
+      fill.light.intensity = selected == .night ? 320 : 560
+      fill.look(at:[4,1,12],from:[12,7,25],relativeTo:nil)
+      court.addChild(fill)
+      if selected != .night {
+        let rim = DirectionalLight()
+        rim.light.color = UIColor(red:1,green:0.93,blue:0.82,alpha:1)
+        rim.light.intensity = selected == .mesa ? 460 : 650
+        rim.look(at:[4,1,12],from:[-14,9,30],relativeTo:nil)
+        court.addChild(rim)
+      }
       audience = GrandstandAudience(night:selected == .night)
       if let audience { court.addChild(audience.root) }
       let guides = CourtVisualAids().yellow
@@ -269,7 +296,7 @@ enum ReplayAngle: String, CaseIterable {
         if let resource = Self.skies[sky] {
           environment.background = .skybox(resource)
           environment.lighting.resource = resource
-          environment.lighting.intensityExponent = selected == .night ? 0.2 : 0.55
+          environment.lighting.intensityExponent = selected == .night ? 0.2 : selected == .mesa ? 0.42 : 0.46
         }
       }
       // Reuse immutable meshes and materials when a point cuts to the replay camera.
@@ -356,10 +383,10 @@ enum ReplayAngle: String, CaseIterable {
     powerTrail.forEach { $0.isEnabled = false }
   }
 
-  static func shadowStamp() -> ModelEntity {
+  static func shadowStamp(opacity: CGFloat = 0.46) -> ModelEntity {
     let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
     let image = renderer.image { context in
-      let colors = [UIColor.black.withAlphaComponent(0.46).cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray
+      let colors = [UIColor.black.withAlphaComponent(opacity).cgColor, UIColor.black.withAlphaComponent(0).cgColor] as CFArray
       if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0,1]) {
         context.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 32,y: 32), startRadius: 0,
           endCenter: CGPoint(x: 32,y: 32), endRadius: 32, options: [])
@@ -408,7 +435,13 @@ enum ReplayAngle: String, CaseIterable {
     var material = SimpleMaterial(color:base,roughness:surface == .hard ? 0.78 : 0.98,isMetallic:false)
     if let bitmap = UIImage(named:"court-" + asset)?.cgImage,
        let texture = try? TextureResource.generate(from:bitmap,options:.init(semantic:.color)) {
-      material.color = .init(tint:.white,texture:.init(texture))
+      let tint: UIColor
+      switch venue {
+      case .harbor: tint = UIColor(red:0.90,green:0.96,blue:0.97,alpha:1)
+      case .mesa: tint = UIColor(red:0.94,green:0.94,blue:0.96,alpha:1)
+      case .night, .lawn: tint = .white
+      }
+      material.color = .init(tint:tint,texture:.init(texture))
     }
     if surface == .clay {
       let apron = ModelEntity(mesh:.generatePlane(width:31.6,depth:45),materials:[material])
@@ -768,7 +801,8 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
-                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil) {
+                  contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil,
+                  serveSetup: (pose: AthletePose, target: Vec, weight: Float)? = nil) {
     if let walk = salutingWinner, let ovation {
       let frame = MatchCeremony.saluteView(winner:walk.position(at:ovation),side:walk.side,
         aspect:Float(bounds.width/max(1,bounds.height)))
@@ -782,8 +816,11 @@ enum ReplayAngle: String, CaseIterable {
     hideBaselineStand(side == 0 ? 1 : 0)
     let aspect = max(0.32,Float(bounds.width/max(bounds.height,1)))
     let rotated = abs(aspect-previousAspect)>0.04
-    let requested = PlayerCamera.frame(side:side,player:player,trackedX:trackedX,receiver:contact,recovery:recovery,
+    var requested = PlayerCamera.frame(side:side,player:player,trackedX:trackedX,receiver:contact,recovery:recovery,
       ball:ball,aspect:aspect,intro:intro,reduceMotion:reduceMotion,style:style)
+    if let setup = serveSetup, intro >= 1 {
+      requested = requested.serving(setup.pose,side:side,ball:ball,aim:setup.target,aspect:aspect,weight:setup.weight)
+    }
     if !freeze || rotated || liveFrame == nil {
       if let last = liveFrame, intro >= 1, previousIntro >= 1,
          !rotated, !reduceMotion, previousDraw <= time {
@@ -850,7 +887,7 @@ enum ReplayAngle: String, CaseIterable {
     for side in players.indices where players[side].model != game.athleteModel(side) {
       let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:game.athleteModel(side))
       let replacement = ReplayAthlete(side:side,sphere:.generateSphere(radius:1),
-                                     shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit)
+                                     shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit,footShadow:Self.shadowStamp(opacity:0.66))
       players[side].root.removeFromParent()
       court.addChild(replacement.root)
       players[side] = replacement
@@ -884,7 +921,7 @@ enum ReplayAngle: String, CaseIterable {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
     let model = players[walk.side].model
-    var frame = walk.sample(at:time,reduceMotion:reduceMotion,expressive:model.isWoman,leftHanded:model.isWoman && model.leftHanded)
+    var frame = walk.sample(at:time,reduceMotion:reduceMotion,expressive:model.isWoman,leftHanded:model.leftHanded)
     frame.pose.applyBreeze(at:time,position:frame.position.courtPosition,side:walk.side,venue:matchVenue,reduceMotion:reduceMotion)
     let winner = players[walk.side]
     players[1-walk.side].root.isEnabled = false
@@ -897,14 +934,18 @@ enum ReplayAngle: String, CaseIterable {
 
     // Keep the camera on the net side throughout the backward steps.
     let sign: Float = walk.side == 0 ? 1 : -1
-    let azimuth: Float = 0.46
-    let target = walk.origin + CourtPoint3D(0,1.00,0)
+    let azimuth: Float = model.leftHanded ? -0.58 : 0.58
+    let target = walk.origin + CourtPoint3D(0,reduceMotion ? 1.0 : 1.13,0)
     let aspect = Float(bounds.width/max(1,bounds.height))
-    let distance = max(reduceMotion ? 5.0 : 3.55,2.35/max(0.45,aspect))
-    let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.70,-cos(azimuth)*sign*distance)
-    camera.camera.fieldOfViewInDegrees = 39
-    camera.look(at:target,from:eye,relativeTo:nil)
-    audience?.face(camera:eye,view:audienceView)
+    let distance = max(reduceMotion ? 5.0 : 3.65, 1.98/max(0.42,aspect))
+    let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.32,-cos(azimuth)*sign*distance)
+    let shot = PlayerCamera(eye:eye,target:target,verticalFOV:36)
+    var pose = frame.pose
+    for joint in BodyJoint.allCases { pose[joint] += frame.position }
+    let fitted = reduceMotion ? shot : shot.including(pose,aspect:aspect)
+    camera.camera.fieldOfViewInDegrees = fitted.verticalFOV
+    camera.look(at:fitted.target,from:fitted.eye,relativeTo:nil)
+    audience?.face(camera:fitted.eye,view:audienceView)
   }
 
   func finishWinnerWalk() {

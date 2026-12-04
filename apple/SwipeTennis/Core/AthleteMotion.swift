@@ -660,12 +660,17 @@ struct AthleteMotion {
     // squat to the lunge put both thighs level with the belt before impact.
     let strokeBend = (depth+plantFlex)*kneeLoad*swingDrive
     let saveBend = 0.092*saveLoad+0.265*lowSave
-    let bend = max(strokeBend,saveBend)+0.016*rush+0.105*landingLoad+0.075*splitLanding
+    let readySet = game.phase == .live && game.flight?.hitter == 1-side
+      ? (1-ramp(speed,0.4,1.8))*(1-drive)*(1-serviceWeight) : 0
+    let readyBend: Float = model == .sara ? 0.031 : model == .raul ? 0.018 : 0
+    let bend = max(strokeBend,saveBend)+0.016*rush+0.105*landingLoad+0.102*splitLanding
+      + (reduceMotion ? 0 : readySet*readyBend)
     let volleyStep = volley ? drive : 0
     let volleyAngle = strike-centre
     let stepSide = max(-0.23,min(0.23,simd_dot(volleyAngle,right)*0.22))
     let step = (forward*(0.27+0.10*lowBall)+right*stepSide)*volleyStep
-    let stance = max(rush, kneeLoad)
+    let stance = max(rush,kneeLoad)
+    let readyWidth: Float = reduceMotion ? 0 : readySet*(model == .raul ? 0.035 : model == .sara ? 0.016 : 0)
     if receiver.landing, let offsets = returnLanding {
       feet.landSplit(leftOffset: offsets.left, rightOffset: offsets.right)
     }
@@ -710,7 +715,7 @@ struct AthleteMotion {
       && effort == nil && activePower == nil && (arrival != nil || elapsed != nil) ? time : nil
     feet.advance(centre: centre, velocity: velocity, destination: position(player.destination.world())+stanceOffset,
       facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
-      rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime)
+      rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime, readyWidth:readyWidth)
     let recoveryRun = game.phase == .live && game.flight?.hitter == side && !game.followingApproach[side] && abs(player.velocity.x) > 0.9
     let captured = capture.step(speed:speed,remaining:player.pos.distance(to:player.destination),recovering:recoveryRun,dt:Float(dt))
     var pose = AthletePose()
@@ -935,8 +940,8 @@ struct AthleteMotion {
       let pressure = ramp(time,-0.33,-0.16)*(1-ramp(time,-0.13,0.04))
       let outside = feet.plantedSide > 0 ? feet.right : feet.left
       let toPlant = (outside.x-pelvis.x)*sign*feet.plantedSide
-      plantLoad = right*feet.plantedSide*(max(0,min(0.31,toPlant-0.10))*pressure-0.058*feet.push)
-      plantLoad.y = -0.025*pressure-0.038*feet.push
+      plantLoad = right*feet.plantedSide*(max(0,min(0.31,toPlant-0.075))*pressure-0.072*feet.push)
+      plantLoad.y = -0.044*pressure-0.038*feet.push
     }
     // The shoe can touch down during the load. Transfer the pelvis toward
     // that footprint over several frames, even when the plant arrives late.
@@ -987,7 +992,8 @@ struct AthleteMotion {
     let powerCoil: Float = activePower == .rally ? (backhand ? 0.18 : -0.24) : activePower == .ace ? -0.35 : 0
     let carriedHipYaw = runningHips + powerCoil * (1 - 1.6 * ramp(time,-0.20,0)) * coil + moveTurn * (1 - drive)
     var hips = axis(hipTurn + carriedHipYaw)
-    let turnRange: Float = blocked ? (slice || volley ? 0.84 : 0.42) : 1
+    let unitTurn = reduceMotion ? 0 : 0.08*driveSet*(1-ramp(time,-0.16,0.07))
+    let turnRange: Float = blocked ? (slice || volley ? 0.84 : 0.42) : 1+unitTurn
     var shoulders = axis(runningShoulders + chestTurn * turnRange + powerCoil * (1 - 1.8 * ramp(time,-0.12,0.12)) * coil
       + moveTurn * (1 - (backhand ? coil : drive)))
     if let measured, swing.style == .serve || swing.style == .overhead {

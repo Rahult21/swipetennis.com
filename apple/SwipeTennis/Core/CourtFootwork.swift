@@ -48,7 +48,7 @@ struct CourtFootwork {
   }
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil) {
+    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     left = shuffleLeft
     right = shuffleRight
@@ -66,7 +66,7 @@ struct CourtFootwork {
       return
     }
     shuffle(centre:centre,velocity:velocity,destination:destination,facing:facing,
-            strideBias:strideBias,rightBias:rightStrideBias,dt:dt,readiness:readiness,surface:surface)
+            strideBias:strideBias,rightBias:rightStrideBias,dt:dt,readiness:readiness,surface:surface,readyWidth:readyWidth)
     shuffleLeft = left
     shuffleRight = right
     if restarted {
@@ -258,8 +258,8 @@ struct CourtFootwork {
   }
 
   private mutating func shuffle(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, rightBias: CourtPoint3D, dt: Float, readiness: Float, surface: CourtSurface) {
-    let base = CourtPoint3D(Self.setHalfWidth(readiness) * facing, 0, (0.025 + 0.03 * readiness) * facing)
+    facing: Float, strideBias: CourtPoint3D, rightBias: CourtPoint3D, dt: Float, readiness: Float, surface: CourtSurface, readyWidth: Float) {
+    let base = CourtPoint3D((Self.setHalfWidth(readiness) + readyWidth) * facing, 0, (0.025 + 0.03 * readiness) * facing)
     guard let last = previous, simd_distance(centre, last) < 1.8 else {
       previous = centre; left = centre - base; right = centre + base
       stepping = false; replanting = false; lateralDirection = 0

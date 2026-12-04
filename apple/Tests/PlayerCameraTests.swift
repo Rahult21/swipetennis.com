@@ -3,6 +3,25 @@ import simd
 @testable import TennisCore
 
 final class PlayerCameraTests: XCTestCase {
+  func testServeSetupKeepsTossingHandRacketAndAimInFrame() throws {
+    let clip = try XCTUnwrap(StrokeStudioClip(.serve))
+    let frame = try XCTUnwrap(clip.frame(clip.contactTime-0.66))
+    let player = ((frame.near[.leftHip]+frame.near[.rightHip])*0.5).courtPosition
+    let aim = Vec(x:6.4,y:7.1)
+    for aspect: Float in [0.43,0.62,1.3,2.18] {
+      let tracking = PlayerCamera.frame(side:0,player:player,trackedX:Float(player.x),receiver:aim,recovery:nil,
+        ball:frame.ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline)
+      for weight: Float in [0.25,0.5,0.75,1] {
+        let setup = tracking.serving(frame.near,side:0,ball:frame.ball,aim:aim,aspect:aspect,weight:weight)
+        for point in [frame.near[.head],frame.near[.leftShoe],frame.near[.rightShoe],frame.near[.racketEdge],
+                      frame.near[.leftHand],frame.ball,aim.world()] {
+          let p = setup.projected(point,aspect:aspect)
+          XCTAssertLessThan(max(abs(p.x),abs(p.y)),1)
+        }
+      }
+    }
+  }
+
   func testPlayerViewContainsRacketAndFeetThroughWidePortraitFollowThrough() throws {
     let aspect: Float = 0.46
     for shot in [StudioStroke.forehand,.backhand,.serve,.volley] {

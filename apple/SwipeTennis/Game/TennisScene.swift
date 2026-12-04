@@ -145,6 +145,7 @@ import SwiftUI
     lastReadySample = animationTime
     var formation = walk.formation
     formation.time += t
+    for side in readyMotions.indices { readyMotions[side].model = formation.athleteModel(side) }
     let score = engine.scoring
     let exchange = score.format == .tiebreak ? score.points.reduce(0,+).isMultiple(of:6)
       : score.lastAward == .game && !score.games.reduce(0,+).isMultiple(of:2)
@@ -862,12 +863,21 @@ import SwiftUI
       let style: MatchViewpoint = spectating || sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
       stadium.showCheer(spectatorCheer)
+      let service: ServePreparation? = style == .baseline && !reduceMotion
+        && engine.servePreparation?.server == perspectiveSide ? engine.servePreparation : nil
+      let setup = service.flatMap { preparation -> (AthletePose, Vec, Float)? in
+        guard !preparation.requested, !preparation.pickedBlue, !preparation.isTossing else { return nil }
+        let t = preparation.elapsed
+        let weight = Float(StrokeAnimation.ease(t/0.34)*(1-StrokeAnimation.ease((t-0.90)/0.58)))
+        guard weight > 0 else { return nil }
+        return (perspectiveSide == 0 ? frame.near : frame.far, preparation.intendedLanding, weight)
+      }
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.recoveryGuide(perspectiveSide),
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
         longRally:engine.pointResolution?.longRally == true, trackingBall:engine.phase == .live,
-        salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil)
+        salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil, serveSetup:setup)
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }

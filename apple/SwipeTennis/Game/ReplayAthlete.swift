@@ -16,7 +16,7 @@ import UIKit
   private let stamp: ModelEntity
   private let footShadows: [ModelEntity]
 
-  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil) {
+  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
@@ -29,7 +29,8 @@ import UIKit
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side
     stamp = shadow
-    footShadows = [shadow.clone(recursive:true),shadow.clone(recursive:true)]
+    let contact = footShadow ?? shadow
+    footShadows = [contact.clone(recursive:true),contact.clone(recursive:true)]
     racket = CourtRacket.make(finish:kit.racket)
     if let raul { root.addChild(raul.root) }
     else if let athlete { root.addChild(athlete.entity) }

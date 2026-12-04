@@ -29,11 +29,11 @@ struct PlayerCamera {
     let nextX = Float((receiver ?? recovery ?? player).x)
     let lookAcross = max(-1.55,min(1.55,(nextX-own.x)*0.30))*(1-0.8*wide)
     let focusX = 4.115+(trackedX-4.115)*trackingWeight+lookAcross
-    let closeTarget = CourtPoint3D(focusX,0.78,own.z-sign*(6.8+0.7*wide))
+    let closeTarget = CourtPoint3D(focusX,0.78,own.z-sign*(5.95+1.55*wide))
     let goal = broadcastTarget+(closeTarget-broadcastTarget)*amount
-    let closeDir = simd_normalize(CourtPoint3D(0,0.535-0.06*wide,sign))
+    let closeDir = simd_normalize(CourtPoint3D(0,0.455+0.02*wide,sign))
     let view = simd_normalize(direction+(closeDir-direction)*amount)
-    let fov = (53+5*wide)*(1-amount)+(45+3*wide)*amount
+    let fov = (53+5*wide)*(1-amount)+(44+4*wide)*amount
     let xAxis = simd_normalize(simd_cross([0,1,0],view)), yAxis = simd_cross(view,xAxis)
     let tangent = tan(fov * .pi/360)
     var distance: Float = baseline ? 7.0 : 12.0
@@ -101,6 +101,24 @@ struct PlayerCamera {
     return frame
   }
 
+  /// A short pre-toss shot from the free-arm side. Fit the service target
+  /// before blending so the aim marker stays available during the setup.
+  func serving(_ pose: AthletePose, side: Int, ball: CourtPoint3D, aim: Vec, aspect: Float, weight: Float) -> Self {
+    let sign: Float = side == 0 ? 1 : -1
+    let hand: Float = pose.leftHanded ? -1 : 1
+    let hip = (pose[.leftHip]+pose[.rightHip])*0.5
+    let playerView = PlayerCamera(eye:hip+[-2.0*sign*hand,1.95,5.8*sign],
+                                  target:target+[0,0.18,0],verticalFOV:verticalFOV)
+      .including(pose,aspect:aspect)
+      .including(aim.world(),aspect:aspect,margin:1.13)
+      .including(ball,aspect:aspect,margin:1.12)
+    return PlayerCamera(eye:eye+(playerView.eye-eye)*weight,
+                        target:target+(playerView.target-target)*weight,verticalFOV:verticalFOV)
+      .including(pose,aspect:aspect)
+      .including(aim.world(),aspect:aspect,margin:1.13)
+      .including(ball,aspect:aspect,margin:1.12)
+  }
+
   /// Keep the entire player-side swing inside a narrow portrait frame, even
   /// when the follow-through and the outgoing ball occupy opposite edges.
   func including(_ athlete: AthletePose, aspect: Float) -> Self {
@@ -148,11 +166,11 @@ struct ReplayStrokeCamera {
     let facing: Float = hit.hitter == 0 ? 1 : -1
     let side: Float = abs(hit.point.x-hip.x) < 0.12 ? facing : (hit.point.x >= hip.x ? 1 : -1)
     // At net, stay behind the volleyer's shoulder so the mesh never crosses the face.
-    let netSide: Float = abs(hip.z-Float(PracticeEngine.net)) < 2.3 ? 0.44 : -0.60
+    let netSide: Float = abs(hip.z-Float(PracticeEngine.net)) < 2.3 ? 0.44 : -0.77
     // From the tossing-arm side, the raised hitting arm clears the face and
     // the racket drop and landing remain visible in the same shot.
-    direction = hit.serve ? simd_normalize([-facing,0.20,-0.90*facing])
-                          : simd_normalize([side*0.82,0.14,facing*netSide])
+    direction = hit.serve ? simd_normalize([-0.92*facing,0.15,-1.0*facing])
+                          : simd_normalize([side*0.82,0.09,facing*netSide])
     let first = max(0,Int(floor((hit.time-hit.preparation)/PointReplay.tick)))
     let last = min(replay.frames.count-1,Int(ceil(cutToCourt/PointReplay.tick)))
     var envelope: [CourtPoint3D] = []
