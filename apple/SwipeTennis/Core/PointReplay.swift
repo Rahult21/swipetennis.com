@@ -309,7 +309,7 @@ extension PointReplay {
     }
     guard let feet, feet.count == 2 else { return }
     ceremonyStart = frames.isEmpty ? 0 : duration + Self.tick
-    handshake = MatchHandshake(starts: feet, ball: last?.ball ?? .zero, venue:venue, startTime:last?.near.sampleTime ?? 0,
+    handshake = MatchHandshake(afterFinalPointAt: feet, ball: last?.ball ?? .zero, venue:venue, startTime:last?.near.sampleTime ?? 0,
                                firstSpeaker:winner)
   }
 }

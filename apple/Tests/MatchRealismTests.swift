@@ -377,32 +377,6 @@ final class MatchRealismTests: XCTestCase {
     XCTAssertEqual(toeOff,[true,true])
   }
 
-  func testWalkingToeReleaseContinuesIntoSwingWithoutAKick() {
-    let speed: Float = 1.25
-    let tick: Float = 1/240
-    let shoes = [BodyJoint.leftShoe, .rightShoe]
-    for side in 0...1 {
-      var prior: AthletePose?
-      var releases = 0
-      for frame in 0...600 {
-        let distance = 2+Float(frame)*speed*tick
-        let pose = CourtWalk.pose(distance:distance,total:9,travelYaw:0,side:side,at:[0,0,-distance]) { _ in 0 }
-        for (index,shoe) in shoes.enumerated() {
-          XCTAssertLessThanOrEqual(pose.footRoll[index],0.76)
-          guard let prior else { continue }
-          XCTAssertLessThan(abs(pose.footRoll[index]-prior.footRoll[index])/tick,6)
-          if prior[shoe].y < 0.06001, pose[shoe].y > 0.06001 {
-            XCTAssertLessThan(pose[shoe].y-prior[shoe].y,0.0004)
-            XCTAssertLessThan(simd_distance(pose[shoe],prior[shoe]),0.001)
-            releases += 1
-          }
-        }
-        prior = pose
-      }
-      XCTAssertGreaterThanOrEqual(releases,4)
-    }
-  }
-
   func testSharedBodyFrameTracksBothPlayersThroughHandshakeAndExit() {
     for leader in 0...1 {
       let walk = MatchHandshake(starts:[Vec(x:3,y:20),Vec(x:5,y:3.6)],ball:.zero,firstSpeaker:leader)

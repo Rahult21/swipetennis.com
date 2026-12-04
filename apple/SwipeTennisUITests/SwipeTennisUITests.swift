@@ -194,7 +194,7 @@ final class SwipeTennisUITests: XCTestCase {
     let walk = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true AND label == %@", "At the net"),object:panel)
     XCTAssertEqual(XCTWaiter.wait(for:[walk],timeout:75),.completed)
     let wide = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    wide.name = "Final walk from the baselines"; wide.lifetime = .keepAlways; add(wide)
+    wide.name = "Final walk from midcourt"; wide.lifetime = .keepAlways; add(wide)
     let greeting = app.descendants(matching:.any)["netGreetingFirst"].firstMatch
     XCTAssertTrue(greeting.waitForExistence(timeout:30))
     let clasp = XCTAttachment(screenshot:XCUIScreen.main.screenshot())

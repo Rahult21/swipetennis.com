@@ -894,10 +894,8 @@ import UIKit
       let shoe = p[right ? .rightShoe : .leftShoe]
       // A walking heel leads on landing. The forefoot supports toe-off.
       let landing = p.walking && p.footRoll[i] < 0
-      let rocker = p.walking ? max(0,min(1,-p.footRoll[i]/0.10)) : 0
-      let heelShare = rocker*rocker*(3-2*rocker)
-      let pivot = toe+(walkingHeels[i]-toe)*heelShare
-      let heelContact = landing && rotation.act(walkingHeels[i]).y < rotation.act(heel).y ? walkingHeels[i] : heel
+      let pivot = landing ? walkingHeels[i] : toe
+      let heelContact = landing && rotation.act(pivot).y < rotation.act(heel).y ? pivot : heel
       var ankle = shoe+toeAtPlant.act(pivot)-rotation.act(pivot)
       if right == p.leftHanded, p.serviceToe.y > 0 {
         // Shoe lengths differ between the two fitted bodies. Set the lead

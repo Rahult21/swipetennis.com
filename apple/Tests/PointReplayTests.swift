@@ -5,6 +5,38 @@ import simd
 final class PointReplayTests: XCTestCase {
   private let tick = PointReplay.tick
 
+  func testFinalHandshakeStartsAtMidcourtAndStaggersThePlayersAtHalfTheBaselineTime() throws {
+    let baseline = MatchHandshake(starts: [
+      Vec(x:PracticeEngine.width/2,y:PracticeEngine.length),
+      Vec(x:PracticeEngine.width/2,y:0)
+    ], ball:.zero)
+    func centers(_ frame: RallyFrame) -> [Vec] {
+      [frame.near,frame.far].map { (($0[.leftHip]+$0[.rightHip])*0.5).courtPosition }
+    }
+
+    for (positions, first) in [
+      ([Vec(x:2,y:15),Vec(x:6,y:1)],0),
+      ([Vec(x:2,y:22),Vec(x:6,y:9)],1)
+    ] {
+      var replay = PointReplay()
+      replay.appendHandshake(from:positions)
+      let walk = try XCTUnwrap(replay.handshake)
+      XCTAssertEqual(walk.arrival,baseline.arrival/2,accuracy:0.002)
+      XCTAssertGreaterThan(walk.starts[1].x-walk.starts[0].x,1)
+      for (side, start) in walk.starts.enumerated() {
+        let depth = (start.y-PracticeEngine.net)*(side == 0 ? 1 : -1)
+        XCTAssertGreaterThan(depth,4)
+        XCTAssertLessThan(depth,7)
+      }
+      let early = centers(walk.frame(at:1)), late = centers(walk.frame(at:2))
+      XCTAssertGreaterThan(early[first].distance(to:late[first]),early[1-first].distance(to:late[1-first]))
+      let waiting = centers(walk.frame(at:walk.arrival-0.30))
+      let arrived = centers(walk.frame(at:walk.arrival))
+      XCTAssertLessThan(waiting[first].distance(to:arrived[first]),0.001)
+      XCTAssertGreaterThan(waiting[1-first].distance(to:arrived[1-first]),0.08)
+    }
+  }
+
   func testEachNewContactSignalsOnceIncludingAHitBetweenTicks() {
     var game = PracticeEngine(settings:.init())
     game.phase = .live

@@ -351,23 +351,25 @@ struct PointBroadcast {
 enum CourtWalk {
   static let hipHeight: Float = 0.966
   static let strideLength: Float = 1.38
-  static func duration(_ distance: Double) -> Double {
-    distance < 0.001 ? 0 : max(0.88, distance / 1.25 + 0.44)
+  static let cruisingSpeed = 1.25
+  static let rampTime = 0.44
+  static func duration(_ distance: Double, pace: Double = 1) -> Double {
+    distance < 0.001 ? 0 : max(2*rampTime, distance / (cruisingSpeed*pace) + rampTime)
   }
 
   static func travel(at seconds: Double, duration: Double) -> Double {
     guard duration > 0 else { return 1 }
-    let t = clamp(seconds,0,duration), ramp = min(0.44,duration/2)
+    let t = clamp(seconds,0,duration), ramp = min(rampTime,duration/2)
     if t < ramp { return t*t/(2*ramp*(duration-ramp)) }
     if t > duration-ramp { let left = duration-t; return 1-left*left/(2*ramp*(duration-ramp)) }
     return (t-ramp/2)/(duration-ramp)
   }
 
-  private static func sample(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
+  private static func sample(_ track: [CourtPoint3D], phase: Float, loops: Bool = true) -> CourtPoint3D {
     let count = track.count
-    let position = phase*Float(count)
+    let position = phase*Float(loops ? count : count-1)
     let index = Int(position)
-    let a = track[index % count], b = track[(index+1)%count]
+    let a = track[index % count], b = track[loops ? (index+1)%count : min(index+1,count-1)]
     return a+(b-a)*(position-Float(index))
   }
 
@@ -428,37 +430,26 @@ enum CourtWalk {
       let liftOff = max(0,collecting ? path-lead*stride : mark+(toeOff-lead)*stride)
       let landing = min(path,mark+(1-lead)*stride)
       let swing = max(0,min(1,(clock-liftOff)/max(0.001,landing-liftOff)))
-      // Ease off the court and back into contact with zero speed at the
-      // ends, so the planted shoe never jumps into the moving step.
-      let advance = swing*swing*swing*(10+swing*(-15+6*swing))
+      let flight = sample(WalkingCapture.swing,phase:swing,loops:false)
       let step = min(1,(to-from)/(0.60*stride))
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = headingAt(mark)
         return forward*(mark-distance)+[sign*0.088*cos(heading),0,-sign*0.088*sin(heading)]+footprintOffset(i,mark)
       }
       let back = footprint(from), front = footprint(to)
-      let foot = back+(front-back)*advance
-      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*advance
+      let foot = back+(front-back)*flight.x
+      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*flight.x
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
       p[hip] = center+hips.act([sign*0.10,0,0])
-      // Keep the forefoot in place while the heel rises. Carry that
-      // angle through liftoff, then level the foot for the next heel strike.
-      func ease(_ t: Float) -> Float {
-        let u = max(0,min(1,t))
-        return u*u*(3-2*u)
-      }
-      let heelStrike: Float = -0.34
-      let push: Float = 0.74
-      let heel = heelStrike * (1-ease(footPhase/0.15))
-      let release = push * ease(1+(clock-liftOff)/(0.26*stride))
-      let plantPitch = heel+release
-      let swingPitch = push+(heelStrike-push)*ease(swing/0.84)
-      let pitch = (clock > liftOff ? swingPitch : plantPitch)*effort
+      // The shoe marker is the footprint. The rig rolls the sole around
+      // its heel on landing and around its forefoot during toe-off.
+      // Roll off the planted forefoot as the other heel lands. Both ends
+      // of this interval rejoin the recorded angle and angular velocity.
+      let transfer = max(0,min(1,(footPhase-0.27)/0.45))
+      let roll = sin(.pi*transfer)
+      let pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
       p.footRoll[i] = pitch
-      // Clearance peaks before mid-swing and tapers into the court.
-      let arc = swing+0.44*swing*(1-swing)
-      let lift = 4*arc*(1-arc)
-      let clearance = 0.049*lift*lift*step
+      let clearance = (flight.y+0.007*sin(.pi*swing))*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
       p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
@@ -521,7 +512,8 @@ struct MatchHandshake {
   let arrival: Double
   var duration: Double { arrival + MatchCeremony.duration }
 
-  init(starts: [Vec], ball: CourtPoint3D, venue: TennisVenue = .harbor, startTime: Double = 0, firstSpeaker: Int = 0) {
+  init(starts: [Vec], ball: CourtPoint3D, venue: TennisVenue = .harbor, startTime: Double = 0,
+       firstSpeaker: Int = 0, paces: SIMD2<Double> = [1,1]) {
     self.starts = starts
     self.ball = ball
     self.venue = venue
@@ -529,9 +521,29 @@ struct MatchHandshake {
     self.firstSpeaker = firstSpeaker
     walks = starts.enumerated().map { side, start in
       let distance = start.distance(to: Self.place(side))
-      return CourtWalk.duration(distance)
+      return CourtWalk.duration(distance,pace:paces[side])
     }
     arrival = walks.max() ?? 0
+  }
+
+  init(afterFinalPointAt positions: [Vec], ball: CourtPoint3D, venue: TennisVenue,
+       startTime: Double, firstSpeaker: Int) {
+    let near = Self.place(0)
+    let first = positions[0].distance(to:near) <= positions[1].distance(to:Self.place(1)) ? 0 : 1
+    let paces: SIMD2<Double> = first == 0 ? [1.04,0.96] : [0.96,1.04]
+    let approach = CourtWalk.duration(PracticeEngine.length-near.y)/2
+    let midcourt = positions.enumerated().map { side, position in
+      let target = Self.place(side)
+      let sign: Double = side == 0 ? 1 : -1
+      let walkTime = approach - (side == first ? 0.52 : 0)
+      let distance = (walkTime-CourtWalk.rampTime)*CourtWalk.cruisingSpeed*paces[side]
+      // Carry some of the final point's lateral position into the wide cut.
+      // Solve the depth from the path length so diagonal walks finish on cue.
+      let offset = clamp((position.x-PracticeEngine.width/2)*0.60-sign*0.55,-2.20,2.20)
+      let depth = sqrt(distance*distance-offset*offset)
+      return Vec(x:target.x+offset,y:target.y+sign*depth)
+    }
+    self.init(starts:midcourt,ball:ball,venue:venue,startTime:startTime,firstSpeaker:firstSpeaker,paces:paces)
   }
 
   private static func place(_ side: Int) -> Vec {
