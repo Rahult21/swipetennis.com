@@ -342,11 +342,11 @@ enum CourtWalk {
     return (t-ramp/2)/(duration-ramp)
   }
 
-  private static func sample(_ track: [CourtPoint3D], phase: Float, loops: Bool = true) -> CourtPoint3D {
+  private static func sample(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
     let count = track.count
-    let position = phase*Float(loops ? count : count-1)
+    let position = phase*Float(count)
     let index = Int(position)
-    let a = track[index % count], b = track[loops ? (index+1)%count : min(index+1,count-1)]
+    let a = track[index % count], b = track[(index+1)%count]
     return a+(b-a)*(position-Float(index))
   }
 
@@ -407,26 +407,37 @@ enum CourtWalk {
       let liftOff = max(0,collecting ? path-lead*stride : mark+(toeOff-lead)*stride)
       let landing = min(path,mark+(1-lead)*stride)
       let swing = max(0,min(1,(clock-liftOff)/max(0.001,landing-liftOff)))
-      let flight = sample(WalkingCapture.swing,phase:swing,loops:false)
+      // Ease off the court and back into contact with zero speed at the
+      // ends, so the planted shoe never jumps into the moving step.
+      let advance = swing*swing*swing*(10+swing*(-15+6*swing))
       let step = min(1,(to-from)/(0.60*stride))
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = headingAt(mark)
         return forward*(mark-distance)+[sign*0.088*cos(heading),0,-sign*0.088*sin(heading)]+footprintOffset(i,mark)
       }
       let back = footprint(from), front = footprint(to)
-      let foot = back+(front-back)*flight.x
-      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*flight.x
+      let foot = back+(front-back)*advance
+      let heading = headingAt(from)+(headingAt(to)-headingAt(from))*advance
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
       p[hip] = center+hips.act([sign*0.10,0,0])
-      // The shoe marker is the footprint. The rig rolls the sole around
-      // its heel on landing and around its forefoot during toe-off.
-      // Roll off the planted forefoot as the other heel lands. Both ends
-      // of this interval rejoin the recorded angle and angular velocity.
-      let transfer = max(0,min(1,(footPhase-0.27)/0.45))
-      let roll = sin(.pi*transfer)
-      let pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
+      // Keep the forefoot in place while the heel rises. Carry that
+      // angle through liftoff, then level the foot for the next heel strike.
+      func ease(_ t: Float) -> Float {
+        let u = max(0,min(1,t))
+        return u*u*(3-2*u)
+      }
+      let heelStrike: Float = -0.34
+      let push: Float = 0.74
+      let heel = heelStrike * (1-ease(footPhase/0.15))
+      let release = push * ease(1+(clock-liftOff)/(0.26*stride))
+      let plantPitch = heel+release
+      let swingPitch = push+(heelStrike-push)*ease(swing/0.84)
+      let pitch = (clock > liftOff ? swingPitch : plantPitch)*effort
       p.footRoll[i] = pitch
-      let clearance = (flight.y+0.007*sin(.pi*swing))*step
+      // Clearance peaks before mid-swing and tapers into the court.
+      let arc = swing+0.44*swing*(1-swing)
+      let lift = 4*arc*(1-arc)
+      let clearance = 0.049*lift*lift*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
       p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
