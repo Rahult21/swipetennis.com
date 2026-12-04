@@ -232,10 +232,6 @@ struct LockerRoom: View {
                format:.measurement(width:.abbreviated,usage:.personHeight))
             .foregroundStyle(.secondary)
         }
-        LabeledContent {
-          Text(base.background.rawValue).multilineTextAlignment(.trailing)
-        } label: { Text("Background") }
-        .accessibilityIdentifier("avatarBackground")
         preview(selection)
           .id(selection)
           .frame(maxWidth:angle == .face ? 250 : .infinity)

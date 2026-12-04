@@ -1039,6 +1039,8 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments = ["-watchedQuickStartV1","YES"]
     launchReady(app)
     app.buttons["playerOutfits"].tap()
+    XCTAssertFalse(app.descendants(matching:.any)["avatarBackground"].exists)
+    XCTAssertFalse(app.staticTexts["Background"].exists)
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     for (row,avatar) in [("womenRoster","Faye"),("menRoster","Ellis")] {
       let choices = app.scrollViews[row]
@@ -1180,9 +1182,13 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["playerOutfits"].tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     let nameAvatar = app.buttons["nameSavedAvatar"]
-    for (base,name,slot) in [("Woman","Sky Rally","savedWomanAvatar"),("Man","River Court","savedManAvatar")] {
-      let player = app.buttons[base]
-      scrollToLockerRow(player,in:app,towardTop:true)
+    for (base,name,slot,row) in [("Woman","Sky Rally","savedWomanAvatar","womenRoster"),
+                                 ("Man","River Court","savedManAvatar","menRoster")] {
+      let roster = app.scrollViews[row]
+      scrollToLockerRow(roster,in:app,towardTop:true)
+      let player = roster.buttons[base]
+      for _ in 0..<5 where !player.isHittable { roster.swipeRight() }
+      waitForHitTarget(player)
       player.tap()
       scrollToLockerRow(nameAvatar,in:app)
       nameAvatar.tap()
