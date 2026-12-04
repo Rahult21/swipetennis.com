@@ -74,14 +74,23 @@ def finish(mesh, name):
             ring[:, 0] -= (ring[:, 0]-x)*.095*ease
             ring[:, 2] -= (ring[:, 2]-z)*.065*ease
     elif name in {"Socks", "SockStripe"}:
-        # Move the knit and stripe together onto the same shin axis.
-        for ring in points.reshape(-1,36,3):
+        # Fit a continuous sock tube to the ankle and shin. Fade the foot
+        # weight out over the ankle so the cuff follows the calf when it bends.
+        indices = np.array(skin.GetJointIndicesPrimvar().Get()).reshape(-1,4)
+        weights = np.array(skin.GetJointWeightsPrimvar().Get()).reshape(-1,4)
+        for i, ring in enumerate(points.reshape(-1,36,3)):
             x, y, z = ring.mean(0)
-            ankle, knee = (.2044,.152) if x>0 else (-.1945,-.139)
-            shift = smooth(.12,.23,y)
-            ring[:,0] += (ankle+(knee-ankle)*(y-.09)/.43-x)*shift
-            ring[:,0] -= (ring[:,0]-ring[:,0].mean())*.07*shift
-            ring[:,2] -= (ring[:,2]-z)*.06*shift
+            ankle, knee, foot_joint = (.2044,.152,20) if x>0 else (-.1945,-.139,12)
+            along = max(0,y-.09)/.43
+            centre = ankle+(knee-ankle)*along
+            ring[:,0] = centre+(ring[:,0]-x)*(.93-.035*np.exp(-((y-.118)/.044)**2))
+            ring[:,2] = .010-.011*smooth(.09,.265,y)+(ring[:,2]-z)*.93
+            band = slice(i*36,(i+1)*36)
+            shin_weight = smooth(.080,.148,y)
+            indices[band] = [foot_joint,foot_joint-1,0,0]
+            weights[band] = [1-shin_weight,shin_weight,0,0]
+        skin.GetJointIndicesPrimvar().Set(Vt.IntArray.FromNumpy(indices.flatten()))
+        skin.GetJointWeightsPrimvar().Set(Vt.FloatArray.FromNumpy(weights.flatten()))
     elif name in {"Jersey", "Crew", "ShoulderPiping"}:
         # A curved crew neckline follows the shoulders. Keep all three
         # layers on one surface as the chest moves.

@@ -55,7 +55,7 @@ import UIKit
     return racket.position + racket.orientation.act([0,strings,0]) + normal * (sign * 0.034)
   }
 
-  func draw(_ p: AthletePose, handshake: Bool = false) {
+  func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false) {
     let pose = raul != nil && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil)
     showingHandshake = handshake
@@ -67,7 +67,7 @@ import UIKit
       // Handshakes use the shared prop in the non-greeting hand.
       racket.isEnabled = handshake && racketVisible
       raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
-                 showRacket:racketVisible && !handshake)
+                 showRacket:racketVisible && !handshake,plantedPortrait:plantedPortrait)
     }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]

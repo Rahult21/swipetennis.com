@@ -83,6 +83,18 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     return Q(angle:.pi-atan2(splay.x,splay.z),axis:[0,1,0])
   }
 
+  private func plantedRotation(_ joint: Int, end: Int, point: V3, nextPoint: V3, forward: V3) -> Q {
+    // Keep the kneecap facing along the shoe. Project that heading into
+    // each bone's frame so the bind asymmetry cannot introduce ankle roll.
+    func frame(up axis: V3, forward: V3) -> Q {
+      let up = norm3(axis)
+      return basis(simd_cross(up,forward),up)
+    }
+    let source = frame(up:bind[joint]-bind[end],forward:[0,0,1])
+    let target = frame(up:point-nextPoint,forward:forward)
+    return target*source.inverse
+  }
+
   /// Anatomical solver targets in metres, calibrated to the visible skinned asset.
   var courtAnchors: [AnatomicalAthlete.Joint: CourtPoint3D] {
     let flip = Self.courtBasis
@@ -129,7 +141,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   }
 
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
-             racketFrame: simd_quatf, showRacket: Bool) {
+             racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool) {
     let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
     let next = (SIMD4(p.blink, p.smile.x, p.smile.y, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
@@ -153,8 +165,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let solved = solver.solvedJoint(joint)
       put(native,solved.point,solved.rotation*Self.courtBasis)
     }
-    for (foot,footJoint,thigh,thighJoint,hem,hemJoint) in [
-      (12,Joint.footR,10,Joint.thighR,22,Joint.hemR),(20,.footL,18,.thighL,23,.hemL)
+    for (foot,footJoint,thigh,thighJoint,shinJoint,hem,hemJoint) in [
+      (12,Joint.footR,10,Joint.thighR,Joint.shinR,22,Joint.hemR),
+      (20,.footL,18,.thighL,.shinL,23,.hemL)
     ] {
       let ankle = solver.solvedJoint(footJoint)
       let shoe = ankle.rotation*footBasis(foot)
@@ -162,7 +175,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       put(foot+1,ankle.point+shoe.act(bind[foot+1]-bind[foot]),shoe)
       let leg = solver.solvedJoint(thighJoint)
       let fabric = solver.solvedJoint(hemJoint)
-      let thighFrame = leg.rotation*Self.courtBasis
+      var thighFrame = leg.rotation*Self.courtBasis
+      if plantedPortrait {
+        let knee = solver.solvedJoint(shinJoint).point
+        let forward = ankle.rotation.act([0,0,-1])
+        thighFrame = plantedRotation(thigh,end:thigh+1,point:leg.point,nextPoint:knee,forward:forward)
+        let shin = plantedRotation(thigh+1,end:foot,point:knee,nextPoint:ankle.point,forward:forward)
+        put(thigh,leg.point,thighFrame)
+        put(thigh+1,knee,shin)
+      }
       // Rotate each leg opening around the same hip pivot as its thigh.
       let panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
       put(hem,leg.point+panel.act(bind[hem]-bind[thigh]),panel)

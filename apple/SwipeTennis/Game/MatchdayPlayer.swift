@@ -96,18 +96,18 @@ private enum LobbyPose {
   }
 
   static func plantRaul(_ pose: inout AthletePose) {
-    // The shared lobby pose makes Raul's planted knee bend outward.
-    // Shorten that stagger and let the knees track over the shoes.
+    // Square the stance so both knees bend in the direction of the shoes.
     for joint in [BodyJoint.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,
                   .leftElbow,.rightElbow,.grip,.leftHand,.strings,.racketEdge] {
       pose[joint].y += 0.019
     }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
+    let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*0.167
-      pose[shoe].z *= 0.42
-      let guide = pose[hip]+[sign*0.042,-0.25,-0.55]
+      pose[shoe].z = depth
+      let guide = pose[hip]+[0,-0.25,-0.55]
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
   }
@@ -454,7 +454,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     if model == .raul { LobbyPose.plantRaul(&pose) }
     if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
-      player.draw(pose)
+      player.draw(pose,plantedPortrait:true)
       return pose
     }
 
@@ -466,7 +466,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       var pose = beat.pose(leftHanded:model.leftHanded)
       if model == .raul { LobbyPose.plantRaul(&pose) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
-      player.draw(pose)
+      player.draw(pose,plantedPortrait:true)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
       let held = holding + CourtPoint3D(0,0.026,-0.019)

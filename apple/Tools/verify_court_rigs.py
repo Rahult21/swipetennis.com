@@ -26,6 +26,21 @@ def verify_raul_legs(mesh, points):
     assert rows.min() > 2980 and rows.max() < 3300, "Legs outside Raul's skin shader region"
 
 
+def verify_raul_socks(points, indices, weights):
+    rings = points.reshape(-1,36,3).mean(axis=1)
+    for right in (True,False):
+        mask = rings[:,0] < 0 if right else rings[:,0] > 0
+        centres = rings[mask]
+        ankle, knee = (-.1945,-.139) if right else (.2044,.152)
+        along = np.maximum(centres[:,1]-.09,0)/.43
+        assert np.allclose(centres[:,0],ankle+(knee-ankle)*along,atol=.001), "Sock drifts off ankle-to-knee axis"
+        bands = np.repeat(mask,36)
+        assert np.all(indices[bands,0] == (12 if right else 20)), "Sock paired with the wrong shoe"
+        assert np.all(indices[bands,1] == (11 if right else 19)), "Sock paired with the wrong shin"
+        cuff = bands & (points[:,1] > .15)
+        assert np.allclose(weights[cuff,1],1), "Ankle rotation pulls on the cuff"
+
+
 def verify(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None, path
@@ -68,6 +83,8 @@ def verify(path):
         assert indices.shape == weights.shape, prim
         assert indices.min() >= 0 and indices.max() < len(joints), prim
         assert np.allclose(weights.sum(axis=1), 1, atol=1e-4), prim
+        if path.stem == 'CourtRaul' and prim.GetName().startswith(('Socks_', 'SockStripe_')):
+            verify_raul_socks(points,indices,weights)
         count += len(points)
     assert count > 0, path
     print(f'{path.name}: {len(joints)} joints, {count} vertices')
