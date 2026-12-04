@@ -13,7 +13,7 @@ void tourSkin(realitykit::surface_parameters parameters) {
     auto surface = parameters.surface();
     const half3 zones = textures.custom().sample(textureSampler, uv).rgb;
     const float4 motion = parameters.uniforms().custom_parameter();
-    const half flush = half(motion.x) * zones.r;
+    const half flush = (0.24h + 0.76h * half(motion.x)) * zones.r;
     const half3 skin = textures.base_color().sample(textureSampler, uv).rgb
         * half3(parameters.material_constants().base_color_tint());
     // Multiply the underlying pigment so the flush follows the selected complexion.
@@ -42,14 +42,40 @@ void raulPortrait(realitykit::surface_parameters parameters) {
                     * (1.0f - smoothstep(16.0f,46.0f,abs(eye.y)));
     const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
     pixel.x -= pupil * expression.w;
+    const float brow = 1.0f - smoothstep(0.0f,1.0f,length((eye + float2(0,42))/float2(82,27)));
+    pixel.y += brow * (eye.x < 0 ? expression.y : expression.z) * 5.0f;
     pixel.y += lid * expression.x * (eye.y < 10.0f ? -30.0f : 18.0f);
     float2 mouth = pixel - float2(768,514);
     float corner = 1.0f - smoothstep(0.0f,1.0f,length((abs(mouth)-float2(100,0))/float2(103,67)));
     pixel.y += corner * 12.0f * (mouth.x < 0 ? expression.y : expression.z);
     auto surface = parameters.surface();
-    surface.set_base_color(parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb);
+    const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
+    const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
+    const half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+    surface.set_base_color(pigment * (1.0h + warmth * half3(0.075h,-0.075h,-0.055h)));
     surface.set_specular(0.18h);
     surface.set_roughness(0.68h);
+    surface.set_metallic(0.0h);
+}
+
+// Sara's atlas stores the face in the upper left quadrant. Tint only
+// the cheekbones, nose and ears so her neck and hands retain their tone.
+[[visible]]
+void saraComplexion(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
+                            filter::linear, mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv(st.x, 1.0f - st.y);
+    const float2 face(abs(st.x - 0.25f), st.y);
+    const float cheek = length((face - float2(0.102f,0.782f)) / float2(0.074f,0.082f));
+    const float nose = length((face - float2(0,0.747f)) / float2(0.041f,0.044f));
+    const float ear = length((face - float2(0.211f,0.821f)) / float2(0.034f,0.085f));
+    const half warmth = half(1.0f - smoothstep(0.0f,1.0f,min(cheek,min(nose,ear))));
+    const half3 color = parameters.textures().base_color().sample(atlas,uv).rgb;
+    auto surface = parameters.surface();
+    surface.set_base_color(color * (1.0h + warmth * half3(0.12h,-0.16h,-0.08h)));
+    surface.set_roughness(0.65h);
+    surface.set_specular(0.19h);
     surface.set_metallic(0.0h);
 }
 

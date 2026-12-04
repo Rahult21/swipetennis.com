@@ -924,7 +924,9 @@ struct AthleteMotion {
       pelvis += reachDirection * min(0.16,max(0,distance-0.10))*outsideLoad
     }
     if game.phase == .live, game.flight?.hitter == 1-side {
-      pelvis.y -= model.readyDrop*readiness*(1-drive)*(1-rush)
+      // Sink into the split step, then release before the hitting stride.
+      let anticipation: Float = reduceMotion ? 0 : 0.013 * (1 - swingDrive)
+      pelvis.y -= (model.readyDrop + anticipation)*readiness*(1-drive)*(1-rush)
     }
     var plantLoad = CourtPoint3D.zero
     if feet.plantedSide != 0 {
@@ -2201,35 +2203,53 @@ extension AthletePose {
     case .grinder, .counterpuncher: (open, tempo) = (false, 1.48)
     case .pusher, .junkballer: (open, tempo) = (true, 1.32)
     }
-    let beat = sin(t * tempo)
-    let sway = sin(t * 0.91)
+    // Stagger the breaths by stature and give each player a distinct beat.
+    let cadence = tempo + Float(model.heightCM - 180) * 0.006
+    let beat = sin(t * cadence)
+    let sway = sin(t * (0.56 * cadence))
+    let lively = model == .woman || model.playStyle == .counterpuncher
+    let wide = model == .man || model.playStyle == .bigServer
+    let cycle = t.truncatingRemainder(dividingBy: 8.8)
+    let flourish = min(1, max(0, (cycle - 4.6) / 1.15))
+    let spin = flourish * flourish * (3 - 2 * flourish)
+    let lift = sin(.pi * flourish)
+    let step = lively ? 0.032 + 0.012 * beat : 0
     let hand: Float = leftHanded ? -1 : 1
-    let shift = hand * ((open ? -0.072 : 0.052) + 0.012 * sway)
+    let settle: Float = model == .sara ? -0.095 : model == .raul ? 0.066 : open ? -0.061 : 0.038
+    let shift = hand * (settle + 0.019 * sway)
     // Raul's head follows the shirt frame, including in the portrait.
     let angle: Float = model == .raul ? (closeUp ? -0.18 : -0.12) : (open ? -0.32 : 0.29)
-    let turn = hand * (angle + 0.024 * beat)
+    let turn = hand * (angle + 0.038 * beat - 0.085 * lift)
+    let lean: Float = lively ? -0.075 : wide ? -0.036 : -0.016
+    let shoulderRoll: Float = model == .sara ? 0.095 : wide ? -0.048 : -shift
     let pivot = (self[.leftHip] + self[.rightHip]) * 0.5
     let chest = (self[.leftShoulder] + self[.rightShoulder]) * 0.5
     for joint in [BodyJoint.leftHip, .rightHip] {
       let offset = self[joint] - pivot
       self[joint] = pivot + simd_quatf(angle: -turn * 0.4, axis: [0,1,0]).act(offset)
-        + CourtPoint3D(shift, offset.x * shift, 0)
+        + CourtPoint3D(shift, offset.x * shift - step, 0)
     }
     for joint in [BodyJoint.leftShoulder, .rightShoulder, .leftElbow, .rightElbow,
                   .leftHand, .grip, .strings, .racketEdge, .head] {
       let offset = self[joint] - chest
       self[joint] = chest + simd_quatf(angle: turn, axis: [0,1,0]).act(offset)
-        + CourtPoint3D(shift * 0.55, -offset.x * shift, 0)
+        + CourtPoint3D(shift * 0.39, offset.x * shoulderRoll - step, lean)
     }
     let lead: BodyJoint = leftHanded ? .leftShoe : .rightShoe
     let trail: BodyJoint = leftHanded ? .rightShoe : .leftShoe
-    self[lead].z -= 0.105
-    self[trail].z += 0.075
-    self[trail].x += hand * 0.045
+    self[lead].z -= model == .sara ? 0.165 : 0.095
+    self[trail].z += wide ? 0.045 : 0.085
+    self[trail].x += hand * (wide || lively ? -0.054 : 0.045)
+    self[lead].x += hand * (wide ? 0.042 : model == .sara ? -0.065 : 0)
+    shoeYaw = SIMD2<Float>(0.14, -0.16)
     let free: BodyJoint = leftHanded ? .grip : .leftHand
     let elbow: BodyJoint = leftHanded ? .rightElbow : .leftElbow
     let hip: BodyJoint = leftHanded ? .rightHip : .leftHip
-    if open {
+    if lively {
+      self[free] = pivot + CourtPoint3D(-hand * 0.115, 0.23, -0.365)
+      self[elbow] = pivot + CourtPoint3D(-hand * 0.31, 0.19, -0.105)
+      fingerCurl[leftHanded ? 1 : 0] = 0.43
+    } else if open && !wide {
       self[free] = self[hip] + CourtPoint3D(-hand * 0.094, -0.025, -0.125)
       self[elbow] = self[hip] + CourtPoint3D(-hand * 0.28, 0.18, 0.09)
       relaxedFreeArm = 0.75
@@ -2238,15 +2258,38 @@ extension AthletePose {
       self[free] += CourtPoint3D(-hand * 0.01, -0.085, -0.08)
       self[elbow].x += hand * 0.048
     }
-    self[racketHand] += CourtPoint3D(hand * 0.05, 0.015 + beat * 0.008, -0.09)
-    let shaft = simd_normalize(CourtPoint3D(hand * (0.54 + sway * 0.035), -0.77, -0.34))
+    let hittingElbow: BodyJoint = leftHanded ? .leftElbow : .rightElbow
+    let direction: CourtPoint3D
+    if lively {
+      self[racketHand] = pivot + CourtPoint3D(hand * 0.185, 0.115 + beat * 0.018, -0.37)
+      self[hittingElbow] = pivot + CourtPoint3D(hand * 0.30, 0.18, -0.09)
+      direction = [-hand * 0.80, 0.48, -0.29]
+    } else if model == .raul {
+      self[racketHand] = pivot + CourtPoint3D(0.31 + 0.024 * sway, 0.16, -0.33)
+      self[hittingElbow] = pivot + CourtPoint3D(0.315, 0.18, -0.035)
+      direction = [0.67, 0.72 + beat * 0.06, -0.23]
+    } else {
+      self[racketHand] += CourtPoint3D(hand * 0.053, 0.012 + beat * 0.013, -0.10)
+      direction = [hand * (wide ? 0.36 : 0.60), -0.72, -0.38]
+    }
+    // Roll the racquet about its handle while the grip briefly loosens.
+    self[racketHand] += CourtPoint3D(hand * 0.035, 0.075, -0.043) * lift
+    fingerCurl[leftHanded ? 0 : 1] = 0.94 - 0.27 * lift
+    let shaft = simd_normalize(direction + CourtPoint3D(hand * 0.046 * sway, 0.13 * lift, 0))
+    let roll = simd_quatf(angle: hand * (2 * .pi * spin + 0.12 * beat), axis: shaft)
+    let edge = simd_normalize(simd_cross(shaft, CourtPoint3D(0.24 * hand,0,1)))
     self[.strings] = self[racketHand] + shaft * 0.49
-    self[.racketEdge] = self[.strings] + simd_cross(shaft, CourtPoint3D(0.24 * hand,0,1)) * 0.14
+    self[.racketEdge] = self[.strings] + roll.act(edge) * 0.14
+    hairSway = [0.035 * sway, 0.022 * beat + 0.035 * lift]
+    fabricLag = [0.008 * sway, 0.005 * beat]
     recoveryBreath = 0.38 + 0.32 * beat
-    let glance = max(0, sin(1.15 * t) - 0.72) * 0.32
+    let glance = max(0, sin(1.15 * t) - 0.72) * 0.41 - hand * 0.09 * lift
     gaze = [(closeUp ? 0.19 : 0.05) + glance + turn * 0.22, 0.006 + beat * 0.014]
     eyeTarget = [(closeUp ? 0.18 : 0) + glance, 0.015]
     smile = (open ? SIMD2<Float>(0.84,0.71) : SIMD2<Float>(0.56,0.72)) + SIMD2(repeating:0.07 * beat)
+    if model == .sara { smile = [0.97 + beat * 0.03, 0.79 + beat * 0.10] }
+    if model == .raul { smile = [0.33 + beat * 0.08, 0.85 + beat * 0.09] }
+    if wide { focus = 0.32 + 0.11 * beat }
     let phase = t.truncatingRemainder(dividingBy: open ? 4.7 : 5.3)
     blink = max(0, 1 - abs(phase - 3.1) / 0.115)
   }

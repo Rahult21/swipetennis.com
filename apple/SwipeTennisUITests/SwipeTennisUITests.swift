@@ -797,6 +797,39 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
+  func testSportsCastLockerPortraits() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
+    launchReady(app)
+    app.buttons["playerOutfits"].tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    let groups = [
+      ("womenRoster", ["Woman","Mara","Icon player","Etta","Zuri","Lina","Bea","Sylvie","Tessa","Faye","Sara"]),
+      ("menRoster", ["Man","Ilan","Nico","Emil","Anton","Luca","Finn","Remy","Tomas","Ellis","MidnightBlue","Raul"])
+    ]
+    for (row, names) in groups {
+      let roster = app.scrollViews[row]
+      XCTAssertTrue(roster.waitForExistence(timeout:10))
+      for name in names {
+        // XCUI scrolls to the exact button on tap. A full swipe can skip
+        // the first player beyond the visible edge on narrow screens.
+        let choice = roster.buttons[name]
+        XCTAssertTrue(choice.waitForExistence(timeout:5), name)
+        choice.tap()
+        XCTAssertTrue(choice.isSelected, name)
+        let label = ["Man":"Theo","Woman":"Asha","MidnightBlue":"Midnight Blue"][name] ?? name
+        let ready = XCTNSPredicateExpectation(
+          predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@", label, "Front view"),object:preview)
+        XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed,label)
+        let image = XCTAttachment(screenshot:preview.screenshot())
+        image.name = "Roster " + label
+        image.lifetime = .keepAlways
+        add(image)
+      }
+    }
+  }
+
   func testSaraInTheWomensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

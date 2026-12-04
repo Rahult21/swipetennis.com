@@ -69,6 +69,9 @@ import UIKit
   private let wearsSkort: Bool
   private let skinSlots: [Int]
   private var shownFlush: Float = -1
+  private static let saraSkinShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"saraComplexion",in:$0) }
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
@@ -239,7 +242,13 @@ import UIKit
           case "Hair", "SaraHair":
             pbr.roughness = .init(floatLiteral:0.52)
             pbr.specular = .init(floatLiteral:0.32)
+          case "Fabric", "SaraFabric":
+            if let weave = Self.texture("TourWeaveNormal.png") { pbr.normal = .init(texture:weave) }
+            pbr.roughness = .init(floatLiteral:0.79)
+            pbr.specular = .init(floatLiteral:0.24)
           case "Skin", "SaraSkin":
+            if let shader = Self.saraSkinShader, pbr.baseColor.texture != nil,
+               let skin = try? CustomMaterial(from:pbr,surfaceShader:shader) { return skin }
             pbr.roughness = .init(floatLiteral:0.64)
             pbr.specular = .init(floatLiteral:0.21)
           default: break
@@ -380,8 +389,8 @@ import UIKit
       let brightness: CGFloat = name == "SweepFibres" ? 1.08 : strands ? 1.18 : (name == "GroomBase" ? 1.11 : 0.95)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
                       blue:CGFloat(rgb.2)*brightness/255,alpha:1)
-      mat.roughness = .init(floatLiteral:strands ? 0.65 : 0.73)
-      mat.specular = .init(floatLiteral:strands ? 0.19 : 0.15)
+      mat.roughness = .init(floatLiteral:strands ? 0.49 : 0.63)
+      mat.specular = .init(floatLiteral:strands ? 0.28 : 0.18)
       mat.faceCulling = .none
       if name == "LockBody" { image = "GroomUndercoat.png" }
       if name == "GroomStrands" || name == "GroomBase" {
@@ -463,7 +472,9 @@ import UIKit
       color = kit.color.tint; image = "TourWeave.jpg"
       hidden = kit.shirt == .sleeveless
     case "PoloButtons":
-      color = UIColor(white:0.81,alpha:1)
+      color = UIColor(white:0.88,alpha:1)
+      mat.roughness = .init(floatLiteral:0.34)
+      mat.clearcoat = .init(floatLiteral:0.25)
       hidden = kit.shirt != .polo
       mat.faceCulling = .none
     case "Collar","CollarEdge","Placket":
@@ -508,7 +519,7 @@ import UIKit
       mat.normal = .init(texture:normal)
     }
     if ["Shirt","SidePanel","Sleeves","Skort","Shorts","Liner"].contains(name) {
-      mat.roughness = .init(floatLiteral:0.91)
+      mat.roughness = .init(floatLiteral:name == "Shirt" || name == "Sleeves" ? 0.78 : 0.87)
       mat.specular = .init(floatLiteral:0.24)
     }
     if hidden {
@@ -763,9 +774,9 @@ import UIKit
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*max(p.focus,0.72*fistAccent)
       let cheekSmile = smile[right ? 1 : 0]
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
-      let browLift: Float = woman ? (0.0015*cheekSmile) : 0
+      let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0020,0.0047,0.0002)*cheekSmile
+      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
       set(corner,at:headCenter+head.act(mouth),rotation:head)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
@@ -822,7 +833,7 @@ import UIKit
       // weights leave the roots fixed, even while the loose ends separate.
       let sign: Float = section.isMultiple(of: 2) ? -1 : 1
       let phase = seconds * (5.0 + 0.43 * Float(section)) + 1.42 * Float(section)
-      let flutter = SIMD2<Float>(sin(phase), sin(phase * 0.77 + 0.93)) * (0.035 * breezeStrength)
+      let flutter = SIMD2<Float>(sin(phase), sin(phase * 0.77 + 0.93)) * (0.046 * breezeStrength)
       let crownSection = section < 2
       let lee = max(0.32, min(1, 0.72 + sign * 0.45 * localWind.x))
       let drag = localSway * (crownSection ? 0.65 : 0.32) + tipSway * (crownSection ? 0.35 : 0.68)
@@ -842,7 +853,7 @@ import UIKit
         // Sara has curved eye patches, not spherical eyeballs. Close the
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
-        let aperture = max(0.035, (1 - p.blink) * (1.24 - 0.12 * p.focus))
+        let aperture = max(0.035, (1 - p.blink) * (1.17 - 0.12 * p.focus))
         let slide = max(-0.0014, min(0.0014, eyeYaw * 0.006 - 0.00045))
         let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
         for joint in [lid, eye] {
@@ -1276,7 +1287,7 @@ private extension UIColor {
   var sidePanelTint: UIColor {
     var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
     getRed(&r, green:&g, blue:&b, alpha:&a)
-    return UIColor(red:r*0.91,green:g*0.92,blue:b*0.93,alpha:a)
+    return UIColor(red:r*0.82,green:g*0.85,blue:b*0.89,alpha:a)
   }
 }
 

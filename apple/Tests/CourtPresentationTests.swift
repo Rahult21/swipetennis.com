@@ -12,7 +12,7 @@ final class CourtPresentationTests: XCTestCase {
       var still = base
       still.poseForLocker(model:model,closeUp:false,time:nil)
       XCTAssertEqual(still.blink, 0)
-      for t in [0.0, 1.1, 3.1, 4.7, 10.2] {
+      for t in [0.0, 1.1, 3.1, 4.7, 5.175, 5.75, 10.2] {
         var pose = base
         pose.poseForLocker(model:model,closeUp:true,time:t)
         for foot in [BodyJoint.leftShoe, .rightShoe] {
@@ -21,6 +21,13 @@ final class CourtPresentationTests: XCTestCase {
         XCTAssertEqual(simd_distance(pose[.strings],pose[pose.racketHand]), 0.49, accuracy:0.0001)
         XCTAssertEqual(pose.blink, t == 3.1 ? 1 : 0, accuracy:0.0001)
         XCTAssertTrue(pose.racketOrientation(at:pose[pose.racketHand]).angle.isFinite)
+        let edge = pose[.racketEdge] - pose[.strings]
+        XCTAssertEqual(simd_length(edge), 0.14, accuracy:0.0001)
+        XCTAssertEqual(simd_dot(edge, pose[.strings] - pose[pose.racketHand]), 0, accuracy:0.0001)
+        if t == 5.175 {
+          let restingEdge = still[.racketEdge] - still[.strings]
+          XCTAssertLessThan(simd_dot(edge,restingEdge), -0.015)
+        }
       }
     }
   }
