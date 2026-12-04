@@ -17,8 +17,8 @@ def verify_raul_legs(mesh, points):
         calf = shin & (height[side] < .46)
         peak = np.argmax(widths[side,calf])
         assert .35 < height[side,calf][peak] < .45, "Calf volume must sit above mid-shin"
-        assert widths[side,shin][0] < .085, "Calf bulges at the cuff"
-        assert widths[side,shin].max() < .100, "Calf flares past the shin profile"
+        assert widths[side,shin][0] < .100, "Calf bulges at the cuff"
+        assert .118 < widths[side,shin].max() < .129, "Calf does not match the tour profile"
         assert np.max(np.abs(np.diff(widths[side,shin]))) < .018, "Abrupt change in shin width"
     # Neither leg should pick up the shadow baked into the other photo panel.
     assert np.max(abs(uv[0,:35,:,0].mean(axis=1)-uv[1,:35,:,0].mean(axis=1))) < .003

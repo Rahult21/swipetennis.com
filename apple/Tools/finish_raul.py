@@ -14,6 +14,31 @@ def smooth(a, b, v):
     return t*t*(3-2*t)
 
 
+# Cross sections in millimetres. Calf dimensions come from Tomas and Ilan,
+# sampled between ankle and knee and scaled to Raul's shin length. Carry
+# most of the added volume behind the tibia and retain Raul's patella.
+_LEG_PROFILE = np.array([
+    # height, half width, front, back
+    [190,30,36,-26], [225,36,37,-41], [250,42,38,-51],
+    [275,48,39,-61], [295,53,41,-71], [316,57,42,-77],
+    [338,60,43,-83], [360,62,45,-88], [381,62,47,-89],
+    [402,61,47,-90], [423,60,46,-89], [445,57,50,-88],
+    [466,56,53,-82], [488,53,59,-72], [509,52,68,-59],
+    [523,53,78,-47], [541,54,77,-46], [562,56,76,-53],
+    [600,64,80,-65], [650,72,86,-78], [700,76,88,-85], [755,78,90,-90],
+],dtype=float)/1000
+_LEG_HEIGHTS = _LEG_PROFILE[:,0]
+_LEG_SLOPES = np.gradient(_LEG_PROFILE[:,1:], _LEG_HEIGHTS, axis=0)
+
+
+def leg_section(height):
+    i = np.clip(np.searchsorted(_LEG_HEIGHTS,height)-1,0,len(_LEG_HEIGHTS)-2)
+    h = _LEG_HEIGHTS[i+1]-_LEG_HEIGHTS[i]
+    t = np.clip((height-_LEG_HEIGHTS[i])/h,0,1)
+    return (_LEG_PROFILE[i,1:]*(1-t)**2*(1+2*t) + _LEG_PROFILE[i+1,1:]*t*t*(3-2*t)
+            + h*t*(1-t)*((1-t)*_LEG_SLOPES[i]-t*_LEG_SLOPES[i+1]))
+
+
 def finish(mesh, name):
     points = np.array(mesh.GetPointsAttr().Get(), dtype=float)
     skin = UsdSkel.BindingAPI(mesh.GetPrim())
@@ -28,23 +53,10 @@ def finish(mesh, name):
             row = (1-tex[:,1])*3584
             tex[:,0] = (372-.075*(row-3075) + 19*dx/np.max(abs(dx)))/1536
         st.Set(Vt.Vec2fArray.FromNumpy(uv.reshape(-1,2)))
-        # Cross sections in millimetres. Fit a smooth profile to both legs
-        # around their own ankle, knee and hip axes. Keep the front of the
-        # tibia straight and carry the calf volume behind it.
-        profile = np.array([
-            # height, half width, front, back
-            [190,30,36,-26], [225,33,37,-35], [260,37,39,-44],
-            [300,40,41,-53], [348,44,43,-64], [390,48,46,-72],
-            [415,48,49,-71], [448,47,53,-63], [480,48,60,-51],
-            [504,50,70,-44], [523,53,78,-43], [541,54,77,-46],
-            [562,56,76,-53], [600,64,80,-65], [650,72,86,-78],
-            [700,76,88,-85], [755,78,90,-90]
-        ],dtype=float)/1000
-        heights = profile[:,0]
-        slopes = np.gradient(profile[:,1:], heights, axis=0)
+        # Fit the tour calf measurements to Raul's bind joints.
         for ring in points.reshape(-1, 36, 3):
             x, y, z = ring.mean(0)
-            if y <= heights[0] or y >= .81:
+            if y <= _LEG_HEIGHTS[0] or y >= .81:
                 continue
             side = 1 if x>0 else -1
             ankle, knee, hip = (.2044,.152,.0733) if side>0 else (-.1945,-.139,-.1087)
@@ -52,11 +64,7 @@ def finish(mesh, name):
             # Ease over the joint and into the existing thigh below the hem.
             centre = axis + side*.0035*smooth(.45,.52,y)*(1-smooth(.52,.59,y))
             centre += (x-centre)*smooth(.54,.69,y)
-            i = np.clip(np.searchsorted(heights,y)-1,0,len(heights)-2)
-            h = heights[i+1]-heights[i]
-            t = np.clip((y-heights[i])/h,0,1)
-            width, front, back = (profile[i,1:]*(1-t)**2*(1+2*t) + profile[i+1,1:]*t*t*(3-2*t)
-                                  + h*t*(1-t)*((1-t)*slopes[i]-t*slopes[i+1]))
+            width, front, back = leg_section(y)
             dx = (ring[:,0]-x)/np.max(abs(ring[:,0]-x))
             dz = (ring[:,2]-z)/np.max(abs(ring[:,2]-z))
             # A shallow tibial crest runs down from the kneecap. The
@@ -83,8 +91,17 @@ def finish(mesh, name):
             ankle, knee, foot_joint = (.2044,.152,20) if x>0 else (-.1945,-.139,12)
             along = max(0,y-.09)/.43
             centre = ankle+(knee-ankle)*along
-            ring[:,0] = centre+(ring[:,0]-x)*(.93-.035*np.exp(-((y-.118)/.044)**2))
-            ring[:,2] = .010-.011*smooth(.09,.265,y)+(ring[:,2]-z)*.93
+            cuff = smooth(.205,.237,y)
+            margin = .0055 if name == "Socks" else .0070
+            width, front, back = leg_section(y)
+            dx = ring[:,0]-x
+            dz = ring[:,2]-z
+            ankle_x = dx*(.93-.035*np.exp(-((y-.118)/.044)**2))
+            ankle_z = .010-.011*smooth(.09,.265,y)+dz*.93
+            cuff_x = dx/np.max(abs(dx))*(width+margin)
+            cuff_z = (front+back)/2 + dz/np.max(abs(dz))*((front-back)/2+margin)
+            ring[:,0] = centre+ankle_x*(1-cuff)+cuff_x*cuff
+            ring[:,2] = ankle_z*(1-cuff)+cuff_z*cuff
             band = slice(i*36,(i+1)*36)
             shin_weight = smooth(.080,.148,y)
             indices[band] = [foot_joint,foot_joint-1,0,0]
