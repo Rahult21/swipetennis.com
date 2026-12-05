@@ -815,7 +815,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
   }
 
-  func testMidnightBlueInTheMensLocker() {
+  func testPaesInTheMensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","MidnightBlue"]
@@ -823,20 +823,21 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["playerOutfits"].tap()
     let player = app.buttons["MidnightBlue"]
     XCTAssertTrue(player.waitForExistence(timeout:8))
+    XCTAssertEqual(player.label, "Paes")
     XCTAssertTrue(player.isSelected)
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     let rendered = XCTNSPredicateExpectation(
-      predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@","Midnight Blue","Front view"),object:preview)
+      predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@","Paes","Front view"),object:preview)
     XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:30),.completed)
     let screenshot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    screenshot.name = "Midnight Blue in the locker"
+    screenshot.name = "Paes in the locker"
     screenshot.lifetime = .keepAlways
     add(screenshot)
     app.buttons["Face"].tap()
     let face = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Face view"),object:preview)
     XCTAssertEqual(XCTWaiter.wait(for:[face],timeout:30),.completed)
     let portrait = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    portrait.name = "Midnight Blue close-up"
+    portrait.name = "Paes close-up"
     portrait.lifetime = .keepAlways
     add(portrait)
   }
@@ -876,7 +877,7 @@ final class SwipeTennisUITests: XCTestCase {
         }
         choice.tap()
         XCTAssertTrue(choice.isSelected, name)
-        let label = ["Man":"Theo","Woman":"Asha","MidnightBlue":"Midnight Blue"][name] ?? name
+        let label = ["Man":"Theo","Woman":"Asha","MidnightBlue":"Paes"][name] ?? name
         let ready = XCTNSPredicateExpectation(
           predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@", label, faces ? "Face view" : "Front view"),object:preview)
         XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed,label)
@@ -1810,7 +1811,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(lesson.waitForExistence(timeout: 10))
   }
 
-  func testLandingMenuAndMaleSpecialtyOpponent() {
+  func testLandingMenuAndRatedMaleOpponent() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .portrait
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "empty"
@@ -1834,14 +1835,17 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertLessThan(lesson.frame.midY,guide.frame.midY)
     app.navigationBars["Practice"].buttons.element(boundBy:0).tap()
     app.buttons["matchdayQuickMatch"].tap()
-    let specialty = app.buttons["matchSpecialty"]
-    XCTAssertTrue(specialty.waitForExistence(timeout: 10))
-    specialty.tap()
-    app.buttons["Big Server"].tap()
     let difficulty = app.buttons["matchDifficulty"]
+    XCTAssertTrue(difficulty.waitForExistence(timeout: 10))
     difficulty.tap()
     app.buttons["Hard"].tap()
-    XCTAssertEqual(app.descendants(matching: .any)["matchOpponent"].firstMatch.value as? String, "Emil")
+    let opponent = app.buttons["matchAvatar"]
+    XCTAssertTrue(opponent.waitForExistence(timeout: 10))
+    opponent.tap()
+    XCTAssertFalse(app.buttons["Emil"].exists)
+    app.buttons["Raul"].tap()
+    XCTAssertEqual(app.descendants(matching: .any)["matchOpponent"].firstMatch.value as? String, "Raul")
+    XCTAssertTrue(app.descendants(matching: .any)["matchOpponentSTR"].firstMatch.exists)
     app.buttons["startConfiguredMatch"].tap()
     XCTAssertTrue(app.buttons["coinHeads"].waitForExistence(timeout: 20))
   }

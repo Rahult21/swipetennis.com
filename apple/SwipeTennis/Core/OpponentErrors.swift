@@ -27,10 +27,11 @@ struct OpponentErrors: Codable {
   private(set) var remaining: Int?
 
   mutating func next(
-    difficulty: Difficulty, canMissByFootwork: Bool, errorScale: Double = 1, random: () -> Double
+    difficulty: Difficulty, canMissByFootwork: Bool, errorScale: Double = 1,
+    interval: ClosedRange<Int>? = nil, random: () -> Double
   ) -> OpponentError? {
     if remaining == nil {
-      let range = difficulty.errorInterval
+      let range = interval ?? difficulty.errorInterval
       let interval = range.lowerBound + Int(clamp(random(), 0, 0.999999) * Double(range.count))
       remaining = max(2, Int((Double(interval) / errorScale).rounded()))
     }
@@ -56,7 +57,8 @@ extension PracticeEngine {
       let isDrop = incoming.kind == .drop
       let speed = settings.opponentRunSpeed(chasingDrop: isDrop)
       let travel = CourtTactics.travelTime(distance: players[1].pos.distance(to: incoming.contact), speed: speed)
-      let succeeds = !isDrop || contestEveryBall || dropReturns.next(difficulty: settings.difficulty, random: random)
+      let succeeds = !isDrop || contestEveryBall || dropReturns.next(
+        difficulty: settings.difficulty, groupSize: settings.botDropReturnGroup, random: random)
       let reaction = isDrop ? 0.06 : settings.botReaction
 
       if isDrop {
@@ -71,7 +73,7 @@ extension PracticeEngine {
     let error = opponentErrors.next(
       difficulty: settings.difficulty,
       canMissByFootwork: !contestEveryBall && players[1].pos.distance(to: incoming.contact) > 2.2,
-      errorScale: settings.botErrorScale, random: random)
+      errorScale: settings.botErrorScale, interval: settings.botErrorInterval, random: random)
     flight!.opponentError = error
     if error == .unreachable {
       // A late chase stops short of contact. Keep a real, visible gap instead of faking a hit.

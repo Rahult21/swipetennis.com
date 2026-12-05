@@ -111,6 +111,7 @@ struct PracticeSettings: Codable {
   var tournament = false
   var botST: Double?
   var botCapabilities: BotCapabilities?
+  var avatarBot: AthleteModel?
   var clubEncounter: ClubEncounter?
   var slamRound: String?
   var isCareer: Bool { clubEncounter != nil || slamRound != nil }
@@ -120,9 +121,12 @@ struct PracticeSettings: Codable {
     return botST.map { 0.85 + clamp($0,1,10)*0.026 } ?? difficulty.speed
   }
   static let opponentMovementMultiplier = 1.2
+  var opponentRunCeiling: Double {
+    avatarBot != nil && difficulty == .tough ? 4.95 : MatchPace.run.upperBound
+  }
   func opponentRunSpeed(chasingDrop: Bool = false) -> Double {
-    let scale = clamp(botCapabilities?.run ?? 1, 0.85, 1.15)
-    return clamp((chasingDrop ? 4.45 : style.speed*0.69)*botSpeed*scale, MatchPace.run.lowerBound, MatchPace.run.upperBound)
+    let scale = clamp(botCapabilities?.run ?? 1, 0.85, avatarBot == nil ? 1.15 : 1.20)
+    return clamp((chasingDrop ? 4.45 : style.speed*0.69)*botSpeed*scale, MatchPace.run.lowerBound, opponentRunCeiling)
   }
   var botPaceScale: Double { clamp(botCapabilities?.pace ?? 1, 0.85, 1.15) }
   var botPace: Double { style.pace * botSpeed * botPaceScale }
@@ -132,15 +136,35 @@ struct PracticeSettings: Codable {
     }
     return botST.map { 0.60 - clamp($0,1,10)*0.044 } ?? difficulty.reaction
   }
-  var botErrorScale: Double { clamp(botCapabilities?.error ?? 1, 0.65, 1.45) }
+  var botErrorScale: Double { clamp(botCapabilities?.error ?? 1, avatarBot == nil ? 0.65 : 0.60, 1.45) }
   var botRiskScale: Double { clamp(botCapabilities?.risk ?? 1, 0.8, 1.2) }
+  var botErrorInterval: ClosedRange<Int> {
+    guard avatarBot != nil else { return difficulty.errorInterval }
+    switch difficulty {
+    case .easy: return 4...8
+    case .medium: return 8...12
+    case .tough: return 14...18
+    }
+  }
+  var botDropReturnGroup: Int? {
+    guard avatarBot != nil else { return nil }
+    switch difficulty {
+    case .easy: return 3
+    case .medium: return 5
+    case .tough: return 10
+    }
+  }
+  func backhandError(pressured: Bool) -> Double {
+    let weakness: Double = difficulty == .easy ? 0.13 : difficulty == .medium ? 0.075 : 0.035
+    return weakness * (pressured ? 1 : 0.35)
+  }
 
-  func placementChance(_ baseline: Double, bot: Bool) -> Double {
-    guard bot, slamRound != nil else { return baseline }
+  func placementChance(_ baseline: Double, bot: Bool, extraError: Double = 0) -> Double {
+    guard bot, slamRound != nil || avatarBot != nil else { return baseline }
     // Higher-level opponents redirect more balls into tighter targets.
     // Scale their normal placement error too, preserving the relative
     // risk of the line, angle and crosscourt choices from CourtTactics.
-    return clamp(1 - (1-baseline)*botErrorScale*botErrorScale,0,1)
+    return clamp(1 - ((1-baseline) + extraError)*botErrorScale*botErrorScale,0,1)
   }
   var difficulty: Difficulty = .easy
   var style: BotStyle = .baseline
@@ -153,7 +177,7 @@ struct PracticeSettings: Codable {
   var opponentName = ""
 
   enum CodingKeys: String, CodingKey {
-    case local, tournament, botST, botCapabilities, pressureDay, clubEncounter, slamRound, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
+    case local, tournament, botST, botCapabilities, avatarBot, pressureDay, clubEncounter, slamRound, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
   }
   init(
     local: Bool = false, difficulty: Difficulty = .easy, style: BotStyle = .baseline,
@@ -174,6 +198,7 @@ struct PracticeSettings: Codable {
     local = try values.decodeIfPresent(Bool.self, forKey: .local) ?? false
     botST = try values.decodeIfPresent(Double.self, forKey: .botST)
     botCapabilities = try values.decodeIfPresent(BotCapabilities.self, forKey: .botCapabilities)
+    avatarBot = try values.decodeIfPresent(AthleteModel.self, forKey: .avatarBot)
     slamRound = try values.decodeIfPresent(String.self, forKey: .slamRound)
     clubEncounter = try values.decodeIfPresent(ClubEncounter.self, forKey: .clubEncounter)
     pressureDay = try values.decodeIfPresent(Int.self, forKey: .pressureDay)
@@ -1180,6 +1205,17 @@ struct PracticeEngine: Codable {
         aim.y = side == 0 ? min(aim.y, Self.net - 5.25) : max(aim.y, Self.net + 5.25)
       }
     }
+    let namedBackhand = ordinaryBot && settings.avatarBot != nil && !volley && !dropReply && netReply == nil
+      && [.cross, .line, .angle].contains(kind)
+      && StrokeAnimation.baselineStance(ballX: ball.x, playerX: p.pos.x, courtSide: side,
+                                      leftHanded: athleteModel(side).leftHanded, style: .groundstroke,
+                                      defensive: false) == .backhand
+    let pressuredBackhand = !onTime || p.settled < 0.18 || speed >= 2.2
+    let backhandError = namedBackhand ? settings.backhandError(pressured: pressuredBackhand) : 0
+    if namedBackhand && pressuredBackhand {
+      aim.x += (Self.width / 2 - aim.x) * backhandError * 2
+      aim.y = max(Self.net + 1, aim.y - 7 * backhandError)
+    }
     let risk = Self.red(aim)
     let settled = onTime && p.settled >= 0.18 && speed < 2.2
     attempts[side] += 1
@@ -1199,7 +1235,7 @@ struct PracticeEngine: Codable {
         ? 1 : CourtTactics.landingChance(kind: kind, redirects: redirect),
       swipeTiming: timing, netAttack: netAttack ? true : nil)
     if !bot { players[side].lastReturn = decision }
-    let placementChance = settings.placementChance(decision.accuracy,bot:bot)
+    let placementChance = settings.placementChance(decision.accuracy, bot: bot, extraError: controlledFeed ? 0 : backhandError)
     let forcedMiss = bot && f.opponentError != nil && queuedPower != .overhead
     let missedContact = !jumpLob && contactChance < 1 && random() >= contactChance
     if !jumpLob && swipeLanding != nil && missedContact {
@@ -1215,7 +1251,9 @@ struct PracticeEngine: Codable {
       miss = false
     } else if netAttack {
       let specialistAtNet = specialty == .serveAndVolley && p.pos.y >= ServeGeometry.serviceLine
-      let chance = specialistAtNet ? settings.difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
+      let base = specialistAtNet ? settings.difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
+      let chance = bot && settings.avatarBot != nil && settings.difficulty == .tough
+        ? min(base, specialistAtNet ? 0.055 : 0.095) : base
       miss = random() < clamp(chance * (bot ? settings.botErrorScale : 1), 0, 1)
     } else if let timing {
       miss = timing.mishitChance > 0 && random() < timing.mishitChance

@@ -47,11 +47,12 @@ struct SavedPracticeMatch: Codable, Identifiable {
   let engine: PracticeEngine
   static func quickPlay(owner: String, name: String, preferences: PracticeSettings,
                         difficulty: Difficulty = .easy, player: AthleteModel = .selected,
-                        opponent: AthleteModel? = nil) -> Self {
+                        opponent: AthleteModel? = nil, profile: AvatarBotProfile? = nil) -> Self {
     var settings = PracticeSettings(difficulty: difficulty, style: opponent?.playStyle.baseStyle ?? .baseline,
                                     surface: preferences.surface, allCourtTraining: false, scoring: .tiebreak,
                                     playerName: name, opponentName: opponent?.displayName ?? "")
     settings.opponentSpecialty = opponent?.playStyle
+    profile?.apply(to: &settings)
     settings.venue = preferences.matchVenue
     var engine = PracticeEngine(settings: settings)
     if let opponent { engine.playerModels = [player, opponent] }

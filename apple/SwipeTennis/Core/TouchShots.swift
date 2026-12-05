@@ -44,8 +44,8 @@ struct DropShotReturns: Codable {
   private var slot = 0
   private var missSlot = 0
   private var level: Difficulty?
-  mutating func next(difficulty: Difficulty, random: () -> Double) -> Bool {
-    let count = difficulty == .easy ? 3 : difficulty == .medium ? 4 : 5
+  mutating func next(difficulty: Difficulty, groupSize: Int? = nil, random: () -> Double) -> Bool {
+    let count = groupSize ?? (difficulty == .easy ? 3 : difficulty == .medium ? 4 : 5)
     if level != difficulty { slot = 0; level = difficulty }
     if slot == 0 { missSlot = Int(clamp(random(), 0, 0.999999) * Double(count)) }
     let succeeds = slot != missSlot

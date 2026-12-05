@@ -1,4 +1,5 @@
 import {completedScore} from './cup-rules.mjs';
+import {settleAvatarBotMatch} from './avatar-bots.mjs';
 import {day, expectedSQL, opponents, practiceLimit, practiceWeights, shown, tentativeSQL} from './st-rating-policy.mjs';
 
 const capabilityKeys = ['run', 'pace', 'reaction', 'error', 'risk'];
@@ -14,7 +15,7 @@ export async function botProfiles(db) {
 }
 
 export async function refreshBotRatings(db, cup) {
-  const bots = cup.participants.filter(player => player.kind === 'bot');
+  const bots = cup.participants.filter(player => player.kind === 'bot' && !player.avatarBot);
   if (!bots.length) return false;
   const profiles = await botProfiles(db);
   let changed = false;
@@ -58,6 +59,7 @@ export function observeBotSnapshot(cup, game, settings) {
   if (!bot) return;
   const applied = settings.botCapabilities;
   const matches = settings.botST === bot.botST && applied?.revision === bot.capabilities.revision
+    && (!bot.avatarBot || settings.avatarBot === bot.avatarBot.avatar)
     && capabilityKeys.every(key => applied[key] === bot.capabilities[key]);
   game.botProfilePlayed = game.botProfilePlayed !== false && matches;
 }
@@ -71,6 +73,7 @@ export function eligibleBotMatch(cup, game) {
 export async function settleBotMatch(db, cup, game) {
   if (!eligibleBotMatch(cup,game)) return [];
   const bot = matchBot(cup,game), user = game.playerIDs[0];
+  if (bot.avatarBot) await settleAvatarBotMatch(db, cup, game, bot);
   const id = `${cup.code}:${game.id}`, [humanScore, botScore] = game.score;
   const gap = '(target-rating)';
   const tune = (key, direction, low, high) =>
@@ -93,8 +96,8 @@ export async function settleBotMatch(db, cup, game) {
     INSERT OR IGNORE INTO st_bot_results
       (id,user_id,level,style,revision,score_human,score_bot,human_anchor,bot_rating,before,after,new_offset,human_matches,tentative,calibration,created_at)
     SELECT ?1,?2,?3,?4,?5,?6,?7,points,?8,${shown('points','practice_offset')},${shown('points','next')},next,
-      human_matches,tentative,(fresh AND current AND NOT tentative),?9 FROM updated`)
-      .bind(id,user,bot.level,bot.style,bot.capabilities.revision,humanScore,botScore,bot.botST,game.completedAt),
+      human_matches,tentative,(?10 AND fresh AND current AND NOT tentative),?9 FROM updated`)
+      .bind(id,user,bot.level,bot.style,bot.capabilities.revision,humanScore,botScore,bot.botST,game.completedAt,bot.avatarBot ? 0 : 1),
     db.prepare(`UPDATE st_ratings SET practice_offset=(SELECT new_offset FROM st_bot_results WHERE id=?1)
       WHERE user_id=?2 AND EXISTS(SELECT 1 FROM st_bot_results WHERE id=?1 AND applied=0)`).bind(id,user),
     db.prepare(`UPDATE bot_profiles SET samples=samples+1, rating=ROUND(MAX(1,MIN(10,rating+

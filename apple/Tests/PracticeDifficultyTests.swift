@@ -3,6 +3,37 @@ import XCTest
 @testable import TennisCore
 
 final class PracticeDifficultyTests: XCTestCase {
+  func testNamedOpponentDifficultyControlsGameplayAndSurvivesSaving() throws {
+    XCTAssertEqual(Set(AvatarBotProfile.roster.map(\.avatar)), Set(AthleteModel.allCases.filter { !$0.isWoman }))
+    func settings(for avatar: AthleteModel) throws -> PracticeSettings {
+      let profile = try XCTUnwrap(AvatarBotProfile.roster.first { $0.avatar == avatar })
+      let match = SavedPracticeMatch.quickPlay(owner: "player", name: "Player", preferences: .init(),
+                                               player: .woman, opponent: avatar, profile: profile)
+      XCTAssertEqual(match.engine.playerModels, [.woman, avatar])
+      let data = try JSONEncoder().encode(match.engine.settings)
+      return try JSONDecoder().decode(PracticeSettings.self, from: data)
+    }
+    let paes = try settings(for: .midnightBlue)
+    let emil = try settings(for: .emil)
+    let raul = try settings(for: .raul)
+    let theo = try settings(for: .man)
+    XCTAssertEqual(paes.opponentName, "Paes")
+    XCTAssertEqual(raul.botST, 8.5)
+    XCTAssertEqual(raul.avatarBot, .raul)
+    XCTAssertEqual(theo.opponentSpecialty, .serveAndVolley)
+    XCTAssertGreaterThan(raul.opponentRunSpeed(), emil.opponentRunSpeed())
+    XCTAssertGreaterThan(emil.opponentRunSpeed(), paes.opponentRunSpeed())
+    XCTAssertLessThan(raul.botReaction, emil.botReaction)
+    XCTAssertLessThan(emil.botReaction, paes.botReaction)
+    let hardForehand = raul.placementChance(0.8, bot: true)
+    let hardBackhand = raul.placementChance(0.8, bot: true, extraError: raul.backhandError(pressured: true))
+    XCTAssertGreaterThan(hardForehand, hardBackhand)
+    XCTAssertGreaterThan(hardBackhand, emil.placementChance(0.8, bot: true))
+    XCTAssertGreaterThan(emil.placementChance(0.8, bot: true), paes.placementChance(0.8, bot: true))
+    XCTAssertGreaterThan(raul.botErrorInterval.lowerBound, emil.botErrorInterval.upperBound)
+    XCTAssertGreaterThan(raul.botDropReturnGroup ?? 0, emil.botDropReturnGroup ?? 0)
+  }
+
   private func incomingBall(
     _ engine: inout PracticeEngine, receiver: Int = 1, x: Double = 2,
     balanced: Bool = true

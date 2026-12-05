@@ -31,9 +31,9 @@ import SwiftUI
     } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
   }
   func create(_ account: CoachAccountStore, title: String, name: String, level: CupLevel,
-              surface: CourtSurface, size: Int = 4, format: CupFormat = .elimination) async {
+              surface: CourtSurface, size: Int = 4, format: CupFormat = .elimination, adaptive: Bool = true) async {
     var fields: [String: Any] = ["requestID": requestID, "title": title, "name": name,
-      "adaptive": true, "size": size, "level": level.rawValue, "surface": surface.rawValue.lowercased(),
+      "adaptive": adaptive, "avatarBots": true, "size": size, "level": level.rawValue, "surface": surface.rawValue.lowercased(),
       "avatar": AthleteModel.selected.rawValue]
     if size == 4 { fields["format"] = format.rawValue }
     await perform(account, path: "cups", payload: fields)
@@ -55,7 +55,8 @@ import SwiftUI
   }
   func join(_ account: CoachAccountStore, text: String, name: String) async {
     guard let code = QuickCup.inviteCode(from: text) else { error = "Enter an eight-character cup code or a SwipeTennis invite link."; return }
-    await perform(account, path: "cups/\(code)/join", payload: ["name": name, "avatar": AthleteModel.selected.rawValue])
+    await perform(account, path: "cups/\(code)/join",
+                  payload: ["name": name, "avatar": AthleteModel.selected.rawValue, "avatarBots": true])
   }
   func action(_ action: String, cup: QuickCup, account: CoachAccountStore, ready: Bool = true) async {
     await perform(account, path: "cups/\(cup.code)/\(action)", payload: ["ready": ready])

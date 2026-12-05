@@ -60,7 +60,8 @@ extension PracticeEngine {
     let acceleration = 11*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
     let slowAssist = guidedPositioning && effort == MovementGuide.automaticPace
     let minimum = slowAssist ? 0 : MatchPace.run.lowerBound
-    let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),minimum,MatchPace.run.upperBound)
+    let maximum = bot ? settings.opponentRunCeiling : MatchPace.run.upperBound
+    let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),minimum,maximum)
     return (pace,acceleration,effort)
   }
 

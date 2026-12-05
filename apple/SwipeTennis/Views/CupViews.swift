@@ -18,6 +18,7 @@ struct CupHubView: View {
   private var name: String { account.displayName }
   @State private var invite = ""
   @State private var level: CupLevel = .medium
+  @State private var adaptive = true
   @State private var size = 4
   @State private var format: CupFormat = .elimination
   @State private var surface: CourtSurface = .hard
@@ -67,10 +68,15 @@ struct CupHubView: View {
               Picker("Surface", selection: $surface) {
                 ForEach(CourtSurface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
               }
-              Text("AI difficulty is selected from the entrants’ STR ratings.")
-                .font(.subheadline).foregroundStyle(.secondary)
+              Toggle("Match AI difficulty to entrants’ STR", isOn: $adaptive)
+              if !adaptive {
+                Picker("AI difficulty", selection: $level) {
+                  ForEach(CupLevel.allCases) { Text($0.title).tag($0) }
+                }
+              }
               Button("Create cup") {
-                Task { await cups.create(account, title: title, name: name, level: level, surface: surface, size: size, format: format) }
+                Task { await cups.create(account, title: title, name: name, level: level, surface: surface,
+                                         size: size, format: format, adaptive: adaptive) }
               }.disabled(cups.busy).accessibilityIdentifier("createCup")
             } label: { Text("Create a cup").courtMenuLinkLabel() }
           }

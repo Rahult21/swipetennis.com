@@ -84,9 +84,9 @@ struct HomeView: View {
       if let plannedMatch { route = plannedMatch }
       plannedMatch = nil
     }) {
-      MatchdayOpponentPicker(player: athlete) { difficulty, opponent in
+      MatchdayOpponentPicker(player: athlete) { difficulty, opponent, profile in
         plannedMatch = .quickPlay(owner: owner, name: account.displayName, preferences: store.data.practice,
-                                  difficulty: difficulty, player: athlete, opponent: opponent)
+                                  difficulty: difficulty, player: athlete, opponent: opponent, profile: profile)
         configuringMatch = false
       }
     }
@@ -286,29 +286,54 @@ private struct MatchdayPracticeView: View {
 
 private struct MatchdayOpponentPicker: View {
   @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var account: CoachAccountStore
   @State private var difficulty: Difficulty = .easy
   @State private var specialty: AthleteSpecialty = .allCourt
+  @State private var men: Bool
+  @State private var selected: AthleteModel?
+  @State private var live: [AvatarBotProfile] = []
   let player: AthleteModel
-  let start: (Difficulty, AthleteModel) -> Void
+  let start: (Difficulty, AthleteModel, AvatarBotProfile?) -> Void
+
+  init(player: AthleteModel, start: @escaping (Difficulty, AthleteModel, AvatarBotProfile?) -> Void) {
+    self.player = player
+    self.start = start
+    _men = State(initialValue: !player.isWoman)
+  }
+
+  private var candidates: [AvatarBotProfile] {
+    AvatarBotProfile.profiles(using: live).filter { $0.level.difficulty == difficulty && $0.avatar != player }
+  }
+
+  private var named: AvatarBotProfile? {
+    candidates.first { $0.avatar == selected } ?? candidates.first
+  }
 
   var body: some View {
     NavigationStack {
       CourtMenu(.form) {
         Section("Opponent") {
+          Picker("Roster", selection: $men) {
+            Text("Men").tag(true)
+            Text("Women").tag(false)
+          }
           Picker("Difficulty", selection: $difficulty) {
             ForEach(Difficulty.allCases, id: \.self) { Text($0.title).tag($0) }
           }.accessibilityIdentifier("matchDifficulty")
-          Picker("Specialty", selection: $specialty) {
-            ForEach(AthleteSpecialty.allCases, id: \.self) { Text($0.title).tag($0) }
-          }.accessibilityIdentifier("matchSpecialty")
-          if let opponent = specialty.singlesOpponent(for: player) {
-            LabeledContent("Avatar", value: opponent.displayName)
-              .accessibilityElement(children: .ignore)
-              .accessibilityLabel("Opponent avatar").accessibilityValue(opponent.displayName)
-              .accessibilityIdentifier("matchOpponent")
-            Text(specialty.detail).font(.footnote).foregroundStyle(.secondary)
-            Button("Start match") { start(difficulty, opponent) }
-              .accessibilityIdentifier("startConfiguredMatch")
+          if men, let named {
+            Picker("Avatar", selection: Binding(get: { named.avatar }, set: { selected = $0 })) {
+              ForEach(candidates, id: \.avatar) { Text($0.avatar.displayName).tag($0.avatar) }
+            }.accessibilityIdentifier("matchAvatar")
+            LabeledContent("Strength", value: named.label).accessibilityIdentifier("matchOpponentSTR")
+            opponentDetails(named.avatar, profile: named)
+          } else if !men {
+            Picker("Specialty", selection: $specialty) {
+              ForEach(AthleteSpecialty.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.accessibilityIdentifier("matchSpecialty")
+            let women = AthleteModel.allCases.filter { $0.isWoman && $0.playStyle == specialty }
+            if let opponent = women.first(where: { $0 != player }) ?? women.first {
+              opponentDetails(opponent, profile: nil)
+            }
           }
         }
       }
@@ -316,6 +341,22 @@ private struct MatchdayOpponentPicker: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
       }
+      .task {
+        if let profiles: [AvatarBotProfile] = try? await account.request("cups/avatars", authenticated: false) {
+          live = profiles
+        }
+      }
     }
+  }
+
+  @ViewBuilder private func opponentDetails(_ opponent: AthleteModel, profile: AvatarBotProfile?) -> some View {
+    LabeledContent("Opponent", value: opponent.displayName)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Opponent avatar").accessibilityValue(opponent.displayName)
+      .accessibilityIdentifier("matchOpponent")
+    LabeledContent("Specialty", value: opponent.specialty)
+    Text(opponent.playStyle.detail).font(.footnote).foregroundStyle(.secondary)
+    Button("Start match") { start(difficulty, opponent, profile) }
+      .accessibilityIdentifier("startConfiguredMatch")
   }
 }

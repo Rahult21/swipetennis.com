@@ -2,6 +2,7 @@ import {eliminationTournament, tournamentIdleTime, completedScore, cupError, che
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
 import {attachBotProfiles, refreshBotRatings, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from './bot-profiles.mjs';
+import {attachAvatarBots} from './avatar-bots.mjs';
 import {shown} from './st-rating-policy.mjs';
 
 const needsRating = (cup, game) => !game.stSettled && (eligibleSTMatch(cup,game) || eligibleBotMatch(cup,game));
@@ -245,7 +246,11 @@ export class CupRoom {
             const draw = structuredClone(this.cup);
             const deferPlay = draw.rankingVersion === 2;
             startCup(draw, user.id, Math.random, deferPlay);
-            if (deferPlay && draw.participants.some(p => p.kind === 'bot')) await attachBotProfiles(this.env.DB, draw);
+            if (deferPlay && draw.participants.some(p => p.kind === 'bot')) {
+              const named = draw.avatarBots && draw.participants.every(p =>
+                p.kind === 'bot' || p.id === draw.hostID || p.avatarBots);
+              await (named ? attachAvatarBots : attachBotProfiles)(this.env.DB, draw);
+            }
             if (deferPlay) advanceCup(draw);
             this.cup = draw;
             this.markActivity();

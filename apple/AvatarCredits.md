@@ -14,34 +14,34 @@ The converter also uses `short01`, `ponytail01`, `low-poly` eyes, `shoes05`, `ma
 
 ## Tour roster
 
-The two reference reels each feature ten players. For each one, the artists’ brief draws on a recognizable silhouette, hair treatment or athletic build. The heights below are game design values in centimetres. Every player has an original face, name and body mesh. [Men’s reference](https://www.youtube.com/shorts/e2NTJhzq6Lw) · [Women’s reference](https://www.youtube.com/shorts/SXX5Q5w9OHk)
+The tour avatars have original names and body meshes. Heights are game design values in centimetres.
 
-| Woman | Reference | Height | Shape or styling in the game |
-| --- | --- | ---: | --- |
-| Asha | Martina Hingis | 169 | Compact frame, narrow shoulders and tied hair |
-| Mara | Serena Williams | 176 | Strong shoulders and thighs, compact curly ponytail |
-| Icon player | Steffi Graf | 175 | Long legs, tapered face and a dark swept ponytail |
-| Etta | Evonne Goolagong | 171 | Light shoulders, long legs and a short curly ponytail |
-| Zuri | Venus Williams | 183 | Long limbs and a trailing braided ponytail |
-| Lina | Monica Seles | 177 | Strong rib cage and a compact tied silhouette |
-| Bea | Billie Jean King | 165 | Compact stance, broad jaw and sports glasses |
-| Sylvie | Chris Evert | 168 | Narrow silhouette, honey-coloured tied hair |
-| Tessa | Martina Navratilova | 173 | Developed shoulders, left racket arm and ash-brown ponytail |
-| Faye | Margaret Court | 174 | Long-legged frame, broad upper back and tied auburn waves |
+| Woman | Height | Shape or styling in the game |
+| --- | ---: | --- |
+| Asha | 169 | Compact frame, narrow shoulders and tied hair |
+| Mara | 176 | Strong shoulders and thighs, compact curly ponytail |
+| Icon player | 175 | Long legs, tapered face and a dark swept ponytail |
+| Etta | 171 | Light shoulders, long legs and a short curly ponytail |
+| Zuri | 183 | Long limbs and a trailing braided ponytail |
+| Lina | 177 | Strong rib cage and a compact tied silhouette |
+| Bea | 165 | Compact stance, broad jaw and sports glasses |
+| Sylvie | 168 | Narrow silhouette, honey-coloured tied hair |
+| Tessa | 173 | Developed shoulders, left racket arm and ash-brown ponytail |
+| Faye | 174 | Long-legged frame, broad upper back and tied auburn waves |
 
-| Man | Reference | Height | Shape or styling in the game |
-| --- | --- | ---: | --- |
-| Theo | Novak Djokovic | 190 | Lean torso, long legs and dark crop |
-| Ilan | Roger Federer | 188 | Balanced shoulders and hips, chestnut side sweep |
-| Nico | Rafael Nadal | 187 | Developed left arm and thighs, headband |
-| Emil | Björn Borg | 185 | Slim trunk, strong legs and a fair swept crop |
-| Anton | Ivan Lendl | 195 | Tall torso, long limbs and angular jaw |
-| Luca | Andre Agassi | 185 | Compact legs, strong upper back and a close buzz cut |
-| Finn | John McEnroe | 189 | Lean build, left racket arm and copper curls |
-| Remy | Jimmy Connors | 182 | Compact lower body, left racket arm and dark cropped hair |
-| Tomas | Pete Sampras | 193 | Broad shoulders, long legs and close dark curls |
-| Ellis | Rod Laver | 186 | Compact build, developed left forearm and chestnut hair |
-| Midnight Blue | Original concept | 188 | Swept chestnut hair, compact jaw and navy crew neck with copper piping |
+| Man | Height | Shape or styling in the game |
+| --- | ---: | --- |
+| Theo | 190 | Lean torso, long legs and dark crop |
+| Ilan | 188 | Balanced shoulders and hips, chestnut side sweep |
+| Nico | 187 | Developed left arm and thighs, headband |
+| Emil | 185 | Slim trunk, strong legs and a fair swept crop |
+| Anton | 195 | Tall torso, long limbs and angular jaw |
+| Luca | 185 | Compact legs, strong upper back and a close buzz cut |
+| Finn | 189 | Lean build, left racket arm and copper curls |
+| Remy | 182 | Compact lower body, left racket arm and dark cropped hair |
+| Tomas | 193 | Broad shoulders, long legs and close dark curls |
+| Ellis | 186 | Compact build, developed left forearm and chestnut hair |
+| Paes | 188 | Swept chestnut hair, compact jaw and navy crew neck with copper piping |
 
 The women average 173.1 cm and the men 188.0 cm. Each rig has its own leg-to-trunk ratio, rib depth, shoulder and pelvic breadth, and thigh and calf volume. The sculpt moves the clothing and bind joints along with the skin. Stature is measured from the outsole to the scalp in the standing bind pose. A loaded ready stance naturally reads shorter.
 

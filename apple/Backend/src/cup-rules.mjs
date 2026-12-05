@@ -35,7 +35,8 @@ export function createCup(code, user, data, now = Date.now()) {
     throw cupError(400, 'Choose a cup level and court surface.');
   }
   const size = [2, 8].includes(data.size) ? data.size : 4;
-  return {code, size, format: tournamentFormat(size, data.format), clubID: data.clubID, adaptive: data.adaptive === true, division: division(user.stRating?.points ?? 4),
+  return {code, size, format: tournamentFormat(size, data.format), clubID: data.clubID, adaptive: data.adaptive === true,
+    avatarBots: data.avatarBots === true, division: division(user.stRating?.points ?? 4),
     divisionLocked: data.divisionLocked === true, restrictedTo: data.restrictedTo, eventWeek: data.eventWeek, title: displayName(data.title || 'Quick Cup'), hostID: user.id, status: 'lobby',
     level: data.level, surface: data.surface, createdAt: now, expiresAt: now + (size === 2 && data.divisionLocked ? 300000 : 86400000),
     participants: [{id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating, avatar: avatar(data.avatar)}],
@@ -45,13 +46,15 @@ export function joinCup(cup, user, data) {
   const existing = cup.participants.find(p => p.id === user.id);
   if (existing) {
     if (cup.status === 'lobby' && avatar(data.avatar)) existing.avatar = avatar(data.avatar);
+    if (cup.status === 'lobby' && data.avatarBots === true) existing.avatarBots = true;
     return;
   }
   if (cup.status !== 'lobby') throw cupError(409, 'The draw has started. Ask your friend for a new cup.');
   if (cup.divisionLocked && division(user.stRating?.points ?? 4) !== cup.division) throw cupError(403, 'Choose an event in your STR division.');
   if (cup.restrictedTo && !cup.restrictedTo.includes(user.id)) throw cupError(403, 'This rematch is reserved for its players.');
   if (cup.participants.length >= (cup.size ?? 4)) throw cupError(409, 'The draw is full.');
-  cup.participants.push({id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: false, stRating: user.stRating, avatar: avatar(data.avatar)});
+  cup.participants.push({id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human',
+    ready: false, stRating: user.stRating, avatar: avatar(data.avatar), avatarBots: data.avatarBots === true});
 }
 function match(id, players) {
   // The first human runs the native simulation. A bot is always on its far side.

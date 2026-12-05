@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync, readdirSync} from 'node:fs';
 import {ratingFor, settleSTMatch} from '../src/st-ratings.mjs';
 import {attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from '../src/bot-profiles.mjs';
+import {attachAvatarBots, avatarBotProfiles} from '../src/avatar-bots.mjs';
 import {day} from '../src/st-rating-policy.mjs';
 
 function fixture() {
@@ -267,5 +268,59 @@ test('live curve fits diverse established matches without getting dominated by r
     await settleSTMatch(db,{...cup,code:'NEXT'},{...game,completedAt:3*day});
     assert.equal(fit().sample_count,50);
     assert.equal(fit().slope,0.125);
+  } finally { sql.close(); }
+});
+
+test('named bots calibrate from the last thirty eligible Cup matches, once per player per week', async () => {
+  const {sql,db,game} = fixture();
+  try {
+    const seed = (await avatarBotProfiles(db)).find(profile => profile.avatar === 'Man');
+    assert.equal(seed.rating, null);
+    assert.equal(seed.target, 7.6);
+    assert.equal((await avatarBotProfiles(db)).find(profile => profile.avatar === 'MidnightBlue').target, 3.9);
+    const addUser = sql.prepare('INSERT INTO users VALUES(?,?,?,1)');
+    const establish = sql.prepare("INSERT INTO st_ratings(user_id,points,human_matches) VALUES(?,5,5)");
+    const evidence = sql.prepare(`INSERT INTO st_results
+      (id,player0,player1,winner,score0,score1,before0,before1,after0,after1,matches0,matches1,created_at,applied)
+      VALUES(?,?,?,0,7,5,5,5,5,5,5,5,?,1)`);
+    for (const peer of ['a','b','c']) establish.run(peer);
+    for (let i = 0; i <= 30; i++) {
+      const id = 'human' + i;
+      addUser.run(id,id,id);
+      establish.run(id);
+      for (const peer of ['a','b','c']) evidence.run(id+peer,id,peer,day);
+    }
+    let sequence = 0;
+    async function match(user, key, score = [7,1], avatar = 'Man') {
+      const bot = {id:'bot',kind:'bot',level:'hard',style:'baseline'};
+      const cup = {code:key,level:'hard',rankingVersion:2,participants:[{id:user,kind:'human'},bot]};
+      await attachAvatarBots(db,cup,() => 0);
+      const played = {...game, id:'final',playerIDs:[user,bot.id],authorityID:user,score,
+        startedAt:2*day,completedAt:2*day+30000+1000*sequence++};
+      const settings = {avatarBot:avatar,botST:bot.botST,botCapabilities:bot.capabilities};
+      observeBotSnapshot(cup,played,settings);
+      await settleBotMatch(db,cup,played);
+      return bot;
+    }
+    await match('human0','WRONG_AVATAR',[7,1],'Raul');
+    await match('human0','STRONG_RESULT',[0,7]);
+    await match('human0','STRONG_RESULT',[0,7]);
+    await match('human0','SAME_WEEK',[0,7]);
+    for (let i = 1; i <= 28; i++) await match('human'+i,'AVATAR'+String(i).padStart(2,'0'));
+    assert.deepEqual((await avatarBotProfiles(db)).find(profile => profile.avatar === 'Man'),seed);
+    assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM avatar_bot_results').get().n,29);
+    const frozen = await match('human29','AVATAR29');
+    assert.equal(frozen.capabilities.revision,1);
+    const tuned = (await avatarBotProfiles(db)).find(profile => profile.avatar === 'Man');
+    assert.equal(tuned.capabilities.revision,2);
+    assert(tuned.rating < seed.target);
+    assert(tuned.capabilities.run > seed.capabilities.run);
+    assert(tuned.capabilities.reaction < seed.capabilities.reaction);
+    assert(tuned.capabilities.error < seed.capabilities.error);
+    await match('human30','AVATAR30');
+    const next = (await avatarBotProfiles(db)).find(profile => profile.avatar === 'Man');
+    assert(next.rating < tuned.rating);
+    assert.deepEqual(next.capabilities,tuned.capabilities);
+    assert.equal(sql.prepare("SELECT revision FROM bot_profiles WHERE level='hard' AND style='volley'").get().revision,1);
   } finally { sql.close(); }
 });

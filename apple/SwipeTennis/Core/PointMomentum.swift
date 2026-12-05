@@ -5,7 +5,6 @@ struct TennisAffirmation: Codable, Equatable {
   let text: String
   var author: String? = nil
   var readingDuration: Double { 3 }
-  // The player's requested collection; supplied attributions are retained.
   static let all: [TennisAffirmation] = [
     .init(text: "Next point, fresh start."),
     .init(text: "I control my effort, my feet, and my attitude."),
@@ -19,18 +18,18 @@ struct TennisAffirmation: Codable, Equatable {
     .init(text: "Split step, watch the contact."),
     .init(text: "She still has to close it out."),
     .init(text: "Trust the work I’ve put in."),
-    .init(text: "Losing is not my enemy; fear of losing is my enemy", author: "Rafa"),
-    .init(text: "The next point—that’s all I must think about.", author: "Laver"),
+    .init(text: "Commit to the swing even when the score is tight."),
+    .init(text: "Reset your feet and pick a target for the next point."),
     .init(text: "Regardless of how I feel on the inside, I have to look like a winner on the outside.", author: "Arthur Ashe"),
-    .init(text: "What matters isn't how well I play when I'm playing well; it's how well I play when I'm playing badly.", author: "Federer"),
-    .init(text: "I must believe in myself when no one else does.", author: "Venus"),
-    .init(text: "A champion is defined not by their wins, but by how they can recover when they fall.", author: "Serena Williams"),
-    .init(text: "The key is to stay loose, relaxed, and maintain your focus under pressure.", author: "Chris Evert"),
-    .init(text: "Champions keep playing until they get it right.", author: "Billie Jean King"),
+    .init(text: "When timing feels off, give yourself a bigger target."),
+    .init(text: "Trust the shot you chose."),
+    .init(text: "Find your balance and make the next return."),
+    .init(text: "Release your grip between points and watch the toss."),
+    .init(text: "Give your feet one more chance to get there."),
     .init(text: "It's those who can mentally cope with the most stressful moments who are the champions.", author: "Iga Świątek"),
-    .init(text: "The mark of great sportsmen is not how good they are at their best, but how good they are at their worst.", author: "Martina Navratilova"),
-    .init(text: "I never look back, I look forward.", author: "Steffi Graf"),
-    .init(text: "Any problem you overcome will carry you forward in the future and give you new strength.", author: "Steffi Graf"),
+    .init(text: "Use the simple patterns you can repeat under pressure."),
+    .init(text: "Choose where to recover as soon as the ball leaves your strings."),
+    .init(text: "Adjust your position when the same ball keeps getting past you."),
     .init(text: "Lighten up, look up, smile, and enjoy the opportunity—don't be fearful of the occasion.", author: "Ashleigh Barty"),
     .init(text: "There’s no right way, there’s no wrong way, there’s just my way.", author: "Ashleigh Barty")
   ]

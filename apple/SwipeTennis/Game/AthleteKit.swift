@@ -114,6 +114,7 @@ struct LockerRoom: View {
   @State private var renderedKit: [String]?
   @State private var visible = true
   @State private var showingStudio = false
+  @State private var botProfiles: [AvatarBotProfile] = []
   private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
   private var locker: AvatarLockerState { AvatarLockerState(data:lockerData) }
   private var currentCustom: SavedAvatar? { locker.active(for:base) }
@@ -226,6 +227,10 @@ struct LockerRoom: View {
       }
       Section {
         LabeledContent("Bot specialty", value: base.specialty).accessibilityIdentifier("avatarSpecialty")
+        if let profile = AvatarBotProfile.profiles(using: botProfiles).first(where: { $0.avatar == base }) {
+          LabeledContent("Bot difficulty", value: profile.level.title)
+          LabeledContent("Bot strength", value: profile.label)
+        }
         HStack {
           Text(name)
           Spacer()
@@ -341,6 +346,11 @@ struct LockerRoom: View {
         Link("3D athlete asset credits",destination:URL(string:"https://www.makehumancommunity.org/")!)
       }
     }.navigationTitle("Avatar")
+      .task {
+        if let profiles: [AvatarBotProfile] = try? await account.request("cups/avatars", authenticated: false) {
+          botProfiles = profiles
+        }
+      }
       .confirmationDialog("Remove your custom face?", isPresented: $removingFace, titleVisibility: .visible) {
         Button("Remove Custom Face", role: .destructive) {
           do { try media.removeFace(owner: account.owner); mediaError = nil }

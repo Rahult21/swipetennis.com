@@ -74,6 +74,53 @@ struct CupBotProfile: Decodable {
   let capabilities: BotCapabilities
 }
 
+struct AvatarBotProfile: Equatable, Codable {
+  let avatar: AthleteModel
+  let level: CupLevel
+  let target: Double
+  let rating: Double?
+  let capabilities: BotCapabilities
+
+  var label: String {
+    let number = (rating ?? target).formatted(.number.precision(.fractionLength(1...2)))
+    return rating == nil ? "Target STR \(number)" : "STR \(number)"
+  }
+
+  func apply(to settings: inout PracticeSettings) {
+    settings.avatarBot = avatar
+    settings.difficulty = level.difficulty
+    settings.style = avatar.playStyle.baseStyle
+    settings.opponentSpecialty = avatar.playStyle
+    settings.botST = rating ?? target
+    settings.botCapabilities = capabilities
+  }
+
+  static let roster: [Self] = [
+    seed(.remy, .easy, 3.0, run: 1.00, reaction: 1.00, error: 1.18, pace: 0.95, risk: 0.86),
+    seed(.ellis, .easy, 3.3, run: 1.02, reaction: 0.97, error: 1.16, pace: 0.95, risk: 0.91),
+    seed(.anton, .easy, 3.6, run: 1.04, reaction: 0.94, error: 1.13, pace: 0.97, risk: 0.94),
+    seed(.midnightBlue, .easy, 3.9, run: 1.05, reaction: 0.91, error: 1.10, pace: 0.98, risk: 1.00),
+    seed(.luca, .medium, 5.0, run: 1.04, reaction: 1.00, error: 0.99, pace: 0.98, risk: 0.86),
+    seed(.tomas, .medium, 5.4, run: 1.01, reaction: 0.96, error: 0.96, pace: 1.00, risk: 0.94),
+    seed(.emil, .medium, 5.8, run: 1.02, reaction: 0.92, error: 0.93, pace: 1.04, risk: 1.02),
+    seed(.ilan, .medium, 6.3, run: 1.04, reaction: 0.88, error: 0.88, pace: 1.04, risk: 1.08),
+    seed(.man, .hard, 7.6, run: 1.09, reaction: 0.89, error: 0.72, pace: 1.05, risk: 0.96),
+    seed(.nico, .hard, 7.9, run: 1.09, reaction: 0.86, error: 0.76, pace: 1.07, risk: 1.04),
+    seed(.finn, .hard, 8.2, run: 1.11, reaction: 0.81, error: 0.77, pace: 1.10, risk: 1.14),
+    seed(.raul, .hard, 8.5, run: 1.12, reaction: 0.76, error: 0.72, pace: 1.11, risk: 1.17)
+  ]
+
+  static func profiles(using live: [Self]) -> [Self] {
+    roster.map { seed in live.first { $0.avatar == seed.avatar && $0.level == seed.level } ?? seed }
+  }
+
+  private static func seed(_ avatar: AthleteModel, _ level: CupLevel, _ target: Double, run: Double,
+                           reaction: Double, error: Double, pace: Double, risk: Double) -> Self {
+    Self(avatar: avatar, level: level, target: target, rating: nil,
+         capabilities: .init(revision: 1, run: run, pace: pace, reaction: reaction, error: error, risk: risk))
+  }
+}
+
 struct CupPlayer: Codable, Identifiable {
   let id: String
   let name: String
@@ -86,8 +133,10 @@ struct CupPlayer: Codable, Identifiable {
   var style: String?
   var stRating: STRating?
   var avatar: String?
+  var avatarBot: AvatarBotProfile?
   var isBot: Bool { kind == "bot" }
   func botLabel(defaultLevel: CupLevel) -> String {
+    if let avatarBot { return avatarBot.label + " · " + avatarBot.level.title + " AI" }
     let tier = level ?? defaultLevel
     let rating = currentBotST ?? botST ?? tier.startingBotSTR
     return "STR " + rating.formatted(.number.precision(.fractionLength(1...2))) + " · " + tier.title + " AI"
@@ -150,6 +199,7 @@ struct QuickCup: Codable, Identifiable {
   var surfaceValue: CourtSurface { surface == "grass" ? .grass : surface == "clay" ? .clay : .hard }
   func player(_ id: String?) -> CupPlayer? { participants.first { $0.id == id } }
   func avatar(for player: CupPlayer) -> AthleteModel? {
+    if let profile = player.avatarBot { return profile.avatar }
     if !player.isBot { return player.avatar.flatMap(AthleteModel.init(rawValue:)) }
     let candidates = AthleteModel.allCases.filter { $0.playStyle.baseStyle == player.botStyle }
     guard !candidates.isEmpty else { return nil }
@@ -167,6 +217,7 @@ struct QuickCup: Codable, Identifiable {
       scoring: .tiebreak, playerName: near?.name ?? "Player", opponentName: far?.name ?? "Opponent")
     if let far, far.isBot { settings.botST = far.botST ?? (far.level ?? level).startingBotSTR }
     settings.botCapabilities = far?.capabilities
+    far?.avatarBot?.apply(to: &settings)
     settings.tournament = true
     return PracticeEngine(settings: settings)
   }

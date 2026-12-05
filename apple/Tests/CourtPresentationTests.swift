@@ -64,6 +64,7 @@ final class CourtPresentationTests: XCTestCase {
 
   func testMidnightBlueIsAvailableOnEitherSideOfTheCourt() {
     let player = AthleteModel.midnightBlue
+    XCTAssertEqual(player.displayName, "Paes")
     XCTAssertFalse(player.isWoman)
     XCTAssertFalse(player.leftHanded)
     XCTAssertEqual(player.template, .ilan)
