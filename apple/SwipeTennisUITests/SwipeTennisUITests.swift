@@ -1633,7 +1633,11 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments = ["-athleteModel","Anton","-kitBottomColor","White"]
     app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
 
-    for (time,phase) in [("3.25","Lowering the marker"),("6.1","Resting after the toss")] {
+    let samples = [
+      ("3.25","Lowering the marker",CGRect(x:0.363,y:0.455,width:0.013,height:0.010)),
+      ("6.1","Resting after the toss",CGRect(x:0.323,y:0.457,width:0.016,height:0.010)),
+    ]
+    for (time,phase,wrist) in samples {
       app.launchEnvironment["SWIPETENNIS_TEST_AUTOGRAPH_TIME"] = time
       launchReady(app)
       let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
@@ -1643,8 +1647,10 @@ final class SwipeTennisUITests: XCTestCase {
       // it intersects the white shorts, this patch contains no skin.
       let visible = XCTNSPredicateExpectation(predicate:NSPredicate { _,_ in
         guard let frame = app.screenshot().image.cgImage,
-              let crop = frame.cropping(to:CGRect(x:0.357*CGFloat(frame.width),y:0.441*CGFloat(frame.height),
-                                                  width:0.028*CGFloat(frame.width),height:0.011*CGFloat(frame.height)))
+              let crop = frame.cropping(to:CGRect(x:wrist.minX*CGFloat(frame.width),
+                                                  y:wrist.minY*CGFloat(frame.height),
+                                                  width:wrist.width*CGFloat(frame.width),
+                                                  height:wrist.height*CGFloat(frame.height)))
         else { return false }
         let size = 32
         var rgba = [UInt8](repeating:0,count:size*size*4)

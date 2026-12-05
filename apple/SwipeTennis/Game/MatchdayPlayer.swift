@@ -59,7 +59,7 @@ private struct Autograph {
     LobbyPose.relaxArm(&pose, weight:resting, sway:sway)
     pose[.leftElbow] += [-0.017,0,-0.008]*resting
     pose[.leftHand] += [-0.044,0,-0.028]*resting
-    if model == .sara {
+    if model != nil {
       let settled = 1-ramp(0.18,0.82)+ramp(3.12,3.65)
       LobbyPose.relaxArm(&pose, right:true, weight:settled, sway:sway)
       pose[.rightElbow] += [0.017,0,-0.008]*settled
