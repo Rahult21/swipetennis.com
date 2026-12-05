@@ -73,6 +73,7 @@ private struct ReplayPlayback: View {
   @State private var playbackID = 0
   @State private var decision = false
   @State private var looping = false
+  @State private var quarterSpeed = false
   @State private var hasStarted = false
   @State private var highlight: Image?
 
@@ -88,7 +89,7 @@ private struct ReplayPlayback: View {
   private var shotDuration: Double { clip.canPlay ? broadcast.duration : 0 }
   private var length: Double { review.automatic ? shotDuration + (clip.handshake?.duration ?? 0) : clip.duration }
   private var cursor: Double {
-    let elapsed = offset + (anchor.map { max(0, clock - $0) * (review.automatic ? 1 : PointReplay.speed) } ?? 0)
+    let elapsed = offset + (anchor.map { max(0, clock - $0) * (review.automatic ? 1 : quarterSpeed ? 0.25 : PointReplay.speed) } ?? 0)
     if looping, let window = clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
     return min(length,elapsed)
   }
@@ -190,7 +191,23 @@ private struct ReplayPlayback: View {
               if editing { resumeAfterScrub = anchor != nil; pause() }
               else if resumeAfterScrub { resumeAfterScrub = false; play() }
             }.accessibilityLabel("Point timeline").accessibilityValue(timeText(time))
-            Text("0.5×").font(.subheadline.bold().monospacedDigit())
+            if clip.playerModels?.allSatisfy(\.usesFittedMatchMotion) == true {
+              Button {
+                // Rebase the clock at the visible frame without seeking,
+                // restarting the loop or triggering the strike sound twice.
+                offset = cursor
+                if anchor != nil { anchor = clock }
+                quarterSpeed.toggle()
+              } label: {
+                Text(quarterSpeed ? "0.25×" : "0.5×")
+                  .font(.subheadline.bold().monospacedDigit()).frame(minWidth:52,minHeight:44)
+              }
+              .accessibilityLabel("Replay speed")
+              .accessibilityValue(quarterSpeed ? "Quarter speed" : "Half speed")
+              .accessibilityIdentifier("replaySpeed")
+            } else {
+              Text("0.5×").font(.subheadline.bold().monospacedDigit())
+            }
           }
           HStack {
             Text(timeText(time)).accessibilityIdentifier("replayTime")

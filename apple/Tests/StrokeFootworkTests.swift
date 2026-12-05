@@ -50,6 +50,11 @@ final class StrokeFootworkTests: XCTestCase {
   }
 
   func testSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd() throws {
+    try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:nil)
+    try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.sara,.raul])
+  }
+
+  private func checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models: [AthleteModel]?) throws {
     let tick = PointReplay.tick
     for (side, local) in [(0,false),(1,true),(1,false)] {
       for backhand in [false,true] {
@@ -58,6 +63,7 @@ final class StrokeFootworkTests: XCTestCase {
           side == 0 ? Vec(x:x,y:y) : Vec(x:PracticeEngine.width-x,y:PracticeEngine.length-y)
         }
         var game = PracticeEngine(settings:.init(local:local,surface:.hard,allCourtTraining:false))
+        if let models { game.playerModels = models }
         game.phase = .live
         game.players[side].pos = court(4.115,22.6)
         game.players[1-side].pos = court(backhand ? 7.4 : 0.8,1)

@@ -772,7 +772,7 @@ import UIKit
   /// Each course of pleats wraps around both thighs. The front panels can
   /// ride up on a bent lead knee while the back stays down over the other leg.
   private func poseSkirt(hip: SIMD3<Float>, hips: simd_quatf, up: SIMD3<Float>,
-                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float, straightPortrait: Bool) {
+                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float, straightPortrait: Bool, matchMotion: Bool) {
     func leg(_ thigh: Joint,_ shin: Joint) -> (at:SIMD3<Float>,line:SIMD3<Float>,inverseLengthSquared:Float,swing:simd_quatf,bind:SIMD3<Float>) {
       let h = transforms[index[thigh]!].translation*modelScale
       let k = transforms[index[shin]!].translation*modelScale
@@ -790,6 +790,7 @@ import UIKit
     if #available(iOS 18, *) { fittedSkort = hairStyle.isWoman }
     else { fittedSkort = false }
     let fittedPortrait = straightPortrait && fittedSkort
+    let playingSara = saraSkort && matchMotion
     let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
     // As Sara's legs separate, draw in the free pleats before the clearance pass.
@@ -797,7 +798,10 @@ import UIKit
     let hemTuck = saraSkort ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
     for course in courses {
       let q = course.release
-      let l = simd_slerp(hips,left.swing,q*0.70), r = simd_slerp(hips,right.swing,q*0.70)
+      // Let the hem hang between the thighs in a split stance. Following
+      // the entire leg swing lifts the side seams into rigid wings.
+      let carry = q*(playingSara ? 0.53 : 0.70)
+      let l = simd_slerp(hips,left.swing,carry), r = simd_slerp(hips,right.swing,carry)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
       var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float)] = []
       for panel in course.panels {
@@ -829,6 +833,7 @@ import UIKit
           let facesPanel = max(0,simd_dot(axis,radial))
           lift = max(lift,1.85*flex*facesPanel*ease)
         }
+        if playingSara { lift *= 0.76 }
         at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
@@ -882,7 +887,7 @@ import UIKit
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let response: Float = fittedPortrait ? 1.25 : 2.4
+                let response: Float = fittedPortrait ? 1.25 : playingSara ? 1.65 : 2.4
                 let over = (simd_dot(delta,direction)+clearance)*height*near*response
                 correction = max(correction,min(allowance,over))
               }
@@ -897,7 +902,8 @@ import UIKit
         // pleats cannot spike out while the rest of the hem stays flat.
         let left = fitted[(i+count-1)%count].offset
         let right = fitted[(i+1)%count].offset
-        var at = guide.point+guide.outward*max(guide.offset,max(left,right)*0.36)
+        let spread: Float = playingSara ? 0.55 : 0.36
+        var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
         at.y = max(0.013*modelScale,at.y)
         transforms[guide.index].translation = at/modelScale
         transforms[guide.index].rotation = guide.rotation
@@ -1520,7 +1526,8 @@ import UIKit
     }
     if wearsSkort {
       poseSkirt(hip:hip,hips:hips,up:up,wind:wind*skortMotion,
-                ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion,straightPortrait:closeStance)
+                ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion,straightPortrait:closeStance,
+                matchMotion:p.sampleTime != nil && !plantedPortrait && !handshake && p.walkWeight == 0)
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29

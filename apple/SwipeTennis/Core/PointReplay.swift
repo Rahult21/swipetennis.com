@@ -220,10 +220,10 @@ struct PointReplay {
   // side of the window at impact and never borrow a pose across a service cut.
   private func playbackFrame(_ index: Int) -> RallyFrame {
     let frame = frames[index]
-    guard let models = playerModels, models.contains(.sara) || models.contains(.raul) else { return frame }
+    guard let models = playerModels, models.contains(where: \.usesFittedMatchMotion) else { return frame }
     func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
       let center = frame[keyPath:key]
-      guard models[side] == .sara || models[side] == .raul,
+      guard models[side].usesFittedMatchMotion,
             center.walkWeight == 0, center.diveWeight == 0 else { return center }
       // The contact weight peaks for several ticks. Anchor only the
       // recorded strike, tapering toward it on either side of the swing.
@@ -267,6 +267,7 @@ struct PointReplay {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
         result[shoe] = center[shoe]
       }
+      result.fitMatchLimbs()
       return result
     }
     return RallyFrame(near:filtered(0,\.near),far:filtered(1,\.far),ball:frame.ball,

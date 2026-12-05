@@ -164,8 +164,17 @@ struct ReplayStrokeCamera {
     let netSide: Float = abs(hip.z-Float(PracticeEngine.net)) < 2.3 ? 0.44 : -0.77
     // From the tossing-arm side, the raised hitting arm clears the face and
     // the racket drop and landing remain visible in the same shot.
-    direction = hit.serve ? simd_normalize([-0.92*facing,0.15,-1.0*facing])
-                          : simd_normalize([side*0.82,0.09,facing*netSide])
+    if body.diveWeight > 0.5, replay.playerModels?[hit.hitter].usesFittedMatchMotion == true {
+      // Look across the dive. Looking along the spine hides the trailing
+      // legs behind the torso and the racket in front of the face.
+      let line = body[.head]-hip
+      var lateral = simd_cross([0,1,0],line)
+      if lateral.z*facing > 0 { lateral = -lateral }
+      direction = simd_normalize(lateral+[0,0.16,0])
+    } else {
+      direction = hit.serve ? simd_normalize([-0.92*facing,0.15,-1.0*facing])
+                            : simd_normalize([side*0.82,0.09,facing*netSide])
+    }
     let first = max(0,Int(floor((hit.time-hit.preparation)/PointReplay.tick)))
     let last = min(replay.frames.count-1,Int(ceil(cutToCourt/PointReplay.tick)))
     var envelope: [CourtPoint3D] = []

@@ -343,7 +343,13 @@ final class PointReplayTests: XCTestCase {
   }
 
   func testForehandStartsAtTheHipsAndFinishesAcrossTheBody() throws {
+    try checkForehandStartsAtTheHipsAndFinishesAcrossTheBody(models:nil)
+    try checkForehandStartsAtTheHipsAndFinishesAcrossTheBody(models:[.sara,.raul])
+  }
+
+  private func checkForehandStartsAtTheHipsAndFinishesAcrossTheBody(models: [AthleteModel]?) throws {
     var game = PracticeEngine(settings: .init(local: true))
+    if let models { game.playerModels = models }
     game.phase = .live
     game.players[0].pos = Vec(x: 2.0, y: 23.4)
     game.players[0].destination = game.players[0].pos
@@ -598,6 +604,21 @@ final class PointReplayTests: XCTestCase {
 }
 
 extension PointReplayTests {
+  func testTrailingLegReleasesBeforeOverextensionDuringRecovery() {
+    var pose = AthletePose()
+    pose[.leftHip] = [0,0.72,0]
+    pose[.rightHip] = [0.28,0.72,0]
+    pose[.leftShoe] = [0,0.06,0.20]
+    pose[.rightShoe] = [0.28,0.06,1.02]
+    pose.plantedFoot = 0
+    let support = pose[.leftShoe]
+    pose.fitMatchLimbs()
+    XCTAssertEqual(pose[.leftShoe],support)
+    XCTAssertGreaterThan(pose[.rightShoe].y,support.y)
+    XCTAssertLessThan(simd_distance(pose[.rightHip],pose.ankleTarget(1)),0.94)
+    XCTAssertEqual(simd_distance(pose[.rightKnee],pose.ankleTarget(1)),0.47,accuracy:0.001)
+  }
+
   func testSaraRaulTiebreakKeepsStrikeFramesAndSmoothsRecovery() throws {
     var game = PracticeEngine(settings:.init(allCourtTraining:false,scoring:.tiebreak))
     game.playerModels = [.sara,.raul]
@@ -607,6 +628,9 @@ extension PointReplayTests {
       return Double(seed >> 32)/4294967296
     }
     var maxHead: Float = 0, maxHand: Float = 0
+    var maxQuarterHead: Float = 0, maxQuarterGrip: Float = 0
+    var maxArmError: Float = 0, maxReach: Float = 0, maxLeg: Float = 0
+    var braced = false
     var hitters = Set<Int>()
     for _ in 0..<25 where game.phase != .finished {
       game.start(random:random)
@@ -634,6 +658,22 @@ extension PointReplayTests {
         XCTAssertLessThan(simd_distance(frame.ball,raw.ball),0.0001)
         guard let previous, let now = frame.near.sampleTime, let then = previous.near.sampleTime,
               now-then < tick*1.1 else { continue } // Skip the cut between service attempts.
+        // At 60 Hz, quarter speed displays two samples per 120 Hz tick.
+        let middle = try XCTUnwrap(clip.frame(at:(Double(i)-0.5)*tick))
+        for (start,mid,end) in [(previous.near,middle.near,frame.near),(previous.far,middle.far,frame.far)] {
+          for (a,b) in [(start,mid),(mid,end)] {
+            maxQuarterHead = max(maxQuarterHead,simd_distance(a[.head],b[.head]))
+            maxQuarterGrip = max(maxQuarterGrip,simd_distance(a[.grip],b[.grip]))
+            maxArmError = max(maxArmError,abs(simd_distance(b[.rightShoulder],b[.rightElbow])-0.34))
+            maxReach = max(maxReach,simd_distance(b[.rightShoulder],b[.grip]))
+            maxLeg = max(maxLeg,simd_distance(b[.leftHip],b.ankleTarget(0)),simd_distance(b[.rightHip],b.ankleTarget(1)))
+            XCTAssertEqual(simd_distance(b[.grip],b[.strings]),0.49,accuracy:0.001)
+            if b.floorBrace > 0.8 {
+              braced = true
+              XCTAssertLessThan(b.supportGrip,0.05)
+            }
+          }
+        }
         for (a,b,source) in [(previous.near,frame.near,raw.near),(previous.far,frame.far,raw.far)] {
           maxHead = max(maxHead,simd_distance(a[.head],b[.head]))
           maxHand = max(maxHand,simd_distance(a[a.racketHand],b[b.racketHand]))
@@ -649,6 +689,12 @@ extension PointReplayTests {
     XCTAssertEqual(hitters,[0,1])
     XCTAssertLessThan(maxHead,0.10)
     XCTAssertLessThan(maxHand,0.19)
+    XCTAssertTrue(braced)
+    XCTAssertLessThan(maxQuarterHead,0.04)
+    XCTAssertLessThan(maxQuarterGrip,0.065)
+    XCTAssertLessThan(maxArmError,0.001)
+    XCTAssertLessThan(maxReach,0.68)
+    XCTAssertLessThan(maxLeg,0.941)
   }
 }
 

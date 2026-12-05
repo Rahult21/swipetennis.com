@@ -774,6 +774,13 @@ final class SwipeTennisUITests: XCTestCase {
     let contact = app.buttons["freezeContact"]
     XCTAssertTrue(contact.waitForExistence(timeout:20))
     contact.tap()
+    let speed = app.buttons["replaySpeed"]
+    let time = app.staticTexts["replayTime"]
+    let frozenTime = time.label
+    XCTAssertEqual(speed.value as? String,"Half speed")
+    speed.tap()
+    XCTAssertEqual(speed.value as? String,"Quarter speed")
+    XCTAssertEqual(time.label,frozenTime)
     let capture = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     capture.name = "Stroke replay at contact in portrait"; capture.lifetime = .keepAlways; add(capture)
     XCTAssertTrue(app.buttons["replayCameraStroke"].isSelected)
@@ -782,6 +789,8 @@ final class SwipeTennisUITests: XCTestCase {
     let afterRotation = XCTNSPredicateExpectation(predicate:NSPredicate(format:"hittable == true"),object:contact)
     XCTAssertEqual(XCTWaiter.wait(for:[afterRotation],timeout:10),.completed)
     contact.tap()
+    XCTAssertEqual(speed.value as? String,"Quarter speed")
+    XCTAssertTrue(speed.isHittable)
     let wide = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     wide.name = "Stroke replay at contact in landscape"; wide.lifetime = .keepAlways; add(wide)
     app.buttons["Done"].tap()
