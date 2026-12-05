@@ -24,6 +24,8 @@ struct AthletePose {
   var fittedMatch = false
   var saraForehand = false
   var saraGroundstroke = false
+  var saraVolley = false
+  var saraSmash = false
   var reachTransfer = CourtPoint3D.zero
   var lateLunge = false
   var greetingReach: Float = 0
@@ -525,7 +527,17 @@ struct AthleteMotion {
     if let flight = game.flight, flight.hitter != side, game.phase == .live,
       flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
-      let window = game.contactWindow(side)
+      var window = game.contactWindow(side)
+      if fitted && model == .sara && player.netEffort == nil && flight.rallyDive == nil,
+         window?.overhead != true, (game.attacking[side] || BallContactWindow.inServiceBox(player.pos,side:side)),
+         let lob = BallContactWindow.overhead(flight:flight,player:player.destination,side:side),
+         lob.entry > flight.progress, flight.time(at:lob.entry)-flight.elapsed < 1.15 {
+        // Read a reachable lob at the planned stopping point. Waiting for
+        // the current shoes to enter the window leaves no time to turn.
+        let remaining = flight.time(at:lob.entry)-flight.elapsed
+        let travel = game.runningReach(side,toward:player.destination,in:remaining)
+        if player.pos.distance(to:player.destination) <= travel+0.36 { window = lob }
+      }
       if let dive = flight.rallyDive {
         // Read the interception while the outside foot is still on the court.
         // The run-up and the airborne reach prepare the same defensive lob.
@@ -671,6 +683,10 @@ struct AthleteMotion {
     let fullForehand = forehand && !blocked && (arrival != nil || elapsed != nil)
     let saraGroundstroke = fitted && model == .sara && swing.style == .groundstroke && activePower == nil
       && player.netEffort == nil && game.flight?.rallyDive == nil && (arrival != nil || elapsed != nil)
+    let netMotion = fitted && model == .sara && activePower == nil && !saving
+      && game.flight?.rallyDive == nil && (arrival != nil || elapsed != nil)
+    let saraVolley = netMotion && volley && player.netEffort == nil
+    let saraSmash = netMotion && swing.style == .overhead
     let saraDrive = saraGroundstroke && forehand
     let saraSwing = saraDrive && !blocked
     var insideOut = false
@@ -694,6 +710,24 @@ struct AthleteMotion {
     var wantedOffset = CourtPoint3D.zero
     if let elapsed {
       wantedOffset = plantedOffset * (1-ramp(Float(elapsed),0.54,0.85))
+    } else if saraSmash, let target, let arrival {
+      // Turn and get behind the lob before leaving the court. The marker
+      // follows the ball, whereas the feet should finish behind the hand.
+      let step = position(player.destination.world())-centre
+      let gap = target-centre-step*ramp(simd_length(velocity),0.5,2.6)*ramp(Float(arrival),0.025,0.24)
+      let retreat = max(-0.86,min(0.15,simd_dot(gap,forward)-0.53))
+      let across = max(-0.54,min(0.46,simd_dot(gap,right)-0.37))
+      wantedOffset = (forward*retreat+right*across)*ramp(-Float(arrival),-0.86,-0.30)
+    } else if saraVolley, let target, let arrival {
+      // Save a half step for the block when closing fast. Let a wide
+      // interception stay wide instead of drawing the runner into the ball.
+      let gap = simd_dot(target-centre,forward)
+      let travel = max(0,simd_dot(velocity,forward))*min(0.18,Float(arrival))
+      // A shoulder-high ball uses the available reach vertically.
+      // Do not brake a full stride behind that shorter interception.
+      let allowance = 1-ramp(target.y,1.25,1.96)
+      let behind = min(0.38,max(0,0.70+travel-gap))*allowance
+      wantedOffset = -forward*(behind*ramp(-Float(arrival),-0.45,-0.115))
     } else if swing.style == .groundstroke || swing.style == .lob || slice,
               player.netEffort == nil, game.flight?.rallyDive == nil, let target, let arrival, activePower == nil {
       var base = closingOnBall ? position(player.destination.world()) : centre
@@ -847,7 +881,8 @@ struct AthleteMotion {
     let receiveLift = min(receiver.left.y,receiver.right.y)
     let sinceServeLanding = player.servedAndLandedAt.map { game.time-$0 }
     let recoil = sinceServeLanding.map { Float(ServeMotion.recoveryHop(after:$0)) } ?? 0
-    let hop: Float = reduceMotion ? 0 : max(recoil,0.115*sin(split * .pi)-receiveLift,rallyHop)
+    let volleyLanding = saraVolley ? ramp(time,-0.23,-0.10)*(1-ramp(time,0.07,0.24)) : 0
+    let hop: Float = reduceMotion ? 0 : max(recoil,0.115*sin(split * .pi)-receiveLift,rallyHop)*(1-volleyLanding)
     let landing = game.serveLanding.flatMap { $0.server == side ? $0.progress : nil }
     // The landing travels into court at running speed, but it is still part of
     // the service jump. Use one leg action until both shoes can resume footwork.
@@ -892,7 +927,10 @@ struct AthleteMotion {
     let jumping = effort?.stroke == .jump || activePower == .overhead || highOverhead
     let jump = jumping ? ramp(jumpTime, activePower == .overhead ? -0.24 : windup, 0)
       * (1 - ramp(jumpTime, 0.015, 0.28)) * actionScale : 0
-    let jumpHeight = activePower == .overhead ? Float(0.44) : min(0.59, max(0.12, (effort?.target.y ?? strike.y) - 2.32))
+    let requestedHeight = activePower == .overhead ? Float(0.44) : min(0.59, max(0.12, (effort?.target.y ?? strike.y) - 2.32))
+    // On a shorter lob the hitting arm needs room to extend. Keep
+    // a low put-away on the court and reserve the jump for the high ball.
+    let jumpHeight = saraSmash ? requestedHeight*ramp(strike.y,2.17,2.59) : requestedHeight
     let saveLift = saving ? ramp(effortTime,-0.16,0.016)*(1-ramp(effortTime,0.016,0.22))*actionScale : 0
     let saveLoad = saving ? ramp(effortTime,-0.31,-0.17)*(1-ramp(effortTime,-0.17,-0.028))
       + 0.70*ramp(effortTime,0.12,0.23)*(1-ramp(effortTime,0.23,0.37)) : 0
@@ -919,7 +957,7 @@ struct AthleteMotion {
     case .volley:
       gather = ramp(time, -0.22, -0.085)
       extend = ramp(time, -0.075, 0.09 + 0.05 * lowBall)
-      depth = 0.065 + 0.145 * lowBall
+      depth = saraVolley ? 0.078 + 0.19*lowBall-0.049*ramp(strike.y,1.34,1.97) : 0.065 + 0.145 * lowBall
     default:
       gather = fullForehand ? ramp(time,-0.335,-0.18) : ramp(time,-0.34,-0.145)
       // On a knee-high drive, stay down through the ball. Straightening at the
@@ -935,7 +973,8 @@ struct AthleteMotion {
     let kneeLoad = readiness * gather * (1 - extend)
     let pushOff = readiness * gather * extend * (1 - ramp(time, 0.06, 0.22))
     // The lead knee softens as the server touches down, then returns to standing height.
-    let landingLoad = swing.style == .serve ? ramp(time, 0.25, 0.41) * (1 - ramp(time, 0.41, 0.63)) : 0
+    let absorb: Float = saraSmash ? ramp(jumpHeight,0.02,0.15)*ramp(time,0.12,0.26)*(1-ramp(time,0.26,0.44)) : 0
+    let landingLoad = swing.style == .serve ? ramp(time, 0.25, 0.41) * (1 - ramp(time, 0.41, 0.63)) : absorb
     let splitLanding = readiness * ramp(sinceSplit, 0.125, 0.204) * (1 - ramp(sinceSplit, 0.204, 0.34))
     // Absorb the last adjustment step, then drive off that leg before contact.
     let wideGroundstroke = !blocked && swing.style == .groundstroke && activePower == nil
@@ -1023,6 +1062,8 @@ struct AthleteMotion {
     pose.fittedMatch = fitted
     pose.saraForehand = saraDrive
     pose.saraGroundstroke = saraGroundstroke
+    pose.saraVolley = saraVolley
+    pose.saraSmash = saraSmash
     pose.sampleTime = game.time
     pose.serviceArmWeight = serviceWeight
     if toeWeight > 0 { pose.serviceToe = [Float(player.pos.y),toeWeight] }
@@ -1167,8 +1208,9 @@ struct AthleteMotion {
       let set = ramp(time,slice ? -0.61 : -0.29,slice ? -0.24 : -0.12)
       let release = ramp(time,-0.07,slice ? 0.20 : 0.10)
       let hold = set*(1-ramp(time,slice ? 0.21 : 0.095,slice ? 0.56 : 0.30))
-      hipTurn = -sideOfBall*hold*(slice ? 0.41 : 0.22)*(1-0.80*release)
-      chestTurn = -sideOfBall*hold*(slice ? 1.12 : 0.48)*(1-0.72*release)
+      hipTurn = -sideOfBall*hold*(slice ? 0.41 : saraVolley ? 0.29 : 0.22)*(1-0.80*release)
+      let turn: Float = saraVolley ? (sideOfBall < 0 ? 0.89 : 0.61) : 0.48
+      chestTurn = -sideOfBall*hold*(slice ? 1.12 : turn)*(1-0.72*release)
     }
     if swing.style == .groundstroke && !blocked {
       // Turn as a unit while there is time to read the bounce. The belt
@@ -1422,7 +1464,7 @@ struct AthleteMotion {
         }
       }
     }
-    if saraGroundstroke {
+    if saraGroundstroke || saraVolley || saraSmash {
       // Give the swinging shoe a lane over the planted foot during a
       // crossover. A wide step needs no lift. Use the approach direction
       // when the two soles are level, then favour the already raised toe.
@@ -1433,12 +1475,12 @@ struct AthleteMotion {
       pose[.rightShoe].y += lift*pass
       pose[.leftShoe].y += lift*(1-pass)
     }
-    if saraGroundstroke && (forehand || blocked) {
+    if saraVolley || (saraGroundstroke && (forehand || blocked)) {
       // Bring the last stride under the hip before the knee has to lock.
       // On the run the outside shoe takes the load. With time to step in,
       // the front shoe takes it while the back heel comes through.
       let load = ramp(time,-0.235,-0.048)*(1-ramp(time,0.072,0.225))
-      let transfer: Float = backhand ? 1 : ramp(stepIn,0.20,0.62)
+      let transfer: Float = saraVolley ? (sideOfBall > 0 ? 1 : 0) : backhand ? 1 : ramp(stepIn,0.20,0.62)
       let floor = 0.06+0.14*sin(pose.heelPitch)
       for i in 0...1 {
         let shoe: BodyJoint = i == 0 ? .leftShoe : .rightShoe
@@ -1453,6 +1495,21 @@ struct AthleteMotion {
         let move = max(unloaded,ramp(adjustment,0.07,0.24))
         pose[shoe] -= reach*(load*adjustment*move/max(0.001,span))
         pose[shoe].y += (floor-pose[shoe].y)*support*load
+      }
+    }
+    if saraVolley {
+      // Gather the recovery step beneath the body. The approaching
+      // foot can still be travelling away from a late contact as the
+      // runner starts to turn, leaving the hips between two wide feet.
+      let gather = ramp(time,-0.07,0.10)*(1-ramp(time,0.20,0.30))
+      for i in 0...1 {
+        let shoe: BodyJoint = i == 0 ? .leftShoe : .rightShoe
+        var stride = pose[shoe]-pelvis
+        stride.y = 0
+        let span = simd_length(stride)
+        let free = ramp(pose[shoe].y-0.06-0.14*sin(pose.heelPitch),0,0.035)
+        let excess = max(0,span-0.56)
+        pose[shoe] -= stride*(gather*free*excess/max(0.001,span))
       }
     }
     // Lower the hips over the extended support leg before its knee can lock straight.
@@ -1756,7 +1813,7 @@ struct AthleteMotion {
       let highVolley: Float = fitted && volley ? ramp(strike.y,1.15,1.61) : 0
       let path = TouchStrokePath(time:time,slice:slice,wing:sideOfBall,
         strike:[simd_dot(ray,right),ray.y,simd_dot(ray,forward)],
-        ready:[0.16,atNet ? 1.48 : 1.29,0.43],compact:blocked,highVolley:highVolley)
+        ready:[0.16,atNet ? 1.48 : 1.29,0.43],compact:blocked,highVolley:highVolley,punch:saraVolley)
       strings = centre+relative(path.strings)
       shaft = relative(path.shaft)
       if slice {
@@ -1793,9 +1850,11 @@ struct AthleteMotion {
       let smash = swing.style == .overhead
       // The tracked wrist leads. The racket drops behind the back, then its
       // long axis comes up on edge before the forearm turns the strings through.
-      let trophy = unit(right*(smash ? -0.24 : 0.26)+up*0.91-forward*0.34,fallback:up)
+      let trophy = unit(right*(saraSmash ? 0.14 : smash ? -0.24 : 0.26)+up*0.91-forward*0.34,fallback:up)
       let drop = unit(-right*0.28-up*0.92-forward*0.32,fallback:-up)
-      let extensionAxis = unit(up*0.98+right*0.12+forward*0.15,fallback:up)
+      let extensionAxis = saraSmash
+        ? unit(up*0.96+right*0.055+forward*0.245,fallback:up)
+        : unit(up*0.98+right*0.12+forward*0.15,fallback:up)
       let finishAxis = unit(-right*0.68-up*0.70+forward*0.23,fallback:-up)
       let descend = ramp(time,smash ? -0.27 : -0.33,-0.145)
       // Swing around the wrist on an arc. Linear interpolation between these
@@ -1822,7 +1881,7 @@ struct AthleteMotion {
       // Keep the bent hitting arm beside the head while the tossing arm rises.
       // The racket head, rather than the wrist, drops behind the shoulder.
       let trophyWeight = ramp(time,-0.65,-0.39)*(1-ramp(time,-0.14,-0.044))
-      let trophyPalm = pose[.rightShoulder]+right*(smash ? 0.23 : 0.19)+up*0.23-forward*0.19
+      let trophyPalm = pose[.rightShoulder]+right*(saraSmash ? 0.29 : smash ? 0.23 : 0.19)+up*0.23-forward*0.19
       palm += (trophyPalm-palm)*(0.87*trophyWeight)
       if !smash {
         // Lift the hitting hand around the outside of the turning rib cage.
@@ -2108,11 +2167,18 @@ struct AthleteMotion {
     // The grip is half a metre behind the strings. Reorient it toward a reachable
     // wrist before asking the shoulder to reach. The recorded impact stays fixed.
     let preparedDrive = swing.style == .groundstroke && !blocked && dive == 0 && (arrival != nil || elapsed != nil)
-    let armReach: Float = saraDrive ? 0.585 : preparedDrive ? 0.615 + 0.035*release : volley && dive == 0 ? 0.60 : 0.66
+    let armReach: Float
+    if saraVolley || saraSmash {
+      // Reserve space for the fitted palm. A high volley needs a little
+      // more lean than a low block, not a longer forearm.
+      armReach = (saraSmash ? 0.565 : 0.585)-0.025*ramp(strike.y,1.48,2.05)
+    } else {
+      armReach = saraDrive ? 0.585 : preparedDrive ? 0.615 + 0.035*release : volley && dive == 0 ? 0.60 : 0.66
+    }
     let handleToStrings: Float = 0.49
     // Release the supporting hand during takeoff so it can brace on landing.
     let divingSave = fitted && extendedDive
-    let twoHands = !divingSave && swing.stance == .backhand && swing.style != .serve && swing.style != .overhead
+    let twoHands = !divingSave && !saraVolley && swing.stance == .backhand && swing.style != .serve && swing.style != .overhead
       && (arrival != nil || elapsed != nil) && rest < 0.98
     func makeRoom(at shoulder: BodyJoint, handle: Float) {
       let ray = strings-pose[shoulder], distance = simd_length(ray)
@@ -2160,6 +2226,16 @@ struct AthleteMotion {
       let weight = ramp(gap,delta*9,delta*22)
       shaft = simd_slerp(simd_quatf(real:1,imag:.zero),turn,weight).act(shaft)
     }
+    if saraVolley {
+      // Block a low body ball below the hand. Turning the shaft into a
+      // horizontal backhand here forces the hitting elbow out past the hip.
+      let low = 1-ramp(strike.y,0.50,0.97)
+      let gap = strings-pose[.rightShoulder]
+      let narrow = 1-ramp(abs(simd_dot(gap,right)),0.13,0.49)
+      let punch = ramp(time,-0.18,-0.045)*(1-ramp(time,0.08,0.24))
+      let blade = unit(right*(sideOfBall*0.25)-up*0.90+forward*0.18,fallback:shaft)
+      shaft = unit(shaft+(blade-shaft)*(low*narrow*punch),fallback:shaft)
+    }
     if preparedDrive || swing.style == .serve || volley || slice {
       limitWrist(at:.rightShoulder,handle:handleToStrings,length:volley ? 0.35 : 0.28,minimum:true)
     }
@@ -2183,7 +2259,20 @@ struct AthleteMotion {
     }
     if overheadLoad {
       let extensionWeight = ramp(time,-0.085,-0.004)*(1-ramp(time,0.018,0.11))
-      limitWrist(at:.rightShoulder,handle:handleToStrings,length:0.654*extensionWeight,minimum:true)
+      if saraSmash {
+        // The hand rises on the hitting side. On a ball over the left
+        // shoulder tilt the head of the racket across, keeping the grip
+        // outside the temple and the ball on the centre of the strings.
+        let offset = simd_dot(strings-pose[.head],right)
+        let side = max(-0.79,min(0.32,(offset-0.255)/handleToStrings))
+        let lift = sqrt(max(0.01,1-side*side))
+        let axis = right*side+(up*0.966-forward*0.258)*lift
+        let tuck = ramp(time,-0.086,-0.012)*(1-ramp(time,0.008,0.072))
+        let clear = 1-ramp(offset,0.24,0.42)
+        shaft = unit(shaft+(axis-shaft)*(clear*tuck),fallback:shaft)
+      }
+      let extensionLength: Float = saraSmash ? 0.32 : 0.654
+      limitWrist(at:.rightShoulder,handle:handleToStrings,length:extensionLength*extensionWeight,minimum:true)
     }
     if dive > 0 && !extendedDive {
       let extensionLength: Float = pickup ? 0.38 : 0.38+0.22*stretch
@@ -2337,6 +2426,19 @@ struct AthleteMotion {
       let throat = pose[.grip]+shaft*0.20
       offHand += (throat-offHand)*receiver.readyHands
     }
+    if saraVolley {
+      // Guide the throat into the set, then counterbalance with the free
+      // arm. The backhand opens out while the forehand gathers at the ribs.
+      let guide = pose[.grip]+shaft*0.19
+      let back = sideOfBall < 0
+      let spread = ramp(time,-0.145,0.085)
+      let reach = back ? 0.15+0.21*spread : 0.11
+      let counter = pose[.leftShoulder]-shoulders*reach
+        + chestFront*(back ? 0.23-0.36*spread : 0.29)-up*(back ? 0.24 : 0.21)
+      let ready = ramp(time,-0.36,-0.21)*(1-ramp(time,0.15,0.34))
+      let open = ramp(time,-0.19,-0.045)
+      offHand += (guide+(counter-guide)*open-offHand)*ready
+    }
     if fitted && forehand && !blocked && !saving {
       // Fold the counterbalancing arm beside the ribs instead of burying
       // the wrist behind the shirt as the hitting shoulder comes through.
@@ -2422,7 +2524,17 @@ struct AthleteMotion {
       rightPole += (hitting-rightPole)*set
       leftPole += (counter-leftPole)*set
     }
-    if volley && !blocked && dive == 0 {
+    if saraVolley {
+      let set = ramp(time,-0.33,-0.15)*(1-ramp(time,0.14,0.35))
+      // A pickup below the knee lets the elbow trail the hand. A
+      // forward elbow pole can line up with the lowered forearm and
+      // flip the elbow above the grip as the shoulder turns.
+      let pickup = 1-ramp(strike.y,0.49,1.04)
+      let block = unit(shoulders*(0.52-0.31*pickup)+chestFront*(0.31-0.98*pickup)-up*0.97,fallback:rightPole)
+      let balance = unit(-shoulders*0.38-up*0.94-chestFront*0.28,fallback:leftPole)
+      rightPole += (block-rightPole)*set
+      leftPole += (balance-leftPole)*set
+    } else if volley && !blocked && dive == 0 {
       let inFront = ramp(time,-0.31,-0.16)*(1-ramp(time,0.15,0.32))
       rightPole += (unit(shoulders*0.70+chestFront*0.65-up*0.68,fallback:right)-rightPole)*inFront
     }

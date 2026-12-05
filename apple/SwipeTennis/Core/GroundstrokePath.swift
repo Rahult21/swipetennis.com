@@ -135,7 +135,7 @@ struct LobPath {
 struct TouchStrokePath {
   let strings, shaft: CourtPoint3D
 
-  init(time: Float, slice: Bool, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, compact: Bool, highVolley: Float = 0) {
+  init(time: Float, slice: Bool, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, compact: Bool, highVolley: Float = 0, punch: Bool = false) {
     let scale: Float = compact ? 0.62 : 1
     let low = max(0,min(1,(1.15-strike.y)/0.84))
     let neutral = simd_normalize(CourtPoint3D(-0.10,0.86,0.47))
@@ -145,14 +145,17 @@ struct TouchStrokePath {
       0.30-1.22*low+0.57*highVolley,0.22-0.40*highVolley))
     let setFace = simd_normalize(face+CourtPoint3D(0,slice ? 0.62 : 0.17,slice ? -0.54 : -0.11)*scale)
     let finishFace = simd_normalize(face+CourtPoint3D(0,slice ? -0.17 : -0.03,slice ? 0.30 : 0.09)*scale)
-    let start: Float = slice ? -0.64 : -0.30
-    let setTime: Float = slice ? -0.245 : -0.115
-    let extended: Float = slice ? 0.155 : 0.085
-    let recover: Float = slice ? 0.58 : 0.30
+    let start: Float = slice ? -0.64 : punch ? -0.34 : -0.30
+    let setTime: Float = slice ? -0.245 : punch ? -0.133 : -0.115
+    let extended: Float = slice ? 0.155 : punch ? 0.105 : 0.085
+    let recover: Float = slice ? 0.58 : punch ? 0.345 : 0.30
     let hand = strike-face*0.49, readyHand = ready-neutral*0.49
-    let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : 0.065,slice ? -0.34 : -0.14+0.06*highVolley)*scale
-    let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.068 : -0.008,slice ? 0.34 : 0.115)*scale
-    let through = CourtPoint3D(wing*0.10,slice ? -0.95 : -0.20,slice ? 3.55 : 2.18)*scale
+    let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : punch ? 0.10 : 0.065,slice ? -0.34 : -0.14+0.06*highVolley)*scale
+    // Catch a low ball with an open face. Punch the high volley down
+    // and forward, keeping the wrist firm until the extension is complete.
+    let height = punch ? 0.025*low-0.085*highVolley : 0
+    let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.068 : -0.008+height,slice ? 0.34 : punch ? 0.153 : 0.115)*scale
+    let through = CourtPoint3D(wing*0.10,slice ? -0.95 : -0.20+height*10,slice ? 3.55 : punch ? 2.48 : 2.18)*scale
     let wrist: CourtPoint3D
     let from, to: CourtPoint3D
     let a, b: Float
