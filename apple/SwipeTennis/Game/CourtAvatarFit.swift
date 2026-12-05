@@ -12,13 +12,15 @@ extension AthleteModel {
     guard #available(iOS 18, *), var component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
+    let thigh = model.jointNames.firstIndex { $0.split(separator:"/").last == "thighR" }
+    let hipHeight = thigh.map { model.jointTransforms[$0].translation.y } ?? 0.9145
     var changed = false
     contents.models = .init(contents.models.map { mesh in
       MeshResource.Model(id:mesh.id,parts:mesh.parts.map { original in
         let slot = original.materialIndex
         guard component.materials.indices.contains(slot),
               let material = component.materials[slot].name,
-              let fit = sculpt(athlete:athlete,material:material) else { return original }
+              let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
         var part = original
         if reshape(&part, using:fit) { changed = true }
         return part
@@ -60,12 +62,14 @@ extension AthleteModel {
     return true
   }
 
-  private static func sculpt(athlete: AthleteModel, material: String) -> ((CourtPoint3D) -> CourtPoint3D)? {
+  private static func sculpt(athlete: AthleteModel, material: String,
+                             hipHeight: Float) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
       case "Hair", "SaraHair": return { hair($0, sara:true) }
-      case "Fabric", "SaraFabric", "Piping", "SaraPiping": return saraSnugFabric
+      case "Fabric", "SaraFabric", "Piping", "SaraPiping":
+        return { saraSnugFabric($0,hipHeight:hipHeight) }
       case "Eye", "SaraEye", "Lips", "SaraLips": return saraFace
       case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return saraFace
       default: return nil
@@ -74,6 +78,8 @@ extension AthleteModel {
     if athlete != .raul {
       switch material {
       case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket": return snugTop
+      case "Skort" where athlete.isWoman:
+        return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
       case "Shorts": return snugShorts
       default: return nil
@@ -101,7 +107,9 @@ extension AthleteModel {
     let collar = falloff(p.y,at:1.52,radius:0.035)*falloff(abs(p.x),at:0.073,radius:0.076)
     let shoulder = falloff(p.y,at:1.433,radius:0.070)*falloff(abs(p.x),at:0.178,radius:0.063)
     let delta = CourtPoint3D(p.x*0.037*shoulder,0,-0.0035*collar*falloff(p.z,at:-0.060,radius:0.086))
-    return leg(p+delta,forward:-1,knee:0.531)
+    let hip = falloff(p.y,at:0.850,radius:0.138)*falloff(abs(p.x),at:0.194,radius:0.100)
+    let skirtClearance = p.x*0.211*hip
+    return leg(p+delta-[skirtClearance,0,0],forward:-1,knee:0.531)
   }
 
   private static func leg(_ p: CourtPoint3D, forward: Float, knee: Float) -> CourtPoint3D {
@@ -154,10 +162,32 @@ extension AthleteModel {
     return p+[0,0,-fold*cloth*waist*0.0068]
   }
 
-  private static func saraSnugFabric(_ p: CourtPoint3D) -> CourtPoint3D {
-    if p.y < 1.0 { return snugSkort(p) }
+  private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float) -> CourtPoint3D {
+    if p.y < 1.0 { return straightSkort(p,hipHeight:hipHeight,athlete:.sara) }
     let fold = saraFabric(p)-p
     return snugTop(p)+fold*0.70
+  }
+
+  static func straightSkort(_ p: CourtPoint3D, hipHeight: Float, athlete: AthleteModel) -> CourtPoint3D {
+    // Fit each skirt relative to its own hip height.
+    let y = p.y-(hipHeight-0.9145)
+    let height = min(1,max(0,(1-y)/0.25))
+    // Sara’s baked material also contains the shoes and socks.
+    let aboveLiner = min(1,max(0,(y-0.641)/0.048))
+    let drape = height*height*(3-2*height)*aboveLiner*aboveLiner*(3-2*aboveLiner)
+    let radial = SIMD2(p.x,p.z+0.024)
+    let envelope = SIMD2(Float(0.164)+0.061*drape,0.108+0.050*drape)
+    let radius = simd_length(radial/envelope)
+    let outerCloth = min(1,max(0,(radius-0.78)/0.18))
+    let smooth = radius > 0.01 ? 1+(1/radius-1)*outerCloth*drape*0.62 : 1
+    let sideEase = falloff(y,at:0.833,radius:0.085)*min(1,abs(p.x)/0.18)
+    let sara = athlete == .sara
+    let taper: Float = sara ? 0.255 : 0.224
+    // A separate jersey overlaps the top rows of the roster’s skorts.
+    let waist = sara ? 0 : min(1,max(0,(y-0.932)/0.077))
+    let tuck = waist*waist*(3-2*waist)
+    return [p.x*smooth*(1-taper*drape+0.055*sideEase)*(1-0.13*tuck),p.y,
+            radial.y*smooth*(1-0.16*drape)*(1-0.27*tuck)-0.024]
   }
 
   private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {

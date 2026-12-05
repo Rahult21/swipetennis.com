@@ -772,7 +772,7 @@ import UIKit
   /// Each course of pleats wraps around both thighs. The front panels can
   /// ride up on a bent lead knee while the back stays down over the other leg.
   private func poseSkirt(hip: SIMD3<Float>, hips: simd_quatf, up: SIMD3<Float>,
-                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float) {
+                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float, straightPortrait: Bool) {
     func leg(_ thigh: Joint,_ shin: Joint) -> (at:SIMD3<Float>,line:SIMD3<Float>,inverseLengthSquared:Float,swing:simd_quatf,bind:SIMD3<Float>) {
       let h = transforms[index[thigh]!].translation*modelScale
       let k = transforms[index[shin]!].translation*modelScale
@@ -786,6 +786,11 @@ import UIKit
     let obstacles = skirtObstacles(relativeTo:hip,rotation:hips)
     let inverse = hips.inverse
     let saraSkort = hairStyle == .sara
+    let fittedSkort: Bool
+    if #available(iOS 18, *) { fittedSkort = hairStyle.isWoman }
+    else { fittedSkort = false }
+    let fittedPortrait = straightPortrait && fittedSkort
+    let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
     // As Sara's legs separate, draw in the free pleats before the clearance pass.
     let separation = simd_length(thighAxes[0]-thighAxes[1])
@@ -827,17 +832,24 @@ import UIKit
         at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
-        let allowance = modelScale*(0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
+        let allowance = modelScale*(fittedPortrait ? 0.051 : 0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
+        var surface = at
+        if fittedSkort {
+          let bind = panel.point/modelScale
+          let fit = CourtAvatarFit.straightSkort(bind,hipHeight:bindHipHeight,athlete:hairStyle)-bind
+          surface += (turn*rotation).act(fit*modelScale)
+        }
         var correction: Float = 0
         for _ in 0..<2 {
           for (side,thigh) in thighs.enumerated() {
-            let fromHip = at+outward*correction-thigh.at
+            let fromHip = surface+outward*correction-thigh.at
             let t = simd_dot(fromHip,thigh.line)*thigh.inverseLengthSquared
             let along = max(0,min(1,t))
             let delta = fromHip-thigh.line*along
             // The upper liner is wider than the skin-only debug capsule.
             // As the course releases, give the outside quad room to spread.
-            let targetedRadius: Float = clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along
+            let targetedRadius: Float = fittedPortrait && !clothProbes.isEmpty ? 0.091-0.029*along
+              : (clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along)
             let hemRadius = modelScale*targetedRadius
             let restRadius = min(panel.thighClearance[side],hemRadius)
             let radius = restRadius+(hemRadius-restRadius)*ease
@@ -855,22 +867,23 @@ import UIKit
           }
         }
         if ease > 0.01, !clothProbes.isEmpty {
-          let local = inverse.act(at-hip)
+          let local = inverse.act(surface-hip)
           let direction = inverse.act(outward)
           let tangent = SIMD3<Float>(-panel.outward.z,0,panel.outward.x)
           let heightAxis = simd_cross(direction,tangent)
           let sector = Self.clothSector(local)
           let n = Self.clothSectors
-          let span = modelScale*(0.092+0.025*lift)
-          let width = modelScale*(0.048+0.028*q)
-          let clearance = modelScale*0.016+hemTuck*0.60
+          let span = modelScale*(fittedPortrait ? 0.055 : 0.092+0.025*lift)
+          let width = modelScale*(fittedPortrait ? 0.046 : 0.048+0.028*q)
+          let clearance = modelScale*(fittedPortrait ? 0.011 : 0.016)+hemTuck*0.60
           for offset in -2...2 {
             for point in obstacles[(sector+offset+n)%n] {
               let delta = point-local
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let over = (simd_dot(delta,direction)+clearance)*height*near*2.4
+                let response: Float = fittedPortrait ? 1.25 : 2.4
+                let over = (simd_dot(delta,direction)+clearance)*height*near*response
                 correction = max(correction,min(allowance,over))
               }
             }
@@ -892,7 +905,9 @@ import UIKit
     }
   }
 
-  func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true) {
+  func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false) {
+    let closeStance = plantedPortrait && hairStyle.isWoman
+    let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
     let hipAxis = simd_normalize(p[.rightHip]-p[.leftHip])
@@ -963,7 +978,7 @@ import UIKit
       var referenceAnkle = p[right ? .rightShoe : .leftShoe]
       referenceAnkle.y += 0.18*max(0,sin(p.heelPitch+p.footRoll[i])-sin(p.heelPitch))
       let span = legs[i].span(matching:knee-referenceHip,lowerRay:referenceAnkle-knee)
-      let socket = hip+hipAxis*(anchor(right ? .thighR : .thighL).x-hipMid.x)
+      let socket = hip+hipAxis*((anchor(right ? .thighR : .thighL).x-hipMid.x)*socketWidth)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
       let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight)
@@ -978,7 +993,7 @@ import UIKit
     for _ in 0..<2 {
       for i in 0...1 {
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
-        let socket = hip+hipAxis*(anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)
+        let socket = hip+hipAxis*((anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)*socketWidth)
         let leg = socket-ankle
         let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight)
         let distance = simd_length(leg)
@@ -1422,14 +1437,17 @@ import UIKit
       let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*t,axis:axis)*proximal
       set(twist,at:e+(wristPoint-e)*t,rotation:sleeve)
       set(hand,at:wristPoint,rotation:handRotation)
-      let h = hip+hips.act(anchor(thigh)-hipMid)
+      var hipOffset = anchor(thigh)-hipMid
+      hipOffset.x *= socketWidth
+      let h = hip+hips.act(hipOffset)
       let target = right ? feetTargets.right : feetTargets.left
       let feet = target.rotation
       let ankle = legs[index].reachable(from:h,toward:target.ankle)
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
-      let kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
+      var kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
+      if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
       let outside = hips.act([right ? 1 : -1,0,0])
       let k: SIMD3<Float>
@@ -1502,7 +1520,7 @@ import UIKit
     }
     if wearsSkort {
       poseSkirt(hip:hip,hips:hips,up:up,wind:wind*skortMotion,
-                ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion)
+                ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion,straightPortrait:closeStance)
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29

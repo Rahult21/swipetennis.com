@@ -141,7 +141,9 @@ private enum LobbyPose {
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*width
       pose[shoe].z = depth+sign*stagger
-      let guide = pose[hip]+[(closeStance ? 0.012 : 0.066)*sign,-0.25,-0.55]
+      if closeStance { pose[hip].x -= 0.020*sign*Float(model.heightCM)/169 }
+      var guide = pose[hip]+[(closeStance ? 0.012 : 0.066)*sign,-0.25,-0.55]
+      if closeStance { guide.x = pose[shoe].x-0.012*sign*Float(model.heightCM)/169 }
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
     pose.shoeYaw = closeStance ? [-0.09,0.09] : (raul ? [-0.11,0.18] : [-0.085,0.13])
