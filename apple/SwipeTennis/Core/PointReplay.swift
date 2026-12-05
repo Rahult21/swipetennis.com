@@ -215,59 +215,226 @@ struct PointReplay {
     return left == right ? start : start.blended(to:playbackFrame(right),by:t)
   }
 
-  // Replay can look ahead without adding input latency. Average matched pairs
-  // around the sample so a fast, steady swing keeps its timing. Clamp each
-  // side of the window at impact and never borrow a pose across a service cut.
+  // Use symmetric pairs to keep a steady run on time. Clamp the window
+  // at a change of scene, including the cut between service attempts.
+  private func smoothedPose(at anchor: Int, for key: KeyPath<RallyFrame,AthletePose>) -> AthletePose? {
+    var low = anchor, high = anchor
+    var pose = frames[anchor][keyPath:key]
+    guard pose.walkWeight == 0 else { return nil }
+    var total: Float = 4
+    for offset in 1...3 {
+      if low > 0, !cuts.contains(low) { low -= 1 }
+      if high+1 < frames.count, !cuts.contains(high+1) { high += 1 }
+      if low == high { return nil }
+      let a = frames[low][keyPath:key], b = frames[high][keyPath:key]
+      guard max(a.walkWeight,b.walkWeight) == 0 else { return nil }
+      let weight = Float(4-offset)*2
+      total += weight
+      pose = pose.blended(to:a.blended(to:b,by:0.5),by:weight/total)
+    }
+    return pose
+  }
+
+  private func continuous(_ a: Int, _ b: Int, for key: KeyPath<RallyFrame,AthletePose>) -> Bool {
+    guard frames.indices.contains(a), frames.indices.contains(b) else { return false }
+    let range = min(a,b)...max(a,b)
+    return !cuts.contains { $0 > range.lowerBound && $0 <= range.upperBound }
+      && range.allSatisfy {
+        let pose = frames[$0][keyPath:key]
+        return pose.walkWeight == 0 && pose.diveWeight == 0
+      }
+  }
+
+  private static let driveTicks = 13
+
+  // Interpolate out from the recorded hit in either direction. A shared
+  // velocity through contact avoids a pause at the top of the swing.
+  private func swingPose(at index: Int, impact: Int, anchor: Int,
+                         for key: KeyPath<RallyFrame,AthletePose>) -> AthletePose? {
+    guard continuous(impact,anchor,for:key), let endpoint = smoothedPose(at:anchor,for:key) else { return nil }
+    let center = frames[index][keyPath:key]
+    let contact = frames[impact][keyPath:key]
+    let swingTicks = abs(anchor-impact)
+    let t = Float(abs(index-impact))/Float(swingTicks)
+    var pose = contact.blended(to:endpoint,by:t)
+    let opposite = 2*impact-anchor
+    guard continuous(impact,opposite,for:key), let other = smoothedPose(at:opposite,for:key) else { return pose }
+
+    // Cubic Hermite correction to the straight chord. Estimate the outer
+    // tangent from four ticks around the join to the recorded footwork.
+    let direction = anchor < impact ? -1 : 1
+    let inner = anchor-2*direction, outer = anchor+2*direction
+    let canMeasure = continuous(inner,outer,for:key)
+    let before = canMeasure ? frames[inner][keyPath:key] : contact
+    let after = canMeasure ? frames[outer][keyPath:key] : endpoint
+    let scale: Float = canMeasure ? Float(swingTicks)/4 : 1
+    // Read the racket basis before moving its palm.
+    func orientation(_ p: AthletePose) -> simd_quatf { p.racketOrientation(at:p[p.racketHand]) }
+    var rotation = orientation(pose)
+    // On a drive the hand and racket accelerate through the ball.
+    // Leave blocks, serves and last-second lunges on their own timing.
+    let drive: Float = swingTicks == Self.driveTicks ? 0.5 : 0
+    let ease = -0.5*t*(1-t)*(1-t)
+    let exit = t*t*(t-1)
+    for joint in BodyJoint.allCases where joint != .strings && joint != .racketEdge {
+      let chord = endpoint[joint]-contact[joint]
+      let tangent = (after[joint]-before[joint])*scale
+      let reverse = other[joint]-contact[joint]
+      let speed = joint == .grip ? drive : joint == .leftHand ? drive*contact.supportGrip : 0
+      pose[joint] += (chord+reverse-(chord-reverse)*speed)*ease+(tangent-chord)*exit
+    }
+    // Interpolating opposite shoulder lines as positions can collapse
+    // the chest and reverse its orientation in one tick. Turn about the
+    // vertical axis in court-facing coordinates and keep the measured width.
+    let sign: Float = key == \RallyFrame.near ? 1 : -1
+    for (left,right) in [(BodyJoint.leftHip,BodyJoint.rightHip),(.leftShoulder,.rightShoulder)] {
+      func yaw(_ p: AthletePose) -> Float {
+        let axis = (p[right]-p[left])*sign
+        return atan2(axis.z,axis.x)
+      }
+      let start = yaw(contact), chord = yaw(endpoint)-start
+      let tangent = (yaw(after)-yaw(before))*scale
+      let angle = start+chord*t+(chord+yaw(other)-start)*ease+(tangent-chord)*exit
+      let width = simd_distance(center[left],center[right])
+      let tilt = min(width,max(-width,pose[right].y-pose[left].y))
+      let radius = sign*sqrt(max(0,width*width-tilt*tilt))
+      let half = CourtPoint3D(radius*cos(angle),tilt,radius*sin(angle))*0.5
+      let mid = (pose[right]+pose[left])*0.5
+      pose[left] = mid-half
+      pose[right] = mid+half
+    }
+    // The same tangent correction in rotation space keeps the hoop
+    // and shaft rigid even when the racket drops behind the server.
+    let origin = orientation(contact)
+    func rotationVector(_ end: AthletePose, from start: simd_quatf) -> CourtPoint3D {
+      var delta = orientation(end)*start.inverse
+      if delta.real < 0 { delta = simd_quatf(vector:-delta.vector) }
+      return delta.angle > 0.00001 ? delta.axis*delta.angle : .zero
+    }
+    let arc = rotationVector(endpoint,from:origin)
+    let spin = rotationVector(after,from:orientation(before))*scale
+    let reverse = rotationVector(other,from:origin)
+    let turn = (arc+reverse-(arc-reverse)*drive)*ease+(spin-arc)*exit
+    let angle = simd_length(turn)
+    if angle > 0.00001 { rotation = simd_quatf(angle:angle,axis:turn/angle)*rotation }
+    // A curved path can bow beyond a straight arm. Carry the
+    // racket with the fitted palm, never extend a forearm to catch up.
+    for (shoulder,palm) in [(BodyJoint.rightShoulder,BodyJoint.grip),(.leftShoulder,.leftHand)] {
+      let ray = pose[palm]-pose[shoulder]
+      let span = simd_length(ray)
+      if span > 0.66 { pose[palm] = pose[shoulder]+ray*(0.66/span) }
+    }
+    pose[.strings] = pose[pose.racketHand]+rotation.act([0,0.49,0])
+    pose[.racketEdge] = pose[.strings]+rotation.act([0.132,0,0])
+    // A long approach needs extra lead time. Return to the recorded
+    // finish promptly so the arm can wrap around the turning shoulders.
+    if anchor > impact, swingTicks > Self.driveTicks, let recovery = smoothedPose(at:index,for:key) {
+      let u = min(1,t*2)
+      pose = pose.blended(to:recovery,by:u*u*(3-2*u))
+    }
+    return pose
+  }
+
+  // The foot has to slow down before a lock as well as speed up after
+  // release. Ease over eight ticks on either side of the recorded plant.
+  private func fitFootwork(_ pose: inout AthletePose, at index: Int, for key: KeyPath<RallyFrame,AthletePose>) {
+    var support: (foot: Int, weight: Float)?
+    defer { pose.fitMatchLimbs(support:support) }
+    guard pose.diveWeight == 0 else { return }
+    for direction in [-1,1] {
+      for step in 1...8 {
+        let i = index+step*direction
+        guard frames.indices.contains(i), !cuts.contains(direction < 0 ? i+1 : i) else { break }
+        let sample = frames[i][keyPath:key]
+        guard sample.walkWeight == 0, sample.diveWeight == 0 else { break }
+        if let foot = sample.plantedFoot {
+          if foot != pose.plantedFoot {
+            let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
+            let t = 1-Float(step)/9
+            let weight = t*t*(3-2*t)
+            pose[shoe] += (sample[shoe]-pose[shoe])*weight
+            if weight > (support?.weight ?? 0) { support = (foot,weight) }
+          }
+          break
+        }
+      }
+    }
+  }
+
   private func playbackFrame(_ index: Int) -> RallyFrame {
     let frame = frames[index]
     guard let models = playerModels, models.contains(where: \.usesFittedMatchMotion) else { return frame }
     func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
       let center = frame[keyPath:key]
       guard models[side].usesFittedMatchMotion,
-            center.walkWeight == 0, center.diveWeight == 0 else { return center }
-      // The contact weight peaks for several ticks. Anchor only the
-      // recorded strike, tapering toward it on either side of the swing.
-      let swingTicks = 7 // 58 ms on either side of impact at 120 Hz
-      let impact = strikes.first { $0.hitter == side && abs($0.time/Self.tick-Double(index)) < Double(swingTicks) }
-        .map { Int(($0.time/Self.tick).rounded()) }
-      if impact == index { return center }
-      var anchor = index
-      if let impact {
-        let end = impact + (impact < index ? swingTicks : -swingTicks)
-        guard frames.indices.contains(end), frames.indices.contains(impact),
-              !cuts.contains(where: { $0 > min(end,impact) && $0 <= max(end,impact) }),
-              (min(end,impact)...max(end,impact)).allSatisfy({ i in
-                let sample = frames[i][keyPath:key]
-                return sample.diveWeight == 0 && sample.walkWeight == 0
-              }) else { return center }
-        anchor = end
+            center.walkWeight == 0, center.diveWeight < 0.90 else { return center }
+      // A desperate return can be called just 70 ms before impact. Use
+      // the recorded approach to give that last stride time to develop.
+      let lungeTicks = 34
+      var nearest: (impact: Int, anchor: Int)?
+      var overheadArc = CourtPoint3D.zero
+      var closest = lungeTicks
+      for hit in strikes where hit.hitter == side {
+        let impact = Int((hit.time/Self.tick).rounded())
+        if impact == index {
+          // A foot may land on the very next tick. Ease the free ankle
+          // into that plant without moving the hitting hand or the ball.
+          var contact = center
+          fitFootwork(&contact,at:index,for:key)
+          return contact
+        }
+        let distance = abs(index-impact)
+        guard distance < closest, frames.indices.contains(impact) else { continue }
+        let contact = frames[impact][keyPath:key]
+        guard contact.diveWeight == 0 else { continue }
+        if hit.jumpingSmash, index > impact, distance < 22, continuous(impact,index,for:key) {
+          // A lob can sail past the hitting shoulder before takeoff. Bring
+          // the hand up and over the head before it descends in front.
+          // The arc joins both ends with zero change in velocity.
+          let sign: Float = side == 0 ? 1 : -1
+          let behind = (contact[contact.racketHand].z-contact[.head].z)*sign
+          let t = Float(distance)/22
+          let lift = 4*t*(1-t)
+          overheadArc = CourtPoint3D(0,0.24,-0.14*sign)*(lift*lift*min(1,max(0,behind/0.28)))
+        }
+        // A reflex volley can be scored as a regular hit even when the
+        // player has to cover a large gap in the last 33 milliseconds.
+        let suddenReach = impact >= 4 && !cuts.contains(where: { $0 > impact-4 && $0 <= impact })
+          && simd_distance(frames[impact-4][keyPath:key][.head],contact[.head]) > 0.30
+        let stretched = hit.blocked || contact.lateLunge || suddenReach
+        let ticks = hit.serve ? 9 : stretched ? lungeTicks : Self.driveTicks
+        guard distance < ticks else { continue }
+        closest = distance
+        nearest = (impact,impact+(index < impact ? -ticks : ticks))
       }
-      var low = anchor, high = anchor
-      var pose = frames[anchor][keyPath:key]
-      guard pose.walkWeight == 0, pose.diveWeight == 0 else { return center }
-      var total: Float = 4
-      for offset in 1...3 {
-        if low > 0, !cuts.contains(low) { low -= 1 }
-        if high+1 < frames.count, !cuts.contains(high+1) { high += 1 }
-        if low == high { return center }
-        let a = frames[low][keyPath:key], b = frames[high][keyPath:key]
-        guard max(a.walkWeight,b.walkWeight,a.diveWeight,b.diveWeight) == 0 else { return center }
-        let weight = Float(4-offset)*2
-        total += weight
-        pose = pose.blended(to:a.blended(to:b,by:0.5),by:weight/total)
-      }
-      if let impact {
-        let t = Float(abs(index-impact))/Float(swingTicks)
-        pose = frames[impact][keyPath:key].blended(to:pose,by:t)
+      let pose: AthletePose
+      if let nearest {
+        guard let swing = swingPose(at:index,impact:nearest.impact,anchor:nearest.anchor,for:key) else { return center }
+        pose = swing
+      } else {
+        guard let smoothed = smoothedPose(at:index,for:key) else { return center }
+        // Fade the running filter through takeoff instead of switching it
+        // off as soon as the first dive sample enters the lookahead window.
+        let u = max(0,(center.diveWeight-0.35)/0.55)
+        pose = smoothed.blended(to:center,by:u*u*(3-2*u))
       }
       // Keep recorded facial, cloth and foot controls on their original clock.
       var result = center
       for joint in BodyJoint.allCases { result[joint] = pose[joint] }
+      if overheadArc != .zero {
+        let hand = result.racketHand
+        let shoulder = result[result.leftHanded ? .leftShoulder : .rightShoulder]
+        let reach = result[hand]+overheadArc-shoulder
+        let shift = shoulder+reach*min(1,0.66/max(0.001,simd_length(reach)))-result[hand]
+        result[hand] += shift
+        result[.strings] += shift
+        result[.racketEdge] += shift
+      }
       if let foot = center.plantedFoot {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
         result[shoe] = center[shoe]
       }
-      result.fitMatchLimbs()
+      fitFootwork(&result,at:index,for:key)
       return result
     }
     return RallyFrame(near:filtered(0,\.near),far:filtered(1,\.far),ball:frame.ball,

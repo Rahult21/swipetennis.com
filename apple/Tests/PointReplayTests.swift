@@ -619,6 +619,192 @@ extension PointReplayTests {
     XCTAssertEqual(simd_distance(pose[.rightKnee],pose.ankleTarget(1)),0.47,accuracy:0.001)
   }
 
+  // Repeat the touch controls that drew a low pickup near the umpire and
+  // consecutive lobs over the receiver's shoulder in two match replays.
+  private func fittedReplay(_ models: [AthleteModel], surface: CourtSurface,
+                              seed: Int, through last: Int, interactive: Bool = true) -> PointReplay {
+    var game = PracticeEngine(settings:.init(surface:surface,allCourtTraining:false,scoring:.tiebreak))
+    game.playerModels = models
+    var state = UInt64(seed)
+    func random() -> Double {
+      state = state &* 6364136223846793005 &+ 1
+      return Double(state >> 32)/4294967296
+    }
+    var clip = PointReplay()
+    for point in 1...last {
+      game.start(random:random)
+      var motion = CourtPerformance(game:game)
+      var contact = -1
+      for _ in 0..<12000 {
+        guard game.needsSimulation else { break }
+        if game.humanServing && game.phase == .serving {
+          game.requestServe(0)
+          game.swingAtTestToss(0)
+        }
+        if interactive, game.phase == .live, let flight = game.flight, contact != game.contactSerial {
+          contact = game.contactSerial
+          let choice = (point+contact+seed)%8
+          if flight.hitter == 0 {
+            game.apply(.guidedMove(choice%3 == 0 ? .approach : .recover),side:0)
+          } else {
+            game.apply(.guidedMove(.receive),side:0)
+            if game.canTapNetShot(0) {
+              game.tapCourt(0,at:Vec(x:choice%2 == 0 ? 7 : 1,y:4))
+            } else if choice == 2 || choice == 5 {
+              game.selectTouchShot(choice == 2 ? .slice : .drop,side:0,epoch:game.shotGestureEpoch(0))
+            } else {
+              let x = [1.1,6.95,3.4,5.1,0.65,7.5,1.7,5.8][choice]
+              game.selectShotSwipe(Vec(x:choice%3 == 0 ? 41 : 0,y:choice < 4 ? -138 : -88),
+                side:0,displayedLanding:Vec(x:x,y:choice < 4 ? 1.05 : 3.5))
+            }
+          }
+        }
+        game.step(tick,interactiveRally:interactive,random:random)
+        motion.update(game:game,dt:tick)
+      }
+      clip = motion.replay
+    }
+    return clip
+  }
+
+  func testSaraAndRaulStayVisibleWhenTheReturnTravelsTowardTheLens() throws {
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      let clip = fittedReplay(models,surface:.hard,seed:17,through:3,interactive:false).winningShot(for:1)
+      let hit = try XCTUnwrap(clip.strikes.last)
+      let shot = try XCTUnwrap(ReplayStrokeCamera(clip))
+      for aspect: Float in [0.48,804.0/1556.0,2.17] {
+        let camera = shot.frame(aspect:aspect)
+        let distances = stride(from:hit.time,through:shot.cutToCourt,by:tick/2).compactMap {
+          clip.ball(at:$0).map { simd_distance(camera.eye,$0) }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(distances.min()),1.25)
+      }
+    }
+  }
+
+  func testSaraAndRaulKeepTheSolePivotThroughPushOff() throws {
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      let clip = fittedReplay(models,surface:.hard,seed:17,through:3,interactive:false)
+      let hit = try XCTUnwrap(clip.strikes.last)
+      XCTAssertEqual(hit.hitter,1)
+      var previous: Float?
+      var samples = 0
+      for i in 0...38 {
+        let p = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).far
+        guard p.plantedFoot == 0 else { previous = nil; continue }
+        let heading = try XCTUnwrap(p.soleHeading).x+p.toePivotYaw.x
+        if let previous {
+          let change = heading-previous
+          XCTAssertLessThan(abs(atan2(sin(change),cos(change))),0.04)
+          samples += 1
+        }
+        previous = heading
+      }
+      XCTAssertGreaterThan(samples,20)
+    }
+  }
+
+  func testSaraAndRaulClearTheirHeadsWhenTheLobGetsBehindThem() throws {
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      let clip = fittedReplay(models,surface:.clay,seed:10027,through:5).winningShot(for:0)
+      let hit = try XCTUnwrap(clip.strikes.last)
+      XCTAssertTrue(hit.jumpingSmash)
+      let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+      XCTAssertGreaterThan(contact[.grip].z-contact[.head].z,0.20)
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.001)
+      var prior = contact
+      for i in 1...48 {
+        let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+        XCTAssertGreaterThan(simd_distance(pose[.grip],pose[.head]),0.18)
+        XCTAssertLessThan(simd_distance(pose[.grip],pose[.rightShoulder]),0.665)
+        XCTAssertLessThan(simd_distance(pose[.grip],prior[.grip]),0.055)
+        XCTAssertEqual(simd_distance(pose[.grip],pose[.strings]),0.49,accuracy:0.001)
+        prior = pose
+      }
+    }
+  }
+
+  func testSaraAndRaulLowPickupCameraAvoidsTheUmpire() throws {
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      let clip = fittedReplay(models,surface:.grass,seed:10004,through:1).winningShot(for:0)
+      let hit = try XCTUnwrap(clip.strikes.last)
+      XCTAssertLessThan(hit.point.y,0.60)
+      let shot = try XCTUnwrap(ReplayStrokeCamera(clip))
+      for aspect: Float in [0.48,804.0/1556.0,2.17] {
+        let camera = shot.frame(aspect:aspect)
+        XCTAssertFalse(ReplayStrokeCamera.obstructed(camera))
+        let pose = try XCTUnwrap(clip.frame(at:hit.time)).near
+        for joint in [BodyJoint.head,.leftShoe,.rightShoe,.strings] {
+          let point = camera.projected(pose[joint],aspect:aspect)
+          XCTAssertLessThan(max(abs(point.x),abs(point.y)),1)
+        }
+      }
+    }
+  }
+
+  func testSaraAndRaulBraceTheirDivesAndKeepTheWristInsideWideReturns() throws {
+    // This sequence includes a pickup behind the baseline and dives to
+    // opposite wings. Replay the same inputs with each athlete receiving.
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      var game = PracticeEngine(settings:.init(surface:.grass,allCourtTraining:false,scoring:.tiebreak))
+      game.playerModels = models
+      var seed: UInt64 = 81
+      func random() -> Double {
+        seed = seed &* 6364136223846793005 &+ 1
+        return Double(seed >> 32)/4294967296
+      }
+      var pickups = 0, dives = 0
+      for point in 1...7 {
+        game.start(random:random)
+        var motion = CourtPerformance(game:game)
+        var last = -1
+        for _ in 0..<12000 {
+          guard game.needsSimulation else { break }
+          if game.humanServing && game.phase == .serving {
+            game.requestServe(0)
+            game.swingAtTestToss(0)
+          }
+          if game.phase == .live, let flight = game.flight, game.contactSerial != last {
+            last = game.contactSerial
+            if flight.hitter == 1 {
+              game.apply(.guidedMove(.receive),side:0)
+              let targets = [1.5,6.4,3.4,5.1,0.9,7.4]
+              let x = targets[(point+last)%targets.count]
+              game.selectShotSwipe(Vec(x:0,y:-108),side:0,displayedLanding:Vec(x:x,y:1.7))
+            } else {
+              game.apply(.guidedMove(.recover),side:0)
+            }
+          }
+          game.step(tick,interactiveRally:true,random:random)
+          motion.update(game:game,dt:tick)
+        }
+        let clip = motion.replay
+        for hit in clip.strikes where hit.hitter == 0 {
+          let pose = try XCTUnwrap(clip.frame(at:hit.time)).near
+          XCTAssertLessThan(simd_distance(pose[.strings],hit.point),0.001)
+          if pose.lateLunge {
+            pickups += 1
+            XCTAssertGreaterThan(pose[.strings].x-pose[.grip].x,0.15)
+            XCTAssertLessThan(pose[.rightShoulder].x,pose[.grip].x+0.15)
+            XCTAssertGreaterThan(pose[.rightShoulder].z,hit.point.z)
+          }
+          if pose.diveWeight > 0.9 {
+            dives += 1
+            for i in 38...76 {
+              let p = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+              XCTAssertGreaterThan(p.floorBrace,0.90)
+              XCTAssertLessThan(p[.leftHand].y,0.085)
+              XCTAssertLessThan(p[.leftKnee].y,p[.leftHip].y+0.04)
+              XCTAssertLessThan(p[.rightKnee].y,p[.rightHip].y+0.04)
+            }
+          }
+        }
+      }
+      XCTAssertGreaterThan(pickups,0)
+      XCTAssertGreaterThanOrEqual(dives,2)
+    }
+  }
+
   func testSaraRaulTiebreakKeepsStrikeFramesAndSmoothsRecovery() throws {
     var game = PracticeEngine(settings:.init(allCourtTraining:false,scoring:.tiebreak))
     game.playerModels = [.sara,.raul]
@@ -650,6 +836,14 @@ extension PointReplayTests {
         let frame = try XCTUnwrap(clip.frame(at:strike.time))
         let hitter = strike.hitter == 0 ? frame.near : frame.far
         XCTAssertLessThan(simd_distance(hitter[.strings],strike.point),0.0001)
+        // Compare the two visible steps on either side of impact. A
+        // correct contact position alone cannot detect a stopped racket.
+        let key: KeyPath<RallyFrame,AthletePose> = strike.hitter == 0 ? \.near : \.far
+        let before = try XCTUnwrap(clip.frame(at:strike.time-tick/2))[keyPath:key]
+        let after = try XCTUnwrap(clip.frame(at:strike.time+tick/2))[keyPath:key]
+        let incoming = hitter[.strings]-before[.strings]
+        let outgoing = after[.strings]-hitter[.strings]
+        XCTAssertLessThan(simd_distance(incoming,outgoing),0.026)
       }
       var previous: RallyFrame?
       for (i,raw) in clip.frames.enumerated() {

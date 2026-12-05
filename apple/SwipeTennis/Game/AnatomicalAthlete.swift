@@ -913,6 +913,7 @@ import UIKit
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false) {
     let closeStance = plantedPortrait && hairStyle.isWoman
+    let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -990,7 +991,17 @@ import UIKit
       let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight)
       let reach = min(span,limit)+max(0,limit-span)*p.walkWeight
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
-      settle = max(settle,d.y-height)
+      var drop = d.y-height
+      if fittedMatch {
+        // As the leg approaches horizontal, matching its bend by lowering
+        // the hip alone can turn a millimetre of foot travel into a large
+        // vertical jump. Gradually transfer the load along the leg instead.
+        // The reach pass below still holds the foot at its recorded mark.
+        let t = min(1,height/0.55)
+        let projected = d.y*(1-reach/max(0.001,simd_length(d)))
+        drop = projected+(drop-projected)*(t*t*(3-2*t))
+      }
+      settle = max(settle,drop)
     }
     hip.y -= min(0.21,settle)
     // On a cut the short rig may still be too far from the planted ankle.
@@ -1193,6 +1204,20 @@ import UIKit
       let radii = torsoRadii(at:level)
       let width = radii.x, thickness = radii.y
       let side: Float = right ? 1 : -1
+      if fittedMatch {
+        // When the racket comes down beside the waist, switching from a
+        // forward correction to a sideways one teleports the wrist. Follow
+        // the same elliptical shirt boundary through the entire transition.
+        let u = x/width, v = z/thickness
+        let radius = hypot(u,v)
+        guard radius < 1 else { return target }
+        // The deeper the intrusion, the more the hand favours the
+        // front of the body. The bias vanishes smoothly at the surface.
+        let bias = (1-radius)*(1-radius)
+        let edge = SIMD2(u+side*bias*0.26,v+bias*0.72)
+        let point = simd_length_squared(edge) > 0.000001 ? simd_normalize(edge) : SIMD2<Float>(0,1)
+        return target+(lateral*(point.x*width-x)+anterior*(point.y*thickness-z))*fade
+      }
       if side*x < 0.56*width, abs(x) < width, z > -0.065 {
         let front = thickness*sqrt(max(0,1-x*x/(width*width)))
         return target+anterior*(max(0,front-z)*fade)

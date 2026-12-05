@@ -152,6 +152,8 @@ struct ReplayStrokeCamera {
   let cutToCourt: Double
   private let points: [CourtPoint3D]
   private let direction: CourtPoint3D
+  private let fitted: Bool
+  private let outgoing: [CourtPoint3D]
 
   init?(_ replay: PointReplay) {
     guard let hit = replay.strikes.last, let impact = replay.frame(at:hit.time) else { return nil }
@@ -164,13 +166,31 @@ struct ReplayStrokeCamera {
     let netSide: Float = abs(hip.z-Float(PracticeEngine.net)) < 2.3 ? 0.44 : -0.77
     // From the tossing-arm side, the raised hitting arm clears the face and
     // the racket drop and landing remain visible in the same shot.
-    if body.diveWeight > 0.5, replay.playerModels?[hit.hitter].usesFittedMatchMotion == true {
+    fitted = replay.playerModels?[hit.hitter].usesFittedMatchMotion == true
+    if body.diveWeight > 0.5, fitted {
       // Look across the dive. Looking along the spine hides the trailing
       // legs behind the torso and the racket in front of the face.
       let line = body[.head]-hip
       var lateral = simd_cross([0,1,0],line)
       if lateral.z*facing > 0 { lateral = -lateral }
       direction = simd_normalize(lateral+[0,0.16,0])
+    } else if fitted && !hit.serve && !hit.jumpingSmash && netSide < 0 {
+      // Looking along the shaft can hide the ball behind the hand or
+      // project the strings through the body. Pick one courtside angle
+      // for the entire stroke, keeping the plant and grip in view.
+      let grip = body[body.racketHand]
+      let stance = body[.rightShoe]-body[.leftShoe]
+      func visibility(_ yaw: Float) -> Float {
+        let horizontal = CourtPoint3D(facing*cos(yaw),0,side*sin(yaw))
+        func span(_ delta: CourtPoint3D, _ goal: Float) -> Float {
+          min(1,abs(simd_dot(horizontal,delta))/goal)
+        }
+        return 2*span(hit.point-hip,0.76)+span(grip-hip,0.40)
+          + 1.6*span(hit.point-grip,0.38)+span(stance,0.42)
+      }
+      let angles: [Float] = [-0.68,-0.36,-0.10,0.24,0.56,0.82]
+      let yaw = angles.max { visibility($0) < visibility($1) } ?? 0
+      direction = simd_normalize([side*sin(yaw),0.14,-facing*cos(yaw)])
     } else {
       direction = hit.serve ? simd_normalize([-0.92*facing,0.15,-1.0*facing])
                             : simd_normalize([side*0.82,0.09,facing*netSide])
@@ -178,6 +198,7 @@ struct ReplayStrokeCamera {
     let first = max(0,Int(floor((hit.time-hit.preparation)/PointReplay.tick)))
     let last = min(replay.frames.count-1,Int(ceil(cutToCourt/PointReplay.tick)))
     var envelope: [CourtPoint3D] = []
+    var flight: [CourtPoint3D] = []
     for index in first...last {
       let frame = replay.frames[index]
       let pose = hit.hitter == 0 ? frame.near : frame.far
@@ -188,11 +209,42 @@ struct ReplayStrokeCamera {
       let tip = pose[.strings]-pose[pose.racketHand]
       envelope.append(pose[.strings]+tip*0.42)
       if hit.serve && Double(index)*PointReplay.tick <= hit.time { envelope.append(frame.ball) }
+      if fitted && Double(index)*PointReplay.tick > hit.time { flight.append(frame.ball) }
     }
     points = envelope
+    outgoing = flight
   }
 
   func frame(aspect: Float) -> PlayerCamera {
+    let shot = compose(direction,aspect:aspect)
+    // A return heading straight down the lens can hide the player
+    // behind a close-up of the ball before the cut to the court.
+    func obstructed(_ camera: PlayerCamera) -> Bool {
+      Self.obstructed(camera) || outgoing.contains { simd_distance_squared(camera.eye,$0) < 1.5*1.5 }
+    }
+    guard fitted && obstructed(shot) else { return shot }
+    // Keep a single view for the stroke. A wide portrait composition can
+    // back through a seated judge or the umpire even on a midcourt pickup.
+    for angle: Float in [0.42,-0.42,0.84,-0.84] {
+      let view = simd_quatf(angle:angle,axis:[0,1,0]).act(direction)
+      let alternate = compose(view,aspect:aspect)
+      if !obstructed(alternate) { return alternate }
+    }
+    return shot
+  }
+
+  static func obstructed(_ shot: PlayerCamera) -> Bool {
+    let start = SIMD2(shot.eye.x,shot.eye.z)
+    let ray = SIMD2(shot.target.x,shot.target.z)-start
+    func intersects(_ seat: SIMD2<Float>, radius: Float) -> Bool {
+      let t = min(1,max(0,simd_dot(seat-start,ray)/max(0.001,simd_length_squared(ray))))
+      return simd_distance(start+t*ray,seat) < radius
+    }
+    return intersects([11.1,11.8],radius:1.45) || intersects([-4.25,5.485],radius:1.1)
+        || intersects([-4.25,18.285],radius:1.1)
+  }
+
+  private func compose(_ direction: CourtPoint3D, aspect: Float) -> PlayerCamera {
     let across = simd_normalize(simd_cross([0,1,0],direction))
     let up = simd_cross(direction,across)
     var low = SIMD3<Float>(repeating:.infinity), high = -low

@@ -130,11 +130,14 @@ struct LobPath {
 struct TouchStrokePath {
   let strings, shaft: CourtPoint3D
 
-  init(time: Float, slice: Bool, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, compact: Bool) {
+  init(time: Float, slice: Bool, wing: Float, strike: CourtPoint3D, ready: CourtPoint3D, compact: Bool, highVolley: Float = 0) {
     let scale: Float = compact ? 0.62 : 1
     let low = max(0,min(1,(1.15-strike.y)/0.84))
     let neutral = simd_normalize(CourtPoint3D(-0.10,0.86,0.47))
-    let face = simd_normalize(CourtPoint3D(wing*0.90,0.30-1.22*low,0.22))
+    // On a high volley keep the head of the racket above the wrist
+    // and the handle in front of the shoulder, clear of the face.
+    let face = simd_normalize(CourtPoint3D(wing*(0.90-0.43*highVolley),
+      0.30-1.22*low+0.57*highVolley,0.22-0.40*highVolley))
     let setFace = simd_normalize(face+CourtPoint3D(0,slice ? 0.62 : 0.17,slice ? -0.54 : -0.11)*scale)
     let finishFace = simd_normalize(face+CourtPoint3D(0,slice ? -0.17 : -0.03,slice ? 0.30 : 0.09)*scale)
     let start: Float = slice ? -0.64 : -0.30
@@ -142,7 +145,7 @@ struct TouchStrokePath {
     let extended: Float = slice ? 0.155 : 0.085
     let recover: Float = slice ? 0.58 : 0.30
     let hand = strike-face*0.49, readyHand = ready-neutral*0.49
-    let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : 0.065,slice ? -0.34 : -0.14)*scale
+    let set = hand + CourtPoint3D(-wing*0.035,slice ? 0.21 : 0.065,slice ? -0.34 : -0.14+0.06*highVolley)*scale
     let finish = hand + CourtPoint3D(wing*0.025,slice ? -0.068 : -0.008,slice ? 0.34 : 0.115)*scale
     let through = CourtPoint3D(wing*0.10,slice ? -0.95 : -0.20,slice ? 3.55 : 2.18)*scale
     let wrist: CourtPoint3D

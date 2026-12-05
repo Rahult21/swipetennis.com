@@ -209,31 +209,7 @@ final class TouchShotTests: XCTestCase {
 
   func testTappedVolleyAndSelectedSliceKeepContactInTheMatchReplay() throws {
     for slice in [false,true] {
-      var game = PracticeEngine(settings:.init(local:true,allCourtTraining:false))
-      game.phase = .live
-      game.players[0].pos = Vec(x:4.115,y:slice ? 22.6 : 15.6)
-      game.players[1].pos = Vec(x:4.115,y:1)
-      for i in 0...1 { game.players[i].destination = game.players[i].pos }
-      game.launch(1,aim:Vec(x:slice ? 3.535 : 4.795,
-        y:slice ? 22.6-PracticeEngine.bounceSpacing+0.72 : 20.8),kind:.cross)
-      if slice {
-        game.selectTouchShot(.slice,side:0,epoch:game.shotGestureEpoch(0))
-      } else {
-        XCTAssertTrue(game.canTapNetShot(0))
-        game.tapCourt(0,at:Vec(x:2,y:3))
-      }
-      var performance = CourtPerformance(game:game)
-      var impact: RecordedStrike?
-      for _ in 0..<600 {
-        game.step(PointReplay.tick,random:{0.8})
-        performance.update(game:game,dt:PointReplay.tick)
-        if impact == nil, let strike = performance.replay.strikes.last(where:{$0.hitter == 0}) {
-          XCTAssertEqual(game.flight?.stroke,slice ? .slice : .volley)
-          impact = strike
-        }
-        if let impact, performance.replay.duration > impact.time+0.17 { break }
-      }
-      let replay = performance.replay, hit = try XCTUnwrap(impact)
+      let (replay,hit) = try touchReplay(slice:slice)
       let pose = try XCTUnwrap(replay.frame(at:hit.time)).near
       XCTAssertLessThan(simd_distance(pose[.strings],hit.point),0.002)
       if slice {
@@ -257,5 +233,49 @@ final class TouchShotTests: XCTestCase {
         XCTAssertEqual(simd_distance(p[.strings],p[.grip]),0.49,accuracy:0.003)
       }
     }
+  }
+
+  func testSaraAndRaulKeepTheVolleyClearOfTheirFace() throws {
+    for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
+      let (clip,hit) = try touchReplay(slice:false,models:models)
+      XCTAssertGreaterThan(hit.point.y,1.5)
+      for i in -50...24 {
+        let p = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*PointReplay.tick/2)).near
+        let shaft = p[.strings]-p[.grip]
+        let along = simd_dot(p[.head]-p[.grip],shaft)/simd_length_squared(shaft)
+        let closest = p[.grip]+shaft*min(1,max(0,along))
+        XCTAssertGreaterThan(simd_distance(closest,p[.head]),0.16)
+        if i == 0 { XCTAssertLessThan(simd_distance(p[.strings],hit.point),0.001) }
+      }
+    }
+  }
+
+  private func touchReplay(slice: Bool, models: [AthleteModel]? = nil) throws -> (PointReplay,RecordedStrike) {
+    var game = PracticeEngine(settings:.init(local:true,allCourtTraining:false))
+    if let models { game.playerModels = models }
+    game.phase = .live
+    game.players[0].pos = Vec(x:4.115,y:slice ? 22.6 : 15.6)
+    game.players[1].pos = Vec(x:4.115,y:1)
+    for i in 0...1 { game.players[i].destination = game.players[i].pos }
+    game.launch(1,aim:Vec(x:slice ? 3.535 : 4.795,
+      y:slice ? 22.6-PracticeEngine.bounceSpacing+0.72 : 20.8),kind:.cross)
+    if slice {
+      game.selectTouchShot(.slice,side:0,epoch:game.shotGestureEpoch(0))
+    } else {
+      XCTAssertTrue(game.canTapNetShot(0))
+      game.tapCourt(0,at:Vec(x:2,y:3))
+    }
+    var performance = CourtPerformance(game:game)
+    var impact: RecordedStrike?
+    for _ in 0..<600 {
+      game.step(PointReplay.tick,random:{0.8})
+      performance.update(game:game,dt:PointReplay.tick)
+      if impact == nil, let strike = performance.replay.strikes.last(where:{$0.hitter == 0}) {
+        XCTAssertEqual(game.flight?.stroke,slice ? .slice : .volley)
+        impact = strike
+      }
+      if let impact, performance.replay.duration > impact.time+0.17 { break }
+    }
+    return (performance.replay,try XCTUnwrap(impact))
   }
 }
