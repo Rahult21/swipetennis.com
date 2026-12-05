@@ -114,7 +114,7 @@ import UIKit
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      if kit.model == .sara { CourtAvatarFit.refine(model,athlete:.sara) }
+      CourtAvatarFit.refine(model,athlete:kit.model)
       Self.models.setObject(model,forKey:name as NSString)
       source = model
     }
@@ -785,6 +785,11 @@ import UIKit
     let thighs = [left,right]
     let obstacles = skirtObstacles(relativeTo:hip,rotation:hips)
     let inverse = hips.inverse
+    let saraSkort = hairStyle == .sara
+    let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
+    // As Sara's legs separate, draw in the free pleats before the clearance pass.
+    let separation = simd_length(thighAxes[0]-thighAxes[1])
+    let hemTuck = saraSkort ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
     for course in courses {
       let q = course.release
       let l = simd_slerp(hips,left.swing,q*0.70), r = simd_slerp(hips,right.swing,q*0.70)
@@ -802,10 +807,10 @@ import UIKit
         // Give the lower courses a flared, pressed edge. The waistband
         // stays anchored when the skirt twists around a bent lead leg.
         let pleat = cos(12 * atan2(panel.outward.x,panel.outward.z))
-        at += normal * ((0.002 + 0.004*pleat)*q*q*modelScale)
+        at += normal * ((0.001+0.0015*pleat)*q*q*modelScale)
         let pressure = max(0,simd_dot(normal,wind))
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
-        at += wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q)
+        at += (wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q))*0.65
         at += up*((wave*0.085+pressure*0.19)*q*q)
         let horizontal = out-up*simd_dot(out,up)
         let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
@@ -814,12 +819,12 @@ import UIKit
         // When a knee lifts forward, the nearby portion of the hem rides up
         // over that thigh. In a wide stance it clears sideways instead.
         var lift: Float = 0
-        for thigh in thighs {
-          let axis = thigh.line*sqrt(thigh.inverseLengthSquared)
+        for axis in thighAxes {
           let flex = min(1,max(0,(simd_dot(axis,up)+0.88)/0.58))
           let facesPanel = max(0,simd_dot(axis,radial))
           lift = max(lift,1.85*flex*facesPanel*ease)
         }
+        at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
         let allowance = modelScale*(0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
@@ -832,7 +837,8 @@ import UIKit
             let delta = fromHip-thigh.line*along
             // The upper liner is wider than the skin-only debug capsule.
             // As the course releases, give the outside quad room to spread.
-            let hemRadius = modelScale*(0.136-0.050*along)
+            let targetedRadius: Float = clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along
+            let hemRadius = modelScale*targetedRadius
             let restRadius = min(panel.thighClearance[side],hemRadius)
             let radius = restRadius+(hemRadius-restRadius)*ease
             let gap = radius*radius-simd_length_squared(delta)
@@ -857,13 +863,14 @@ import UIKit
           let n = Self.clothSectors
           let span = modelScale*(0.092+0.025*lift)
           let width = modelScale*(0.048+0.028*q)
+          let clearance = modelScale*0.016+hemTuck*0.60
           for offset in -2...2 {
             for point in obstacles[(sector+offset+n)%n] {
               let delta = point-local
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let over = (simd_dot(delta,direction)+modelScale*0.022)*height*near*2.4
+                let over = (simd_dot(delta,direction)+clearance)*height*near*2.4
                 correction = max(correction,min(allowance,over))
               }
             }
@@ -987,6 +994,9 @@ import UIKit
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
     let chest = CourtBodyFrame.orientation(across:p[.rightShoulder]-p[.leftShoulder],up:up)
     let woman = hairStyle.isWoman
+    // Sara’s fitted skort follows the leg with less free swing.
+    let skortMotion: Float = hairStyle == .sara ? 0.65 : 1
+    let hemMotion = wearsSkort ? skortMotion : 0.16
     let fistAccent: Float = woman ? p.reactionFist : 0
     let gaze = p.gaze * (1 - 0.36*fistAccent)
     let headYaw = gaze.x * (woman ? 0.65 : 0.84)
@@ -1434,7 +1444,7 @@ import UIKit
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
       set(thigh,at:h,rotation:femur)
       let downLeg = simd_normalize(k-h)
-      let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * (wearsSkort ? 1 : 0.16)
+      let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * hemMotion
       let flutter = simd_quatf(from:downLeg,to:simd_normalize(downLeg+drift/0.22))
       // The skirt opens around a lifted thigh without twisting with the
       // patella. The men's panels follow most of the thigh rotation,
@@ -1482,15 +1492,17 @@ import UIKit
       // The raised shoulder pulls its side seam up and toward the chest.
       let pull = shirtTension[seam.side]*0.75+shirtTension[1-seam.side]*0.25
       let tension = seam.hem ? SIMD3<Float>.zero : (up*0.018-outward*0.007+anterior*0.006)*pull
-      let offset = across+(billow+lift)*(seam.hem ? 1 : 0.42)+tension
+      let offset = seam.hem ? (across+billow+lift)*(wearsSkort ? skortMotion : 1)
+        : across+(billow+lift)*0.42+tension
       let parent = transforms[seam.parent]
       let lever = parent.translation*modelScale-hip
-      let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 0.78 : 0.48) : 0.25),axis:up)
+      let twist = simd_quatf(angle:p.hemTwist*(seam.hem ? (wearsSkort ? 0.78*skortMotion : 0.48) : 0.25),axis:up)
       transforms[seam.index].translation = parent.rotation.inverse.act(twist.act(lever)-lever+offset)/modelScale
       transforms[seam.index].rotation = parent.rotation.inverse*twist*parent.rotation
     }
     if wearsSkort {
-      poseSkirt(hip:hip,hips:hips,up:up,wind:wind,ripple:p.hemRipple,twist:p.hemTwist)
+      poseSkirt(hip:hip,hips:hips,up:up,wind:wind*skortMotion,
+                ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion)
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29

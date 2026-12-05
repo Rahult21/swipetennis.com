@@ -5,7 +5,7 @@ extension AthleteModel {
   var usesRefinedCourtModel: Bool { self == .sara || self == .raul }
 }
 
-/// Fit the two original Court models in bind space. Keep their material
+/// Fit Court models in bind space. Keep their material
 /// slots, skin weights, UVs and skeletons attached to the edited geometry.
 @MainActor enum CourtAvatarFit {
   static func refine(_ model: ModelEntity, athlete: AthleteModel) {
@@ -65,18 +65,29 @@ extension AthleteModel {
       switch material {
       case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
       case "Hair", "SaraHair": return { hair($0, sara:true) }
-      case "Fabric", "SaraFabric", "Piping", "SaraPiping": return saraFabric
+      case "Fabric", "SaraFabric", "Piping", "SaraPiping": return saraSnugFabric
       case "Eye", "SaraEye", "Lips", "SaraLips": return saraFace
       case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return saraFace
       default: return nil
       }
     }
+    if athlete != .raul {
+      switch material {
+      case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket": return snugTop
+      case "Skort": return snugSkort
+      case "Shorts": return snugShorts
+      default: return nil
+      }
+    }
     switch material.split(separator:"_").first {
-    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping", "Sleeves", "Cuffs": return raulFabric
+    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping", "Sleeves", "Cuffs":
+      return { snugTop(raulFabric($0)) }
     case "Arms": return raulTorso
     case "Legs": return { leg($0, forward:1, knee:0.52) }
     case "Head", "Neck", "Ears", "EarInset", "Helix": return raulFace
-    case "MFFFFFF", "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
+    case "MFFFFFF", "MC37D4E":
+      return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : hair($0,sara:false) }
+    case "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
     default: return nil
     }
   }
@@ -141,5 +152,29 @@ extension AthleteModel {
     let cloth = falloff(p.z,at:-0.087,radius:0.114)
     let fold = sin((p.y+0.14*p.x)*67)+0.44*sin((p.y-0.21*p.x)*97)
     return p+[0,0,-fold*cloth*waist*0.0068]
+  }
+
+  private static func saraSnugFabric(_ p: CourtPoint3D) -> CourtPoint3D {
+    if p.y < 1.0 { return snugSkort(p) }
+    let fold = saraFabric(p)-p
+    return snugTop(p)+fold*0.70
+  }
+
+  private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {
+    let waist = falloff(p.y,at:1.13,radius:0.20)*falloff(abs(p.x),at:0.10,radius:0.13)
+    return [p.x*(1-0.075*waist),p.y,p.z*(1-0.060*waist)]
+  }
+
+  private static func snugSkort(_ p: CourtPoint3D) -> CourtPoint3D {
+    let hem = falloff(p.y,at:0.725,radius:0.22)
+    let z = p.z+0.024
+    return [p.x*(1-0.15*hem),p.y,z*(1-0.10*hem)-0.024]
+  }
+
+  private static func snugShorts(_ p: CourtPoint3D) -> CourtPoint3D {
+    let cuff = falloff(p.y,at:0.755,radius:0.16)
+    let center = p.x < 0 ? Float(-0.116) : 0.116
+    let outside = falloff(abs(p.x),at:0.165,radius:0.126)
+    return [p.x-(p.x-center)*0.19*cuff*outside,p.y,p.z*(1-0.058*cuff)]
   }
 }

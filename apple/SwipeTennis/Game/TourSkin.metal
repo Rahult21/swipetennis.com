@@ -137,12 +137,16 @@ void saraComplexion(realitykit::surface_parameters parameters) {
     const float nose = length((face - float2(0,0.747f)) / float2(0.041f,0.044f));
     const float ear = length((face - float2(0.211f,0.821f)) / float2(0.034f,0.085f));
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,min(cheek,min(nose,ear))));
-    const half3 color = parameters.textures().base_color().sample(atlas,uv).rgb;
+    const auto pigment = parameters.textures().base_color();
+    half3 color = pigment.sample(atlas,uv).rgb;
     auto surface = parameters.surface();
     const half3 complexion = half3(parameters.material_constants().base_color_tint());
     const half forehead = portraitZone(st, float2(0.25f, 0.90f), float2(0.087f, 0.062f));
     const half bridge = portraitZone(st, float2(0.25f, 0.775f), float2(0.035f, 0.067f));
     const half moisture = max(forehead, bridge);
+    const half faceMask = portraitZone(st,float2(0.25f,0.805f),float2(0.206f,0.198f));
+    const half3 smoothColor = pigment.sample(atlas,uv,level(2.0f)).rgb;
+    color += faceMask*(0.30h*(color-smoothColor)+color*half3(0.017h,0.041h,0.059h));
     surface.set_base_color(color * complexion * (1.0h + warmth * half3(0.07h,-0.073h,-0.035h)));
     surface.set_roughness(0.67h - 0.17h * moisture);
     surface.set_specular(0.19h + 0.12h * moisture);

@@ -71,8 +71,8 @@ private struct Autograph {
     pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
     pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
+    if let model { LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load) }
     if let model, model.usesRefinedCourtModel {
-      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load)
       // Eyes arrive on the marker and ball just before the head follows.
       let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
       let watchToss = ramp(4.15,4.57)*(1-ramp(5.08,5.70))
@@ -118,9 +118,10 @@ private enum LobbyPose {
   }
 
   static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0) {
-    guard model.usesRefinedCourtModel else { return }
+    let closeStance = model.isWoman
+    guard model.usesRefinedCourtModel || closeStance else { return }
     let raul = model == .raul
-    let shift = (raul ? -0.037 : 0.028)+transfer
+    let shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
     let lift: Float = raul ? 0.014 : -0.007
     let pelvis = CourtPoint3D(shift,lift,0)
     let chest = CourtPoint3D(0.70*shift,lift,-0.010)
@@ -134,14 +135,16 @@ private enum LobbyPose {
     pose[.leftHip].y -= 0.20*shift
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
+    let width = closeStance ? 0.081*Float(model.heightCM)/173 : (raul ? 0.157 : 0.146)
+    let stagger: Float = closeStance ? -0.010 : (raul ? 0.044 : -0.039)
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
-      pose[shoe].x = sign*(raul ? 0.157 : 0.146)
-      pose[shoe].z = depth+sign*(raul ? 0.044 : -0.039)
-      let guide = pose[hip]+[0.066*sign,-0.25,-0.55]
+      pose[shoe].x = sign*width
+      pose[shoe].z = depth+sign*stagger
+      let guide = pose[hip]+[(closeStance ? 0.012 : 0.066)*sign,-0.25,-0.55]
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
-    pose.shoeYaw = raul ? [-0.11,0.18] : [-0.085,0.13]
+    pose.shoeYaw = closeStance ? [-0.09,0.09] : (raul ? [-0.11,0.18] : [-0.085,0.13])
   }
 
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
@@ -274,14 +277,15 @@ private struct RacketTapSequence {
   }
 }
 
-@MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false) {
+@MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false, saraDaylight: Bool = false) {
   let sun = DirectionalLight()
-  sun.light.intensity = refinedDaylight ? 2300 : 2080
-  sun.light.color = refinedDaylight ? .init(red:1,green:0.95,blue:0.89,alpha:1) : .white
+  sun.light.intensity = saraDaylight ? 2180 : (refinedDaylight ? 2300 : 2080)
+  sun.light.color = saraDaylight ? .init(red:1,green:0.985,blue:0.96,alpha:1)
+    : (refinedDaylight ? .init(red:1,green:0.95,blue:0.89,alpha:1) : .white)
   sun.look(at:[0,1,0],from:refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4],relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = refinedDaylight ? 610 : 770
+  fill.light.intensity = saraDaylight ? 735 : (refinedDaylight ? 610 : 770)
   if refinedDaylight { fill.light.color = .init(red:0.84,green:0.92,blue:1,alpha:1) }
   fill.look(at:[0,1,0],from:refinedDaylight ? [3,2.5,-2] : [-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
@@ -385,7 +389,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.addChild(band)
       }
       anchor.addChild(microphone)
-      lightPortrait(anchor,refinedDaylight:refined)
+      lightPortrait(anchor,refinedDaylight:refined,saraDaylight:model == .sara)
       camera.camera.fieldOfViewInDegrees = 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
