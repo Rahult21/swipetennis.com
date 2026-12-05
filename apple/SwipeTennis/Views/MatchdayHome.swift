@@ -232,19 +232,25 @@ struct HomeView: View {
   }
 }
 
-struct LobbyShortcut: View {
+struct LobbyShortcut<Icon: View>: View {
   @ScaledMetric(relativeTo: .caption) private var captionSize = 12.0
-  let title: String
-  let symbol: String
+  private let title: String
+  private let icon: Icon
   private let alignment: Alignment
-  init(_ title: String, symbol: String, alignment: Alignment = .center) {
+
+  init(_ title: String, alignment: Alignment = .center, @ViewBuilder icon: () -> Icon) {
     self.title = title
-    self.symbol = symbol
+    self.icon = icon()
     self.alignment = alignment
   }
+
+  init(_ title: String, symbol: String, alignment: Alignment = .center) where Icon == Image {
+    self.init(title, alignment: alignment) { Image(systemName: symbol) }
+  }
+
   var body: some View {
     HStack(spacing: 5) {
-      Image(systemName: symbol)
+      icon
         .foregroundStyle(Color(red: 0.84, green: 0.98, blue: 0.33))
         .accessibilityHidden(true)
       Text(title).multilineTextAlignment(.center).layoutPriority(1)
