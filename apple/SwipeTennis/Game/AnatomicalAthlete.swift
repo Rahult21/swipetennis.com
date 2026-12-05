@@ -114,6 +114,7 @@ import UIKit
     var source = Self.models.object(forKey:name as NSString)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
+      if kit.model == .sara { CourtAvatarFit.refine(model,athlete:.sara) }
       Self.models.setObject(model,forKey:name as NSString)
       source = model
     }

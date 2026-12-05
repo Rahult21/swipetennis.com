@@ -22,7 +22,7 @@ private struct Autograph {
     return [x,y,-sqrt(0.0337*0.0337-x*x-y*y)]
   }
 
-  func pose(leftHanded: Bool, relaxWritingArm: Bool = false) -> AthletePose {
+  func pose(leftHanded: Bool, model: AthleteModel? = nil) -> AthletePose {
     var pose = AthletePose()
     let load = ramp(3.35,4.08)*(1-ramp(4.08,4.59))
     let toss = ramp(4.08,4.67)*(1-ramp(4.90,5.84))
@@ -59,7 +59,7 @@ private struct Autograph {
     LobbyPose.relaxArm(&pose, weight:resting, sway:sway)
     pose[.leftElbow] += [-0.017,0,-0.008]*resting
     pose[.leftHand] += [-0.044,0,-0.028]*resting
-    if relaxWritingArm {
+    if model == .sara {
       let settled = 1-ramp(0.18,0.82)+ramp(3.12,3.65)
       LobbyPose.relaxArm(&pose, right:true, weight:settled, sway:sway)
       pose[.rightElbow] += [0.017,0,-0.008]*settled
@@ -71,6 +71,16 @@ private struct Autograph {
     pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
     pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
+    if let model, model.usesRefinedCourtModel {
+      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load)
+      // Eyes arrive on the marker and ball just before the head follows.
+      let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
+      let watchToss = ramp(4.15,4.57)*(1-ramp(5.08,5.70))
+      pose.eyeTarget = [0.04-0.14*watchMarker-0.13*watchToss,-0.46*watchMarker+0.33*watchToss]
+      pose.gaze = [0.035-0.09*lift-0.10*toss,-0.27*lift+0.22*toss]
+      let smile = ramp(2.82,3.60)*(1-ramp(5.95,7.12))
+      pose.smile = [0.24+0.37*smile,0.20+0.29*smile]
+    }
     return leftHanded ? pose.reflectedForLeftHand(across:0) : pose
   }
 }
@@ -107,21 +117,31 @@ private enum LobbyPose {
     return pose
   }
 
-  static func plantRaul(_ pose: inout AthletePose) {
-    // Square the stance so both knees bend in the direction of the shoes.
-    for joint in [BodyJoint.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,
-                  .leftElbow,.rightElbow,.grip,.leftHand,.strings,.racketEdge] {
-      pose[joint].y += 0.019
-    }
+  static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0) {
+    guard model.usesRefinedCourtModel else { return }
+    let raul = model == .raul
+    let shift = (raul ? -0.037 : 0.028)+transfer
+    let lift: Float = raul ? 0.014 : -0.007
+    let pelvis = CourtPoint3D(shift,lift,0)
+    let chest = CourtPoint3D(0.70*shift,lift,-0.010)
+    for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
+    for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
+                  .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
+    // The relaxed shoulder drops toward the weight-bearing leg.
+    pose[.rightShoulder].y -= 0.32*shift
+    pose[.leftShoulder].y += 0.32*shift
+    pose[.rightHip].y += 0.20*shift
+    pose[.leftHip].y -= 0.20*shift
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
-      pose[shoe].x = sign*0.167
-      pose[shoe].z = depth
-      let guide = pose[hip]+[0,-0.25,-0.55]
+      pose[shoe].x = sign*(raul ? 0.157 : 0.146)
+      pose[shoe].z = depth+sign*(raul ? 0.044 : -0.039)
+      let guide = pose[hip]+[0.066*sign,-0.25,-0.55]
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
+    pose.shoeYaw = raul ? [-0.11,0.18] : [-0.085,0.13]
   }
 
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
@@ -254,18 +274,19 @@ private struct RacketTapSequence {
   }
 }
 
-@MainActor func lightPortrait(_ anchor: AnchorEntity) {
+@MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false) {
   let sun = DirectionalLight()
-  sun.light.intensity = 2080
-  sun.light.color = UIColor(white:1,alpha:1)
-  sun.look(at:[0,1,0],from:[3,5,-4],relativeTo:nil)
+  sun.light.intensity = refinedDaylight ? 2300 : 2080
+  sun.light.color = refinedDaylight ? .init(red:1,green:0.95,blue:0.89,alpha:1) : .white
+  sun.look(at:[0,1,0],from:refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4],relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = 770
-  fill.look(at:[0,1,0],from:[-3,2,-2],relativeTo:nil)
+  fill.light.intensity = refinedDaylight ? 610 : 770
+  if refinedDaylight { fill.light.color = .init(red:0.84,green:0.92,blue:1,alpha:1) }
+  fill.look(at:[0,1,0],from:refinedDaylight ? [3,2.5,-2] : [-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
   let rim = DirectionalLight()
-  rim.light.intensity = 610
+  rim.light.intensity = refinedDaylight ? 520 : 610
   rim.light.color = UIColor(red:0.86, green:0.92, blue:1, alpha:1)
   rim.look(at:[0,1.3,0],from:[-2,4,3],relativeTo:nil)
   anchor.addChild(rim)
@@ -316,7 +337,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       self.model = model
       self.move = move
       let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
-      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:CourtReplayView.shadowStamp(),kitOverride:kit)
+      let refined = model.usesRefinedCourtModel
+      let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
+      let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
+      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -361,7 +385,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.addChild(band)
       }
       anchor.addChild(microphone)
-      lightPortrait(anchor)
+      lightPortrait(anchor,refinedDaylight:refined)
       camera.camera.fieldOfViewInDegrees = 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
@@ -499,8 +523,8 @@ struct MatchdayPlayer: UIViewRepresentable {
 
     @discardableResult private func draw(_ original: AthletePose, time: Double, moving: Bool) -> AthletePose {
       var pose = original
-    if model == .raul { LobbyPose.plantRaul(&pose) }
-    if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
+      LobbyPose.stageStance(&pose,model:model)
+      if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose,plantedPortrait:true)
       return pose
@@ -511,8 +535,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       microphone.isEnabled = false
       player.setRacketVisible(false)
       let beat = Autograph(time: time)
-      var pose = beat.pose(leftHanded:model.leftHanded,relaxWritingArm:model == .sara)
-      if model == .raul { LobbyPose.plantRaul(&pose) }
+      var pose = beat.pose(leftHanded:model.leftHanded,model:model)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       player.draw(pose,plantedPortrait:true)
       let writing = player.palm(right:!model.leftHanded,pose:pose)

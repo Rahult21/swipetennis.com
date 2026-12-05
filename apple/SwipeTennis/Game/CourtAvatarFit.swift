@@ -1,0 +1,142 @@
+import RealityKit
+import simd
+
+extension AthleteModel {
+  var usesRefinedCourtModel: Bool { self == .sara || self == .raul }
+}
+
+/// Fit the two original Court models in bind space. Keep their material
+/// slots, skin weights, UVs and skeletons attached to the edited geometry.
+@MainActor enum CourtAvatarFit {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel) {
+    guard #available(iOS 18, *), var component = model.model else { return }
+    var contents = component.mesh.contents
+    guard !contents.skeletons.isEmpty else { return }
+    var changed = false
+    contents.models = .init(contents.models.map { mesh in
+      MeshResource.Model(id:mesh.id,parts:mesh.parts.map { original in
+        let slot = original.materialIndex
+        guard component.materials.indices.contains(slot),
+              let material = component.materials[slot].name,
+              let fit = sculpt(athlete:athlete,material:material) else { return original }
+        var part = original
+        if reshape(&part, using:fit) { changed = true }
+        return part
+      })
+    })
+    guard changed, let fitted = try? MeshResource.generate(from:contents) else { return }
+    let original = component
+    let joints = model.jointNames
+    let transforms = model.jointTransforms
+    component.mesh = fitted
+    model.model = component
+    guard model.jointNames == joints else {
+      model.model = original
+      return
+    }
+    model.jointTransforms = transforms
+  }
+
+  private static func reshape(_ part: inout MeshResource.Part,
+                              using fit: (CourtPoint3D) -> CourtPoint3D) -> Bool {
+    let positions = Array(part.positions)
+    let fitted = positions.map(fit)
+    guard positions != fitted else { return false }
+    if let original = part.normals, original.count == positions.count {
+      let normals = Array(original)
+      var adjusted = normals
+      for i in positions.indices where positions[i] != fitted[i] {
+        let p = positions[i], f = fitted[i], n = normals[i]
+        let dx = fit(p+[0.001,0,0])-f
+        let dy = fit(p+[0,0.001,0])-f
+        let dz = fit(p+[0,0,0.001])-f
+        // Transform the imported smooth normal by the local deformation.
+        let normal = n.x*simd_cross(dy,dz)+n.y*simd_cross(dz,dx)+n.z*simd_cross(dx,dy)
+        if simd_length_squared(normal) > 1e-14 { adjusted[i] = simd_normalize(normal) }
+      }
+      part.normals = .init(adjusted)
+    }
+    part.positions = .init(fitted)
+    return true
+  }
+
+  private static func sculpt(athlete: AthleteModel, material: String) -> ((CourtPoint3D) -> CourtPoint3D)? {
+    if athlete == .sara {
+      switch material {
+      case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
+      case "Hair", "SaraHair": return { hair($0, sara:true) }
+      case "Fabric", "SaraFabric", "Piping", "SaraPiping": return saraFabric
+      case "Eye", "SaraEye", "Lips", "SaraLips": return saraFace
+      case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return saraFace
+      default: return nil
+      }
+    }
+    switch material.split(separator:"_").first {
+    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping", "Sleeves", "Cuffs": return raulFabric
+    case "Arms": return raulTorso
+    case "Legs": return { leg($0, forward:1, knee:0.52) }
+    case "Head", "Neck", "Ears", "EarInset", "Helix": return raulFace
+    case "MFFFFFF", "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
+    default: return nil
+    }
+  }
+
+  private static func falloff(_ value: Float, at center: Float, radius: Float) -> Float {
+    let x = max(0,1-abs(value-center)/radius)
+    return x*x*(3-2*x)
+  }
+
+  private static func saraSkin(_ p: CourtPoint3D) -> CourtPoint3D {
+    let collar = falloff(p.y,at:1.52,radius:0.035)*falloff(abs(p.x),at:0.073,radius:0.076)
+    let shoulder = falloff(p.y,at:1.433,radius:0.070)*falloff(abs(p.x),at:0.178,radius:0.063)
+    let delta = CourtPoint3D(p.x*0.037*shoulder,0,-0.0035*collar*falloff(p.z,at:-0.060,radius:0.086))
+    return leg(p+delta,forward:-1,knee:0.531)
+  }
+
+  private static func leg(_ p: CourtPoint3D, forward: Float, knee: Float) -> CourtPoint3D {
+    let front = forward*p.z
+    let kneecap = falloff(p.y,at:knee,radius:0.069)*falloff(front,at:0.096,radius:0.091)
+    let calf = falloff(p.y,at:knee-0.143,radius:0.116)*falloff(front,at:-0.028,radius:0.095)
+    return p+[0,0,forward*(0.0072*kneecap-0.0054*calf)]
+  }
+
+  private static func saraFace(_ p: CourtPoint3D) -> CourtPoint3D {
+    let cheek = falloff(p.y,at:1.645,radius:0.042)*falloff(abs(p.x),at:0.045,radius:0.044)
+    let plane = falloff(p.z,at:-0.116,radius:0.074)
+    return p+[0.035*p.x*cheek*plane,0,-0.0042*cheek*plane]
+  }
+
+  private static func raulFace(_ p: CourtPoint3D) -> CourtPoint3D {
+    let cheek = falloff(p.y,at:1.712,radius:0.047)*falloff(abs(p.x),at:0.047,radius:0.037)
+    let brow = falloff(p.y,at:1.748,radius:0.032)*falloff(abs(p.x),at:0.038,radius:0.036)
+    let plane = falloff(p.z,at:0.087,radius:0.075)
+    return p+[p.x*0.045*cheek*plane,0,(0.0048*cheek+0.0027*brow)*plane]
+  }
+
+  private static func hair(_ p: CourtPoint3D, sara: Bool) -> CourtPoint3D {
+    let crown = falloff(p.y,at:sara ? 1.85 : 1.88,radius:0.106)
+    let shape = sara ? -0.016 : -0.010
+    let sweep = sin(p.x*38+p.z*12)*0.004
+    return p+[0,(Float(shape)+sweep)*crown,(sara ? 0.006 : -0.005)*crown]
+  }
+
+  private static func raulTorso(_ p: CourtPoint3D) -> CourtPoint3D {
+    let shoulder = falloff(p.y,at:1.431,radius:0.106)*falloff(abs(p.x),at:0.211,radius:0.124)
+    let waist = falloff(p.y,at:1.163,radius:0.139)
+    return p+[p.x*(0.052*shoulder-0.068*waist),0,0]
+  }
+
+  private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {
+    let front = falloff(p.z,at:0.103,radius:0.074)
+    let waist = falloff(p.y,at:1.171,radius:0.124)
+    let fold = sin((p.y-0.10*p.x)*57)+0.45*sin((p.y+0.25*p.x)*95)
+    return raulTorso(p)+[0,0,fold*front*waist*0.0056]
+  }
+
+  private static func saraFabric(_ p: CourtPoint3D) -> CourtPoint3D {
+    let waist = falloff(p.y,at:1.145,radius:0.129)
+    let cloth = falloff(p.z,at:-0.087,radius:0.114)
+    let fold = sin((p.y+0.14*p.x)*67)+0.44*sin((p.y-0.21*p.x)*97)
+    return p+[0,0,-fold*cloth*waist*0.0068]
+  }
+}

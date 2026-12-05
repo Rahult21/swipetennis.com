@@ -14,6 +14,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 @MainActor final class RaulDriver {
   let root: Entity
   private var nodes = [ModelEntity]()
+  private static var source: Entity?
   private static let portraitShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named: "raulPortrait", in: $0) }
@@ -29,9 +30,19 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   ]
   private lazy var bind = [V3](repeating: .zero, count: names.count)
   init?(kit: AthleteKit) {
-    guard let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
-      let asset = try? Entity.load(contentsOf: url)
-    else { return nil }
+    if Self.source == nil,
+       let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
+       let asset = try? Entity.load(contentsOf: url) {
+      func fit(_ entity: Entity) {
+        if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
+          CourtAvatarFit.refine(model,athlete:.raul)
+        }
+        for child in entity.children { fit(child) }
+      }
+      fit(asset)
+      Self.source = asset
+    }
+    guard let asset = Self.source?.clone(recursive:true) else { return nil }
     root = asset
     func visit(_ entity: Entity) {
       if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
@@ -54,6 +65,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             let part = label.split(separator:"_").first.map(String.init) ?? label
+            if kit.shirt == .sleeveless, part == "Sleeves" || part == "Cuffs" {
+              AnatomicalAthlete.hide(&base)
+              component.materials[slot] = base
+              continue
+            }
             if part == "Wristbands", kit.accessories.terryWristbands {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue

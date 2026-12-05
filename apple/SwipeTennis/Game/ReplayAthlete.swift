@@ -97,7 +97,15 @@ import UIKit
       shadow.position = [center.x,0.011,center.z]
       shadow.scale = [0.21*contact,1,length*contact]
     }
-    stamp.position = [hip.x,0.008,hip.z]; stamp.scale = [0.96,1,0.65]
+    if plantedPortrait && model.usesRefinedCourtModel {
+      // The Court portrait's key light comes from above and camera-left.
+      stamp.position = [hip.x+0.17,0.008,hip.z+0.13]
+      stamp.scale = [0.51,1,1.23]
+      stamp.orientation = .init(angle:0.83,axis:[0,1,0])
+    } else {
+      stamp.position = [hip.x,0.008,hip.z]
+      stamp.scale = [0.96,1,0.65]
+    }
   }
 }
 
