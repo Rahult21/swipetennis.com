@@ -931,40 +931,13 @@ struct MatchTossPanel: View {
   let call: (CoinFace) -> Void
   let choose: (Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("sound") private var sound = true
   @State private var landed = false
 
   var body: some View {
-    VStack(spacing: 8) {
-      Text("Chair umpire").font(.caption.weight(.semibold)).foregroundStyle(.mint)
-      if toss.server != nil {
-        Text("Good luck both").font(.headline)
-      } else if let result = toss.result, let winner = toss.winner {
-        if landed {
-          Text(result.rawValue + ". " + (winner != game.openingChooser
-            ? game.name(1) + " defers the choice." : game.name(winner) + " won the toss."))
-            .font(.subheadline)
-          if viewer == nil || viewer == game.openingChooser {
-            Text("Serve or receive?").font(.headline)
-            HStack {
-              Button("Serve") { choose(true) }.accessibilityIdentifier("coinServe")
-              Button("Receive") { choose(false) }.accessibilityIdentifier("coinReceive")
-            }
-          } else { Text("Waiting for the toss winner to choose.").font(.headline) }
-        } else { Text("The coin is in the air.").font(.headline) }
-      } else {
-        Text(game.name(0) == "You" ? "Heads or tails?" : "Heads or tails, " + game.name(0) + "?").font(.headline)
-        if viewer == nil || viewer == 0 {
-          HStack {
-            Button("Heads") { call(.heads) }.accessibilityIdentifier("coinHeads")
-            Button("Tails") { call(.tails) }.accessibilityIdentifier("coinTails")
-          }
-        } else { Text("Waiting for the call.").font(.subheadline) }
-      }
+    VStack(spacing: 0) {
+      if toss.server == nil || !sound { panel }
     }
-    .multilineTextAlignment(.center).buttonStyle(.borderedProminent).tint(TennisTheme.accent)
-    .foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
-    .background(.black.opacity(0.80), in: RoundedRectangle(cornerRadius: 15))
-    .padding(.horizontal).padding(.bottom, 6)
     .task(id: toss.server) {
       guard toss.server != nil, let finish else { return }
       do { try await Task.sleep(for:MatchCoinToss.farewellDuration) } catch { return }
@@ -981,5 +954,42 @@ struct MatchTossPanel: View {
       landed = true
       announce(face)
     }
+  }
+
+  private var panel: some View {
+    VStack(spacing: 8) {
+      Text("Chair umpire").font(.caption.weight(.semibold)).foregroundStyle(.mint)
+      if toss.server != nil {
+        Text("Good luck both").font(.headline)
+      } else if let result = toss.result, let winner = toss.winner {
+        if landed {
+          Text((sound ? "" : result.rawValue + ". ") + (winner != game.openingChooser
+            ? game.name(1) + " defers the choice." : game.name(winner) + " won the toss."))
+            .font(.subheadline)
+          if viewer == nil || viewer == game.openingChooser {
+            Text("Serve or receive?").font(.headline)
+            HStack {
+              Button("Serve") { choose(true) }.accessibilityIdentifier("coinServe")
+              Button("Receive") { choose(false) }.accessibilityIdentifier("coinReceive")
+            }
+          } else { Text("Waiting for the toss winner to choose.").font(.headline) }
+        } else { Text("The coin is in the air.").font(.headline) }
+      } else {
+        if !sound {
+          Text(game.name(0) == "You" ? "Heads or tails?" : "Heads or tails, " + game.name(0) + "?")
+            .font(.headline).accessibilityIdentifier("coinTossQuestion")
+        }
+        if viewer == nil || viewer == 0 {
+          HStack {
+            Button("Heads") { call(.heads) }.accessibilityIdentifier("coinHeads")
+            Button("Tails") { call(.tails) }.accessibilityIdentifier("coinTails")
+          }
+        } else { Text("Waiting for the call.").font(.subheadline) }
+      }
+    }
+    .multilineTextAlignment(.center).buttonStyle(.borderedProminent).tint(TennisTheme.accent)
+    .foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 10)
+    .background(.black.opacity(0.80), in: RoundedRectangle(cornerRadius: 15))
+    .padding(.horizontal).padding(.bottom, 6)
   }
 }

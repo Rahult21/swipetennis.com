@@ -64,6 +64,7 @@ private struct ReplayPlayback: View {
   let close: () -> Void
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage("sound") private var sound = true
   let review: ReplayReview
   @State private var angle = ReplayAngle.stroke
   @State private var offset: Double
@@ -127,7 +128,7 @@ private struct ReplayPlayback: View {
           PointScoreboard(score:review.score, names:review.names, round:review.round).padding(8)
         }
         .overlay(alignment: .bottom) {
-          if let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
+          if !sound, let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
             VStack(spacing: 3) {
               Text(review.names[greeting.speaker]).font(.caption.bold()).foregroundStyle(.mint)
               Text(greeting.line.words)

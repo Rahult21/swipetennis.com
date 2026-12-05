@@ -57,12 +57,14 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testCallCoinAndChooseToServeOnTheMatchCourt() {
     let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     startConfiguredMatch(app)
     let tails = app.buttons["coinTails"]
     XCTAssertTrue(tails.waitForExistence(timeout:20))
     waitForHitTarget(tails)
+    XCTAssertTrue(app.staticTexts["coinTossQuestion"].exists)
     let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     opening.name = "Players and umpire at the net"; opening.lifetime = .keepAlways; add(opening)
     tails.tap()
@@ -80,6 +82,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testHarborCoinTossWithTheWomanUmpire() {
     let app = XCUIApplication()
+    app.launchArguments = ["-sound","YES"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     openPracticeSetup(app)
@@ -97,12 +100,14 @@ final class SwipeTennisUITests: XCTestCase {
     let heads = app.buttons["coinHeads"]
     XCTAssertTrue(heads.waitForExistence(timeout:20))
     waitForHitTarget(heads)
+    XCTAssertFalse(app.staticTexts["coinTossQuestion"].exists)
     let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     opening.name = "Woman umpire at Harbor Glass"; opening.lifetime = .keepAlways; add(opening)
     heads.tap()
     let receive = app.buttons["coinReceive"]
     XCTAssertTrue(receive.waitForExistence(timeout:10))
     receive.tap()
+    XCTAssertFalse(app.staticTexts["Good luck both"].exists)
     XCTAssertTrue(heads.waitForNonExistence(timeout:10))
     XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
   }
@@ -145,7 +150,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testMatchWinningNetRallyReplaysWithScoreBeforeHandshake() {
     let app = XCUIApplication()
-    app.launchArguments = ["-showPointResults","NO"]
+    app.launchArguments = ["-showPointResults","NO","-sound","YES"]
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "finalNetRally"
     launchReady(app)
     app.buttons["matchdayResume"].tap()
@@ -154,6 +159,11 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.descendants(matching:.any)["pointScoreboard"].firstMatch.exists)
     let handshake = XCTNSPredicateExpectation(predicate:NSPredicate(format:"label == %@", "At the net"),object:stage)
     XCTAssertEqual(XCTWaiter.wait(for:[handshake],timeout:12),.completed)
+    let caption = app.descendants(matching:.any).matching(NSPredicate(
+      format:"identifier IN %@", ["netGreetingFirst","netGreetingReply"])).firstMatch
+    let showsCaption = XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == true"),object:caption)
+    showsCaption.isInverted = true
+    XCTAssertEqual(XCTWaiter.wait(for:[showsCaption],timeout:8),.completed)
     XCTAssertTrue(app.buttons["nextPracticePoint"].waitForExistence(timeout:35))
   }
 
@@ -185,6 +195,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testMatchPointAutomaticallyWalksToTheNetBeforeShowingTheResult() throws {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO"]
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "1"
     launchReady(app)
     let resume = app.buttons["matchdayResume"]
