@@ -187,12 +187,12 @@ struct HomeView: View {
 
   private var shortcuts: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-      NavigationLink { ClubsView() } label: { LobbyShortcut("Your Clubs", symbol: "person.3.fill") }
+      NavigationLink { ClubsView() } label: { LobbyShortcut("Your Clubs", symbol: "person.3.fill", alignment: .leading) }
         .accessibilityIdentifier("yourClubs")
       NavigationLink { LockerRoom() } label: { LobbyShortcut("Avatars", symbol: "person.crop.rectangle") }
         .accessibilityIdentifier("playerOutfits")
       SoloCareerLink()
-      NavigationLink { CupHubView() } label: { LobbyShortcut("Quick Cup", symbol: "trophy.fill") }
+      NavigationLink { CupHubView() } label: { LobbyShortcut("Quick Cup", symbol: "trophy.fill", alignment: .leading) }
         .accessibilityIdentifier("quickCup")
       NavigationLink { MatchdayPracticeView() } label: { LobbyShortcut("Practice", symbol: "tennis.racket") }
         .accessibilityIdentifier("lobbyPractice")
@@ -236,9 +236,11 @@ struct LobbyShortcut: View {
   @ScaledMetric(relativeTo: .caption) private var captionSize = 12.0
   let title: String
   let symbol: String
-  init(_ title: String, symbol: String) {
+  private let alignment: Alignment
+  init(_ title: String, symbol: String, alignment: Alignment = .center) {
     self.title = title
     self.symbol = symbol
+    self.alignment = alignment
   }
   var body: some View {
     HStack(spacing: 5) {
@@ -250,7 +252,7 @@ struct LobbyShortcut: View {
     .font(.system(size: captionSize * 1.3, weight: .bold))
     .shadow(color: .black.opacity(0.85), radius: 2, y: 1)
     .padding(.horizontal, 3)
-    .frame(maxWidth: .infinity, minHeight: 44)
+    .frame(maxWidth: .infinity, minHeight: 44, alignment: alignment)
     .contentShape(Rectangle())
   }
 }
