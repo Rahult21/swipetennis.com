@@ -440,6 +440,7 @@ struct PointReplay {
       var nearest: (impact: Int, anchor: Int)?
       var overheadArc = CourtPoint3D.zero
       var transfer = CourtPoint3D.zero
+      var fittedStroke = center.saraGroundstroke
       var contactDistance = lungeTicks
       var closest = lungeTicks
       for hit in strikes where hit.hitter == side {
@@ -450,7 +451,14 @@ struct PointReplay {
         // concentrates the entire weight shift into the last few frames.
         if models[side] == .sara, abs(index-impact) < 23, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
-          if strike.saraGroundstroke && continuous(index,impact,for:key) {
+          let uninterrupted = continuous(index,impact,for:key)
+          if uninterrupted {
+            // A last-second save may replace the anticipated groundstroke.
+            // Keep one reach solve through impact so the rig cannot shed
+            // the entire hip adjustment on the frame the ball is struck.
+            fittedStroke = strike.saraGroundstroke
+          }
+          if uninterrupted && fittedStroke {
             let trunk = (strike[.rightShoulder]+strike[.leftShoulder]-strike[.rightHip]-strike[.leftHip])*0.5
             let wrist = strike[.grip]-strike[.rightShoulder]
             let reach = wrist+CourtPoint3D(0.40*trunk.x,0.13,0.40*trunk.z)
@@ -505,6 +513,7 @@ struct PointReplay {
       // Keep recorded facial, cloth and foot controls on their original clock.
       var result = center
       result.reachTransfer = transfer
+      result.saraGroundstroke = fittedStroke
       for joint in BodyJoint.allCases { result[joint] = pose[joint] }
       if overheadArc != .zero {
         let hand = result.racketHand

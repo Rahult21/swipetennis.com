@@ -701,6 +701,19 @@ extension PointReplayTests {
     XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
   }
 
+  func testSaraKeepsOneReachSolveWhenALateSaveReplacesTheDrive() throws {
+    let clip = fittedReplay([.raul,.sara],surface:.hard,seed:10046,through:9)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
+    XCTAssertEqual(hit.hitter,1)
+    let contact = try XCTUnwrap(clip.frame(at:hit.time)).far
+    XCTAssertFalse(contact.saraGroundstroke)
+    for i in -12...12 {
+      let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).far
+      XCTAssertEqual(pose.saraGroundstroke,contact.saraGroundstroke)
+      XCTAssertEqual(pose.reachTransfer,.zero)
+    }
+  }
+
   func testSaraKeepsClearanceWhenCrossingIntoTheLastStride() throws {
     for (surface,seed,point,index) in [(CourtSurface.hard,10043,7,6),(.grass,10089,5,13)] {
       let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point)
