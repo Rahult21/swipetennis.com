@@ -88,6 +88,9 @@ import UIKit
   private static let skirtShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkort",in:$0) }
+  private static let fabricShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
+    .map { CustomMaterial.SurfaceShader(named:"courtFabric",in:$0) }
   private static let skinShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
@@ -325,9 +328,7 @@ import UIKit
             pbr.specular = .init(floatLiteral:0.25)
           case "Fabric", "SaraFabric":
             if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
-            if let weave = Self.texture("TourWeaveNormal.png") { pbr.normal = .init(texture:weave) }
-            pbr.roughness = .init(floatLiteral:0.79)
-            pbr.specular = .init(floatLiteral:0.24)
+            return Self.wovenCourtFabric(pbr,tiling:3.2,relief:0.34,roughness:0.82)
           case "Skin", "SaraSkin":
             if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
             if let shader = Self.saraSkinShader, pbr.baseColor.texture != nil,
@@ -395,6 +396,19 @@ import UIKit
           let map = try? TextureResource.load(contentsOf:url,options:options) else { return nil }
     maps.setObject(map,forKey:name as NSString,cost:map.width*map.height*4)
     return .init(map)
+  }
+
+  static func wovenCourtFabric(_ source: PhysicallyBasedMaterial, tiling: Float,
+                               relief: Float, roughness: Float) -> any Material {
+    var fabric = source
+    fabric.roughness = .init(floatLiteral:roughness)
+    fabric.specular = .init(floatLiteral:0.22)
+    guard let weave = texture("TourWeaveNormal.png") else { return fabric }
+    fabric.normal = .init(texture:weave)
+    guard fabric.baseColor.texture != nil, let shader = fabricShader,
+          var woven = try? CustomMaterial(from:fabric,surfaceShader:shader) else { return fabric }
+    woven.custom.value = [tiling,relief,roughness,0]
+    return woven
   }
 
   private static func customTexture(_ asset: CustomFaceAsset) -> MaterialParameters.Texture? {

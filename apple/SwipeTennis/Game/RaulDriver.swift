@@ -62,6 +62,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               component.materials[slot] = AnatomicalAthlete.material("Shirt",kit:kit)
               continue
             }
+            if part == "Jersey" || part == "Sleeves" {
+              component.materials[slot] = AnatomicalAthlete.wovenCourtFabric(base,tiling:7.5,relief:0.52,roughness:0.76)
+              continue
+            }
             if kit.skinTone != .honey, ["Head","Neck","Ears","EarInset","Helix","Arms","Palms","Fingers","Thumbs","Legs"].contains(part) {
               base.baseColor.tint = kit.skinTone.pigment
             }

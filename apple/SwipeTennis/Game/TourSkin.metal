@@ -158,6 +158,28 @@ void saraEye(realitykit::surface_parameters parameters) {
     surface.set_metallic(0.0h);
 }
 
+// Keep the original kit color and folds on their atlas. Tile only the
+// lighting detail, so close-up knit stays fine and filters out at court distance.
+[[visible]]
+void courtFabric(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
+                            filter::linear, mip_filter::linear);
+    constexpr sampler fabric(coord::normalized, address::repeat,
+                             filter::linear, mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv(st.x, 1.0f - st.y);
+    const float4 weave = parameters.uniforms().custom_parameter();
+    const auto textures = parameters.textures();
+    const half3 pigment = textures.base_color().sample(atlas, uv).rgb;
+    const float3 threads = float3(realitykit::unpack_normal(textures.normal().sample(fabric, uv * weave.x).rgb));
+    auto surface = parameters.surface();
+    surface.set_base_color(pigment * half3(parameters.material_constants().base_color_tint()));
+    surface.set_normal(normalize(mix(float3(0, 0, 1), threads, weave.y)));
+    surface.set_roughness(half(weave.z + 0.16f * length(threads.xy)));
+    surface.set_specular(0.22h);
+    surface.set_metallic(0.0h);
+}
+
 // The tour skort's V coordinates run from 0 at the waist to .297 at the
 // folded edge. Keep the piping attached to the same course as it swings.
 [[visible]]
