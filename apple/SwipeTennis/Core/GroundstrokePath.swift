@@ -5,7 +5,7 @@ import simd
 struct GroundstrokePath {
   let strings, shaft: CourtPoint3D
 
-  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45) {
+  init(time t: Float, backhand: Bool, strike: CourtPoint3D, rush: Float, power: Bool, shoulderHeight: Float = 1.45, compactLoop: Bool = false) {
     let s: Float = backhand ? -1 : 1
     let low = max(0,min(1,(1.10-strike.y)/0.85))
     func ease(_ t: Float, _ a: Float, _ b: Float) -> Float {
@@ -26,8 +26,8 @@ struct GroundstrokePath {
     let lift: CourtPoint3D = [s*0.75,0.12+0.18*(1-low),0.67]
     let wrap: CourtPoint3D = backhand ? [0.59,0.55,-0.64] : [-0.54,0.20,-0.81]
     let settle: CourtPoint3D = backhand ? [0.39,0.72,-0.54] : [-0.50,-0.16,-0.85]
-    let setTime: Float = backhand ? -0.32 : -0.265
-    let lagTime: Float = backhand ? -0.12 : -0.103
+    let setTime: Float = backhand ? -0.32 : compactLoop ? -0.295 : -0.265
+    let lagTime: Float = backhand ? -0.12 : compactLoop ? -0.115 : -0.103
     // Carry the turning racket head through the ball with a shared angular
     // tangent. Easing to a stop on the contact key makes the impact look soft.
     let flat = simd_normalize(lift)-simd_normalize(lag)
@@ -47,22 +47,27 @@ struct GroundstrokePath {
     // Hold the throat ahead of the sternum so the non-hitting upper arm
     // clears the ribs on the set. The takeback still leaves from these hands.
     let ready = CourtPoint3D(0.015,1.44,0.54)-simd_normalize(neutral)*0.49
-    let set = backhand ? CourtPoint3D(-0.37+0.07*rush,1.16,-0.15+0.09*rush)
+    // A shorter loop keeps the hand outside the ribs during the turn
+    // and leaves space to drop the racket behind a low incoming ball.
+    let set = compactLoop ? CourtPoint3D(0.46-0.04*rush,shoulderHeight-0.055,-0.49+0.21*rush)
+      : backhand ? CourtPoint3D(-0.37+0.07*rush,1.16,-0.15+0.09*rush)
       : CourtPoint3D(0.38-0.06*rush,shoulderHeight+0.015-0.04*rush,-0.69+0.23*rush)
-    let drop = CourtPoint3D(s*(backhand ? 0.41 : 0.54),max(0.77,min(1.36,strike.y+0.14)),
+    let drop = compactLoop ? CourtPoint3D(0.54,max(0.69,min(1.27,strike.y+0.045)),-0.31+0.15*rush)
+      : CourtPoint3D(s*(backhand ? 0.41 : 0.54),max(0.77,min(1.36,strike.y+0.14)),
       (backhand ? -0.19 : -0.42)+0.10*rush)
     let contact = strike-face*0.49
-    let extensionPoint = contact+CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21)
+    let extensionPoint = contact + (compactLoop ? CourtPoint3D(-0.115,0.12,0.24)
+      : CourtPoint3D(-s*(backhand ? 0.115 : 0.14),0.135,power ? 0.23 : backhand ? 0.16 : 0.21))
     let finish = CourtPoint3D(-s*(backhand ? 0.32 : 0.29),backhand ? 1.66 : 1.70,0.19)
     let carry = finish+CourtPoint3D(-s*0.025,-0.035,-0.10)
     let setVelocity = backhand ? CourtPoint3D(-0.26,-0.38,-0.56) : CourtPoint3D(0.64,-0.64,-0.60)
     let dropVelocity = CourtPoint3D(-s*0.14,-0.10,1.45)
-    let contactVelocity = backhand ? CourtPoint3D(1.65,1.65,4.55) : CourtPoint3D(-2.1,2.35,power ? 12.0 : 11.0)
+    let contactVelocity = compactLoop ? CourtPoint3D(-1.7,2.0,8.5-1.5*rush) : backhand ? CourtPoint3D(1.65,1.65,4.55) : CourtPoint3D(-2.1,2.35,power ? 12.0 : 11.0)
     let extensionVelocity = CourtPoint3D(-s*1.45,2.28,0.63)
     let finishVelocity = CourtPoint3D(-s*0.48,0.36,-1.05)
     let carryVelocity = CourtPoint3D(s*0.32,-0.76,0.22)
     let hand: CourtPoint3D
-    let dropTime: Float = backhand ? -0.145 : -0.118
+    let dropTime: Float = backhand ? -0.145 : compactLoop ? -0.129 : -0.118
     let turn = CourtPoint3D(0.38,1.51,0.02)
     let turning = CourtPoint3D(0.50,0.38,-2.4)
     if !backhand && t < -0.49 { hand = strokeArc(at:t,ready,turn,-0.79,-0.49,.zero,turning) }

@@ -667,6 +667,53 @@ extension PointReplayTests {
     return clip
   }
 
+  func testSaraDrivesThroughLateReturnsWithoutStretchingTheHittingArm() throws {
+    for (surface,seed,point,index) in [(CourtSurface.hard,10019,9,1),(.grass,10089,5,13),(.clay,10097,3,4)] {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(hit.hitter,0)
+      let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+      let before = try XCTUnwrap(clip.frame(at:hit.time-tick/2)).near
+      let after = try XCTUnwrap(clip.frame(at:hit.time+tick/2)).near
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      XCTAssertLessThan(simd_distance(contact[.rightShoulder],contact[.grip]),0.60)
+      XCTAssertGreaterThan(before[.strings].z-after[.strings].z,0.005)
+      let ground = 0.06+0.14*sin(contact.heelPitch)
+      XCTAssertLessThan(min(contact[.leftShoe].y,contact[.rightShoe].y)-ground,0.02)
+      for frame in -72...48 {
+        let sample = try XCTUnwrap(clip.frame(at:hit.time+Double(frame)*tick/2))
+        XCTAssertEqual(simd_distance(sample.near[.strings],sample.near[.grip]),0.49,accuracy:0.0001)
+        XCTAssertEqual(sample.far.reachTransfer,.zero)
+        XCTAssertFalse(sample.far.saraGroundstroke)
+      }
+    }
+  }
+
+  func testSaraPunchesForwardOnACrowdedTwoHandedReturn() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10043,through:7)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(2).first)
+    let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+    XCTAssertGreaterThan(contact.supportGrip,0.9)
+    XCTAssertLessThan(simd_distance(contact[.grip],contact[.rightShoulder]),0.45)
+    let before = try XCTUnwrap(clip.frame(at:hit.time-tick/2)).near
+    let after = try XCTUnwrap(clip.frame(at:hit.time+tick/2)).near
+    XCTAssertGreaterThan(before[.strings].z-after[.strings].z,0.004)
+    XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+  }
+
+  func testSaraKeepsClearanceWhenCrossingIntoTheLastStride() throws {
+    for (surface,seed,point,index) in [(CourtSurface.hard,10043,7,6),(.grass,10089,5,13)] {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      var gap = Float.infinity
+      for i in -145...24 {
+        let p = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+        gap = min(gap,simd_distance(p[.leftShoe],p[.rightShoe]))
+      }
+      XCTAssertGreaterThan(gap,0.145)
+    }
+  }
+
   func testSaraAndRaulStayVisibleWhenTheReturnTravelsTowardTheLens() throws {
     for models: [AthleteModel] in [[.sara,.raul],[.raul,.sara]] {
       let clip = fittedReplay(models,surface:.hard,seed:17,through:3,interactive:false).winningShot(for:1)

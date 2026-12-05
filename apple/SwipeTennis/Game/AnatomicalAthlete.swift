@@ -1004,6 +1004,22 @@ import UIKit
       settle = max(settle,drop)
     }
     hip.y -= min(0.21,settle)
+    if fittedMatch && hairStyle == .sara && (p.reachTransfer != .zero || (p.saraGroundstroke && p.contactWeight > 0)) {
+      // Fit the reach after the pelvis settles. Sara's shoulder can be
+      // lower than the marker even when the target arm looks reachable.
+      // Shift through the hips before fitting each leg to its own footprint.
+      let spine = simd_distance(shoulderMid,hipMid)
+      let socket = hip + simd_normalize(capturedShoulder-hip)*spine + socketOffset
+      let ray = p[p.racketHand]-socket
+      let length = simd_length(ray)
+      let margin: Float = 0.046
+      let extra = min(0.15,max(0,length-radius+margin))
+      let anticipated = max(0,simd_dot(p.reachTransfer,ray)/max(0.001,length))
+      let remaining = max(0,extra-anticipated)
+      let shift = p.reachTransfer + ray * (remaining*p.contactWeight/max(0.001,length))
+      hip += shift*0.8
+      capturedShoulder += shift*1.18
+    }
     // On a cut the short rig may still be too far from the planted ankle.
     // Transfer the pelvis toward that support leg instead of hauling its sole
     // off the ground. Each correction preserves the rig's segment lengths.

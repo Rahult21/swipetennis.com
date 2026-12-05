@@ -317,6 +317,25 @@ struct PointReplay {
     let turn = (arc+reverse-(arc-reverse)*drive)*ease+(spin-arc)*exit
     let angle = simd_length(turn)
     if angle > 0.00001 { rotation = simd_quatf(angle:angle,axis:turn/angle)*rotation }
+    // A crowded two-handed return has no room for the full backswing.
+    // Preserve the timing of the extended two-handed drive.
+    let crowded = contact.supportGrip > 0.5 && simd_distance(contact[.grip],contact[.rightShoulder]) < 0.45
+    if contact.saraGroundstroke && (contact.saraForehand || crowded || swingTicks > Self.driveTicks) {
+      // A wide return can be reached while the whole body is still
+      // retreating. Take the hand back earlier and punch through the
+      // ball. This changes only the shared tangent, leaving both the
+      // recorded strike and the two outside joins untouched.
+      let duration = Float(swingTicks)*Float(Self.tick)
+      let forward = -sign*Float(direction)
+      let speed = forward*(endpoint[.strings].z-other[.strings].z)*(1+drive)/(2*duration)
+      let correction = min(8,max(0,2.8-speed))*duration*t*(1-t)*(1-t)*forward
+      pose[.grip].z += correction
+      pose[.rightElbow].z += 0.5*correction
+      if contact.supportGrip > 0.5 {
+        pose[.leftHand].z += correction
+        pose[.leftElbow].z += 0.5*correction
+      }
+    }
     // A curved path can bow beyond a straight arm. Carry the
     // racket with the fitted palm, never extend a forearm to catch up.
     for (shoulder,palm) in [(BodyJoint.rightShoulder,BodyJoint.grip),(.leftShoulder,.leftHand)] {
@@ -361,6 +380,53 @@ struct PointReplay {
     }
   }
 
+  // Use the recorded foot pass, independently of the duration of the
+  // racket swing. The moving shoe needs time to lift before the two
+  // ankles change sides, even if the return is a last-second block.
+  private func clearCrossover(_ pose: inout AthletePose, at index: Int, contactDistance: Int, for key: KeyPath<RallyFrame,AthletePose>) {
+    guard pose.saraGroundstroke, pose.diveWeight == 0 else { return }
+    let radius = 15
+    // Let the landing settle on the exact recorded contact. The swing
+    // controller may retime at the bounce, so use replay time here.
+    let phase = min(1,Float(contactDistance)/10)
+    let release = phase*phase*(3-2*phase)
+    let lower = max(1,index-radius), upper = min(frames.count-1,index+radius)
+    guard lower <= upper else { return }
+    var left = CourtPoint3D.zero, right = CourtPoint3D.zero
+    var total: Float = 0
+    for i in lower...upper {
+      let before = frames[i-1][keyPath:key], after = frames[i][keyPath:key]
+      let a = before[.rightShoe]-before[.leftShoe]
+      let b = after[.rightShoe]-after[.leftShoe]
+      guard (a.x < 0) != (b.x < 0), abs(b.x-a.x) > 0.002,
+            before.saraGroundstroke, after.saraGroundstroke,
+            continuous(index,i,for:key), !cuts.contains(i) else { continue }
+      let fraction = -a.x/(b.x-a.x)
+      let gap = a+(b-a)*fraction
+      let u = min(1,abs(Float(index-i+1)-fraction)/Float(radius))
+      let foot: BodyJoint = simd_distance(after[.rightShoe],before[.rightShoe]) >
+        simd_distance(after[.leftShoe],before[.leftShoe]) ? .rightShoe : .leftShoe
+      let landing = foot == .rightShoe ? 1 : 0
+      let begin = max(0,i-radius), end = min(frames.count-1,i+radius)
+      guard frames[begin][keyPath:key].saraGroundstroke, frames[end][keyPath:key].saraGroundstroke,
+            !(begin...end).contains(where: { frames[$0][keyPath:key].plantedFoot == landing }) else { continue }
+      // A shoe already passing above the other needs no detour.
+      let vertical = min(1,max(0,(0.17-abs(gap.y))/0.09))
+      let depth = min(1,max(0,(0.285-abs(gap.z))/0.11))
+      let weight = (1-u*u*(3-2*u))*release*vertical*depth
+      let lane = max(0,0.23-abs(gap.z))*weight
+      let lift = max(0,0.12-abs(gap.y))*weight
+      let forward = (gap.z < 0) == (foot == .rightShoe)
+      let offset = CourtPoint3D(0,lift,forward ? -lane : lane)
+      // Blend overlapping passes on a reversal. Picking the strongest
+      // step would swap the lifted shoe within one frame.
+      if foot == .rightShoe { right += offset } else { left += offset }
+      total += weight
+    }
+    pose[.leftShoe] += left/max(1,total)
+    pose[.rightShoe] += right/max(1,total)
+  }
+
   private func playbackFrame(_ index: Int) -> RallyFrame {
     let frame = frames[index]
     guard let models = playerModels, models.contains(where: \.usesFittedMatchMotion) else { return frame }
@@ -373,13 +439,31 @@ struct PointReplay {
       let lungeTicks = 34
       var nearest: (impact: Int, anchor: Int)?
       var overheadArc = CourtPoint3D.zero
+      var transfer = CourtPoint3D.zero
+      var contactDistance = lungeTicks
       var closest = lungeTicks
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())
+        contactDistance = min(contactDistance,abs(index-impact))
+        // Carry a difficult groundstroke over the loaded leg in advance.
+        // Waiting for the grip to reach full extension in the fitted rig
+        // concentrates the entire weight shift into the last few frames.
+        if models[side] == .sara, abs(index-impact) < 23, frames.indices.contains(impact) {
+          let strike = frames[impact][keyPath:key]
+          if strike.saraGroundstroke && continuous(index,impact,for:key) {
+            let trunk = (strike[.rightShoulder]+strike[.leftShoulder]-strike[.rightHip]-strike[.leftHip])*0.5
+            let wrist = strike[.grip]-strike[.rightShoulder]
+            let reach = wrist+CourtPoint3D(0.40*trunk.x,0.13,0.40*trunk.z)
+            let span = simd_length(reach)
+            let u = min(1,max(0,Float(abs(index-impact)-3)/20))
+            transfer = reach*(min(0.168,max(0,span-0.54))*(1-u*u*(3-2*u))/max(0.001,span))
+          }
+        }
         if impact == index {
           // A foot may land on the very next tick. Ease the free ankle
           // into that plant without moving the hitting hand or the ball.
           var contact = center
+          contact.reachTransfer = transfer
           fitFootwork(&contact,at:index,for:key)
           return contact
         }
@@ -420,6 +504,7 @@ struct PointReplay {
       }
       // Keep recorded facial, cloth and foot controls on their original clock.
       var result = center
+      result.reachTransfer = transfer
       for joint in BodyJoint.allCases { result[joint] = pose[joint] }
       if overheadArc != .zero {
         let hand = result.racketHand
@@ -434,6 +519,7 @@ struct PointReplay {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
         result[shoe] = center[shoe]
       }
+      clearCrossover(&result,at:index,contactDistance:contactDistance,for:key)
       fitFootwork(&result,at:index,for:key)
       return result
     }
