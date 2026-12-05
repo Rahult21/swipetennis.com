@@ -107,7 +107,15 @@ struct AvatarBotProfile: Equatable, Codable {
     seed(.man, .hard, 7.6, run: 1.09, reaction: 0.89, error: 0.72, pace: 1.05, risk: 0.96),
     seed(.nico, .hard, 7.9, run: 1.09, reaction: 0.86, error: 0.76, pace: 1.07, risk: 1.04),
     seed(.finn, .hard, 8.2, run: 1.11, reaction: 0.81, error: 0.77, pace: 1.10, risk: 1.14),
-    seed(.raul, .hard, 8.5, run: 1.12, reaction: 0.76, error: 0.72, pace: 1.11, risk: 1.17)
+    seed(.raul, .hard, 8.5, run: 1.12, reaction: 0.76, error: 0.72, pace: 1.11, risk: 1.17),
+    seed(.woman, .easy, 3.0, run: 1.00, reaction: 1.00, error: 1.18, pace: 0.95, risk: 0.86),
+    seed(.sylvie, .easy, 3.3, run: 1.02, reaction: 0.97, error: 1.16, pace: 0.95, risk: 0.91),
+    seed(.mara, .easy, 3.6, run: 1.04, reaction: 0.94, error: 1.13, pace: 0.97, risk: 0.94),
+    seed(.bea, .easy, 3.9, run: 1.05, reaction: 0.91, error: 1.10, pace: 0.98, risk: 0.94),
+    seed(.zuri, .medium, 5.0, run: 1.04, reaction: 1.00, error: 0.99, pace: 0.98, risk: 0.86),
+    seed(.etta, .medium, 5.4, run: 1.01, reaction: 0.96, error: 0.88, pace: 1.00, risk: 0.94),
+    seed(.faye, .medium, 5.8, run: 1.02, reaction: 0.92, error: 0.93, pace: 1.04, risk: 1.02),
+    seed(.lina, .medium, 6.3, run: 1.04, reaction: 0.88, error: 0.89, pace: 1.04, risk: 1.05)
   ]
 
   static func profiles(using live: [Self]) -> [Self] {

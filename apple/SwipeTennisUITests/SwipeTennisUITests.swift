@@ -1850,6 +1850,29 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.buttons["coinHeads"].waitForExistence(timeout: 20))
   }
 
+  func testRatedWomensOpponentFollowsSelectedTier() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "empty"
+    app.launchArguments += ["-athleteModel", "Sara"]
+    launchReady(app)
+    app.buttons["matchdayQuickMatch"].tap()
+
+    let selected = app.descendants(matching: .any)["matchOpponent"].firstMatch
+    XCTAssertTrue(selected.waitForExistence(timeout: 10))
+    XCTAssertEqual(selected.value as? String, "Asha")
+    XCTAssertTrue(app.descendants(matching: .any)["matchOpponentSTR"].firstMatch.exists)
+
+    app.buttons["matchDifficulty"].tap()
+    app.buttons["Medium"].tap()
+    app.buttons["matchAvatar"].tap()
+    XCTAssertFalse(app.buttons["Asha"].exists)
+    app.buttons["Etta"].tap()
+    XCTAssertEqual(selected.value as? String, "Etta")
+    app.buttons["startConfiguredMatch"].tap()
+    XCTAssertTrue(app.buttons["coinHeads"].waitForExistence(timeout: 20))
+  }
+
   func testRotationAndWinningShotReplay() throws {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "empty"

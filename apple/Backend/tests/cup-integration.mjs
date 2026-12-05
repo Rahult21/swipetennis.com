@@ -188,7 +188,13 @@ try {
     assert(tier.every(bot=>bot.rating===rating && bot.capabilities.revision===1));
   }
   const named = await api('cups/avatars', null);
-  assert.equal(named.length,12);
+  assert.equal(named.length,20);
+  assert.equal(named.filter(profile=>profile.level==='easy').length,8);
+  assert.equal(named.filter(profile=>profile.level==='medium').length,8);
+  assert.deepEqual(named.find(profile=>profile.avatar==='Etta'),{
+    avatar:'Etta',level:'medium',target:5.4,rating:null,
+    capabilities:{revision:1,run:1.01,pace:1,reaction:0.96,error:0.88,risk:0.94}
+  });
   assert(named.every(profile=>profile.rating===null && profile.capabilities.revision===1));
   let namedCup = await api('cups',accounts[0],{requestID:randomUUID(),level:'hard',surface:'hard',avatarBots:true});
   namedCup = await api(`cups/${namedCup.code}/start`,accounts[0],{});

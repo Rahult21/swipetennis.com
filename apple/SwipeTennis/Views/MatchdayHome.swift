@@ -302,7 +302,9 @@ private struct MatchdayOpponentPicker: View {
   }
 
   private var candidates: [AvatarBotProfile] {
-    AvatarBotProfile.profiles(using: live).filter { $0.level.difficulty == difficulty && $0.avatar != player }
+    AvatarBotProfile.profiles(using: live).filter {
+      $0.level.difficulty == difficulty && $0.avatar.isWoman == !men && $0.avatar != player
+    }
   }
 
   private var named: AvatarBotProfile? {
@@ -320,7 +322,7 @@ private struct MatchdayOpponentPicker: View {
           Picker("Difficulty", selection: $difficulty) {
             ForEach(Difficulty.allCases, id: \.self) { Text($0.title).tag($0) }
           }.accessibilityIdentifier("matchDifficulty")
-          if men, let named {
+          if let named {
             Picker("Avatar", selection: Binding(get: { named.avatar }, set: { selected = $0 })) {
               ForEach(candidates, id: \.avatar) { Text($0.avatar.displayName).tag($0.avatar) }
             }.accessibilityIdentifier("matchAvatar")

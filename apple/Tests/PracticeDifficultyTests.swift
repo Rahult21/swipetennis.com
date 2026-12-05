@@ -4,12 +4,17 @@ import XCTest
 
 final class PracticeDifficultyTests: XCTestCase {
   func testNamedOpponentDifficultyControlsGameplayAndSurvivesSaving() throws {
-    XCTAssertEqual(Set(AvatarBotProfile.roster.map(\.avatar)), Set(AthleteModel.allCases.filter { !$0.isWoman }))
+    XCTAssertEqual(Set(AvatarBotProfile.roster.map(\.avatar).filter { !$0.isWoman }),
+                   Set(AthleteModel.allCases.filter { !$0.isWoman }))
+    let women = AvatarBotProfile.roster.filter { $0.avatar.isWoman }
+    XCTAssertEqual(Set(women.filter { $0.level == .easy }.map(\.avatar)), [.woman, .sylvie, .mara, .bea])
+    XCTAssertEqual(Set(women.filter { $0.level == .medium }.map(\.avatar)), [.zuri, .etta, .faye, .lina])
     func settings(for avatar: AthleteModel) throws -> PracticeSettings {
       let profile = try XCTUnwrap(AvatarBotProfile.roster.first { $0.avatar == avatar })
+      let player: AthleteModel = avatar.isWoman ? .man : .woman
       let match = SavedPracticeMatch.quickPlay(owner: "player", name: "Player", preferences: .init(),
-                                               player: .woman, opponent: avatar, profile: profile)
-      XCTAssertEqual(match.engine.playerModels, [.woman, avatar])
+                                               player: player, opponent: avatar, profile: profile)
+      XCTAssertEqual(match.engine.playerModels, [player, avatar])
       let data = try JSONEncoder().encode(match.engine.settings)
       return try JSONDecoder().decode(PracticeSettings.self, from: data)
     }
@@ -32,6 +37,15 @@ final class PracticeDifficultyTests: XCTestCase {
     XCTAssertGreaterThan(emil.placementChance(0.8, bot: true), paes.placementChance(0.8, bot: true))
     XCTAssertGreaterThan(raul.botErrorInterval.lowerBound, emil.botErrorInterval.upperBound)
     XCTAssertGreaterThan(raul.botDropReturnGroup ?? 0, emil.botDropReturnGroup ?? 0)
+    let asha = try settings(for: .woman)
+    let etta = try settings(for: .etta)
+    XCTAssertEqual(asha.botST, 3.0)
+    XCTAssertEqual(etta.botST, 5.4)
+    XCTAssertEqual(etta.opponentSpecialty, .serveAndVolley)
+    XCTAssertLessThan(etta.botReaction, asha.botReaction)
+    XCTAssertLessThan(etta.botErrorScale, asha.botErrorScale)
+    let lina = try settings(for: .lina)
+    XCTAssertLessThan(etta.botNetMissChance(specialistAtNet: true), lina.botNetMissChance(specialistAtNet: false))
   }
 
   private func incomingBall(

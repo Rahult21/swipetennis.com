@@ -138,6 +138,18 @@ struct PracticeSettings: Codable {
   }
   var botErrorScale: Double { clamp(botCapabilities?.error ?? 1, avatarBot == nil ? 0.65 : 0.60, 1.45) }
   var botRiskScale: Double { clamp(botCapabilities?.risk ?? 1, 0.8, 1.2) }
+  func botNetMissChance(specialistAtNet: Bool) -> Double {
+    let base = specialistAtNet ? difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
+    guard avatarBot != nil else { return clamp(base * botErrorScale, 0, 1) }
+    let cap: Double
+    switch difficulty {
+    case .easy: cap = specialistAtNet ? 0.18 : base
+    case .medium: cap = specialistAtNet ? 0.14 : base
+    case .tough: cap = specialistAtNet ? 0.055 : 0.095
+    }
+    return clamp(min(base, cap) * botErrorScale, 0, 1)
+  }
+
   var botErrorInterval: ClosedRange<Int> {
     guard avatarBot != nil else { return difficulty.errorInterval }
     switch difficulty {
@@ -1251,10 +1263,8 @@ struct PracticeEngine: Codable {
       miss = false
     } else if netAttack {
       let specialistAtNet = specialty == .serveAndVolley && p.pos.y >= ServeGeometry.serviceLine
-      let base = specialistAtNet ? settings.difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
-      let chance = bot && settings.avatarBot != nil && settings.difficulty == .tough
-        ? min(base, specialistAtNet ? 0.055 : 0.095) : base
-      miss = random() < clamp(chance * (bot ? settings.botErrorScale : 1), 0, 1)
+      let chance = bot ? settings.botNetMissChance(specialistAtNet: specialistAtNet) : NetExchange.missChance
+      miss = random() < chance
     } else if let timing {
       miss = timing.mishitChance > 0 && random() < timing.mishitChance
     } else {
