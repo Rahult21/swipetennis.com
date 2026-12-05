@@ -83,7 +83,7 @@ enum LobbyMove: CaseIterable {
   }
 
   var stillTime: Double {
-    switch self { case .autograph: 2.6; case .racketTaps: 2.4; case .interview: 2.05 }
+    switch self { case .autograph: 2.6; case .racketTaps: Double(RacketTapSequence.hits[2]); case .interview: 2.05 }
   }
 
   var accessibilityLabel: String {
@@ -169,8 +169,9 @@ private enum LobbyPose {
 
 private struct RacketTapSequence {
   // Two ground bounces followed by three airborne lifts.
-  static let hits: [Float] = [0.86, 1.60, 2.40, 3.15, 3.90]
-  private static let catchTime: Float = 4.81
+  static let hits: [Float] = [0.86, 1.60, 2.72, 3.38, 4.04]
+  private static let outsideBounce: Float = 1.94
+  private static let catchTime: Float = 4.98
   let t: Float
 
   init(_ t: Float) { self.t = t }
@@ -181,7 +182,11 @@ private struct RacketTapSequence {
   }
 
   func pose() -> AthletePose {
-    let lift = ramp(1.83,2.30)
+    // Take the hoop inside the rebound lane, then open it underneath the
+    // ball once it has risen past the rim.
+    let clear = ramp(1.65,2.01)*(1-ramp(2.29,2.58))
+    let outside = ramp(2.30,2.59)*(1-ramp(4.19,4.62))
+    let lift = ramp(2.29,2.61)
     // The downstroke passes through contact and follows through while the
     // feet, hips and shoulders stay planted.
     let downstroke = Self.hits.prefix(2).reduce(Float.zero) { height, hit in
@@ -192,17 +197,19 @@ private struct RacketTapSequence {
       height + 0.055*(ramp(hit-0.20,hit+0.05)-ramp(hit+0.05,hit+0.30))
     }
     var pose = LobbyPose.standing()
-    let hand: CourtPoint3D = [0.27,1.02+0.034*lift+0.68*downstroke+0.62*upstroke,-0.20]
+    let hand: CourtPoint3D = [0.27+0.125*outside-0.06*clear,
+                              1.02+0.034*lift+0.68*downstroke+0.62*upstroke,-0.20+0.018*clear]
     LobbyPose.reach(&pose,right:true,hand:hand)
     let holdY = 1.12-0.14*ramp(0.24,0.84)+0.13*ramp(4.29,Self.catchTime)
     LobbyPose.reach(&pose,right:false,hand:[-0.08,holdY,-0.34])
     pose.supportGrip = 0
     LobbyPose.relaxArm(&pose, weight:ramp(0.24,0.91)*(1-ramp(3.94,4.65)), sway:sin(t*2))
-    pose[.strings] = hand+[0.06,-0.13+0.095*lift+0.47*downstroke+0.38*upstroke,-0.475]
-    pose[.racketEdge] = pose[.strings]+[0.14,0.006,0.015]
+    pose[.strings] = hand+[0.06+0.10*outside-0.167*clear,-0.13+0.095*lift+0.47*downstroke+0.38*upstroke,-0.475]
+    pose[.racketEdge] = pose[.strings]+[0.14,0.006-0.061*clear,0.015]
     pose.fingerCurl = [0.29+0.15*ramp(4.52,Self.catchTime),0.80]
-    pose.gaze = [0.12,-0.26+0.24*lift]
-    pose.blink = max(0,1-abs(t-2.23)*14)
+    let rising = ramp(Self.outsideBounce,2.33)*(1-ramp(2.44,2.71))
+    pose.gaze = [0.12+0.17*rising,-0.26+0.24*lift+0.31*rising]
+    pose.blink = max(0,1-abs(t-3.01)*14)
     return pose
   }
 
@@ -219,7 +226,21 @@ private struct RacketTapSequence {
     let from = contacts[index]
     let to = next < contacts.count ? contacts[next] : held
     var ball = from+(to-from)*u
-    if index < 2 {
+    if index == 1 {
+      // Keep the outbound direction through the ground bounce. The longer,
+      // higher rebound rises outside the hoop and falls onto the top strings.
+      let radius: Float = 0.0335
+      if t < Self.outsideBounce {
+        let fall = (t-hits[index])/(Self.outsideBounce-hits[index])
+        ball.y = from.y+(radius-from.y)*fall*(0.86+0.14*fall)
+      } else {
+        let rise = (t-Self.outsideBounce)/(end-Self.outsideBounce)
+        let apex = max(from.y,to.y)+0.37
+        let start = sqrt(apex-radius)
+        let remaining = start-(start+sqrt(apex-to.y))*rise
+        ball.y = apex-remaining*remaining
+      }
+    } else if index == 0 {
       // The bounce reaches the court between two fixed string contacts.
       let radius: Float = 0.0335
       let distance = u < 0.5 ? u : 1-u
