@@ -71,7 +71,7 @@ struct AthleteKit {
   static func dressed(_ model: AthleteModel, _ look: AvatarWardrobe, face: CustomFaceAsset? = nil) -> Self {
     Self(shoe:look.shoe,racket:look.racket,outfit:look.outfit,customFace:face,accessories:look.accessories,
          bottomColor:look.bottoms,wristband:look.wristband,preferredSkort:look.skort,skinTone:look.skinTone,
-         model:model,shirt:look.shirt,color:look.color,prop:look.headwear)
+         model:model,shirt:model == .raul ? .crew : look.shirt,color:look.color,prop:look.headwear)
   }
 
   @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil,
@@ -128,7 +128,7 @@ struct LockerRoom: View {
   }
   private var fixedCut: Bool { base == .sara || base == .raul }
   private var previewLabel: String {
-    "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(look.shirt.rawValue), "
+    "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
     + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
   }

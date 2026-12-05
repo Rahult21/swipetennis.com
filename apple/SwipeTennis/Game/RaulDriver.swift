@@ -65,11 +65,6 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             let part = label.split(separator:"_").first.map(String.init) ?? label
-            if kit.shirt == .sleeveless, part == "Sleeves" || part == "Cuffs" {
-              AnatomicalAthlete.hide(&base)
-              component.materials[slot] = base
-              continue
-            }
             if part == "Wristbands", kit.accessories.terryWristbands {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue
@@ -79,6 +74,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             if part == "Jersey" || part == "Sleeves" {
+              // The original sculpt relies on the sleeves for shoulder coverage.
               component.materials[slot] = AnatomicalAthlete.wovenCourtFabric(base,tiling:7.5,relief:0.52,roughness:0.76)
               continue
             }
