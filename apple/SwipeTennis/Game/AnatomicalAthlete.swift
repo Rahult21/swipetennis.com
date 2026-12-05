@@ -1248,8 +1248,9 @@ import UIKit
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
       var targetPalm = p[right ? .grip : .leftHand] + (hitting ? .zero : gripCorrection*p.supportGrip)
-      let armWalk = max(p.walkWeight*(right && handshake ? 1-p.greetingReach : 1), hitting ? 0 : p.relaxedFreeArm)
-      if armWalk > 0 {
+      let relaxedArm = hitting ? p.relaxedRacketArm : p.relaxedFreeArm
+      let directionWeight = max(p.walkWeight*(right && handshake ? 1-p.greetingReach : 1), relaxedArm)
+      if directionWeight > 0 {
         // Retarget the directions of a relaxed arm to this player's lengths.
         // A short marker chain forces a longer fitted arm to fold at the elbow.
         let capturedSocket = p[right ? .rightShoulder : .leftShoulder]
@@ -1257,8 +1258,8 @@ import UIKit
         let lowerDirection = simd_normalize(targetPalm-capturedElbow)
         let walkElbow = s+upperDirection*arms[index].upper
         let walkPalm = walkElbow+lowerDirection*(arms[index].lower+simd_distance(anchor(hand),anchor(palmJoint)))
-        elbowGuide += (walkElbow-elbowGuide)*armWalk
-        targetPalm += (walkPalm-targetPalm)*armWalk
+        elbowGuide += (walkElbow-elbowGuide)*directionWeight
+        targetPalm += (walkPalm-targetPalm)*directionWeight
       }
       if !hitting && fistAccent > 0 {
         // Draw the free fist toward the collarbone as the elbow settles
@@ -1277,7 +1278,7 @@ import UIKit
         let palmDirection = simd_normalize(palm-elbowGuide)
         let restHand = simd_normalize(anchor(palmJoint)-anchor(hand))
         let natural = simd_quatf(from:chest.act(restHand),to:palmDirection)*chest
-        let attachment: Float = handshake ? (right ? 0 : 1) : hitting ? 1 : p.supportGrip
+        let attachment: Float = handshake ? (right ? 0 : 1) : hitting ? 1-relaxedArm : p.supportGrip
         func orientHand(elbow: SIMD3<Float>) -> simd_quatf {
           let alongArm = simd_normalize(palm-elbow)
           let open = simd_quatf(from:natural.act(restHand),to:alongArm)*natural

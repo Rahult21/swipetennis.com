@@ -23,6 +23,7 @@ struct AthletePose {
   var plantedFoot: Int?
   var greetingReach: Float = 0
   var relaxedFreeArm: Float = 0
+  var relaxedRacketArm: Float = 0
   var walkWeight: Float = 0
   var walking: Bool { walkWeight > 0.5 }
   var sampleTime: Double?
@@ -131,6 +132,7 @@ struct AthletePose {
     result.contactWeight += (other.contactWeight-contactWeight)*fraction
     result.greetingReach += (other.greetingReach-greetingReach)*fraction
     result.relaxedFreeArm += (other.relaxedFreeArm-result.relaxedFreeArm)*fraction
+    result.relaxedRacketArm += (other.relaxedRacketArm-result.relaxedRacketArm)*fraction
     result.walkWeight += (other.walkWeight-walkWeight)*fraction
     if let a = sampleTime, let b = other.sampleTime { result.sampleTime = a+(b-a)*Double(fraction) }
     result.serviceArmWeight += (other.serviceArmWeight-serviceArmWeight)*fraction
