@@ -15,23 +15,19 @@ struct HistoryView: View {
       let ownScore, otherScore: Int
       let won: Bool
     }
+    struct CoachabilityBests: Decodable {
+      let highestPoint, highestMatch: Int?
+    }
     let matches: [RankedMatch]
-    let coachability: CoachJournalStats
+    let coachability: CoachabilityBests
   }
 
-  private struct Entry: Identifiable {
-    let id: String
-    let date: Date
-    let opponent, score, kind: String
-    let won: Bool
-    var change: Double?
-    var manual: TennisMatch?
-  }
+  private typealias Entry = MatchJournal.Entry
 
   private var entries: [Entry] {
     let personal = (store.data.practiceHistory ?? []).map { match in
       Entry(id:"practice:"+match.id.uuidString, date:match.playedAt, opponent:match.opponent,
-        score:match.score, kind:match.kind, won:match.won)
+        score:match.score, kind:match.kind, won:match.won, coaching:match.coaching)
     }
     let manual = store.data.history.compactMap { match -> Entry? in
       guard match.players.count == 2, let winner = match.winner else { return nil }
@@ -62,36 +58,32 @@ struct HistoryView: View {
         }
       }
     }
-    return result.sorted { $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id }
+    return result
   }
 
-  private var coaching: CoachJournalStats {
+  private var coachingBests: OnlineJournal.CoachabilityBests {
     let local = (store.data.practiceHistory ?? []).compactMap(\.coaching)
-      .reduce(into: CoachJournalStats(points: [])) { $0.include($1) }
-    guard var synced = online?.coachability, synced.highestPoint != nil else { return local }
-    // The same practice points can arrive from this device and the account.
-    // Compare personal bests, but use the account's rule counts when available.
-    synced.highestPoint = [synced.highestPoint, local.highestPoint].compactMap { $0 }.max()
-    synced.highestMatch = [synced.highestMatch, local.highestMatch].compactMap { $0 }.max()
-    if synced.rules.isEmpty { synced.rules = local.rules }
-    return synced
+    return .init(
+      highestPoint: (local.compactMap(\.highestPoint) + [online?.coachability.highestPoint].compactMap { $0 }).max(),
+      highestMatch: (local.compactMap(\.highestMatch) + [online?.coachability.highestMatch].compactMap { $0 }).max())
   }
 
   var body: some View {
-    let stats = coaching
-    let matches = entries
+    let journal = MatchJournal(entries: entries)
+    let stats = journal.coaching
+    let bests = coachingBests
     CourtMenu(.list) {
       Section("Swipe Tennis Ranking") {
         STRankingSummary(rating: account.identity?.stRating ?? STRating())
         if !account.isSignedIn { Text("Sign in from Profile to save your ranked results.").font(.caption) }
       }
       Section("Coachability bests") {
-        LabeledContent("Highest points in a point", value: cp(stats.highestPoint))
-        LabeledContent("Highest points in a match", value: cp(stats.highestMatch))
+        LabeledContent("Highest points in a point", value: cp(bests.highestPoint))
+        LabeledContent("Highest points in a match", value: cp(bests.highestMatch))
         CourtMenuLink("Coachability leaderboard") { CoachLeaderboardView() }
       }
       Section {
-        if stats.rules.isEmpty { Text("Play practice points to see which habits are strongest.").foregroundStyle(.secondary) }
+        if stats.rules.isEmpty { Text("Complete a coached practice match to see your percentages.").foregroundStyle(.secondary) }
         ForEach(stats.strongestFirst) { result in
           VStack(alignment: .leading, spacing: 4) {
             LabeledContent(result.rule.title, value: result.rate.formatted(.percent.precision(.fractionLength(0))))
@@ -100,11 +92,11 @@ struct HistoryView: View {
           }
         }
       } header: { Text("Strengths and areas to improve") }
-      footer: { if !stats.rules.isEmpty { Text("Ordered by how often you followed each rule.") } }
+      footer: { if !stats.rules.isEmpty { Text("Based on coaching opportunities in your last \(MatchJournal.limit) matches.") } }
 
       Section("Match history") {
-        if matches.isEmpty { Text("Completed matches will appear here.").foregroundStyle(.secondary) }
-        ForEach(matches) { entry in
+        if journal.entries.isEmpty { Text("Completed matches will appear here.").foregroundStyle(.secondary) }
+        ForEach(journal.entries) { entry in
           if let match = entry.manual {
             CourtMenuLink { ReportView(match: match) } label: { row(entry) }
           } else { row(entry) }

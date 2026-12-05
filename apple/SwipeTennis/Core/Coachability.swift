@@ -100,6 +100,33 @@ struct CoachJournalStats: Codable {
     }
   }
 }
+
+struct MatchJournal {
+  static let limit = 30
+
+  struct Entry: Identifiable {
+    let id: String
+    let date: Date
+    let opponent, score, kind: String
+    let won: Bool
+    var change: Double?
+    var manual: TennisMatch?
+    var coaching: CoachJournalStats?
+  }
+
+  let entries: [Entry]
+
+  init(entries: [Entry]) {
+    self.entries = Array(entries.sorted {
+      $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id
+    }.prefix(Self.limit))
+  }
+
+  var coaching: CoachJournalStats {
+    entries.compactMap(\.coaching).reduce(into: CoachJournalStats(points: [])) { $0.include($1) }
+  }
+}
+
 struct CoachReceiving: Codable {
   let opportunity: Int
   let shortBall: Bool

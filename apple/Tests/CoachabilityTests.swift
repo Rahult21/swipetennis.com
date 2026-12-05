@@ -2,6 +2,33 @@ import XCTest
 @testable import TennisCore
 
 final class CoachabilityTests: XCTestCase {
+  func testJournalUsesNewestThirtyMatchesForHistoryAndRuleRates() throws {
+    var passed = CoachJournalStats(points: [])
+    passed.rules = [.init(rule: .deepCenterLob, followed: 3)]
+    var missed = CoachJournalStats(points: [])
+    missed.rules = [.init(rule: .deepCenterLob, missed: 1)]
+    var old = CoachJournalStats(points: [])
+    old.rules = [.init(rule: .deepCenterLob, missed: 20), .init(rule: .firstServeBody, followed: 1)]
+
+    let entries = (0...31).map { index in
+      MatchJournal.Entry(id: String(index), date: Date(timeIntervalSince1970: Double(index)),
+        opponent: "Opponent", score: "7–2", kind: index > 3 ? "Ranked" : "Practice", won: true,
+        coaching: [0: old, 1: old, 2: passed, 3: missed][index])
+    }
+    let journal = MatchJournal(entries: entries)
+
+    XCTAssertEqual(journal.entries.map(\.id), (2...31).reversed().map { String($0) })
+    let rules = journal.coaching.rules
+    XCTAssertEqual(rules.map(\.rule), [.deepCenterLob])
+    let result = try XCTUnwrap(rules.first)
+    XCTAssertEqual(result.rate, 0.75)
+    XCTAssertEqual(result.total, 4)
+
+    let shortHistory = MatchJournal(entries: Array(entries.suffix(2)))
+    XCTAssertEqual(shortHistory.entries.map(\.id), ["31", "30"])
+    XCTAssertTrue(shortHistory.coaching.rules.isEmpty)
+  }
+
   private func incoming(at point: Vec, serve: Int? = nil, difficulty: Difficulty = .easy,
     training: Bool = false) -> PracticeEngine {
     var engine = PracticeEngine(settings: .init(difficulty: difficulty, allCourtTraining: training))
