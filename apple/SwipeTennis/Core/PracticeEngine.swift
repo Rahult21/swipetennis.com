@@ -756,8 +756,18 @@ struct PracticeEngine: Codable {
     let from = players[side].pos
     if fault == nil { players[side].lastHittingPosition = from }
     // The next flight leaves the exact 3D point reached by the incoming ball on this tick.
-    let impact = serve ? serviceImpact(at: from, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
-      : flight.flatMap { $0.hitter != side ? $0.worldBall(at: $0.progress) : nil } ?? from.world(height: 0.93)
+    let impact: CourtPoint3D
+    if serve {
+      impact = serviceImpact(at:from,side:side,explosive:queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
+    } else if let incoming = flight, incoming.hitter != side {
+      impact = incoming.worldBall(at:incoming.progress)
+    } else if stroke == .overhead, athleteModel(side) == .sara || athleteModel(side) == .raul {
+      // A standalone smash has no incoming lob. Start above the hitting
+      // shoulder instead of forcing the racket through the waist.
+      impact = serviceImpact(at:from,side:side,explosive:false,leftHanded:athleteModel(side).leftHanded)
+    } else {
+      impact = from.world(height:0.93)
+    }
     let origin = impact.courtPosition
     var landing = aim
     if fault == "wide" { landing.x = aim.x < 4.115 ? -0.5 : 8.73 }

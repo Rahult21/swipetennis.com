@@ -596,3 +596,76 @@ final class PointReplayTests: XCTestCase {
     XCTAssertFalse(CourtPerformance(game: game).replay.canPlay)
   }
 }
+
+extension PointReplayTests {
+  func testSaraRaulTiebreakKeepsStrikeFramesAndSmoothsRecovery() throws {
+    var game = PracticeEngine(settings:.init(allCourtTraining:false,scoring:.tiebreak))
+    game.playerModels = [.sara,.raul]
+    var seed: UInt64 = 98
+    func random() -> Double {
+      seed = seed &* 6364136223846793005 &+ 1
+      return Double(seed >> 32)/4294967296
+    }
+    var maxHead: Float = 0, maxHand: Float = 0
+    var hitters = Set<Int>()
+    for _ in 0..<25 where game.phase != .finished {
+      game.start(random:random)
+      var motion = CourtPerformance(game:game)
+      for _ in 0..<7200 {
+        guard game.needsSimulation else { break }
+        if game.phase == .serving && game.humanServing {
+          game.requestServe(game.scoring.server)
+          game.swingAtTestToss(game.scoring.server)
+        }
+        game.step(tick,random:random)
+        motion.update(game:game,dt:tick)
+      }
+      let clip = motion.replay
+      for strike in clip.strikes {
+        hitters.insert(strike.hitter)
+        let frame = try XCTUnwrap(clip.frame(at:strike.time))
+        let hitter = strike.hitter == 0 ? frame.near : frame.far
+        XCTAssertLessThan(simd_distance(hitter[.strings],strike.point),0.0001)
+      }
+      var previous: RallyFrame?
+      for (i,raw) in clip.frames.enumerated() {
+        let frame = try XCTUnwrap(clip.frame(at:Double(i)*tick))
+        defer { previous = frame }
+        XCTAssertLessThan(simd_distance(frame.ball,raw.ball),0.0001)
+        guard let previous, let now = frame.near.sampleTime, let then = previous.near.sampleTime,
+              now-then < tick*1.1 else { continue } // Skip the cut between service attempts.
+        for (a,b,source) in [(previous.near,frame.near,raw.near),(previous.far,frame.far,raw.far)] {
+          maxHead = max(maxHead,simd_distance(a[.head],b[.head]))
+          maxHand = max(maxHand,simd_distance(a[a.racketHand],b[b.racketHand]))
+          XCTAssertEqual(simd_distance(b[b.racketHand],b[.strings]),0.49,accuracy:0.001)
+          if let foot = source.plantedFoot {
+            let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
+            XCTAssertLessThan(simd_distance(b[shoe],source[shoe]),0.0001)
+          }
+        }
+      }
+    }
+    XCTAssertEqual(game.phase,.finished)
+    XCTAssertEqual(hitters,[0,1])
+    XCTAssertLessThan(maxHead,0.10)
+    XCTAssertLessThan(maxHand,0.19)
+  }
+}
+
+extension PointReplayTests {
+  func testStandaloneSmashRestoresAboveShoulderOnBothEnds() throws {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init())
+      game.playerModels = [.sara,.raul]
+      game.phase = .live
+      game.players[side].pos = Vec(x:3.9,y:PracticeEngine.net + (side == 0 ? 1.8 : -1.8))
+      game.launch(side,aim:Vec(x:7.3,y:side == 0 ? 3.6 : 20),kind:.line,stroke:.overhead)
+      let replay = PointReplay.restoredFlight(from:game)
+      let frame = try XCTUnwrap(replay.frame(at:0))
+      let pose = side == 0 ? frame.near : frame.far
+      XCTAssertGreaterThan(frame.ball.y,pose[.head].y+0.30)
+      XCTAssertGreaterThan(pose[pose.racketHand].y,pose[.rightShoulder].y)
+      XCTAssertLessThan(simd_distance(pose[.strings],frame.ball),0.0001)
+    }
+  }
+}

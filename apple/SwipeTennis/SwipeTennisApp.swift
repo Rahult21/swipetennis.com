@@ -75,6 +75,7 @@ import SwiftUI
         game.end(1,reason:"Unreturned ball.",tip:"")
         game.pointResolution = PointResolution(impact:nil,reaction:PointReaction(affirmation:TennisAffirmation.all[0]))
       } else if fixture == "insideWinner" {
+        game.playerModels = [.sara,.raul]
         game.phase = .live
         game.players[0].pos = Vec(x:3.9,y:PracticeEngine.net+1.8)
         game.launch(0,aim:Vec(x:7.3,y:3.6),kind:.line,stroke:.overhead)

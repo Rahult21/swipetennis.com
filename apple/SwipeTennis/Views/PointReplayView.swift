@@ -119,13 +119,15 @@ private struct ReplayPlayback: View {
   private var viewport: some View {
     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: anchor == nil)) { _ in
       let elapsed = cursor
+      let highContact = isSmash && angle == .stroke && !review.automatic
       let reacting = review.automatic && elapsed < broadcast.reactionDuration
       let time = sourceTime(elapsed)
       ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
         playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
-        .overlay(alignment: .top) {
-          PointScoreboard(score:review.score, names:review.names, round:review.round).padding(8)
+        .overlay(alignment: highContact ? .bottomTrailing : .top) {
+          PointScoreboard(score:review.score, names:review.names, round:review.round)
+            .scaleEffect(highContact ? 0.8 : 1,anchor:.bottomTrailing).padding(8)
         }
         .overlay(alignment: .bottom) {
           if !sound, let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {

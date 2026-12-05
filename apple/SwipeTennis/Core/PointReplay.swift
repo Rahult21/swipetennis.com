@@ -211,7 +211,66 @@ struct PointReplay {
   func frame(at seconds: Double) -> RallyFrame? {
     if let start = ceremonyStart, seconds >= start, let handshake { return handshake.frame(at: seconds - start) }
     guard let (left,right,t) = samples(at:seconds) else { return nil }
-    return left == right ? frames[left] : frames[left].blended(to:frames[right],by:t)
+    let start = playbackFrame(left)
+    return left == right ? start : start.blended(to:playbackFrame(right),by:t)
+  }
+
+  // Replay can look ahead without adding input latency. Average matched pairs
+  // around the sample so a fast, steady swing keeps its timing. Clamp each
+  // side of the window at impact and never borrow a pose across a service cut.
+  private func playbackFrame(_ index: Int) -> RallyFrame {
+    let frame = frames[index]
+    guard let models = playerModels, models.contains(.sara) || models.contains(.raul) else { return frame }
+    func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
+      let center = frame[keyPath:key]
+      guard models[side] == .sara || models[side] == .raul,
+            center.walkWeight == 0, center.diveWeight == 0 else { return center }
+      // The contact weight peaks for several ticks. Anchor only the
+      // recorded strike, tapering toward it on either side of the swing.
+      let swingTicks = 7 // 58 ms on either side of impact at 120 Hz
+      let impact = strikes.first { $0.hitter == side && abs($0.time/Self.tick-Double(index)) < Double(swingTicks) }
+        .map { Int(($0.time/Self.tick).rounded()) }
+      if impact == index { return center }
+      var anchor = index
+      if let impact {
+        let end = impact + (impact < index ? swingTicks : -swingTicks)
+        guard frames.indices.contains(end), frames.indices.contains(impact),
+              !cuts.contains(where: { $0 > min(end,impact) && $0 <= max(end,impact) }),
+              (min(end,impact)...max(end,impact)).allSatisfy({ i in
+                let sample = frames[i][keyPath:key]
+                return sample.diveWeight == 0 && sample.walkWeight == 0
+              }) else { return center }
+        anchor = end
+      }
+      var low = anchor, high = anchor
+      var pose = frames[anchor][keyPath:key]
+      guard pose.walkWeight == 0, pose.diveWeight == 0 else { return center }
+      var total: Float = 4
+      for offset in 1...3 {
+        if low > 0, !cuts.contains(low) { low -= 1 }
+        if high+1 < frames.count, !cuts.contains(high+1) { high += 1 }
+        if low == high { return center }
+        let a = frames[low][keyPath:key], b = frames[high][keyPath:key]
+        guard max(a.walkWeight,b.walkWeight,a.diveWeight,b.diveWeight) == 0 else { return center }
+        let weight = Float(4-offset)*2
+        total += weight
+        pose = pose.blended(to:a.blended(to:b,by:0.5),by:weight/total)
+      }
+      if let impact {
+        let t = Float(abs(index-impact))/Float(swingTicks)
+        pose = frames[impact][keyPath:key].blended(to:pose,by:t)
+      }
+      // Keep recorded facial, cloth and foot controls on their original clock.
+      var result = center
+      for joint in BodyJoint.allCases { result[joint] = pose[joint] }
+      if let foot = center.plantedFoot {
+        let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
+        result[shoe] = center[shoe]
+      }
+      return result
+    }
+    return RallyFrame(near:filtered(0,\.near),far:filtered(1,\.far),ball:frame.ball,
+                      bounce:frame.bounce,ballRotation:frame.ballRotation)
   }
 
   func ball(at seconds: Double) -> CourtPoint3D? {
