@@ -110,7 +110,10 @@ extension AthleteModel {
     let cheek = falloff(p.y,at:1.712,radius:0.047)*falloff(abs(p.x),at:0.047,radius:0.037)
     let brow = falloff(p.y,at:1.748,radius:0.032)*falloff(abs(p.x),at:0.038,radius:0.036)
     let plane = falloff(p.z,at:0.087,radius:0.075)
-    return p+[p.x*0.045*cheek*plane,0,(0.0048*cheek+0.0027*brow)*plane]
+    // Ease the cheek ridge into the eye socket so side light does not
+    // produce a hard band across the lower orbital area.
+    let lowerOrbit = falloff(p.y,at:1.684,radius:0.028)*falloff(abs(p.x),at:0.042,radius:0.040)
+    return p+[p.x*0.045*cheek*plane,0,(0.0048*cheek+0.0027*brow-0.0058*lowerOrbit)*plane]
   }
 
   private static func hair(_ p: CourtPoint3D, sara: Bool) -> CourtPoint3D {

@@ -91,6 +91,17 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
     half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+    // Restore broad skin tone from the adjacent cheek while retaining the
+    // atlas's fine detail. Keep the lower lash line outside the correction.
+    if (eye.y > 22.0f && eye.y < 124.0f && abs(eye.x) < 92.0f) {
+        const half underEye = portraitZone(eye,float2(0,64),float2(92,62))
+                            * half(smoothstep(22.0f,41.0f,eye.y));
+        const auto color = parameters.textures().base_color();
+        const half3 local = color.sample(linearAtlas,pixel/size,level(3.0f)).rgb;
+        const half3 cheek = color.sample(linearAtlas,(pixel+float2(0,42))/size,level(3.0f)).rgb;
+        const half lift = clamp(dot(cheek-local,half3(0.2126h,0.7152h,0.0722h)),0.0h,0.19h);
+        pigment += underEye*(0.76h*lift*half3(1.28h,0.97h,0.80h)+half3(0.023h,0.032h,0.035h));
+    }
     // Let shade fall from the jaw onto the upper throat and gather
     // softly along the collar, without painting a line across the chin.
     half light = 1.0h;
