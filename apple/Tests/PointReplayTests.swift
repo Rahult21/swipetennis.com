@@ -768,6 +768,42 @@ extension PointReplayTests {
     XCTAssertGreaterThan(abs(strike[.leftShoe].x-strike[.rightShoe].x),0.30)
   }
 
+  func testSaraPassesTheThroatWithoutAOneTickRegrip() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10087,through:9)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(7).first)
+    let crossing = hit.time+916.0/240
+    let raw = try XCTUnwrap(clip.frames.dropFirst(Int((crossing/tick).rounded())).first)
+    XCTAssertGreaterThan(raw.near.supportGrip,0.99)
+    let at = try XCTUnwrap(clip.frame(at:crossing))
+    XCTAssertEqual(at.near.supportGrip,0,accuracy:0.001)
+    XCTAssertLessThan(simd_distance(at.ball,raw.ball),0.0001)
+    var previous = try XCTUnwrap(clip.frame(at:crossing-0.1)).near
+    for offset in -23...24 {
+      let sample = try XCTUnwrap(clip.frame(at:crossing+Double(offset)/240)).near
+      XCTAssertLessThan(simd_distance(previous[.leftHand],sample[.leftHand]),0.045)
+      previous = sample
+    }
+  }
+
+  func testSaraVolleyRecoveryKeepsContactAndReplaysInEitherDirection() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10063,through:4)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(9).first)
+    let contact = try XCTUnwrap(clip.frame(at:hit.time))
+    let recorded = clip.frames[Int((hit.time/tick).rounded())]
+    XCTAssertEqual(contact.near[.leftHand],recorded.near[.leftHand])
+    XCTAssertLessThan(simd_distance(contact.near[.strings],hit.point),0.0001)
+    let frames = try (0...144).map { try XCTUnwrap(clip.frame(at:hit.time+Double($0)/240)) }
+    for step in [8,5,4,3,2,1] {
+      for i in stride(from:144,through:0,by:-step) {
+        let frame = try XCTUnwrap(clip.frame(at:hit.time+Double(i)/240))
+        XCTAssertEqual(frame.near[.leftHand],frames[i].near[.leftHand])
+        XCTAssertEqual(frame.near[.leftElbow],frames[i].near[.leftElbow])
+        XCTAssertEqual(frame.far[.grip],frames[i].far[.grip])
+        XCTAssertEqual(frame.ball,frames[i].ball)
+      }
+    }
+  }
+
   func testSaraApproachLanesKeepThePushFootPlantedOnEitherEnd() {
     for sign: Float in [-1,1] {
       for speed: Float in [2.4,5.2] {

@@ -728,7 +728,11 @@ struct AthleteMotion {
       // A shoulder-high ball uses the available reach vertically.
       // Do not brake a full stride behind that shorter interception.
       let allowance = 1-ramp(target.y,1.25,1.96)
-      let behind = min(0.38,max(0,0.70+travel-gap))*allowance
+      // A high reflex ball can still overtake a closing player.
+      // Brake only when her projected stride would carry her past
+      // the ball. Keep the small vertical reach on normal high volleys.
+      let overrun = min(0.32,max(0,0.15+travel-gap))
+      let behind = max(overrun,min(0.38,max(0,0.70+travel-gap))*allowance)
       wantedOffset = -forward*(behind*ramp(-Float(arrival),-0.45,-0.115))
     } else if swing.style == .groundstroke || swing.style == .lob || slice,
               player.netEffort == nil, game.flight?.rallyDive == nil, let target, let arrival, activePower == nil {

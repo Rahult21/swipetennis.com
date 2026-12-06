@@ -913,7 +913,9 @@ import UIKit
         // pleats cannot spike out while the rest of the hem stays flat.
         let left = fitted[(i+count-1)%count].offset
         let right = fitted[(i+1)%count].offset
-        let spread: Float = playingSara ? 0.55+0.10*rise : 0.36
+        // Keep clearance over the knee without carrying the full
+        // displacement into adjacent loose panels at the front hem.
+        let spread: Float = playingSara ? 0.55+rise*(0.10-0.13*q*q) : 0.36
         var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
         if rise > 0 {
           // Lift the fabric between the waist and the hem, with the most
@@ -1226,7 +1228,7 @@ import UIKit
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
         let warmth = max(0,(eye == .eyeL ? smile.x : smile.y)-0.32)
-        let aperture = max(0.012, (1 - p.blink) * (1.14 - 0.12*p.focus - 0.18*warmth))
+        let aperture = max(0.002, (1 - p.blink) * (1.14 - 0.12*p.focus - 0.18*warmth))
         let slide = max(-0.0014, min(0.0014, eyeYaw * 0.0075 - 0.00016))
         let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
@@ -1243,7 +1245,7 @@ import UIKit
           // The eye patch sits 14 mm below its joint in the bind mesh.
           // Scale around the lash line to avoid sliding up into the socket.
           local.y -= (1.17-aperture)*0.0143*modelScale
-          local.z += pow(p.blink,4)*0.002*modelScale
+          local.z += pow(p.blink,4)*0.003*modelScale
           if joint == eye {
             local += SIMD3(slide, eyePitch * 0.0036 * aperture, depth - 0.00015) * modelScale
           }
@@ -1310,7 +1312,7 @@ import UIKit
     // The elbow can sit outside the shirt while the upper arm still cuts
     // across the chest. Test the links as well as the hinge, then rotate the
     // bent elbow about the shoulder–wrist line. Both bone lengths stay fixed.
-    func clearElbow(_ elbow: SIMD3<Float>, socket: SIMD3<Float>, wrist: SIMD3<Float>, right: Bool) -> SIMD3<Float> {
+    func clearElbow(_ elbow: SIMD3<Float>, socket: SIMD3<Float>, wrist: SIMD3<Float>, right: Bool, freeSara: Bool) -> SIMD3<Float> {
       let sign: Float = right ? 1 : -1
       if min(simd_dot(elbow-shoulder,lateral)*sign,simd_dot(wrist-shoulder,lateral)*sign) > 0.20 { return elbow }
       func clearance(_ point: SIMD3<Float>) -> Float {
@@ -1328,7 +1330,10 @@ import UIKit
         return x*x+front*front
       }
       func pathMargin(_ e: SIMD3<Float>) -> Float {
-        min(clearance(socket+(e-socket)*0.37),clearance(socket+(e-socket)*0.72),
+        // Sara's fitted socket is inside the padded shirt boundary.
+        // Test the distal arm without forcing the fixed socket outside.
+        if freeSara { return min(clearance(e),clearance((e+wrist)*0.5)) }
+        return min(clearance(socket+(e-socket)*0.37),clearance(socket+(e-socket)*0.72),
             clearance(e),clearance((e+wrist)*0.5))
       }
       let initial = pathMargin(elbow)
@@ -1428,6 +1433,33 @@ import UIKit
         targetPalm += (0.095*inward - 0.13*up + 0.045*ahead)*fistAccent
         elbowGuide += (0.080*inward - 0.10*up)*fistAccent
       }
+      let freeSara = fittedMatch && hairStyle == .sara && !hitting
+        && p.serviceArmWeight == 0 && p.diveWeight == 0 && p.floorBrace == 0
+        && relaxedArm == 0 && fistAccent == 0
+      if freeSara {
+        // Returning from a wide volley, the straight path to the throat
+        // can pass through the fitted shoulder. Round that corner in chest
+        // space before solving either joint. Leave task contacts anchored.
+        let fold = min(1,max(0,(0.43-simd_distance(s,targetPalm))/0.35))
+        let free = 1-max(p.supportGrip,p.contactWeight)
+        let pocket = s+ahead*0.215-up*0.085+lateral*(right ? 0.075 : -0.075)
+        targetPalm += (pocket-targetPalm)*(fold*fold*(3-2*fold)*free)
+        // The captured elbow belongs to a higher shoulder. Use a downward,
+        // outward bend plane through the fold, including during a regrip.
+        // Bring the elbow around the front of the ribs as the hand
+        // crosses the body. An inward bend here would cut the shirt.
+        let inward = simd_dot(targetPalm-s,lateral)*(right ? -1 : 1)
+        let across = min(1,max(0,(inward-0.10)/0.28))
+        let wrap = across*across*(3-2*across)
+        // Keep the bend behind the hand while it is out to the side.
+        // Otherwise both routes around the ribs can be equally short.
+        let open = min(1,max(0,(-inward-0.04)/0.20))
+        let depth = 1.75*wrap-0.30-0.69*open*open*(3-2*open)
+        let pole = lateral*(right ? 0.82 : -0.82)-up*0.95+ahead*depth
+        let t = min(1,max(0,(0.66-simd_distance(s,targetPalm))/0.18))
+        let weight = max(wrap,t*t*(3-2*t))
+        elbowGuide += (s+pole*arms[index].upper-elbowGuide)*weight
+      }
       let clearPalm = outsideTorso(targetPalm,right:right)
       let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
@@ -1498,7 +1530,7 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
-        if hairStyle == .sara, hitting || (fittedMatch && !handshake) {
+        if hairStyle == .sara, hitting || (fittedMatch && !freeSara) {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
           // before solving the wrist and elbow around the fixed palm.
@@ -1525,12 +1557,12 @@ import UIKit
         }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
-        let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
-        let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
+        let posed = freeSara ? guide : arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
+        let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right,freeSara:freeSara)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake && hairStyle != .sara ? nil : p.sampleTime,
-                                        floor:0.047,outward:bend)
+                                        floor:0.047,outward:bend,speed:freeSara ? 48 : 15)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)

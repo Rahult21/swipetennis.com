@@ -147,6 +147,21 @@ void saraComplexion(realitykit::surface_parameters parameters) {
     const half faceMask = portraitZone(st,float2(0.25f,0.805f),float2(0.206f,0.198f));
     const half3 smoothColor = pigment.sample(atlas,uv,level(2.0f)).rgb;
     color += faceMask*(0.30h*(color-smoothColor)+color*half3(0.017h,0.041h,0.059h));
+    // The scan includes a second shadow under the cheekbones, a dark
+    // spot and a hard jaw outline. Match the adjacent neutral skin before
+    // lighting, retaining the original lips, nose, blush and wardrobe tint.
+    const float side = smoothstep(0.060f,0.098f,face.x);
+    const float jaw = 1.0f-smoothstep(0.585f,0.620f,face.y);
+    const float lower = 1.0f-smoothstep(0.708f,0.781f,face.y);
+    const float skin = smoothstep(0.515f,0.564f,face.y)
+                     * (1.0f-smoothstep(0.178f,0.219f,face.x));
+    const half mask = half(skin*max(jaw,side*lower));
+    const half3 neutral = pigment.sample(atlas,float2(0.461f,0.32f),level(4.0f)).rgb;
+    // A narrow strip behind one ear spans both sides of the face atlas.
+    // Its U gradient crosses the mouth and eye in a single triangle.
+    const float seam = smoothstep(6.0f,14.0f,fwidth(st.x) / max(0.003f,fwidth(st.y)))
+                     * smoothstep(0.52f,0.57f,st.y);
+    color = mix(color,neutral,max(mask*0.94h,half(seam)));
     surface.set_base_color(color * complexion * (1.0h + warmth * half3(0.07h,-0.073h,-0.035h)));
     surface.set_roughness(0.67h - 0.17h * moisture);
     surface.set_specular(0.19h + 0.12h * moisture);

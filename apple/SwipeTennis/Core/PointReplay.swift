@@ -235,6 +235,38 @@ struct PointReplay {
       total += weight
       pose = pose.blended(to:a.blended(to:b,by:0.5),by:weight/total)
     }
+    if playerModels?[key == \RallyFrame.near ? 0 : 1] == .sara,
+       pose.serviceArmWeight == 0, pose.floorBrace == 0, pose.relaxedFreeArm == 0,
+       continuous(anchor-8,anchor+8,for:key) {
+      // Carry the free palm through a reversal on the recording clock.
+      // Smooth the swing endpoints here too, so the contact curve joins
+      // the same path regardless of the display cadence or seek order.
+      var grip = CourtPoint3D.zero
+      var hand = CourtPoint3D.zero
+      var support: Float = 0
+      for delta in -8...8 {
+        let sample = frames[anchor+delta][keyPath:key]
+        let weight = Float(9-abs(delta))/81
+        hand += sample[.leftHand]*weight
+        if abs(delta) <= 4 {
+          // One extra [1,2,1] pass on the four-tick triangular filter.
+          let weights: [Float] = [14,12,8,4,1]
+          grip += sample[.grip]*(weights[abs(delta)]/64)
+        }
+        support += sample.supportGrip*weight
+      }
+      let free = max(0,1-support*1.5)
+      pose[.leftHand] += (hand-pose[.leftHand])*(free*free*(3-2*free))
+      // Damp preparation only. Move the racket as one unit and use the
+      // same filtered endpoints for the strike curve on either side.
+      if pose.saraVolley || pose.saraSmash {
+        let shift = grip-pose[.grip]
+        pose[.grip] += shift
+        pose[.strings] += shift
+        pose[.racketEdge] += shift
+        pose[.leftHand] += shift*pose.supportGrip
+      }
+    }
     // On a low pickup the shaft can briefly align with the intended
     // face normal. The edge then turns half a revolution in two samples.
     // Carry the racket through that turn as a unit around the moving grip.
@@ -502,7 +534,7 @@ struct PointReplay {
     let window = (impact-26)...(impact+26)
     guard continuous(window.lowerBound,window.upperBound,for:key) else { return }
     let anchor = contact.ankleTarget(foot)
-    var weight: Float = 0.82
+    var weight: Float = 0.87
     for i in window {
       let frame = frames[i][keyPath:key]
       if frame.plantedFoot == foot { return }
@@ -601,7 +633,9 @@ struct PointReplay {
       let carried = before.saraGroundstroke && after.saraGroundstroke
         && frames[begin][keyPath:key].saraGroundstroke && frames[end][keyPath:key].saraGroundstroke
       let weight = (1-u*u*(3-2*u))*release*vertical*depth*(carried ? 1 : netStep)
+      // Give only the swinging shoe extra room on a tight pass.
       let lane = max(0,0.23-spacing)*weight
+        + max(0,0.16-spacing)*0.12*weight
       let settle = min(1,max(0,(Float(contactDistance)-5)/14))
       let lift = max(0,0.12+0.035*netStep-abs(gap.y))*weight*(1-netStep*(1-settle))
       let forward = (gap.z < 0) == (foot == .rightShoe)
@@ -746,6 +780,15 @@ struct PointReplay {
         if !netStroke.smash {
           settleVolley(&result,impact:netStroke.impact,time:netStroke.time,key:key)
         }
+      }
+      if models[side] == .sara, contactDistance > 7, center.serviceArmWeight == 0,
+         center.floorBrace == 0, center.relaxedFreeArm == 0,
+         continuous(index-1,index+1,for:key) {
+        // A lone recorded touch while crossing the throat is not a hold.
+        // Attaching for that tick pulls the wrist across the chest twice.
+        let prior = frames[index-1][keyPath:key].supportGrip
+        let next = frames[index+1][keyPath:key].supportGrip
+        result.supportGrip = min(center.supportGrip,max(prior,next))
       }
       if let foot = center.plantedFoot {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
