@@ -674,6 +674,36 @@ struct PointReplay {
     let other: BodyJoint = foot == 0 ? .rightShoe : .leftShoe
     let window = (impact-26)...(impact+26)
     guard continuous(window.lowerBound,window.upperBound,for:key) else { return }
+    // During a running volley the shoe rolling over its toe can still
+    // be the lowest shoe at impact. Follow the recorded stride to find
+    // which foot takes the load, independent of the racket's swing.
+    if time > 0 {
+      let mid = frames[impact+6][keyPath:key]
+      let next = frames[impact+12][keyPath:key]
+      let left = simd_distance(next[.leftShoe],contact[.leftShoe])
+      let right = simd_distance(next[.rightShoe],contact[.rightShoe])
+      let moving = left > right ? 0 : 1
+      let swing: BodyJoint = moving == 0 ? .leftShoe : .rightShoe
+      let stance: BodyJoint = moving == 0 ? .rightShoe : .leftShoe
+      let stride = min(1,max(0,(abs(left-right)-0.18)/0.20))
+      let roll = min(1,max(0,(contact.footRoll[moving]-0.19)/0.06))
+      let load = min(1,max(0,(floor+0.055-contact[stance].y)/0.020))
+      // Let the crossover solver handle steps where one shoe passes
+      // over the other instead of landing alongside it.
+      let room = min(1,max(0,(simd_distance(mid[swing],mid[stance])-0.20)/0.12))
+      let amount = stride*roll*load*room
+      if amount > 0 && !window.contains(where: { frames[$0][keyPath:key].plantedFoot != nil }) {
+        let level = 0.06+0.14*sin(pose.heelPitch)
+        let t = min(1,time/0.025)
+        let u = min(1,max(0,(time-0.016)/0.092))
+        let end = min(1,max(0,(time-0.075)/0.072))
+        let weight = amount*(1-end*end*(3-2*end))
+        pose[stance].y -= max(0,pose[stance].y-level)*weight*t*t*(3-2*t)
+        let rise = 0.14*sin(contact.footRoll[moving])
+        let arc = 4*u*(1-u)
+        pose[swing].y += weight*rise*arc*arc*(1-u)
+      }
+    }
     let anchor = contact.ankleTarget(foot)
     var weight: Float = 0.97
     for i in window {
@@ -954,6 +984,12 @@ struct PointReplay {
         let distance = abs(impact-index)
         guard distance < 120, frames.indices.contains(impact) else { continue }
         let strike = frames[impact][keyPath:key]
+        // A blocked reach also retimes a full step. Protect a crossover
+        // inside that long approach even when the shot is scored as a lob.
+        if hit.blocked && index < impact && distance < 34 {
+          let t = min(1,Float(34-distance)/10,Float(distance)/10)
+          weight = max(weight,t*t*(3-2*t))
+        }
         if strike.saraVolley || strike.saraSmash {
           let t = min(1,Float(120-distance)/20)
           weight = max(weight,t*t*(3-2*t))

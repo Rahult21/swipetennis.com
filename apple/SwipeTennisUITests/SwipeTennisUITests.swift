@@ -1683,6 +1683,28 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testSaraLobbyGestures() {
+    let app = XCUIApplication()
+    for (move,label) in [("autograph","Player signing a tennis ball"),
+                         ("racketTaps","Player tapping a tennis ball with a racket"),
+                         ("interview","Player giving a courtside interview")] {
+      app.launchArguments = ["-athleteModel","Sara"]
+      app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = move
+      launchReady(app)
+      let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+      XCTAssertTrue(hero.waitForExistence(timeout:15))
+      XCTAssertEqual(hero.label,label)
+      for phase in ["Action","Recovery"] {
+        let presented = expectation(description:"Sara \(move) \(phase)")
+        DispatchQueue.main.asyncAfter(deadline:.now()+(phase == "Action" ? 1.6 : 3.4)) { presented.fulfill() }
+        wait(for:[presented],timeout:8)
+        XCTAssertEqual(hero.label,label)
+        captureCareer("Sara \(move) \(phase)",app)
+      }
+      app.terminate()
+    }
+  }
+
   func testLobbyPropGrips() {
     let app = XCUIApplication()
     for player in ["Raul","Sara","Remy"] {

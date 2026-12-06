@@ -1017,6 +1017,10 @@ import UIKit
     // and walking poses that have their own landing mechanics.
     let standing = max(0,min(1,(hip.y-0.53)/0.27))*(1-p.walkWeight)
     let athletic: Float = fittedMatch && hairStyle == .sara ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
+    // A jumping save already transfers the whole body toward the racket.
+    // Fade the running adjustment as that separate reach takes over.
+    let lift = min(1,p.airborneReach*100)
+    let strideLoad = athletic*(1-lift*lift*(3-2*lift))
     var settle: Float = -0.12*standing
     for i in 0...1 {
       let right = i == 1
@@ -1039,7 +1043,12 @@ import UIKit
         // The reach pass below still holds the foot at its recorded mark.
         let t = min(1,height/0.55)
         let projected = d.y*(1-reach/max(0.001,simd_length(d)))
-        drop = projected+(drop-projected)*(t*t*(3-2*t))
+        // At the edge of a long lunge, height grows as a square root.
+        // Give Sara's vertical correction a zero slope there so the
+        // pelvis doesn't snap down as the ankle moves back under her.
+        let flat = max(0,1-1.5*t)
+        let blend = t*t*(3-2*t)*(1-strideLoad*flat*flat)
+        drop = projected+(drop-projected)*blend
       }
       if (i == 1 || handshake) && hairStyle == .sara && p.walking {
         // Round the handoff between the two reach limits. A sharp max
@@ -1073,13 +1082,25 @@ import UIKit
     // On a cut the short rig may still be too far from the planted ankle.
     // Transfer the pelvis toward that support leg instead of hauling its sole
     // off the ground. Each correction preserves the rig's segment lengths.
-    for _ in 0..<2 {
+    for pass in 0..<2 {
       for i in 0...1 {
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*((anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)*socketWidth)
         let leg = socket-ankle
         let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight-0.013*athletic)
         let distance = simd_length(leg)
+        if pass == 0 && strideLoad > 0 {
+          // Start transferring weight just before a long stride runs
+          // out of reach. Match the slope on both sides of the limit,
+          // leaving the second pass to enforce the exact footprint.
+          let stride = min(1,max(0,(hypot(leg.x,leg.z)-0.40)/0.22))
+          let range = 0.05*strideLoad*stride*stride*(3-2*stride)*(1-p.contactWeight)
+          if abs(distance-limit) < range {
+            let lead = distance-limit+range
+            hip -= leg*(lead*lead/(4*range*distance))
+            continue
+          }
+        }
         if distance > limit { hip -= leg*(1-limit/distance) }
       }
     }
@@ -1459,7 +1480,12 @@ import UIKit
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
       var s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
-      if fittedMatch && hairStyle == .sara && p.contactWeight > 0 && p.serviceArmWeight == 0
+      // Follow the handle throughout a two-handed stroke. Waiting for
+      // impact would retract the support shoulder during the follow-through.
+      let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch)
+      let supportLoad = twoHandedStroke ? 0.75 : p.contactWeight
+      let shoulderLoad = hitting ? p.contactWeight : supportLoad*p.supportGrip
+      if fittedMatch && hairStyle == .sara && shoulderLoad > 0 && p.serviceArmWeight == 0
           && p.diveWeight == 0 && p.floorBrace == 0 {
         // Allow the shoulder blade to glide over the ribs for the last
         // few centimetres of a stretched return. Keep the feet fixed,
@@ -1467,8 +1493,7 @@ import UIKit
         let reach = targetHand-s
         let span = simd_length(reach)
         let load = min(1,max(0,(span-0.542)/0.056))
-        let task = p.contactWeight*(hitting ? 1 : p.supportGrip)
-        s += reach*(0.024*load*load*(3-2*load)*task/max(0.001,span))
+        s += reach*(0.024*load*load*(3-2*load)*shoulderLoad/max(0.001,span))
       }
       if fittedMatch && hairStyle == .sara && p.approachCarry > 0 {
         // Sara's fitted shoulder sits below the motion marker. Transport
@@ -1546,7 +1571,14 @@ import UIKit
         let bend = lateral*1.22-up*0.96+ahead*depth
         let tucked = min(1,max(0,(0.68-simd_distance(targetPalm,s))/0.22))
         let amount = max(wrap,(0.72+0.28*open)*tucked*tucked*(3-2*tucked))*(1-p.serviceArmWeight)
-        elbowGuide += (s+bend*arms[index].upper-elbowGuide)*amount
+        // A high cross-body volley can pass almost straight through the shoulder
+        // line. Retain the captured bend plane as the arm extends so
+        // the chest guide cannot spin the elbow around the racket arm.
+        let height = min(1,max(0,(targetPalm.y-1.10)/0.30))
+        let crossBody = min(1,max(0,inward/0.16))
+        let carry = height*height*(3-2*height)*crossBody*crossBody*(3-2*crossBody)
+        let follow = p.saraVolley ? carry*(0.45+0.55*min(1,p.contactWeight/0.8)) : 0
+        elbowGuide += (s+bend*arms[index].upper-elbowGuide)*(amount*(1-follow))
       }
       if freeSara && p.supportGrip > 0 {
         let low = min(1,max(0,simd_dot(s-targetPalm,up)/0.20))*min(1,max(0,(0.27-simd_dot(targetPalm-s,lateral))/0.22))
@@ -1564,7 +1596,11 @@ import UIKit
         let z = simd_dot(arm,ahead)
         let overlap = min(1,max(0,(0.48-x)/0.31))*min(1,max(0,(0.64+y)/0.21))
           * min(1,max(0,(0.16-y)/0.18))*min(1,max(0,(z+0.33)/0.25))
-        let need = max(0,0.255-z-simd_dot(clearPalm-targetPalm,ahead))
+        // Ease both wrists into the clearance arc before the handle
+        // reaches the shirt. Contact still overrides the displacement.
+        let gap = 0.255-z-simd_dot(clearPalm-targetPalm,ahead)
+        let approach = max(0,1-abs(gap)/0.060)
+        let need = max(0,gap)+0.015*approach*approach
         clearPalm += ahead*(need*overlap*overlap*(3-2*overlap)*p.supportGrip)
       }
       let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
@@ -1681,6 +1717,16 @@ import UIKit
             handRotation = simd_slerp(handRotation,turn*handRotation,fraction*p.contactWeight)
             wristPoint = palm+handRotation.act(offset)
           }
+        }
+        if twoHandedStroke && freeSara && p.supportGrip > 0 && p.serviceArmWeight == 0 {
+          // Pronation changes the distance to the wrist. Allow the
+          // scapula up to 2 cm more travel before the elbow locks out.
+          let ray = wristPoint-s
+          let span = simd_length(ray)
+          let limit = (arms[index].upper+arms[index].lower)*0.997
+          let width: Float = 0.020
+          let t = min(1,max(0,(span-limit+width)/(2*width)))
+          s += ray*(width*t*t*p.supportGrip/max(0.001,span))
         }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)

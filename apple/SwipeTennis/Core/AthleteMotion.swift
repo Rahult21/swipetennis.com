@@ -445,10 +445,20 @@ struct AthleteMotion {
       lastMatchPose = nil
       return raw
     }
+    // A late, grounded save may move the target hip more than half a
+    // metre. Spread that reach over the remaining ticks instead of treating
+    // it as a camera cut. Full dives have their own flight and landing.
+    let chase: Float? = game.players[side].netEffort.flatMap { effort in
+      guard model == .sara, effort.stroke == .dive, effort.afterBounce == true,
+            effort.fullExtension != true, effort.serial == game.contactSerial,
+            game.time < effort.impactTime else { return nil }
+      return Float(effort.impactTime-game.time)
+    }
+    let reachFraction = chase.map { min(1,2*Float(dt)/($0+Float(dt))) }
     var result = raw
     defer { lastMatchPose = result }
     guard let prior = lastMatchPose, !hit, raw.walkWeight == 0, prior.walkWeight == 0,
-          simd_distance(raw[.rightHip],prior[.rightHip]) < 0.55 else {
+          (chase != nil || simd_distance(raw[.rightHip],prior[.rightHip]) < 0.55) else {
       result.fitMatchLimbs()
       return result
     }
@@ -476,7 +486,7 @@ struct AthleteMotion {
     let elbowLimit = 6.4 + 4.5*max(raw.contactWeight,raw.serviceArmWeight)
     amount = min(amount,elbowLimit/max(0.001,elbowSpeed))
     if swing.timeAfterContact == nil {
-      let lock = ramp(raw.contactWeight,0.64,1)
+      let lock = reachFraction ?? ramp(raw.contactWeight,0.64,1)
       amount += (1-amount)*lock
     }
     if amount < 1 {
@@ -499,7 +509,7 @@ struct AthleteMotion {
     for i in 0...1 {
       let shoe: BodyJoint = i == 0 ? .leftShoe : .rightShoe
       let step = raw[shoe]-prior[shoe]
-      let travel = (7.2+run)*delta
+      let travel = max((7.2+run)*delta,simd_length(step)*(reachFraction ?? 0))
       result[shoe] = raw.plantedFoot == i ? raw[shoe] :
         prior[shoe]+step*min(1,travel/max(0.0001,simd_length(step)))
     }
@@ -533,6 +543,25 @@ struct AthleteMotion {
       flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
       var window = game.contactWindow(side)
+      // A lateral run can enter volley range on the very tick of impact.
+      // Read the incoming pass at the intended stopping place while the
+      // feet close the gap. This prediction is only for Sara’s preparation.
+      if fitted && model == .sara && window == nil && player.netEffort == nil && flight.rallyDive == nil,
+         !flight.serve, flight.fault == nil, BallContactWindow.inServiceBox(player.pos,side:side),
+         player.velocity.length > 1, let pass = BallContactWindow.volley(flight:flight,player:player.destination,side:side),
+         flight.progress <= pass.exit {
+        let depth = flight.landing.y-flight.launchPosition.y
+        let crossing = clamp(0.8*(player.pos.y-flight.launchPosition.y)/depth,pass.entry,pass.exit)
+        let time = flight.time(at:crossing)-flight.elapsed
+        let gap = player.pos.distance(to:player.destination)
+        let reach = game.runningReach(side,toward:player.destination,in:max(0,time))
+        // Only the high reflex volley needs this early turn. On lower
+        // passes the ordinary approach keeps the lead foot grounded.
+        let height = flight.worldBall(at:crossing).y
+        if height >= 1.65 && height < 2.13 && time > -0.04 && time < 0.32 && gap <= reach+1.05 {
+          window = BallContactWindow(entry:crossing,exit:pass.exit,volley:true)
+        }
+      }
       if fitted && model == .sara && player.netEffort == nil && flight.rallyDive == nil,
          window?.overhead != true, (game.attacking[side] || BallContactWindow.inServiceBox(player.pos,side:side)),
          let lob = BallContactWindow.overhead(flight:flight,player:player.destination,side:side),
