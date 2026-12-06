@@ -24,6 +24,7 @@ struct AthletePose {
   var fittedMatch = false
   var saraForehand = false
   var saraGroundstroke = false
+  var saraTouch = false
   var saraVolley = false
   var saraSmash = false
   var approachCarry: Float = 0
@@ -50,6 +51,7 @@ struct AthletePose {
   var footRoll = SIMD2<Float>.zero
   var fingerCurl = SIMD2<Float>(0.30,0.92)
   var serviceArmWeight: Float = 0
+  var tossFollow: Float = 0
   /// Baseline-relative service marker expressed in world z, and its influence.
   var serviceToe = SIMD2<Float>.zero
   var airborneReach: Float = 0
@@ -145,6 +147,7 @@ struct AthletePose {
     result.relaxedRacketArm += (other.relaxedRacketArm-result.relaxedRacketArm)*fraction
     result.walkWeight += (other.walkWeight-walkWeight)*fraction
     if let a = sampleTime, let b = other.sampleTime { result.sampleTime = a+(b-a)*Double(fraction) }
+    result.tossFollow += (other.tossFollow-tossFollow)*fraction
     result.serviceArmWeight += (other.serviceArmWeight-serviceArmWeight)*fraction
     if serviceToe.y > 0 && other.serviceToe.y > 0 {
       result.serviceToe += (other.serviceToe-serviceToe)*fraction
@@ -1070,6 +1073,7 @@ struct AthleteMotion {
     pose.fittedMatch = fitted
     pose.saraForehand = saraDrive
     pose.saraGroundstroke = saraGroundstroke
+    pose.saraTouch = netMotion && (slice || swing.style == .drop) && player.netEffort == nil
     pose.saraVolley = saraVolley
     pose.saraSmash = saraSmash
     pose.sampleTime = game.time
@@ -1609,6 +1613,17 @@ struct AthleteMotion {
       // The left shoulder dips with the low backswing and comes up behind
       // the left hand as it drives the two-handed finish.
       shoulderTilt += 0.041*lowBall*(ramp(time,-0.10,0.14)*finish-kneeLoad)
+    }
+    if model == .sara, fitted, let service {
+      // Bring the tossing shoulder over the front foot as the ball
+      // rises. Keep the legal toe mark and the toss trajectory fixed.
+      let t = Float(service.tossProgress ?? 0)
+      let cradle = serviceWeight*(1-ramp(t,0.02,0.20))
+      let reach = ramp(t,0.07,ServiceToss.release)*(1-ramp(t,0.33,0.48))
+      chest += (forward*0.071-up*0.025)*cradle
+      chest += (forward*0.137-right*0.024)*reach
+      shoulderTilt += 0.031*reach
+      pose.tossFollow = ramp(t,ServiceToss.release-0.041,0.395)*(1-ramp(t,0.85,0.97))
     }
     shoulderTilt -= 0.052*landingBrace
     let halfWidth = sqrt(max(0.002,0.22*0.22-shoulderTilt*shoulderTilt))
@@ -2426,7 +2441,7 @@ struct AthleteMotion {
     if !twoHands { offHand += (local(-0.29, 0.85, 0.06) - offHand) * rest }
     if let service {
       let t = Float(service.tossProgress ?? 0)
-      let fold = ramp(t,0.68,0.95)
+      let fold = model == .sara && fitted ? ramp(t,0.63,0.96) : ramp(t,0.68,0.95)
       let tossHand = position(ServiceToss.palm(feet:player.pos,side:side,progress:t,leftHanded:model.leftHanded))
       let tucked = chest-shoulders*0.10-up*0.21+chestFront*0.22
       // Fold the tossing arm around the face, keeping its initial toss and
@@ -2598,6 +2613,15 @@ struct AthleteMotion {
     if let reaction, !reduceMotion, side == 0 && reaction.affirmation != nil && game.flight?.acknowledge != true {
       let t = ramp(Float(game.pointResolution?.elapsed ?? 0), 0.12, 0.4)
       pose[.leftHand] += (chest + forward * 0.15 - pose[.leftHand]) * t
+    }
+    if model == .sara, fitted, let progress = service?.tossProgress {
+      // Lead the trophy turn with the elbow below the hand. When the
+      // wrist comes close to the shoulder the original pole can line
+      // up with the upper arm and turn over to the opposite side.
+      let t = Float(progress)
+      let guide = ramp(t,0.20,0.35)*(1-ramp(t,0.47,0.62))
+      let low = unit(right*0.24-up*0.92-forward*0.74,fallback:rightPole)
+      rightPole += (low-rightPole)*guide
     }
     pose[.rightElbow] = elbow(1,shoulder:pose[.rightShoulder],palm:pose[.grip],preferred:rightPole,dt:delta,driving:preparedDrive)
     pose[.leftElbow] = elbow(0,shoulder:pose[.leftShoulder],palm:pose[.leftHand],preferred:leftPole,dt:delta,driving:preparedDrive)

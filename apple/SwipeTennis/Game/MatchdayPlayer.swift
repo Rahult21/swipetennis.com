@@ -137,7 +137,10 @@ private enum LobbyPose {
     let raul = model == .raul
     let sara = model == .sara
     let phase = t * (2 * .pi / Float(move.duration))
-    let breath: Float = sara ? sin(2*phase-0.35) : 0
+    // A slightly quicker inhale leaves more time for the shoulders
+    // to settle. The phase still closes at the end of the idle loop.
+    let cycle = 2*phase-0.35
+    let breath: Float = sara ? sin(cycle+0.17*sin(cycle)) : 0
     var shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
     // Keep the support foot still. The hips take the weight first, with
     // the shoulder line settling a fraction later in the same cycle.
@@ -550,6 +553,14 @@ struct MatchdayPlayer: UIViewRepresentable {
           let phase = t * (2 * .pi / Float(move.duration))
           let nod = max(0,cos(phase*3-1.42))
           let answer = max(0,-cos(phase))
+          // End the first phrase before the nod and blink. Ease the
+          // jaw closed and delay the second phrase until her eyes lift.
+          let pause = min(1,max(0,(abs(t-3.10)-0.12)/0.29))
+          let voice = lift*pause*pause*(3-2*pause)
+          let vowel = 0.5+0.5*sin(17*t+0.68*sin(4.6*t))
+          let round = 0.5+0.5*sin(10.5*t+0.6)
+          pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
+          pose.lipRound = voice*0.21*round*round
           pose.gaze = [0.14+0.085*sin(phase),0.039-0.092*nod*nod]
           pose.eyeTarget = [0.17+0.11*sin(phase+0.26),0.024-0.042*nod]
           pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.1))
