@@ -742,6 +742,91 @@ extension PointReplayTests {
     }
   }
 
+  func testSaraRunsUnderHerHipsBeforeTheHighBackhandVolley() throws {
+    // Hard court, fourth point. Sara closes the net through two strides
+    // before opening out to take the high ball on her backhand.
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10063,through:4)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(9).first)
+    let strike = try XCTUnwrap(clip.frame(at:hit.time)).near
+    XCTAssertTrue(strike.saraVolley)
+    XCTAssertLessThan(simd_distance(strike[.strings],hit.point),0.0001)
+    var leftLoaded = false, rightLoaded = false
+    for i in -170 ... -50 {
+      let p = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+      let spread = p[.rightKnee].x-p[.leftKnee].x
+      XCTAssertGreaterThan(spread,0.10)
+      XCTAssertLessThan(spread,0.295)
+      XCTAssertGreaterThan(simd_distance(p[.leftShoe],p[.rightShoe]),0.135)
+      let floor = 0.06+0.14*sin(p.heelPitch)
+      leftLoaded = leftLoaded || (p[.leftShoe].y < floor+0.015 && p[.rightShoe].y > floor+0.09)
+      rightLoaded = rightLoaded || (p[.rightShoe].y < floor+0.015 && p[.leftShoe].y > floor+0.09)
+      for (hip,knee) in [(BodyJoint.leftHip,BodyJoint.leftKnee),(.rightHip,.rightKnee)] {
+        XCTAssertEqual(simd_distance(p[hip],p[knee]),0.47,accuracy:0.003)
+      }
+    }
+    XCTAssertTrue(leftLoaded && rightLoaded)
+    XCTAssertGreaterThan(abs(strike[.leftShoe].x-strike[.rightShoe].x),0.30)
+  }
+
+  func testSaraApproachLanesKeepThePushFootPlantedOnEitherEnd() {
+    for sign: Float in [-1,1] {
+      for speed: Float in [2.4,5.2] {
+        let velocity = CourtPoint3D(0,0,-speed*sign)
+        var feet = CourtFootwork(), centre = CourtPoint3D.zero
+        feet.advance(centre:centre,velocity:.zero,destination:centre,facing:sign,
+                     strideBias:.zero,dt:0,compactApproach:true)
+        XCTAssertGreaterThan(abs(feet.right.x-feet.left.x),0.50)
+        var supports = 0
+        for i in 0..<240 {
+          let prior = feet.left
+          centre += velocity*Float(tick)
+          feet.advance(centre:centre,velocity:velocity,destination:centre+velocity,facing:sign,
+                       strideBias:.zero,dt:Float(tick),compactApproach:true)
+          guard i > 85 else { continue }
+          let width = (feet.right.x-feet.left.x)*sign
+          XCTAssertGreaterThan(width,0.12)
+          XCTAssertLessThan(width,0.25)
+          if feet.left.y < 0.0005 && prior.y < 0.0005 {
+            XCTAssertLessThan(simd_distance(feet.left,prior),0.003)
+            supports += 1
+          }
+        }
+        XCTAssertGreaterThan(supports,30)
+      }
+    }
+  }
+
+  func testSaraVictoryLoadsBeforeTheAsymmetricRaiseAndKeepsBothSolesDown() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10057,through:12)
+    let walk = try XCTUnwrap(WinnerWalk(shot:clip,winner:0,celebration:.matchWin))
+    let start = walk.sample(at:0).pose, load = walk.sample(at:0.22).pose
+    let leading = walk.sample(at:0.50).pose, high = walk.sample(at:0.94).pose
+    XCTAssertLessThan(load[.rightHip].y,start[.rightHip].y-0.03)
+    XCTAssertGreaterThan(leading[.leftHand].y,leading[.grip].y+0.15)
+    XCTAssertGreaterThan(high[.grip].y,high[.rightShoulder].y+0.30)
+    XCTAssertGreaterThan(high[.leftHand].y,high[.leftShoulder].y+0.32)
+    XCTAssertGreaterThan(high.smile.x,0.8)
+    let cameras = try [Float(0.46),0.52,0.75,1.50].map { ($0,try XCTUnwrap(walk.victoryCamera(aspect:$0))) }
+    var maximum: Float = 0
+    var prior = start
+    for i in 1...480 {
+      let p = walk.sample(at:Double(i)/240).pose
+      XCTAssertEqual(p[.leftShoe],start[.leftShoe])
+      XCTAssertEqual(p[.rightShoe],start[.rightShoe])
+      XCTAssertEqual(simd_distance(p[.grip],p[.strings]),0.49,accuracy:0.0001)
+      XCTAssertLessThan(simd_distance(p[.strings],prior[.strings]),0.032)
+      let tip = p[.strings]+simd_normalize(p[.strings]-p[.grip])*0.19
+      for (aspect,camera) in cameras {
+        for mark in [tip,p[.leftHand],p[.leftShoe],p[.rightShoe],p[.grip]] {
+          let screen = camera.projected(walk.origin+mark,aspect:aspect)
+          maximum = max(maximum,abs(screen.x),abs(screen.y))
+        }
+      }
+      prior = p
+    }
+    XCTAssertLessThan(maximum,0.96)
+  }
+
   func testSaraStepsThroughVolleysOnBothWings() throws {
     for (surface,seed,point,index) in [(CourtSurface.hard,10031,5,3),(.grass,10133,10,6),(.clay,10152,4,15)] {
       let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point)

@@ -426,6 +426,42 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testSaraCarriesTheWalkingArmIntoTheClaspWithoutAnElbowCut() {
+    let starts = [Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)]
+    for side in 0...1 {
+      for winner in 0...1 {
+        let scene = MatchHandshake(afterFinalPointAt:starts,ball:.zero,venue:.harbor,startTime:0,
+          firstSpeaker:winner,models:side == 0 ? [.sara,.raul] : [.raul,.sara])
+        let original = MatchHandshake(afterFinalPointAt:starts,ball:.zero,venue:.harbor,startTime:0,
+          firstSpeaker:winner)
+        var previous = scene.frame(at:0)
+        for i in 1...Int(scene.duration*240) {
+          let t = Double(i)/240
+          let frame = scene.frame(at:t)
+          let pose = side == 0 ? frame.near : frame.far
+          let prior = side == 0 ? previous.near : previous.far
+          XCTAssertLessThan(simd_distance(prior[.rightElbow],pose[.rightElbow]),0.020)
+          XCTAssertLessThan(simd_distance(prior[.grip],pose[.grip]),0.023)
+          XCTAssertLessThan(min(pose[.leftShoe].y,pose[.rightShoe].y),0.0601)
+          XCTAssertGreaterThan(simd_distance(pose[.leftShoe],pose[.rightShoe]),0.12)
+          for shoe in [BodyJoint.leftShoe,.rightShoe] where max(pose[shoe].y,prior[shoe].y) <= 0.060001 {
+            XCTAssertLessThan(simd_distance(pose[shoe],prior[shoe]),0.0001)
+          }
+          if (0.38...1.02).contains(t-scene.arrival) {
+            XCTAssertLessThan(simd_distance(frame.near[.grip],frame.far[.grip]),0.0001)
+          }
+          if i%24 == 0 {
+            let base = original.frame(at:t)
+            for joint in BodyJoint.allCases {
+              XCTAssertEqual((side == 0 ? frame.far : frame.near)[joint],(side == 0 ? base.far : base.near)[joint])
+            }
+          }
+          previous = frame
+        }
+      }
+    }
+  }
+
   func testGroundedFeetStayPlantedThroughTheApproachAndTurnToLeave() {
     let walk = MatchHandshake(starts:[Vec(x:0.4,y:13.1),Vec(x:5.4,y:6.7)],ball:.zero)
     var previous = walk.frame(at:0)

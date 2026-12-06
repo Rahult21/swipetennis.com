@@ -959,7 +959,7 @@ enum ReplayAngle: String, CaseIterable {
     let shot = PlayerCamera(eye:eye,target:target,verticalFOV:36)
     var pose = frame.pose
     for joint in BodyJoint.allCases { pose[joint] += frame.position }
-    let fitted = reduceMotion ? shot : shot.including(pose,aspect:aspect)
+    let fitted = reduceMotion ? shot : walk.victoryCamera(aspect:aspect) ?? shot.including(pose,aspect:aspect)
     camera.camera.fieldOfViewInDegrees = fitted.verticalFOV
     camera.look(at:fitted.target,from:fitted.eye,relativeTo:nil)
     audience?.face(camera:fitted.eye,view:audienceView)

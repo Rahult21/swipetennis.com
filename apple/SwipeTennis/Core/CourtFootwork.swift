@@ -9,6 +9,7 @@ struct CourtFootwork {
   private(set) var left = CourtPoint3D.zero
   private(set) var right = CourtPoint3D.zero
   private(set) var runBlend: Float = 0
+  private(set) var approachRun: Float = 0
   private(set) var runYaw: Float = 0
   private(set) var footPitch = SIMD2<Float>.zero
   private(set) var armStride: Float = 0
@@ -51,8 +52,21 @@ struct CourtFootwork {
   }
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0) {
+    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
+    let forward = -velocity.z*facing
+    let remaining = simd_distance(destination,centre)
+    // A first step toward the net is already a running step, even when
+    // the full sprint cycle hasn't taken over. Pick a narrower landing
+    // lane for the free shoe. Leave the pushing foot on its original mark.
+    if (compactApproach || approachRun > 0) && !restarted {
+      let line = min(1,max(0,(forward-abs(velocity.x)*1.10)/0.84))
+      let pace = min(1,max(0,(forward-0.32)/1.52))
+      let room = min(1,max(0,(remaining-0.17)/0.68))
+      let target: Float = compactApproach ? line*pace*room : 0
+      approachRun += (target-approachRun)*(1-exp(-dt*(target > approachRun ? 27 : 16)))
+      if target == 0 && approachRun < 0.001 { approachRun = 0 }
+    } else { approachRun = 0 }
     left = shuffleLeft
     right = shuffleRight
     if restarted || lateralDriveTime == nil {
@@ -79,9 +93,8 @@ struct CourtFootwork {
       supportFeet = [nil,nil]; toeOffOffsets = [.zero,.zero]
       return
     }
-    let speed = simd_length(velocity), remaining = simd_distance(destination,centre)
+    let speed = simd_length(velocity)
     let lateral = abs(velocity.x) > abs(velocity.z)
-    let forward = -velocity.z*facing
     var shufflePitch = SIMD2<Float>.zero
     if stepping && !replanting && speed > 0.2 {
       let strength = min(1,speed/3.4)
@@ -152,7 +165,7 @@ struct CourtFootwork {
       let phase = (gaitPhase+Float(index)*0.5).truncatingRemainder(dividingBy:1)
       // Once turned into a run the feet land on either side of the travel
       // line. A side shuffle still uses its separate, wider support base.
-      let lane = across * (index == 0 ? -0.106 : 0.106)
+      let lane = across * ((index == 0 ? -1 : 1)*(0.106-0.032*approachRun))
       let travel, lift, pitch: Float
       if phase < support {
         let contact = phase/support
@@ -327,6 +340,15 @@ struct CourtFootwork {
       lateralDirection = direction
       liftOff = leftSwings ? left : right
       touchdown = leftSwings ? goals.left : goals.right
+      if approachRun > 0, remaining > 0.72, -velocity.z*facing > abs(velocity.x) {
+        // Keep the intended depth of the step. Only narrow the sideways
+        // part of the free shoe's landing. Preserve diagonal stroke bias.
+        let lane = CourtPoint3D(-velocity.z,0,velocity.x)/speed
+        // A diagonal cut needs room outside the supporting ankle.
+        let direct = min(1,max(0,(0.48-abs(lane.z))/(0.48-0.27)))
+        let inset = max(0,simd_dot(base,lane)-0.112)*direct
+        touchdown += lane*((leftSwings ? 1 : -1)*inset*min(1,approachRun*1.7))
+      }
       if lateral {
         // A closing foot must leave space under the body. It cannot pass the planted shoe.
         let plantedX = (leftSwings ? right.x : left.x) * facing

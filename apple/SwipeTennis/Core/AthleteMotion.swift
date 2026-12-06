@@ -26,6 +26,7 @@ struct AthletePose {
   var saraGroundstroke = false
   var saraVolley = false
   var saraSmash = false
+  var approachCarry: Float = 0
   var reachTransfer = CourtPoint3D.zero
   var lateLunge = false
   var greetingReach: Float = 0
@@ -136,6 +137,7 @@ struct AthletePose {
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
     if plantedFoot != other.plantedFoot { result.plantedFoot = nil }
+    result.approachCarry += (other.approachCarry-approachCarry)*fraction
     result.reachTransfer += (other.reachTransfer-reachTransfer)*fraction
     result.contactWeight += (other.contactWeight-contactWeight)*fraction
     result.greetingReach += (other.greetingReach-greetingReach)*fraction
@@ -362,7 +364,7 @@ struct AthleteMotion {
   private var captureSide: Float = 0
   private var feet = CourtFootwork()
   private var touchdownHeading = [Float?](repeating:nil,count:2)
-  private var divingKnees = [LimbBend(),LimbBend()]
+  private var kneeBends = [LimbBend(),LimbBend()]
   private var previousHeading: SIMD2<Float>?
   private var pivotOffset = SIMD2<Float>.zero
   private var releasedSupport: Int?
@@ -1050,7 +1052,9 @@ struct AthleteMotion {
       && effort == nil && activePower == nil ? footworkTime : nil
     feet.advance(centre: centre, velocity: velocity, destination: position(player.destination.world())+stanceOffset,
       facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
-      rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime, readyWidth:readyWidth)
+      rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime, readyWidth:readyWidth,
+      compactApproach: fitted && model == .sara && game.phase == .live && effort == nil
+        && activePower == nil && (time < -0.345 || time > 0.115))
     if landRallySplit {
       feet.landSplit(leftOffset:right*(landingBias-landingWidth),rightOffset:right*(landingBias+landingWidth))
       landingWidth = 0
@@ -1471,7 +1475,7 @@ struct AthleteMotion {
       let gap = pose[.rightShoe]-pose[.leftShoe]
       let close = 1-ramp(hypot(gap.x,gap.z),0.08,0.34)
       let pass = ramp(gap.y+0.018*simd_dot(velocity,right),-0.055,0.055)
-      let lift = max(0,0.18-abs(gap.y))*close
+      let lift = max(0,0.18-abs(gap.y))*close*(1-feet.approachRun*ramp(abs(simd_dot(gap,right)),0.08,0.16))
       pose[.rightShoe].y += lift*pass
       pose[.leftShoe].y += lift*(1-pass)
     }
@@ -1696,11 +1700,31 @@ struct AthleteMotion {
         pose.plantedFoot = i
       }
     } else { supportMark = nil }
+    if feet.approachRun > 0 {
+      // The shuffle and running cycles can disagree about the lead foot.
+      // After the stroke plant has taken ownership, route just the free
+      // shoe past it. Fade the correction as the two feet separate.
+      let gap = pose[.rightShoe]-pose[.leftShoe]
+      let heading = min(0.8,max(-0.8,simd_dot(velocity,right)/max(1,simd_dot(velocity,forward))))
+      let path = unit(forward+right*(heading*feet.approachRun),fallback:forward)
+      let lane = simd_cross(path,up)
+      let width = simd_dot(gap,lane)
+      let near = 1-ramp(abs(simd_dot(gap,path)),0.23,0.55)
+      let clear = min(0.16,max(0,0.16-width))
+      let height = max(pose[.rightShoe].y,pose[.leftShoe].y)-0.06-0.14*sin(pose.heelPitch)
+      let release = ramp(height,0.003,0.034)
+      let shift = lane*(clear*near*release*ramp(feet.approachRun,0,0.4))
+      let freeRight: Float = supportFoot == 0 ? 1 : supportFoot == 1 ? 0 : ramp(gap.y,-0.058,0.058)
+      pose[.rightShoe] += shift*freeRight
+      pose[.leftShoe] -= shift*(1-freeRight)
+    }
     var soleHeading = SIMD2<Float>.zero
     func solveKnee(_ i: Int, heading: Float) {
       let left = i == 0
       let toeFront = forward*cos(heading)-right*sin(heading)
-      let overToes = toeFront + axis(heading)*(left ? -1 : 1)*(0.15+0.35*kneeLoad)
+      let opening = 0.15+0.35*kneeLoad
+      let guide = opening-(opening+0.012)*feet.approachRun
+      let overToes = toeFront + axis(heading)*(left ? -1 : 1)*guide
       let hip = pose[left ? .leftHip : .rightHip], ankle = pose.ankleTarget(i)
       let outside = axis(heading)*(left ? -1 : 1)
       var bend = overToes+outside*(airborneDive*0.5)
@@ -1712,12 +1736,12 @@ struct AthleteMotion {
         bend += (guide-bend)*prone
       }
       let knee = hinge(hip,ankle,length:0.47,bend:bend)
-      if extendedDive {
-        let lift: Float = fitted ? 0.10*ramp(effortTime,-0.32,-0.19)*(1-ramp(effortTime,-0.08,0.13)) : 0
-        pose[left ? .leftKnee : .rightKnee] = divingKnees[i].follow(knee,shoulder:hip,wrist:ankle,
+      if extendedDive || (fitted && model == .sara) {
+        let lift: Float = fitted && extendedDive ? 0.10*ramp(effortTime,-0.32,-0.19)*(1-ramp(effortTime,-0.08,0.13)) : 0
+        pose[left ? .leftKnee : .rightKnee] = kneeBends[i].follow(knee,shoulder:hip,wrist:ankle,
           time:game.time,floor:0.105+lift,outward:outside,speed:fitted ? 12 : 8)
       } else {
-        divingKnees[i] = LimbBend()
+        kneeBends[i] = LimbBend()
         pose[left ? .leftKnee : .rightKnee] = LimbGeometry.clearingCourt(knee,from:hip,to:ankle,
           clearance:0.105,outward:outside)
       }
@@ -2426,6 +2450,15 @@ struct AthleteMotion {
       let throat = pose[.grip]+shaft*0.20
       offHand += (throat-offHand)*receiver.readyHands
     }
+    // While closing the net, keep the free hand ahead of the shirt and
+    // let it approach the racket throat from below, without a high elbow.
+    let betweenShots = time > 0 ? ramp(time,0.44,0.72) : 1-ramp(time,-0.39,-0.235)
+    let carryIn = feet.approachRun*betweenShots*(1-serviceWeight)*(1-dive)
+    pose.approachCarry = carryIn
+    if carryIn > 0 {
+      let cradle = chest-shoulders*(0.115+0.03*stride)+chestFront*0.345-up*(0.19+0.035*stride)
+      offHand += (cradle-offHand)*(carryIn*carryIn*(3-2*carryIn))
+    }
     if saraVolley {
       // Guide the throat into the set, then counterbalance with the free
       // arm. The backhand opens out while the forehand gathers at the ribs.
@@ -2534,6 +2567,10 @@ struct AthleteMotion {
       let balance = unit(-shoulders*0.38-up*0.94-chestFront*0.28,fallback:leftPole)
       rightPole += (block-rightPole)*set
       leftPole += (balance-leftPole)*set
+      let relaxed = unit(-shoulders*0.25-up*0.92-chestFront*0.15,fallback:leftPole)
+      let carrying = unit(shoulders*0.31-up*0.94-chestFront*0.12,fallback:rightPole)
+      leftPole += (relaxed-leftPole)*carryIn
+      rightPole += (carrying-rightPole)*carryIn
     } else if volley && !blocked && dive == 0 {
       let inFront = ramp(time,-0.31,-0.16)*(1-ramp(time,0.15,0.32))
       rightPole += (unit(shoulders*0.70+chestFront*0.65-up*0.68,fallback:right)-rightPole)*inFront
@@ -2604,6 +2641,25 @@ struct AthleteMotion {
       return model.leftHanded ? result.reflectedForLeftHand() : result
     }
     walkStart = nil
+    if fitted && model == .sara && game.phase == .finished,
+       game.scoring.winner == 1-side, let resolution = game.pointResolution {
+      // Follow the ball out, then exhale and lower the chin. Let the
+      // racket settle with the chest while both soles keep their marks.
+      let t = Float(resolution.elapsed)
+      let settle = ramp(t,0.13,0.62)*(1-ramp(speed,0.8,2.6))
+      let blink = ramp(t,0.16,0.23)*(1-ramp(t,0.26,0.38))
+      let pivot = (pose[.leftHip]+pose[.rightHip])*0.5
+      let bow = simd_quatf(angle:-0.094*settle,axis:right)
+      for joint: BodyJoint in [.head,.leftShoulder,.rightShoulder,.leftElbow,.rightElbow,.leftHand,.grip,.strings,.racketEdge] {
+        pose[joint] = pivot+bow.act(pose[joint]-pivot)
+      }
+      pose.gaze += (SIMD2<Float>(-0.12,-0.31)-pose.gaze)*settle
+      pose.eyeTarget = pose.gaze-SIMD2<Float>(0,0.064*settle)
+      pose.blink = max(pose.blink,blink)
+      pose.smile *= 1-settle
+      pose.jawOpen = max(pose.jawOpen,0.23*settle)
+      pose.hairSway.y -= 0.073*settle
+    }
     if game.isResolvingPoint, let resolution = game.pointResolution,
        game.coach.records.last?.winner == side && speed < 0.9 {
       pose.settleForApplause(at:resolution.elapsed,side:side)
@@ -2814,6 +2870,7 @@ struct WinnerWalk {
   private let stride: CourtPoint3D
   private let sign: Float
   private let firstFoot: Int
+  private let sara: Bool
 
   init?(shot: PointReplay, winner: Int, celebration: WinnerCelebration) {
     guard let ending = shot.frames.last, celebration != .saluteCrowd else { return nil }
@@ -2825,6 +2882,7 @@ struct WinnerWalk {
     origin = [hip.x,0,hip.z]
     side = winner
     self.celebration = celebration
+    sara = shot.playerModels?[winner] == .sara
     sign = winner == 0 ? 1 : -1
     let baseline = CourtPoint3D(Float(PracticeEngine.width/2),0,winner == 0 ? Float(PracticeEngine.length) : 0)
     let path = baseline-origin
@@ -2832,10 +2890,86 @@ struct WinnerWalk {
     firstFoot = stride.x*sign <= 0 ? 0 : 1
   }
 
+  /// Hold the lens through the whole gesture. Framing the current
+  /// racket tip makes the camera rush in and out twice in two seconds.
+  func victoryCamera(aspect: Float) -> PlayerCamera? {
+    guard sara && celebration == .matchWin else { return nil }
+    let target = origin+CourtPoint3D(0.19*sign,1.20,0)
+    let view = CourtPoint3D(-0.57*sign,0.062,-0.82*sign)
+    let distance = max(5.02,3.33/max(0.29,aspect))
+    return PlayerCamera(eye:target+view*distance,target:target,verticalFOV:36)
+  }
+
+  /// Exhale into the front foot, let the free fist lead, and keep
+  /// the heavier racket moving a little longer on the way down.
+  private static func saraVictory(at seconds: Float) -> AthletePose {
+    let t = min(2,max(0,seconds))
+    func beat(_ a: Float,_ b: Float,_ c: Float,_ d: Float) -> Float {
+      ramp(t,a,b)*(1-ramp(t,c,d))
+    }
+    let load = beat(0,0.22,0.22,0.55)
+    let rise = beat(0.18,0.69,1.10,1.89)
+    let free = beat(0.10,0.68,1.04,1.83)
+    let racket = beat(0.25,0.89,1.23,1.99)
+    let unwind = ramp(t,1.25,2)
+    let hip = CourtPoint3D(0.015+0.033*load-0.068*rise-0.035*unwind,
+                           0.924-0.055*load+0.019*rise,-0.035*rise)
+    let belt = simd_quatf(angle:-0.13+0.14*rise,axis:[0,1,0])
+    let torso = simd_quatf(angle:-0.23+0.31*free-0.17*racket+0.35*unwind,axis:[0,1,0])
+      * simd_quatf(angle:-0.10*load+0.048*rise,axis:[1,0,0])
+    let shoulder = hip+torso.act([0,0.49,-0.037])
+    var p = AthletePose()
+    p.sampleTime = Double(t)
+    p[.head] = shoulder+torso.act([0,0.185,-0.025])
+    p[.leftShoe] = [-0.164,0.06,-0.095]
+    p[.rightShoe] = [0.151,0.06,0.079]
+    let leg = LimbGeometry(upper:0.465,lower:0.445)
+    for i in 0...1 {
+      let right = i == 1, side: Float = right ? 1 : -1
+      let joint: BodyJoint = right ? .rightHip : .leftHip
+      let shoe: BodyJoint = right ? .rightShoe : .leftShoe
+      let arm: BodyJoint = right ? .rightShoulder : .leftShoulder
+      let elbow: BodyJoint = right ? .rightElbow : .leftElbow
+      p[joint] = hip+belt.act([side*0.10,0,0])
+      p[right ? .rightKnee : .leftKnee] = leg.hinge(from:p[joint],to:p[shoe],
+        guide:p[joint]+[side*0.12,0,-1],fallback:[0,0,-1])
+      let lift = right ? racket : free
+      let bend = right ? beat(0.24,0.59,0.59,0.9) : beat(0.1,0.40,0.40,0.74)
+      p[arm] = shoulder+torso.act([side*0.177,0.031*lift,0])
+      // Sweep each link along an arc. Linear hand interpolation would
+      // fold the wrist into the shoulder halfway through the lift.
+      let alpha = 0.17+(right ? 2.18 : 2.37)*lift
+      let beta = 0.13+(right ? 2.35 : 2.59)*lift+0.43*bend
+      let upper = CourtPoint3D(side*sin(alpha),-cos(alpha),0.035-0.46*bend-0.38*sin(.pi*lift))
+      let fore = CourtPoint3D(side*sin(beta)*0.52,-cos(beta),-0.44-0.46*bend-0.33*sin(.pi*lift))
+      p[elbow] = p[arm]+torso.act(simd_normalize(upper)*0.265)
+      p[right ? .grip : .leftHand] = p[elbow]+torso.act(simd_normalize(fore)*0.265)
+    }
+    let handle = torso*simd_quatf(angle:0.42+2.07*racket,axis:[0,0,1])
+    p[.strings] = p[.grip]+handle.act([0,-0.49,0])
+    p[.racketEdge] = p[.strings]+handle.act([0.132,0,0])
+    p.relaxedFreeArm = 1-ramp(free,0.04,0.70)
+    p.relaxedRacketArm = 0.66*(1-ramp(racket,0.02,0.63))
+    p.victoryLift = free
+    p.fingerCurl = [0.30+0.67*free,0.89]
+    p.gaze = [-0.16+0.36*unwind,-0.13*load+0.17*rise]
+    p.blink = max(beat(0.06,0.12,0.14,0.23),beat(1.37,1.43,1.45,1.55))
+    let joy = ramp(t,0.16,0.59)*(1-0.37*unwind)
+    p.smile = [0.97*joy,0.90*joy]
+    p.jawOpen = 0.36*beat(0.28,0.58,0.83,1.34)
+    p.exertion = 0.66-0.21*unwind
+    p.recoveryBreath = 0.62*rise
+    p.hairSway = [0.15*(racket-free),0.10*load-0.075*rise]
+    p.hemTwist = 0.09*(free-racket)
+    p.fabricLag = [0.013*(rise-load),0.009*load]
+    return p
+  }
+
   func sample(at seconds: Double, reduceMotion: Bool = false, expressive: Bool = false, leftHanded: Bool = false) -> (pose: AthletePose, position: CourtPoint3D) {
     let t = Float(seconds)
     var pose = AthletePose.winnerReaction(at:seconds,celebration:celebration,reduceMotion:reduceMotion,expressive:expressive)
     if celebration == .matchWin {
+      if sara && !reduceMotion { pose = Self.saraVictory(at:t) }
       if leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       for joint in BodyJoint.allCases { pose[joint] *= [sign,1,sign] }
       return (pose,origin)
@@ -2929,16 +3063,18 @@ extension AthletePose {
     let cycle = t.truncatingRemainder(dividingBy: 8.8)
     let flourish = min(1, max(0, (cycle - 4.6) / 1.15))
     let spin = flourish * flourish * (3 - 2 * flourish)
-    let lift = sin(.pi * flourish)
+    let wave = sin(.pi * flourish)
+    let lift = model == .sara ? wave*wave : wave
     let step = lively ? 0.032 + 0.012 * beat : 0
     let hand: Float = leftHanded ? -1 : 1
-    let settle: Float = model == .sara ? -0.095 : model == .raul ? 0.066 : open ? -0.061 : 0.038
+    let settle: Float = model == .sara ? -0.044 : model == .raul ? 0.066 : open ? -0.061 : 0.038
     let shift = hand * (settle + 0.019 * sway)
     // Raul's head follows the shirt frame, including in the portrait.
     let angle: Float = model == .raul ? (closeUp ? -0.18 : -0.12) : (open ? -0.32 : 0.29)
     let turn = hand * (angle + 0.038 * beat - 0.085 * lift)
     let lean: Float = lively ? -0.075 : wide ? -0.036 : -0.016
-    let shoulderRoll: Float = model == .sara ? 0.095 : wide ? -0.048 : -shift
+    let shoulderRoll: Float = model == .sara ? 0.072 + 0.019 * sway : wide ? -0.048 : -shift
+    let inhale: Float = model == .sara ? 0.004 * beat : 0
     let pivot = (self[.leftHip] + self[.rightHip]) * 0.5
     let chest = (self[.leftShoulder] + self[.rightShoulder]) * 0.5
     for joint in [BodyJoint.leftHip, .rightHip] {
@@ -2950,15 +3086,30 @@ extension AthletePose {
                   .leftHand, .grip, .strings, .racketEdge, .head] {
       let offset = self[joint] - chest
       self[joint] = chest + simd_quatf(angle: turn, axis: [0,1,0]).act(offset)
-        + CourtPoint3D(shift * 0.39, offset.x * shoulderRoll - step, lean)
+        + CourtPoint3D(shift * 0.39, offset.x * shoulderRoll - step + inhale, lean)
     }
     let lead: BodyJoint = leftHanded ? .leftShoe : .rightShoe
     let trail: BodyJoint = leftHanded ? .rightShoe : .leftShoe
-    self[lead].z -= model == .sara ? 0.165 : 0.095
-    self[trail].z += wide ? 0.045 : 0.085
-    self[trail].x += hand * (wide || lively ? -0.054 : 0.045)
-    self[lead].x += hand * (wide ? 0.042 : model == .sara ? -0.065 : 0)
-    shoeYaw = SIMD2<Float>(0.14, -0.16)
+    if model == .sara {
+      // Start from a standing portrait, independent of the return-ready
+      // width, heel lift and knee guides on the incoming court frame.
+      let center = (self[lead]+self[trail])*0.5
+      self[lead] = center+[0.094,0,-0.075]
+      self[trail] = center+[-0.109,0,0.055]
+      soleHeading = [0.17,-0.09]
+      heelPitch = 0
+      footRoll = .zero
+      sampleTime = time
+      for (hip,knee,shoe) in [(BodyJoint.leftHip,BodyJoint.leftKnee,trail),(.rightHip,.rightKnee,lead)] {
+        self[knee] = (self[hip]+self[shoe])*0.5 + [0,0,shoe == lead ? -0.09 : -0.057]
+      }
+    } else {
+      self[lead].z -= 0.095
+      self[trail].z += wide ? 0.045 : 0.085
+      self[trail].x += hand * (wide || lively ? -0.054 : 0.045)
+      self[lead].x += hand * (wide ? 0.042 : 0)
+      shoeYaw = SIMD2<Float>(0.14, -0.16)
+    }
     let free: BodyJoint = leftHanded ? .grip : .leftHand
     let elbow: BodyJoint = leftHanded ? .rightElbow : .leftElbow
     let hip: BodyJoint = leftHanded ? .rightHip : .leftHip
@@ -2966,6 +3117,11 @@ extension AthletePose {
       self[free] = pivot + CourtPoint3D(-hand * 0.115, 0.23, -0.365)
       self[elbow] = pivot + CourtPoint3D(-hand * 0.31, 0.19, -0.105)
       fingerCurl[leftHanded ? 1 : 0] = 0.43
+    } else if model == .sara {
+      self[free] = self[hip]+CourtPoint3D(-0.05,-0.047,-0.141)
+      self[elbow] = self[hip]+CourtPoint3D(-0.176,0.148,0.126)
+      relaxedFreeArm = 0.77
+      fingerCurl.x = 0.19
     } else if open && !wide {
       self[free] = self[hip] + CourtPoint3D(-hand * 0.094, -0.025, -0.125)
       self[elbow] = self[hip] + CourtPoint3D(-hand * 0.28, 0.18, 0.09)
@@ -2981,6 +3137,12 @@ extension AthletePose {
       self[racketHand] = pivot + CourtPoint3D(hand * 0.185, 0.115 + beat * 0.018, -0.37)
       self[hittingElbow] = pivot + CourtPoint3D(hand * 0.30, 0.18, -0.09)
       direction = [-hand * 0.80, 0.48, -0.29]
+    } else if model == .sara {
+      self[racketHand] = pivot + CourtPoint3D(0.246+0.009*sway,-0.134+0.011*beat,-0.179)
+      // Keep the elbow guide clear of the fitted shirt through the
+      // inhale so the wrist follows one continuous arc into the roll.
+      self[hittingElbow] = pivot + CourtPoint3D(0.265,0.140,0.084)
+      direction = [0.14,-0.92,-0.30]
     } else if model == .raul {
       self[racketHand] = pivot + CourtPoint3D(0.31 + 0.024 * sway, 0.16, -0.33)
       self[hittingElbow] = pivot + CourtPoint3D(0.315, 0.18, -0.035)
@@ -3004,10 +3166,23 @@ extension AthletePose {
     gaze = [(closeUp ? 0.19 : 0.05) + glance + turn * 0.22, 0.006 + beat * 0.014]
     eyeTarget = [(closeUp ? 0.18 : 0) + glance, 0.015]
     smile = (open ? SIMD2<Float>(0.84,0.71) : SIMD2<Float>(0.56,0.72)) + SIMD2(repeating:0.07 * beat)
-    if model == .sara { smile = [0.97 + beat * 0.03, 0.79 + beat * 0.10] }
     if model == .raul { smile = [0.33 + beat * 0.08, 0.85 + beat * 0.09] }
     if wide { focus = 0.32 + 0.11 * beat }
     let phase = t.truncatingRemainder(dividingBy: open ? 4.7 : 5.3)
     blink = max(0, 1 - abs(phase - 3.1) / 0.115)
+    if model == .sara {
+      // Acknowledge the viewer, look down just before the racket roll and
+      // lift the eyes back first. Keep both endpoints of the idle loop quiet.
+      let glance = ramp(cycle,4.29,4.59)-ramp(cycle,5.26,5.61)
+      let follow = ramp(cycle,4.41,4.87)-ramp(cycle,5.40,5.93)
+      let greeting = ramp(cycle,0.47,1.27)-ramp(cycle,2.12,3.41)
+      let returnSmile = ramp(cycle,5.58,6.29)-ramp(cycle,7.27,8.66)
+      let warmth = greeting+0.81*returnSmile
+      smile = [0.59+0.36*warmth-0.23*follow,0.52+0.34*warmth-0.19*follow]
+      gaze = [(closeUp ? 0.14 : 0.02)+0.13*follow+0.024*sway,0.015+0.02*beat-0.22*follow]
+      eyeTarget = [(closeUp ? 0.17 : 0.02)+0.23*glance,0.012-0.43*glance]
+      blink = max(ramp(cycle,3.03,3.10)-ramp(cycle,3.11,3.23),
+                  ramp(cycle,5.42,5.49)-ramp(cycle,5.50,5.64))
+    }
   }
 }

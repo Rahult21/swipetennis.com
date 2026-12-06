@@ -71,7 +71,9 @@ private struct Autograph {
     pose.smile = SIMD2(repeating:0.44+0.40*ramp(2.7,3.4)*(1-ramp(5.8,7.1)))
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
     pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
-    if let model { LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load) }
+    if let model {
+      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t)
+    }
     if let model, model.usesRefinedCourtModel {
       // Eyes arrive on the marker and ball just before the head follows.
       let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
@@ -80,6 +82,13 @@ private struct Autograph {
       pose.gaze = [0.035-0.09*lift-0.10*toss,-0.27*lift+0.22*toss]
       let smile = ramp(2.82,3.60)*(1-ramp(5.95,7.12))
       pose.smile = [0.24+0.37*smile,0.20+0.29*smile]
+    }
+    if model == .sara {
+      let sign = ramp(0.17,0.78)*(1-ramp(2.77,3.38))
+      let thankYou = ramp(2.90,3.74)*(1-ramp(5.76,7.08))
+      pose.smile = [0.47-0.23*sign+0.44*thankYou,0.42-0.21*sign+0.38*thankYou]
+      pose.gaze.y -= 0.058*sign
+      pose.blink = max(pose.blink,LobbyPose.blink(t, at:5.85))
     }
     return leftHanded ? pose.reflectedForLeftHand(across:0) : pose
   }
@@ -117,17 +126,43 @@ private enum LobbyPose {
     return pose
   }
 
-  static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0) {
+  static func blink(_ t: Float, at peak: Float) -> Float {
+    let u = min(1,max(0,1-abs(t-peak)/(t < peak ? 0.068 : 0.119)))
+    return u*u*(3-2*u)
+  }
+
+  static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0,
+                          move: LobbyMove, time t: Float) {
     let closeStance = model.isWoman
     guard model.usesRefinedCourtModel || closeStance else { return }
     let raul = model == .raul
-    let shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
+    let sara = model == .sara
+    let phase = t * (2 * .pi / Float(move.duration))
+    let breath: Float = sara ? sin(2*phase-0.35) : 0
+    var shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
+    // Keep the support foot still. The hips take the weight first, with
+    // the shoulder line settling a fraction later in the same cycle.
+    if sara {
+      let reach: Float = move == .racketTaps ? 0.020 : -0.019
+      shift += 0.012 + reach*(1-cos(phase))*0.5 + 0.014*sin(phase)
+    }
     let lift: Float = raul ? 0.014 : -0.007
     let pelvis = CourtPoint3D(shift,lift,0)
-    let chest = CourtPoint3D(0.70*shift,lift,-0.010)
+    let chest = CourtPoint3D(0.70*shift,lift+0.003*breath,-0.010)
     for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
+    if sara {
+      // Turn the rib cage about its own center. Keep the task targets in
+      // front of the body so the marker and the ball stay together.
+      let center = (pose[.leftShoulder]+pose[.rightShoulder])*0.5
+      let twist = 0.082 + 0.049*sin(phase-0.23)
+      let turn = simd_quatf(angle:twist,axis:[0,1,0])
+      for joint in [BodyJoint.leftShoulder,.rightShoulder,.head] {
+        pose[joint] = center + turn.act(pose[joint]-center)
+      }
+      pose.recoveryBreath = 0.33+0.19*breath
+    }
     // The relaxed shoulder drops toward the weight-bearing leg.
     pose[.rightShoulder].y -= 0.32*shift
     pose[.leftShoulder].y += 0.32*shift
@@ -136,7 +171,7 @@ private enum LobbyPose {
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width = closeStance ? 0.081*Float(model.heightCM)/173 : (raul ? 0.157 : 0.146)
-    let stagger: Float = closeStance ? -0.010 : (raul ? 0.044 : -0.039)
+    let stagger: Float = sara ? -0.055 : closeStance ? -0.010 : (raul ? 0.044 : -0.039)
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*width
@@ -146,7 +181,7 @@ private enum LobbyPose {
       if closeStance { guide.x = pose[shoe].x-0.012*sign*Float(model.heightCM)/169 }
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
-    pose.shoeYaw = closeStance ? [-0.09,0.09] : (raul ? [-0.11,0.18] : [-0.085,0.13])
+    pose.shoeYaw = sara ? [0.15,-0.065] : closeStance ? [-0.09,0.09] : (raul ? [-0.11,0.18] : [-0.085,0.13])
   }
 
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
@@ -396,7 +431,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
         tapContacts = RacketTapSequence.hits.enumerated().map { index, hit in
-          draw(RacketTapSequence(hit).pose(), time: 0, moving: false)
+          draw(RacketTapSequence(hit).pose(), time: 0, clip:hit, moving: false)
           return player.stringContact(above:index >= 2)
         }
       }
@@ -459,7 +494,7 @@ struct MatchdayPlayer: UIViewRepresentable {
             interviewStarted = false
             interview?.stop()
           }
-          if elapsed-lastPose >= 1.0/30 {
+          if elapsed-lastPose >= (model == .sara ? 1.0/60 - 0.0005 : 1.0/30) {
             drawPose(at:elapsed,moving:true)
             lastPose = elapsed
           }
@@ -488,14 +523,25 @@ struct MatchdayPlayer: UIViewRepresentable {
       let t = Float(clipTime)
       if move == .racketTaps {
         let taps = RacketTapSequence(t)
-        let pose = draw(taps.pose(), time: time, moving: moving)
+        var sequence = taps.pose()
+        if model == .sara {
+          // Return the wrist to its starting angle only after the catch.
+          let reset = min(1,max(0,(t-4.99)/0.58))
+          if reset > 0 { sequence = sequence.blended(to:RacketTapSequence(0).pose(),by:reset*reset*(3-2*reset)) }
+          let look = sequence.gaze
+          sequence.eyeTarget = [look.x+0.10,look.y-0.17]
+          sequence.smile = [0.52,0.46] + SIMD2<Float>(0.22,0.19)*max(0,cos(t*2 * .pi/5.6))
+          sequence.blink = LobbyPose.blink(t,at:5.12)
+        }
+        let pose = draw(sequence, time: time, clip:t, moving: moving)
         let palm = player.palm(right:model.leftHanded,pose:pose)
         ball.isEnabled = true
         ball.position = taps.ball(contacts:tapContacts,held:palm+[0,0.04,-0.021])
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
       } else {
         ball.isEnabled = false
-        let lift = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
+        let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
+        let lift = model == .sara ? raise*raise*(3-2*raise) : raise
         var pose = LobbyPose.standing(dip:0.01)
         let hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
         let mouth: CourtPoint3D = [0,-0.074,-0.073]
@@ -510,7 +556,17 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
         pose.gaze = [0.19+0.08*sin(1.8*t),0.055]
         pose.blink = max(0,1-abs(t-3.1)*9)
-        let posed = draw(pose,time:time,moving:moving)
+        if model == .sara {
+          let phase = t * (2 * .pi / Float(move.duration))
+          let nod = max(0,cos(phase*3-1.42))
+          let answer = max(0,-cos(phase))
+          pose.gaze = [0.14+0.085*sin(phase),0.039-0.092*nod*nod]
+          pose.eyeTarget = [0.17+0.11*sin(phase+0.26),0.024-0.042*nod]
+          pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.1))
+          pose.smile = [0.81-0.44*answer,0.71-0.41*answer]
+          LobbyPose.relaxArm(&pose, weight:1, sway:sin(phase*2))
+        }
+        let posed = draw(pose,time:time,clip:t,moving:moving)
         let palm = player.palm(right:!model.leftHanded,pose:posed)
         microphone.position = palm
         let handleAxis = simd_normalize(posed[.strings]-palm)
@@ -527,11 +583,12 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
     }
 
-    @discardableResult private func draw(_ original: AthletePose, time: Double, moving: Bool) -> AthletePose {
+    @discardableResult private func draw(_ original: AthletePose, time: Double, clip: Float, moving: Bool) -> AthletePose {
       var pose = original
-      LobbyPose.stageStance(&pose,model:model)
+      LobbyPose.stageStance(&pose,model:model,move:move,time:clip)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
+      if model == .sara && !moving { pose.sampleTime = nil }
       player.draw(pose,plantedPortrait:true)
       return pose
     }
@@ -543,6 +600,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let beat = Autograph(time: time)
       var pose = beat.pose(leftHanded:model.leftHanded,model:model)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
+      if model == .sara && !moving { pose.sampleTime = nil }
       player.draw(pose,plantedPortrait:true)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)

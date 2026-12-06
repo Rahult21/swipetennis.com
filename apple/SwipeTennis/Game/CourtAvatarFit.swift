@@ -5,8 +5,8 @@ extension AthleteModel {
   var usesRefinedCourtModel: Bool { self == .sara || self == .raul }
 }
 
-/// Fit Court models in bind space. Keep their material
-/// slots, skin weights, UVs and skeletons attached to the edited geometry.
+/// Fit Court models in bind space, preserving the imported material slots
+/// and skeleton. Sara also has local cloth UVs and separate facial controls.
 @MainActor enum CourtAvatarFit {
   static func refine(_ model: ModelEntity, athlete: AthleteModel) {
     guard #available(iOS 18, *), var component = model.model else { return }
@@ -22,7 +22,20 @@ extension AthleteModel {
               let material = component.materials[slot].name,
               let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
         var part = original
+        if athlete == .sara, material == "Fabric" || material == "SaraFabric" {
+          // The garment, liner, socks and shoes share a plain ivory atlas
+          // tile. Map it in bind space so the trim follows the skinned hem.
+          part.textureCoordinates = .init(part.positions.map { point in
+            SIMD2<Float>(0.125+0.20*point.x,0.010+0.15*point.y)
+          })
+          changed = true
+        }
         if reshape(&part, using:fit) { changed = true }
+        if athlete == .sara, material.contains("LidMargin_5") || material.contains("LipSeam") || material.hasSuffix("Lips"),
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
+           bindExpression(&part, material:material, joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
+          changed = true
+        }
         return part
       })
     })
@@ -37,6 +50,48 @@ extension AthleteModel {
       return
     }
     model.jointTransforms = transforms
+  }
+
+  // Sara's imported lips and lash margins share their skinning with the
+  // cheeks and eye whites. Use the spare facial joints for independent
+  // articulation, leaving all other materials and the skeleton intact.
+  @available(iOS 18, *)
+  private static func bindExpression(_ part: inout MeshResource.Part, material: String, joints: [String]) -> Bool {
+    let lash = material.contains("LidMargin_5")
+    let seam = material.contains("LipSeam")
+    guard let source = part.jointInfluences?.influences, part.positions.count > 0,
+          let left = joints.firstIndex(of:"lidBottomL"), let right = joints.firstIndex(of:"lidBottomR"),
+          let jaw = joints.firstIndex(of:"jaw"), let line = joints.firstIndex(of:"upperLip") else { return false }
+    let points = Array(part.positions)
+    var weights = Array(source)
+    guard !weights.isEmpty, weights.count.isMultiple(of:points.count) else { return false }
+    let stride = weights.count/points.count
+    for i in weights.indices {
+      let joint = weights[i].jointIndex
+      guard joints.indices.contains(joint) else { return false }
+      if lash {
+        if joints[joint] == "lidTopL" { weights[i].jointIndex = left }
+        if joints[joint] == "lidTopR" { weights[i].jointIndex = right }
+      } else if joints[joint] == "head" {
+        if seam { weights[i].jointIndex = line }
+        else if points[i/stride].y < 1.6056 { weights[i].jointIndex = jaw }
+      }
+    }
+    if !lash {
+      // Ease into the corner from a quiet centre. A linear ramp makes a
+      // sharp V when both sides of the mouth lift together.
+      for start in Swift.stride(from:0,to:weights.count,by:stride) {
+        let slots = start..<(start+stride)
+        guard let tip = slots.first(where:{ joints[weights[$0].jointIndex].hasPrefix("lipCorner") }),
+              let middle = slots.first(where:{ weights[$0].weight > 0 && $0 != tip }) else { continue }
+        let w = weights[tip].weight
+        let shift = w*(1-w)*0.78
+        weights[tip].weight -= shift
+        weights[middle].weight += shift
+      }
+    }
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+    return true
   }
 
   private static func reshape(_ part: inout MeshResource.Part,

@@ -32,6 +32,31 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testSaraLockerReturnsHerAttentionToTheViewerWithoutMovingHerFeet() {
+    var game = PracticeEngine(settings:.init())
+    game.playerModels = AthleteModel.roster(localSide:0,selected:.sara)
+    var motion = AthleteMotion()
+    let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+    func frame(_ t: Double) -> AthletePose {
+      var pose = base
+      pose.poseForLocker(model:.sara,closeUp:true,time:t)
+      return pose
+    }
+    var previous = frame(0)
+    for i in 1...2200 {
+      let next = frame(Double(i)/240)
+      XCTAssertEqual(next[.leftShoe],previous[.leftShoe])
+      XCTAssertEqual(next[.rightShoe],previous[.rightShoe])
+      XCTAssertLessThan(simd_distance(next.gaze,previous.gaze),0.005)
+      XCTAssertLessThan(simd_distance(next.smile,previous.smile),0.009)
+      XCTAssertLessThan(simd_distance(next[.grip],previous[.grip]),0.003)
+      previous = next
+    }
+    XCTAssertLessThan(frame(4.55).eyeTarget!.y,frame(4.55).gaze.y)
+    XCTAssertGreaterThan(frame(5.63).eyeTarget!.y,frame(5.63).gaze.y)
+    XCTAssertGreaterThan(frame(6.4).smile.y,frame(5).smile.y+0.3)
+  }
+
   func testRaulRosterAndSavedMatch() throws {
     let player = AthleteModel.raul
     XCTAssertFalse(player.isWoman)

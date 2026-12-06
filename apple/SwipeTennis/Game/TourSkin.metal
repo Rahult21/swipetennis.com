@@ -188,7 +188,24 @@ void courtFabric(realitykit::surface_parameters parameters) {
     const half3 pigment = textures.base_color().sample(atlas, uv).rgb;
     const float3 threads = float3(realitykit::unpack_normal(textures.normal().sample(fabric, uv * weave.x).rgb));
     auto surface = parameters.surface();
-    surface.set_base_color(pigment * half3(parameters.material_constants().base_color_tint()));
+    half3 color = pigment * half3(parameters.material_constants().base_color_tint());
+    if (weave.w > 0.5f) {
+        const float y = (st.y - 0.010f) / 0.15f;
+        const float x = abs(st.x - 0.125f) / 0.20f;
+        // Only the dress takes the selected dye. Keep the socks and
+        // shoes neutral. Antialias the seams at the broadcast distance.
+        if (y < 0.55f) color = pigment;
+        const float aa = max(0.0005f, fwidth(y));
+        const float piping = min(abs(y - 0.735f), abs(y - 1.013f));
+        const float edge = 1.0f - smoothstep(0.0015f, 0.0035f+aa, piping);
+        const float facing = smoothstep(0.105f, 0.138f, x+0.016f*cos((y-1.15f)*10.0f));
+        const float panel = smoothstep(1.025f,1.11f,y) * (1.0f-smoothstep(1.33f,1.435f,y));
+        const half3 trim = mix(half3(0.025h,0.145h,0.165h), half3(0.83h,0.91h,0.90h),
+                               1.0h-smoothstep(0.13h,0.52h,color.g));
+        color = mix(color,trim,half(0.13f*facing*panel));
+        color = mix(color,trim,half(edge*0.79f*min(1.0f,0.0035f/aa)));
+    }
+    surface.set_base_color(color);
     surface.set_normal(normalize(mix(float3(0, 0, 1), threads, weave.y)));
     surface.set_roughness(half(weave.z + 0.16f * length(threads.xy)));
     surface.set_specular(0.22h);

@@ -42,6 +42,8 @@ import UIKit
     let grip, fist: simd_quatf
   }
   private var serviceArms = [ServiceArm(),ServiceArm()]
+  private typealias GripFrame = (time: Double, rotation: simd_quatf, palm: SIMD3<Float>)
+  private var lastGripFrame = [GripFrame?](repeating:nil,count:2)
   private var elbowBends = [LimbBend(),LimbBend()]
   private var divingKnees = [LimbBend(),LimbBend()]
   private let fingers: [Finger]
@@ -329,6 +331,9 @@ import UIKit
             pbr.specular = .init(floatLiteral:0.25)
           case "Fabric", "SaraFabric":
             if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
+            if #available(iOS 18, *) {
+              return Self.wovenCourtFabric(pbr,tiling:8.3,relief:0.36,roughness:0.74,sara:true)
+            }
             return Self.wovenCourtFabric(pbr,tiling:3.2,relief:0.34,roughness:0.82)
           case "Skin", "SaraSkin":
             if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
@@ -400,7 +405,7 @@ import UIKit
   }
 
   static func wovenCourtFabric(_ source: PhysicallyBasedMaterial, tiling: Float,
-                               relief: Float, roughness: Float) -> any Material {
+                               relief: Float, roughness: Float, sara: Bool = false) -> any Material {
     var fabric = source
     fabric.roughness = .init(floatLiteral:roughness)
     fabric.specular = .init(floatLiteral:0.22)
@@ -408,7 +413,7 @@ import UIKit
     fabric.normal = .init(texture:weave)
     guard fabric.baseColor.texture != nil, let shader = fabricShader,
           var woven = try? CustomMaterial(from:fabric,surfaceShader:shader) else { return fabric }
-    woven.custom.value = [tiling,relief,roughness,0]
+    woven.custom.value = [tiling,relief,roughness,sara ? 1 : 0]
     return woven
   }
 
@@ -793,6 +798,11 @@ import UIKit
     let playingSara = saraSkort && matchMotion
     let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
+    // Introduce clearance above the raised thigh before the leg reaches
+    // horizontal. Keep the original drape on a quiet or planted stance.
+    let highKnee = max(simd_dot(thighAxes[0],up),simd_dot(thighAxes[1],up))
+    let kneeRise = playingSara ? min(1,max(0,(highKnee+0.82)/0.42)) : 0
+    let rise = kneeRise*kneeRise*(3-2*kneeRise)
     // As Sara's legs separate, draw in the free pleats before the clearance pass.
     let separation = simd_length(thighAxes[0]-thighAxes[1])
     let hemTuck = saraSkort ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
@@ -800,7 +810,7 @@ import UIKit
       let q = course.release
       // Let the hem hang between the thighs in a split stance. Following
       // the entire leg swing lifts the side seams into rigid wings.
-      let carry = q*(playingSara ? 0.53 : 0.70)
+      let carry = q*(playingSara ? 0.53-0.02*rise : 0.70)
       let l = simd_slerp(hips,left.swing,carry), r = simd_slerp(hips,right.swing,carry)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
       var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float)] = []
@@ -823,7 +833,7 @@ import UIKit
         at += up*((wave*0.085+pressure*0.19)*q*q)
         let horizontal = out-up*simd_dot(out,up)
         let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
-        let release = min(1,max(0,(q-0.10)/0.65))
+        let release = min(1,max(0,(q-0.10+0.079*rise)/(0.65-0.25*rise)))
         let ease = release*release*(3-2*release)
         // When a knee lifts forward, the nearby portion of the hem rides up
         // over that thigh. In a wide stance it clears sideways instead.
@@ -833,7 +843,7 @@ import UIKit
           let facesPanel = max(0,simd_dot(axis,radial))
           lift = max(lift,1.85*flex*facesPanel*ease)
         }
-        if playingSara { lift *= 0.76 }
+        if playingSara { lift *= 0.76-0.07*rise }
         at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
@@ -855,7 +865,8 @@ import UIKit
             // As the course releases, give the outside quad room to spread.
             let targetedRadius: Float = fittedPortrait && !clothProbes.isEmpty ? 0.091-0.029*along
               : (clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along)
-            let hemRadius = modelScale*targetedRadius
+            let quad = max(0,simd_dot(thighAxes[side],radial))
+            let hemRadius = modelScale*(targetedRadius+0.014*quad*(1-q)*rise)
             let restRadius = min(panel.thighClearance[side],hemRadius)
             let radius = restRadius+(hemRadius-restRadius)*ease
             let gap = radius*radius-simd_length_squared(delta)
@@ -887,7 +898,7 @@ import UIKit
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let response: Float = fittedPortrait ? 1.25 : playingSara ? 1.65 : 2.4
+                let response: Float = fittedPortrait ? 1.25 : playingSara ? 1.65+0.07*rise : 2.4
                 let over = (simd_dot(delta,direction)+clearance)*height*near*response
                 correction = max(correction,min(allowance,over))
               }
@@ -902,8 +913,14 @@ import UIKit
         // pleats cannot spike out while the rest of the hem stays flat.
         let left = fitted[(i+count-1)%count].offset
         let right = fitted[(i+1)%count].offset
-        let spread: Float = playingSara ? 0.55 : 0.36
+        let spread: Float = playingSara ? 0.55+0.10*rise : 0.36
         var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
+        if rise > 0 {
+          // Lift the fabric between the waist and the hem, with the most
+          // give at the forward-facing pleat over the raised knee.
+          let pressure = max(0,simd_dot(thighAxes[0],guide.outward),simd_dot(thighAxes[1],guide.outward))
+          at += up*(0.025*pressure*(4*q*(1-q))*rise)
+        }
         at.y = max(0.013*modelScale,at.y)
         transforms[guide.index].translation = at/modelScale
         transforms[guide.index].rotation = guide.rotation
@@ -1001,7 +1018,14 @@ import UIKit
         let projected = d.y*(1-reach/max(0.001,simd_length(d)))
         drop = projected+(drop-projected)*(t*t*(3-2*t))
       }
-      settle = max(settle,drop)
+      if i == 1 && hairStyle == .sara && p.walking {
+        // Round the handoff between the two reach limits. A sharp max
+        // makes the seat change vertical direction in a single frame
+        // as the leading heel arrives. The extra flex keeps both marks.
+        let range: Float = 0.065
+        let blend = max(0,1-abs(settle-drop)/range)
+        settle = max(settle,drop)+0.25*range*blend*blend
+      } else { settle = max(settle,drop) }
     }
     hip.y -= min(0.21,settle)
     if fittedMatch && hairStyle == .sara && (p.reachTransfer != .zero || (p.saraGroundstroke && p.contactWeight > 0)) {
@@ -1072,6 +1096,20 @@ import UIKit
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
     let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
+    if hairStyle == .sara {
+      // The seam is centred at 1.6057 m in the bind mesh. Let the lower
+      // lip drop and the seam fill the gap, with the corners still anchored.
+      let open = min(0.88,jawOpen)
+      let drop = 0.006*open
+      let stretch = 1+drop/0.00084
+      let lower = anchor(.jaw)-anchor(.head)+SIMD3<Float>(0,-drop,-0.002*p.lipRound)*modelScale
+      set(.jaw,at:headCenter+head.act(lower),rotation:head)
+      var line = anchor(.upperLip)-anchor(.head)
+      line.y += (0.0203*(stretch-1)-drop*0.5)*modelScale
+      line.z -= (0.0015*open+0.002*p.lipRound)*modelScale
+      set(.upperLip,at:headCenter+head.act(line),rotation:head)
+      transforms[index[.upperLip]!].scale.y = stretch
+    }
     for (lid,angle) in [(Joint.lidTopL,-0.46),(.lidTopR,-0.46),(.lidBottomL,0.10),(.lidBottomR,0.10)] {
       // The upper lid normally covers the top of the iris. Let the lid
       // follow the eye slightly as the player tracks a dropping ball.
@@ -1096,8 +1134,18 @@ import UIKit
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
       let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
       let corner: Joint = right ? .lipCornerR : .lipCornerL
-      let mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
-      set(corner,at:headCenter+head.act(mouth),rotation:head)
+      var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
+      var cornerFrame = head
+      if hairStyle == .sara {
+        // The lips are weighted to the corners. Curl the tips around the
+        // real seam, rather than pulling the entire lower lip up with them.
+        let curl = simd_quatf(angle:sign*0.094*cheekSmile,axis:[0,0,1])
+        let pivot: SIMD3<Float> = [0,-0.019,0.018]
+        mouth += (pivot-curl.act(pivot))*modelScale
+        mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
+        cornerFrame = head*curl
+      }
+      set(corner,at:headCenter+head.act(mouth),rotation:cornerFrame)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
       set(cheek,at:headCenter+head.act(anchor(cheek)-anchor(.head)+lift),rotation:head)
     }
@@ -1111,7 +1159,8 @@ import UIKit
     let crown, tied, tipBend: Float
     switch hairStyle {
     case .mara,.etta,.bea: (crown,tied,tipBend) = (0.15,0.33,0.29)
-    case .iconPlayer, .sara: (crown,tied,tipBend) = (0.20,0.49,0.43)
+    case .iconPlayer: (crown,tied,tipBend) = (0.20,0.49,0.43)
+    case .sara: (crown,tied,tipBend) = (0.12,0.29,0.19)
     case .faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
     case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
     case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
@@ -1131,7 +1180,9 @@ import UIKit
     // The tie still turns with the head, and the free length can swing out.
     let down = SIMD3<Float>(0,-1,0)
     let gravity = simd_quatf(from:head.act(down),to:down)
-    let hang = hairStyle.isWoman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,0.48)*head : head
+    // Sara wears a high knot. Keep the tie anchored during a deep bow.
+    let fall: Float = hairStyle == .sara ? 0.08 : 0.48
+    let hang = hairStyle.isWoman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,fall)*head : head
     let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
@@ -1174,14 +1225,27 @@ import UIKit
         // Sara has curved eye patches, not spherical eyeballs. Close the
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
-        let aperture = max(0.035, (1 - p.blink) * (1.17 - 0.12 * p.focus))
-        let slide = max(-0.0014, min(0.0014, eyeYaw * 0.006 - 0.00045))
+        let warmth = max(0,(eye == .eyeL ? smile.x : smile.y)-0.32)
+        let aperture = max(0.012, (1 - p.blink) * (1.14 - 0.12*p.focus - 0.18*warmth))
+        let slide = max(-0.0014, min(0.0014, eyeYaw * 0.0075 - 0.00016))
         let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
+        let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
+        let lashScale = max(0.39,aperture)
+        var margin = anchor(lash)-anchor(.head)
+        margin.y += ((anchor(eye).y-anchor(lash).y)*(1-lashScale))
+        margin.y -= (0.0143*(1.17-lashScale)+0.0035*p.blink)*modelScale
+        margin.z -= 0.0023*p.blink*modelScale
+        set(lash,at:headCenter+head.act(margin),rotation:head)
+        transforms[index[lash]!].scale.y = lashScale
         for joint in [lid, eye] {
           var local = anchor(joint) - anchor(.head)
           local.y += (anchor(eye).y - anchor(joint).y) * (1 - aperture)
+          // The eye patch sits 14 mm below its joint in the bind mesh.
+          // Scale around the lash line to avoid sliding up into the socket.
+          local.y -= (1.17-aperture)*0.0143*modelScale
+          local.z += pow(p.blink,4)*0.002*modelScale
           if joint == eye {
-            local += SIMD3(slide, eyePitch * 0.002 * aperture, depth - 0.00015) * modelScale
+            local += SIMD3(slide, eyePitch * 0.0036 * aperture, depth - 0.00015) * modelScale
           }
           set(joint, at:headCenter + head.act(local), rotation:head)
           transforms[index[joint]!].scale.y = aperture
@@ -1334,6 +1398,15 @@ import UIKit
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
       let s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
+      if fittedMatch && hairStyle == .sara && p.approachCarry > 0 {
+        // Sara's fitted shoulder sits below the motion marker. Transport
+        // the elbow in shoulder space as she runs, or the supporting arm
+        // can turn up over her shoulder when it crosses to the throat.
+        let side: Float = right ? 1 : -1
+        let pole = simd_normalize(lateral*(side*0.44)-up*0.92-ahead*0.10)
+        let below = s+pole*arms[index].upper
+        elbowGuide += (below-elbowGuide)*p.approachCarry
+      }
       var targetPalm = p[right ? .grip : .leftHand] + (hitting ? .zero : gripCorrection*p.supportGrip)
       let relaxedArm = hitting ? p.relaxedRacketArm : p.relaxedFreeArm
       let directionWeight = max(p.walkWeight*(right && handshake ? 1-p.greetingReach : 1), relaxedArm)
@@ -1425,13 +1498,38 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
+        if hairStyle == .sara, hitting || (fittedMatch && !handshake) {
+          // A palm axis nearly parallel to the handle can admit opposite
+          // wrist rolls. Transport the previous grip through this ambiguity
+          // before solving the wrist and elbow around the fixed palm.
+          if let last = lastGripFrame[index], let time = p.sampleTime,
+             abs(time-last.time) < 0.075, simd_distance(palm,last.palm) < 0.46 {
+            let turn = 2*acos(min(1,abs(simd_dot(last.rotation.vector,handRotation.vector))))
+            let limit = 31*Float(abs(time-last.time))
+            if turn > limit {
+              // Release the filter as the arm reaches extension. Retaining
+              // an earlier wrist angle must never pull a contact off target.
+              let limited = simd_slerp(last.rotation,handRotation,limit/turn)
+              let span = simd_distance(s,palm+limited.act(offset))
+              let room = min(1,max(0,(arms[index].upper+arms[index].lower-span)/0.045))
+              // When the torso has already diverted the palm, let that
+              // clearance solve lead the wrist into the next support grip.
+              let deflection = hitting ? 0 : min(1,simd_distance(clearPalm,targetPalm)/0.032)
+              let task = hitting ? p.contactWeight : max(p.supportGrip,p.floorBrace,deflection)
+              let weight = room*room*(3-2*room)*max(0,1-task)
+              handRotation = simd_slerp(handRotation,limited,weight)
+              wristPoint = palm+handRotation.act(offset)
+            }
+          }
+          lastGripFrame[index] = p.sampleTime.map { ($0,handRotation,palm) }
+        }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
         let posed = arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake ? nil : p.sampleTime,
+        let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake && hairStyle != .sara ? nil : p.sampleTime,
                                         floor:0.047,outward:bend)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
