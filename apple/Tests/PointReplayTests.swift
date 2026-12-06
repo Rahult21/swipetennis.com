@@ -728,6 +728,36 @@ extension PointReplayTests {
     XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
   }
 
+  func testSaraRollsIntoDefensiveContactWithoutDroppingTheHeelInOneTick() throws {
+    let clip = fittedReplay([.raul,.sara],surface:.clay,seed:31671,through:8,plan:.shortAngles)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
+    XCTAssertEqual(hit.hitter,1)
+    let recorded = clip.frames[Int((hit.time/tick).rounded())].far
+    let contact = try XCTUnwrap(clip.frame(at:hit.time)).far
+    XCTAssertEqual(contact.footRoll,recorded.footRoll)
+    XCTAssertEqual(contact.heelPitch,recorded.heelPitch)
+    XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+    var last = contact
+    for offset in 1...8 {
+      let pose = try XCTUnwrap(clip.frame(at:hit.time-Double(offset)*tick)).far
+      XCTAssertLessThan(abs(pose.heelPitch+pose.footRoll.x-last.heelPitch-last.footRoll.x),0.06)
+      last = pose
+    }
+  }
+
+  func testSaraBrakesThenStepsIntoTheWideReturn() throws {
+    let clip = fittedReplay([.raul,.sara],surface:.hard,seed:10046,through:9)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
+    let start = try XCTUnwrap(clip.frame(at:hit.time-28*tick)).far
+    let end = try XCTUnwrap(clip.frame(at:hit.time-23*tick)).far
+    let step = try XCTUnwrap(clip.frame(at:hit.time-14*tick)).far
+    XCTAssertGreaterThan(simd_distance(start[.leftHip],end[.leftHip]),0.10)
+    XCTAssertLessThan(simd_distance(start[.leftShoe],end[.leftShoe]),0.035)
+    XCTAssertGreaterThan(step[.leftShoe].y-0.06-0.14*sin(step.heelPitch),0.045)
+    let contact = try XCTUnwrap(clip.frame(at:hit.time)).far
+    XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+  }
+
   func testSaraKeepsOneReachSolveWhenALateSaveReplacesTheDrive() throws {
     let clip = fittedReplay([.raul,.sara],surface:.hard,seed:10046,through:9)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
@@ -795,6 +825,37 @@ extension PointReplayTests {
       XCTAssertLessThan(simd_distance(previous[.leftHand],sample[.leftHand]),0.045)
       previous = sample
     }
+  }
+
+  func testSaraSetsBothHandsBeforeTheRunningBackhand() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:20094,through:7,plan:.approach)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(2).first)
+    XCTAssertEqual(hit.hitter,0)
+    let index = Int((hit.time/tick).rounded())
+    for i in (index-18)...index {
+      let a = clip.frames[i-1].near, b = clip.frames[i].near
+      XCTAssertGreaterThan(b.supportGrip,0.95)
+      for joint: BodyJoint in [.leftHand,.grip,.leftElbow,.rightElbow] {
+        XCTAssertLessThan(simd_distance(a[joint],b[joint]),0.10,"\(joint) at \(i-index)")
+      }
+    }
+    XCTAssertLessThan(simd_distance(clip.frames[index].near[.strings],hit.point),0.0001)
+  }
+
+  func testSaraLoadsTheFarSideLobBeforeTheLastStride() throws {
+    let clip = fittedReplay([.raul,.sara],surface:.hard,seed:20793,through:7,plan:.approach)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(9).first)
+    XCTAssertEqual(hit.hitter,1)
+    XCTAssertTrue(hit.blocked)
+    let index = Int((hit.time/tick).rounded())
+    for i in (index-18)...index {
+      let a = clip.frames[i-1].far, b = clip.frames[i].far
+      XCTAssertEqual(b.diveWeight,0)
+      for joint: BodyJoint in [.rightHip,.leftHip,.grip,.leftElbow,.rightElbow] {
+        XCTAssertLessThan(simd_distance(a[joint],b[joint]),0.16,"\(joint) at \(i-index)")
+      }
+    }
+    XCTAssertLessThan(simd_distance(clip.frames[index].far[.strings],hit.point),0.0001)
   }
 
   func testSaraPreparesTheMovingVolleyBeforeEnteringTheContactWindow() throws {

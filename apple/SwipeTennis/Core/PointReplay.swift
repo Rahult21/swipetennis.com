@@ -374,6 +374,37 @@ struct PointReplay {
       pose[left] = mid-half
       pose[right] = mid+half
     }
+    let sara = playerModels?[key == \RallyFrame.near ? 0 : 1] == .sara
+    if sara, direction > 0, contact.saraGroundstroke, let support = contact.plantedFoot {
+      // A trailing shoe already rolling forward should rise with the
+      // recorded stride instead of waiting for the racket to recover.
+      let free: BodyJoint = support == 0 ? .rightShoe : .leftShoe
+      let lift = min(1,max(0,(contact.footRoll[1-support]-0.16)/0.10))
+      if lift > 0, !(impact...anchor).contains(where: { frames[$0][keyPath:key].plantedFoot == 1-support }) {
+        let rise = max(0,center[free].y-pose[free].y)
+        pose[free].y += rise*lift*(1-t*t*(3-2*t))
+      }
+    }
+    if sara, direction < 0, swingTicks > Self.driveTicks,
+       !contact.saraVolley, !contact.saraSmash, contact.serviceArmWeight == 0 {
+      // A long reach can carry both shoes with the racket curve even
+      // though a low foot stops and steps again in the recorded gait.
+      // Keep that weight transfer and ease back into the exact strike.
+      let shoe: BodyJoint = contact[.leftShoe].y < contact[.rightShoe].y ? .leftShoe : .rightShoe
+      let start = frames[anchor+2][keyPath:key][shoe]
+      let held = frames[anchor+9][keyPath:key][shoe]
+      let travel = abs(contact[shoe].x-start.x)
+      let stride = min(1,max(0,(travel-0.44)/0.24))
+      let load = min(1,max(0,(0.065-simd_distance(start,held))/0.05))
+      if stride*load > 0, !(anchor...impact).contains(where: { frames[$0][keyPath:key].plantedFoot != nil }),
+         let gait = smoothedPose(at:index,for:key) {
+        let u = min(1,Float(impact-index)/8)
+        let weight = stride*load*u*u*(3-2*u)
+        for joint: BodyJoint in [.leftShoe,.rightShoe] {
+          pose[joint] += (gait[joint]-pose[joint])*weight
+        }
+      }
+    }
     if contact.saraVolley || contact.saraSmash {
       // A reversal can bring the feet together between two clear
       // stances. Lift only a travelling shoe, never a recorded plant.
@@ -728,13 +759,14 @@ struct PointReplay {
   }
 
   // The foot has to slow down before a lock as well as speed up after
-  // release. Ease over eight ticks on either side of the recorded plant.
-  private func fitFootwork(_ pose: inout AthletePose, at index: Int, for key: KeyPath<RallyFrame,AthletePose>) {
+  // release. Allow a longer approach to a fast defensive plant.
+  private func fitFootwork(_ pose: inout AthletePose, at index: Int, for key: KeyPath<RallyFrame,AthletePose>, reaching: Bool = false) {
     var support: (foot: Int, weight: Float)?
     defer { pose.fitMatchLimbs(support:support) }
     guard pose.diveWeight == 0 else { return }
     for direction in [-1,1] {
-      for step in 1...8 {
+      let approach = direction == 1 && reaching
+      for step in 1...(approach ? 13 : 8) {
         let i = index+step*direction
         guard frames.indices.contains(i), !cuts.contains(direction < 0 ? i+1 : i) else { break }
         let sample = frames[i][keyPath:key]
@@ -742,7 +774,16 @@ struct PointReplay {
         if let foot = sample.plantedFoot {
           if foot != pose.plantedFoot {
             let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
-            let t = 1-Float(step)/9
+            // A fast crossover may have nearly a metre left to travel
+            // when the usual eight-tick deceleration starts. Use a fixed
+            // lookback from touchdown, so the ramp stays on one clock.
+            var ticks: Float = 9
+            if approach, continuous(i-9,i,for:key) {
+              let distance = simd_distance(sample[shoe],frames[i-9][keyPath:key][shoe])
+              ticks += 5*min(1,max(0,(distance-0.42)/0.28))
+            }
+            guard Float(step) < ticks else { break }
+            let t = 1-Float(step)/ticks
             let weight = t*t*(3-2*t)
             pose[shoe] += (sample[shoe]-pose[shoe])*weight
             if weight > (support?.weight ?? 0) { support = (foot,weight) }
@@ -937,6 +978,19 @@ struct PointReplay {
       var result = center
       result.reachTransfer = transfer
       result.saraGroundstroke = fittedStroke
+      if models[side] == .sara, let nearest, index < nearest.impact, nearest.impact-index < 7 {
+        // A defensive switch can drop the raised heel in a single tick.
+        // Ease the pitch into the recorded strike before refitting the knee.
+        let hit = frames[nearest.impact][keyPath:key]
+        let prior = frames[nearest.impact-1][keyPath:key]
+        if hit.serviceArmWeight == 0, !hit.saraVolley, !hit.saraSmash,
+           abs(prior.heelPitch-hit.heelPitch) > 0.035 || simd_length(prior.footRoll-hit.footRoll) > 0.09 {
+          let u = Float(nearest.impact-index)/7
+          let weight = 1-u*u*(3-2*u)
+          result.heelPitch += (hit.heelPitch-result.heelPitch)*weight
+          result.footRoll += (hit.footRoll-result.footRoll)*weight
+        }
+      }
       for joint in BodyJoint.allCases { result[joint] = pose[joint] }
       if overheadArc != .zero {
         let hand = result.racketHand
@@ -972,7 +1026,8 @@ struct PointReplay {
         result[shoe] = center[shoe]
       }
       clearCrossover(&result,at:index,contactDistance:contactDistance,netStep:netStep,for:key)
-      fitFootwork(&result,at:index,for:key)
+      let reaching = models[side] == .sara && nearest.map { $0.blocked && index < $0.impact } == true
+      fitFootwork(&result,at:index,for:key,reaching:reaching)
       return result
     }
     func stepped(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {

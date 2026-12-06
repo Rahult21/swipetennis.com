@@ -1082,6 +1082,9 @@ import UIKit
     // On a cut the short rig may still be too far from the planted ankle.
     // Transfer the pelvis toward that support leg instead of hauling its sole
     // off the ground. Each correction preserves the rig's segment lengths.
+    // When the hands brace a dive the trailing leg can still be at
+    // full reach. Start bending it before the hip crosses that limit.
+    let brace: Float = fittedMatch && hairStyle == .sara ? p.diveWeight*p.floorBrace : 0
     for pass in 0..<2 {
       for i in 0...1 {
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
@@ -1089,12 +1092,12 @@ import UIKit
         let leg = socket-ankle
         let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight-0.013*athletic)
         let distance = simd_length(leg)
-        if pass == 0 && strideLoad > 0 {
+        if pass == 0 && (strideLoad > 0 || brace > 0) {
           // Start transferring weight just before a long stride runs
           // out of reach. Match the slope on both sides of the limit,
           // leaving the second pass to enforce the exact footprint.
           let stride = min(1,max(0,(hypot(leg.x,leg.z)-0.40)/0.22))
-          let range = 0.05*strideLoad*stride*stride*(3-2*stride)*(1-p.contactWeight)
+          let range = max(0.05*strideLoad*stride*stride*(3-2*stride),0.008*brace)*(1-p.contactWeight)
           if abs(distance-limit) < range {
             let lead = distance-limit+range
             hip -= leg*(lead*lead/(4*range*distance))
@@ -1525,8 +1528,12 @@ import UIKit
         targetPalm += (0.095*inward - 0.13*up + 0.045*ahead)*fistAccent
         elbowGuide += (0.080*inward - 0.10*up)*fistAccent
       }
+      // Ease out the recovery guide as Sara reaches for the court.
+      // Switching bend planes on the first nonzero dive sample pops the elbow.
+      let divePhase = min(1,p.diveWeight/0.30)
+      let upright = 1-divePhase*divePhase*(3-2*divePhase)
       let freeSara = fittedMatch && hairStyle == .sara && !hitting
-        && p.serviceArmWeight < 1 && p.diveWeight == 0 && p.floorBrace == 0
+        && p.serviceArmWeight < 1 && upright > 0 && p.floorBrace == 0
         && relaxedArm == 0 && fistAccent == 0
       if freeSara {
         // Returning from a wide volley, the straight path to the throat
@@ -1537,7 +1544,7 @@ import UIKit
         // its recovery guide in before the last service sample so the
         // elbow never changes bend planes at zero service weight.
         let recovery = 1-p.serviceArmWeight
-        let readiness = recovery*recovery*(3-2*recovery)
+        let readiness = recovery*recovery*(3-2*recovery)*upright
         let free = (1-max(p.supportGrip,p.contactWeight))*readiness
         let pocket = s+ahead*0.215-up*0.085+lateral*(right ? 0.075 : -0.075)
         targetPalm += (pocket-targetPalm)*(fold*fold*(3-2*fold)*free)
@@ -1583,7 +1590,18 @@ import UIKit
       if freeSara && p.supportGrip > 0 {
         let low = min(1,max(0,simd_dot(s-targetPalm,up)/0.20))*min(1,max(0,(0.27-simd_dot(targetPalm-s,lateral))/0.22))
         let guide = s-lateral*0.32-up*0.10-ahead*0.02
-        elbowGuide += (guide-elbowGuide)*(low*low*(3-2*low)*p.supportGrip)
+        // Let the elbow open as the support hand returns close to the shoulder.
+        let depth = min(1,max(0,(0.41-simd_distance(targetPalm,s))/0.18))
+        let gripGuide: Float = p.saraLob ? 1-0.60*depth*depth*(3-2*depth) : 1
+        elbowGuide += (guide-elbowGuide)*(low*low*(3-2*low)*p.supportGrip*gripGuide)
+      }
+      if saraStroke && p.saraLob {
+        // Keep a folded lob on the same side of the torso as the wrist comes back.
+        let hand = targetPalm-s
+        let fold = min(1,max(0,(0.45-simd_length(hand))/0.22))
+        let back = min(1,max(0,(0.32-simd_dot(hand,ahead))/0.22))
+        let bias = fold*fold*(3-2*fold)*back*back*(3-2*back)
+        elbowGuide -= ahead*(0.25*bias)
       }
       var clearPalm = outsideTorso(targetPalm,right:right,racket:hitting)
       if saraStroke && p.supportGrip > 0 {
@@ -1739,7 +1757,7 @@ import UIKit
         }
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let speed: Float = freeSara ? 48 : saraStroke ? 46 : 15
+        let speed: Float = freeSara ? 15+33*upright : saraStroke ? 46 : 15
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && hairStyle != .sara ? nil : p.sampleTime,floor:0.047,outward:bend,speed:speed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,

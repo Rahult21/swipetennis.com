@@ -142,15 +142,21 @@ private enum LobbyPose {
     let cycle = 2*phase-0.35
     let breath: Float = sara ? sin(cycle+0.17*sin(cycle)) : 0
     var shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
-    // Keep the support foot still. The hips take the weight first, with
-    // the shoulder line settling a fraction later in the same cycle.
+    // Sara stands with her left foot behind her. Settle over that hip
+    // and let the front knee soften. The upper body follows a little
+    // later, with a smaller shift toward the racket during taps.
+    var depthShift: Float = 0
+    var torsoShift = 0.70*shift
     if sara {
-      let reach: Float = move == .racketTaps ? 0.020 : -0.019
-      shift += 0.012 + reach*(1-cos(phase))*0.5 + 0.014*sin(phase)
+      let reach: Float = move == .racketTaps ? 0.016 : 0.006
+      let load: Float = -0.057+0.42*transfer
+      shift = load + reach*(1-cos(phase))*0.5 + 0.007*sin(phase)
+      torsoShift = 0.84*(load + reach*(1-cos(phase-0.14))*0.5 + 0.007*sin(phase-0.14))
+      depthShift = -0.38*shift
     }
-    let lift: Float = raul ? 0.014 : -0.007
-    let pelvis = CourtPoint3D(shift,lift,0)
-    let chest = CourtPoint3D(0.70*shift,lift+0.003*breath,-0.010)
+    let lift: Float = sara ? (move == .interview ? 0.023 : 0.013) : raul ? 0.014 : -0.007
+    let pelvis = CourtPoint3D(shift,lift,depthShift)
+    let chest = CourtPoint3D(torsoShift,lift+0.003*breath,depthShift-0.010)
     for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
