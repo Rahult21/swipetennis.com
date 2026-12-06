@@ -1109,7 +1109,18 @@ import UIKit
     }
     let handRay = p[p.racketHand]-capturedShoulder-socketOffset
     let handDistance = simd_length(handRay)
-    let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,handDistance-radius+0.015))
+    // Ease both ends of the torso lean while Sara takes off. The contact
+    // pose and the fully braced position keep their recorded reach.
+    var excess = handDistance-radius+0.015
+    if fittedMatch && hairStyle == .sara && p.diveWeight > 0 {
+      let width = min(0.045,0.045*p.diveWeight*60)*(1-p.contactWeight)*(1-p.floorBrace)
+      if width > 0 {
+        let t = max(0,1-abs(excess)/width)
+        let v = max(0,1-abs(excess-0.10)/width)
+        excess = min(0.10,max(0,excess))+0.25*width*(t*t-v*v)
+      }
+    }
+    let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,excess))
     let torso = simd_normalize(capturedShoulder+reachLean-hip)
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
     let up = simd_normalize(shoulder-hip)
@@ -1564,8 +1575,9 @@ import UIKit
         let weight = max(wrap,t*t*(3-2*t))*readiness
         elbowGuide += (s+pole*arms[index].upper-elbowGuide)*weight
       }
-      let saraStroke = fittedMatch && hairStyle == .sara && hitting && p.diveWeight == 0
-        && p.floorBrace == 0 && relaxedArm == 0
+      // Fade the racket-arm guide on the same clock as the free arm.
+      let saraStroke = fittedMatch && hairStyle == .sara && hitting && upright > 0
+        && relaxedArm == 0
       if saraStroke {
         // Give the elbow a consistent path in chest space when a
         // backhand travels from one side of the body to the other.
@@ -1585,7 +1597,7 @@ import UIKit
         let crossBody = min(1,max(0,inward/0.16))
         let carry = height*height*(3-2*height)*crossBody*crossBody*(3-2*crossBody)
         let follow = p.saraVolley ? carry*(0.45+0.55*min(1,p.contactWeight/0.8)) : 0
-        elbowGuide += (s+bend*arms[index].upper-elbowGuide)*(amount*(1-follow))
+        elbowGuide += (s+bend*arms[index].upper-elbowGuide)*(amount*(1-follow)*upright)
       }
       if freeSara && p.supportGrip > 0 {
         let low = min(1,max(0,simd_dot(s-targetPalm,up)/0.20))*min(1,max(0,(0.27-simd_dot(targetPalm-s,lateral))/0.22))
@@ -1739,12 +1751,26 @@ import UIKit
         if twoHandedStroke && freeSara && p.supportGrip > 0 && p.serviceArmWeight == 0 {
           // Pronation changes the distance to the wrist. Allow the
           // scapula up to 2 cm more travel before the elbow locks out.
+          // Let the elbow open progressively near full reach. A hard stop
+          // here locks the elbow for one frame as the hand passes the shoulder.
           let ray = wristPoint-s
           let span = simd_length(ray)
           let limit = (arms[index].upper+arms[index].lower)*0.997
           let width: Float = 0.020
           let t = min(1,max(0,(span-limit+width)/(2*width)))
           s += ray*(width*t*t*p.supportGrip/max(0.001,span))
+        }
+        if fittedMatch && hairStyle == .sara && hitting && p.diveWeight > 0 {
+          // Let the elbow open progressively near full reach. A hard stop
+          // here locks the elbow for one frame as the hand passes the shoulder.
+          let ray = wristPoint-s
+          let span = simd_length(ray)
+          let limit = (arms[index].upper+arms[index].lower)*0.997
+          let width = (0.068-0.022*p.floorBrace*p.floorBrace)*p.diveWeight*(1-p.contactWeight)
+          if width > 0 && abs(span-limit) < width {
+            let u = 1-abs(span-limit)/width
+            wristPoint = s+ray*((min(span,limit)-0.25*width*u*u)/span)
+          }
         }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
@@ -1755,9 +1781,20 @@ import UIKit
           let across = min(1,max(0,(simd_dot(s-palm,lateral)-0.04)/0.19))
           clear = arms[index].hinge(from:s,to:wristPoint,guide:clear+(guide-clear)*(across*across*(3-2*across)),fallback:bend)
         }
+        if fittedMatch && hairStyle == .sara && hitting && p.floorBrace > 0 && p.diveWeight < 0.85 {
+          // As the trunk comes up, carry the racket elbow down and out
+          // around the rib cage before releasing the supporting hand.
+          let rise = min(1,(0.85-p.diveWeight)/0.21)
+          let release = min(1,p.floorBrace/0.13)
+          let phase = min(1,max(0,(0.70-p.diveWeight)/0.37))
+          let pole = ahead*(0.85-1.60*phase)-up*(0.55+0.55*sin(.pi*phase))+lateral*(0.90*phase-0.30)
+          let target = arms[index].hinge(from:s,to:wristPoint,guide:s+pole,fallback:bend)
+          let weight = rise*rise*(3-2*rise)*release*release*(3-2*release)
+          clear = arms[index].hinge(from:s,to:wristPoint,guide:clear+(target-clear)*weight,fallback:bend)
+        }
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let speed: Float = freeSara ? 15+33*upright : saraStroke ? 46 : 15
+        let speed: Float = freeSara ? 15+33*upright : saraStroke ? 15+31*upright : 15
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && hairStyle != .sara ? nil : p.sampleTime,floor:0.047,outward:bend,speed:speed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
@@ -1835,8 +1872,24 @@ import UIKit
       hipOffset.x *= socketWidth
       let h = hip+hips.act(hipOffset)
       let target = right ? feetTargets.right : feetTargets.left
-      let feet = target.rotation
-      let ankle = legs[index].reachable(from:h,toward:target.ankle)
+      let outside = hips.act([right ? 1 : -1,0,0])
+      var feet = target.rotation
+      var ankleTarget = target.ankle
+      if brace > 0.52 && p.plantedFoot != index {
+        // As Sara braces on her hand, the trailing shoe can tuck across
+        // the hip and leave the knee trapped against the court. Let the
+        // free shin trail out and back, rolling the heel up at toe height.
+        let lean = min(1,max(0,(simd_dot(up,outside)-0.31)/0.38))
+        let load = min(1,max(0,(brace-0.52)/0.44))
+        let clearance = ankleTarget.y+min(feet.act(target.toe).y,feet.act(target.heel).y)
+        let air = min(1,max(0,clearance/0.012))
+        let release = air*air*(3-2*air)*lean*lean*(3-2*lean)*load*load*(3-2*load)
+        let offset = outside*0.13 + feet.act([0,0,0.09])
+        feet = feet*simd_quatf(angle:-0.26*release,axis:[1,0,0])
+        ankleTarget += SIMD3<Float>(offset.x,0,offset.z)*release
+        ankleTarget.y += target.rotation.act(target.toe).y-feet.act(target.toe).y
+      }
+      let ankle = legs[index].reachable(from:h,toward:ankleTarget)
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
@@ -1861,7 +1914,6 @@ import UIKit
         kneeGuide = h + axis*0.38 + forwardKnee*0.62
       }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
-      let outside = hips.act([right ? 1 : -1,0,0])
       let k: SIMD3<Float>
       if p.diveWeight > 0 {
         k = divingKnees[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,

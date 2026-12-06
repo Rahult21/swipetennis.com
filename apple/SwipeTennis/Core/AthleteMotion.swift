@@ -569,6 +569,7 @@ struct AthleteMotion {
     var style = player.kind.strokeStyle
     var arrival: Double?
     var target: CourtPoint3D?
+    var movingRebound: (point: CourtPoint3D, remaining: Float)?
     let service = game.servePreparation.flatMap { $0.server == side ? $0 : nil }
     if let flight = game.flight, flight.hitter != side, game.phase == .live,
       flight.power == nil,
@@ -602,6 +603,31 @@ struct AthleteMotion {
         let remaining = flight.time(at:lob.entry)-flight.elapsed
         let travel = game.runningReach(side,toward:player.destination,in:remaining)
         if player.pos.distance(to:player.destination) <= travel+0.36 { window = lob }
+      }
+      // A retreating computer player has no guided receiveFlight. Read the
+      // first playable rebound on moving feet before the stationary window
+      // opens, so the hands can travel to the ball over the last stride.
+      if fitted, model == .sara, side == 1, !game.settings.local, flight.stroke == .volley,
+         !flight.defendedAttack, flight.fault == nil, flight.progress >= 0.8,
+         flight.rallyDive == nil, player.netEffort == nil, player.receiveFlight == nil,
+         player.velocity.y < 0, player.velocity.length > 1.8, window?.volley != true,
+         player.destination == flight.contact {
+        var runner = game
+        var ball = flight
+        for step in 1...20 {
+          runner.time += PointReplay.tick
+          runner.updateFootwork(PointReplay.tick,only:side)
+          ball.elapsed += PointReplay.tick
+          if let moving = BallContactWindow.groundstroke(flight:flight,player:runner.players[side].pos),
+             ball.progress + 0.000001 >= moving.entry {
+            movingRebound = (position(ball.worldBall(at:ball.progress)),Float(Double(step)*PointReplay.tick))
+            // Keep the braking step intact. The hands track the rebound
+            // first, then the trunk follows for the final 90 ms.
+            if step <= 11 { window = BallContactWindow(entry:ball.progress,exit:moving.exit,volley:false) }
+            break
+          }
+          if ball.progress >= 1 { break }
+        }
       }
       if let dive = flight.rallyDive {
         // Read the interception while the outside foot is still on the court.
@@ -2283,6 +2309,12 @@ struct AthleteMotion {
       let blend = 1-ramp(distance,0.32,0.55)
       strings += chestFront*max(0,room-depth)*wrap*blend
     }
+    if let rebound = movingRebound {
+      let guide = ramp(-rebound.remaining,-0.17,-0.018)
+      strings += (rebound.point-strings)*guide
+      let line = unit(rebound.point-pose[.rightShoulder],fallback:shaft)
+      shaft = unit(shaft+(line-shaft)*guide,fallback:shaft)
+    }
     // Filter in shoulder space so court translation never delays the hand.
     // Release the constraint into impact to leave the actual ball on the strings.
     let delta = Float(max(0,dt))
@@ -2604,7 +2636,12 @@ struct AthleteMotion {
     if simd_length_squared(freeReach) > armReach*armReach {
       offHand = pose[.leftShoulder]+unit(freeReach,fallback:forward)*armReach
     }
-    if let last = freePalm, delta > 0, !twoHands, service == nil {
+    // When the opponent lifts a lob, the next wing can change as soon as
+    // the runner redirects. Let the free hand finish its stride before
+    // closing on the handle during the actual backhand preparation.
+    let recoveringLob = fitted && model == .sara && game.flight?.netExchangeLob == true
+      && (arrival ?? 0) > 0.65 && elapsed == nil
+    if let last = freePalm, delta > 0, !twoHands || recoveringLob, service == nil {
       let offset = offHand-pose[.leftShoulder]
       let difference = offset-last
       offHand = pose[.leftShoulder]+last+difference*min(1,5.6*delta/max(0.0001,simd_length(difference)))
