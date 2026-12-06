@@ -28,8 +28,15 @@ struct HomeView: View {
   private let lime = Color(red: 0.84, green: 0.98, blue: 0.33)
   private let mint = Color(red: 0.61, green: 0.91, blue: 0.77)
   private let felt = Color(red: 0.035, green: 0.11, blue: 0.085)
+  private var showPlayer: Bool {
+    visible && phase == .active && route == nil && !configuringMatch
+      && cups.pendingInvite == nil && clubs.pendingInvitation == nil
+  }
+  private var speaker: AthleteModel? {
+    showPlayer && !editingProfile && sound && volume > 0 ? athlete : nil
+  }
   private var gain: Float {
-    visible && phase == .active && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil && music && sound
+    showPlayer && music && sound
       ? Float(min(volume, 0.1)) : 0
   }
 
@@ -68,7 +75,20 @@ struct HomeView: View {
       }
     }
     .onAppear { visible = true }
-    .onDisappear { visible = false; Immersion.shared.setLobbyGain(0) }
+    .onDisappear {
+      visible = false
+      Immersion.shared.stopLobbyVoice()
+      Immersion.shared.setLobbyGain(0)
+    }
+    .task(id: speaker) {
+      Immersion.shared.stopLobbyVoice()
+      guard let speaker else { return }
+      // Let the player settle into view and the interview microphone rise.
+      do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+      guard !Task.isCancelled, self.speaker == speaker else { return }
+      Immersion.shared.playLobbyVoice(for: speaker)
+    }
+    .onChange(of: volume) { _, value in Immersion.shared.setLobbyVoiceVolume(Float(value)) }
     .onChange(of: gain, initial: true) { _, gain in Immersion.shared.setLobbyGain(gain) }
     .sheet(isPresented: $editingProfile) {
       NavigationStack {
@@ -145,8 +165,8 @@ struct HomeView: View {
 
   private var playerCourt: some View {
     GeometryReader { _ in
-      if visible && phase == .active && route == nil && !configuringMatch && cups.pendingInvite == nil && clubs.pendingInvitation == nil {
-        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion, interviewVolume: gain > 0 ? Float(volume) : 0)
+      if showPlayer {
+        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion)
           .id(LobbyAppearance(athlete: athlete, move: lobbyMove,
                               face: media.face?.enabled == true ? media.face?.id : nil))
       }

@@ -1,4 +1,3 @@
-import AVFoundation
 import Combine
 import RealityKit
 import SwiftUI
@@ -337,7 +336,6 @@ struct MatchdayPlayer: UIViewRepresentable {
   let model: AthleteModel
   let move: LobbyMove
   let reduceMotion: Bool
-  var interviewVolume: Float = 0
   var presented: (() -> Void)? = nil
 
   func makeUIView(context: Context) -> Stage {
@@ -345,7 +343,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     stage.presented = presented
     return stage
   }
-  func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion, volume: interviewVolume) }
+  func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.animate(false)
     view.cancelReveal()
@@ -362,9 +360,6 @@ struct MatchdayPlayer: UIViewRepresentable {
     private let ball = ModelEntity(mesh:.generateSphere(radius:0.0335),materials:[CourtReplayView.tennisBallFelt()])
     private let marker = Entity()
     private let microphone = Entity()
-    private var interview: AVAudioPlayer?
-    private var interviewVolume: Float = 0
-    private var interviewStarted = false
     private let move: LobbyMove
     private var tapContacts: [CourtPoint3D] = []
     private var moveTime = 0.0
@@ -474,13 +469,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       camera.look(at:target,from:target+[sin(0.10)*distance,0.30,-cos(0.10)*distance],relativeTo:nil)
     }
 
-    func animate(_ moving: Bool, volume: Float = 0) {
-      interviewVolume = volume
-      if volume == 0 { interview?.stop() } else { interview?.volume = volume }
+    func animate(_ moving: Bool) {
       if !moving {
         updates?.cancel()
         updates = nil
-        interview?.stop()
         drawPose(at:elapsed, moving:false)
       } else if updates == nil {
         updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
@@ -491,8 +483,6 @@ struct MatchdayPlayer: UIViewRepresentable {
           if moveTime >= move.duration {
             moveTime -= move.duration
             releasePosition = nil
-            interviewStarted = false
-            interview?.stop()
           }
           if elapsed-lastPose >= (model == .sara ? 1.0/60 - 0.0005 : 1.0/30) {
             drawPose(at:elapsed,moving:true)
@@ -571,15 +561,6 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.position = palm
         let handleAxis = simd_normalize(posed[.strings]-palm)
         microphone.orientation = simd_quatf(from:[0,1,0],to:handleAxis)
-        if moving && !interviewStarted && t >= 0.7 {
-          interviewStarted = true
-          if interviewVolume > 0,
-             let url = Bundle.main.url(forResource:"courtside-interview",withExtension:"wav"),
-             let reply = try? AVAudioPlayer(contentsOf:url) {
-            reply.volume = interviewVolume
-            if reply.play() { interview = reply }
-          }
-        }
       }
     }
 

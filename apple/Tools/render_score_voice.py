@@ -65,7 +65,6 @@ CALLS = {
 GREETINGS = {
     "good-match-female": ("Great match!", PLAYER_A, 1.00),
     "well-played-female": ("Thanks. Well played!", PLAYER_B, 1.04),
-    "courtside-interview": ("I stayed on my toes and looked for the open court. Thanks for cheering!", PLAYER_A, 1.03),
 }
 MALE_CLIPS = (
     (APP / "Audio/toss-question-male.wav", "Heads or tails?", 1.00, MALE_UMPIRE),
@@ -130,7 +129,25 @@ def write(path, clip):
         wav.writeframes(np.round(clip*32767).astype("<i2").tobytes())
 
 
+LOBBY_QUOTES = (
+    "I will control the controllable, which is giving one hundred percent, having the right attitude, fighting for every ball.",
+    "Tennis is a sport that can change in just one point. One point can change the match completely, turn around everything.",
+    "Freed from the thoughts of winning, I instantly play better. I stop thinking, start feeling. My shots become a half-second quicker, my decisions become the product of instinct rather than logic.",
+    "Just being steady, playing every point like it really matters, I think has been working.",
+    "It almost switches the mind off, so that I can play more instinctive tennis.",
+    "I just locked in and told myself no ball was getting past me!",
+    "I got back on my toes, stayed light on my feet, and started targeting the open court!",
+)
+
+
+def lobby_bank():
+    for role, voice, speed in (("male", MALE_PLAYER_A, 1.00), ("female", PLAYER_A, 1.07)):
+        for index, text in enumerate(LOBBY_QUOTES, 1):
+            yield APP / "Audio" / f"lobby-{role}-{index}.wav", text, speed, voice
+
+
 def bank():
+    yield from lobby_bank()
     for name, (text, speed) in OPENING.items():
         yield APP / (name + ".wav"), text, speed, UMPIRE
     for name, (text, speed) in CALLS.items():
@@ -167,6 +184,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model_dir", type=Path)
     parser.add_argument("--audition", type=Path, help="Render example calls to one WAV without changing the app")
+    parser.add_argument("--lobby-only", action="store_true")
     args = parser.parse_args()
     render = Renderer(args.model_dir)
     if args.audition:
@@ -174,7 +192,7 @@ if __name__ == "__main__":
         rest = np.zeros(int(RATE*0.38))
         write(args.audition, np.concatenate([np.concatenate((line, rest)) for line in lines]))
     else:
-        for path, text, speed, voice in bank():
+        for path, text, speed, voice in (lobby_bank() if args.lobby_only else bank()):
             clip = render.speech(text, speed, voice)
             write(path, clip)
             print(f"{path.name}: {len(clip)/RATE:.2f}s")

@@ -35,6 +35,19 @@ import UIKit
     }
   }
 
+  func playLobbyVoice(for athlete: AthleteModel) {
+    let level = soundEnabled ? volume : 0
+    playback.queue.async { [playback] in playback.playLobbyVoice(for: athlete, volume: level) }
+  }
+
+  func setLobbyVoiceVolume(_ gain: Float) {
+    playback.queue.async { [playback] in playback.setLobbyVoiceVolume(gain) }
+  }
+
+  func stopLobbyVoice() {
+    playback.queue.async { [playback] in playback.stopLobbyVoice() }
+  }
+
   func setLobbyGain(_ gain: Float) {
     let level = soundEnabled ? gain : 0
     playback.queue.async { [playback] in playback.setLobbyGain(level) }
@@ -244,6 +257,26 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
       try session.setActive(true)
       audioActive = true
     } catch { audioActive = false }
+  }
+
+  private var lobbyVoice: AVAudioPlayer?
+  private var lobbyQuotes = LobbyQuotes()
+
+  func playLobbyVoice(for athlete: AthleteModel, volume: Float) {
+    stopLobbyVoice()
+    guard volume > 0,
+          let url = Bundle.main.url(forResource: lobbyQuotes.next(for: athlete), withExtension: "wav"),
+          let clip = try? AVAudioPlayer(contentsOf: url) else { return }
+    activateAudio()
+    clip.volume = volume
+    if clip.play() { lobbyVoice = clip }
+  }
+
+  func setLobbyVoiceVolume(_ gain: Float) { lobbyVoice?.volume = gain }
+
+  func stopLobbyVoice() {
+    lobbyVoice?.stop()
+    lobbyVoice = nil
   }
 
   private let lobbyLog = Logger(subsystem: "com.swipetennis.app", category: "LobbyAudio")
