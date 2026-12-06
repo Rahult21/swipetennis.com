@@ -372,9 +372,11 @@ extension PracticeEngine {
       serveExplanation = queuedPower == .ace ? "The on-demand ace guaranteed this serve."
         : "\(name(serve.server)) served \(depth.rawValue) with \(serve.profile.speed.label.lowercased()) speed and \(serve.profile.spin.label.lowercased()) spin (9 in 10 land in)."
       let fault = miss ? ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] : nil
+      let receivingRun = players[receiver].receiveFlight == contactSerial
       launch(serve.server, aim: serve.intendedLanding, kind: .cross, fault: fault, serve: true,
         serveNumber: serve.number, serveProfile: serve.profile)
       if queuedPower == .ace { commitPowerFlight(.ace, random: random) }
+      else if fault == nil && receivingRun { players[receiver].receiveFlight = contactSerial }
       flight?.servePlacement = serve.target
       flight?.serveAim = serve.intendedLanding
       flight?.serveSwipeStrength = serve.swipeStrength

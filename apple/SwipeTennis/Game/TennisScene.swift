@@ -637,12 +637,10 @@ import SwiftUI
           pad.buttonY.isPressed,
         ]
         for i in pressed.indices where pressed[i] { shotButtons.insert(i) }
-      } else if side == 0 && !engine.settings.local && !engine.canReset(side) && UserDefaults.standard.bool(forKey: "tilt") {
+      } else if side == 0 && !engine.settings.local && UserDefaults.standard.bool(forKey: "tilt") {
         let t = Immersion.shared.tilt
         if t.length * gain > 0.12 {
-          engine.steer(
-            0,
-            to: Vec(x: engine.players[0].pos.x + t.x * reach, y: engine.players[0].pos.y + t.y * reach))
+          engine.steerWithTilt(t, side: side, reach: reach)
         }
       }
       if let keyboard = GCKeyboard.coalesced?.keyboardInput {

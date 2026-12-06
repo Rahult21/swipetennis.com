@@ -193,6 +193,21 @@ extension PracticeEngine {
     return true
   }
 
+  mutating func steerWithTilt(_ tilt: Vec, side: Int, reach: Double) {
+    guard !canReset(side), queuedPower == nil, flight?.power == nil, flight?.fault == nil else { return }
+    let feet = players[side].pos
+    guard let yellow = contactGuide(side) else {
+      steer(side, to: Vec(x: feet.x + tilt.x * reach, y: feet.y + tilt.y * reach))
+      return
+    }
+    // A lean toward yellow can start the run. Other motion samples must not
+    // replace that run (or move the receiver away before it starts).
+    guard swipeMovementGuide(side)?.kind == .receive else { return }
+    let along = tilt.x * (yellow.x - feet.x) + tilt.y * (yellow.y - feet.y)
+    guard along > 0.65 * tilt.length * feet.distance(to: yellow) else { return }
+    receiveAtGuide(side)
+  }
+
   private mutating func positionDuringRally(_ side: Int, epoch: Int?, pace: Double?) {
     guard phase == .live, epoch == contactSerial, let flight, flight.power == nil,
           flight.fault == nil || outBallChaseTarget(side) != nil, committedRun(side) == nil else { return }
@@ -237,7 +252,9 @@ extension PracticeEngine {
     case .shotSwipe(let delta): selectShotSwipe(delta, side: side, displayedLanding: displayedLanding)
     case .guidedMove(let kind):
       // Resolve against the live target: the ball may have moved since the swipe began.
-      guard movementEpoch == nil || movementEpoch == contactSerial else { return }
+      let startedDuringToss = kind == .receive && flight?.serve == true && movementEpoch == contactSerial - 1
+        && shotEpoch == contactSerial && shotGestureEpoch(side) == shotEpoch
+      guard movementEpoch == nil || movementEpoch == contactSerial || startedDuringToss else { return }
       switch kind {
       case .receive: receiveAtGuide(side)
       case .approach: followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1)

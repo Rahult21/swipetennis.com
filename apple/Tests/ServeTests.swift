@@ -226,6 +226,80 @@ final class ServeTests: XCTestCase {
     XCTAssertEqual(engine.tactics[0].timedSplits, 1)
   }
 
+  func testTiltCanStartAReceivingRunWithoutSteeringAwayFromYellow() throws {
+    for serving in [true, false] {
+      var engine = PracticeEngine(settings: .init(scoring: .tiebreak))
+      engine.playerModels = [.woman, .zuri]
+      engine.start(random: { 0 })
+      if serving {
+        advance(&engine, 1)
+      } else {
+        engine.phase = .live
+        engine.launch(1, aim: Vec(x: 2.0, y: 21.7), kind: .cross)
+      }
+      let start = engine.players[0].pos
+      let yellow = try XCTUnwrap(engine.contactGuide(0))
+      let distance = start.distance(to: yellow)
+      XCTAssertGreaterThan(distance, PracticeEngine.contactRadius)
+      let toward = Vec(x: (yellow.x - start.x) / distance, y: (yellow.y - start.y) / distance)
+      let away = Vec(x: -toward.x, y: -toward.y)
+      let originalDestination = engine.players[0].destination
+      engine.steerWithTilt(away, side: 0, reach: 1.8)
+      XCTAssertEqual(engine.players[0].destination, originalDestination)
+      XCTAssertNil(engine.players[0].receiveFlight)
+
+      engine.steerWithTilt(toward, side: 0, reach: 1.8)
+      XCTAssertEqual(engine.players[0].destination, PracticeEngine.own(0, yellow))
+      for _ in 0..<36 {
+        engine.steerWithTilt(away, side: 0, reach: 1.8)
+        engine.step(1 / 120, interactiveRally: true, random: { 0.9 })
+      }
+      XCTAssertEqual(engine.players[0].receiveFlight, engine.contactSerial)
+      XCTAssertLessThan(engine.players[0].pos.distance(to: yellow), distance - 0.2)
+    }
+  }
+
+  func testReceivingSwipeBelongsToSameServeAcrossRacketContact() throws {
+    for crossesContact in [false, true] {
+      var engine = PracticeEngine(settings: .init(scoring: .tiebreak))
+      engine.start(random: { 0 })
+      advance(&engine, 3.9)
+      XCTAssertEqual(engine.phase, .serving)
+      XCTAssertTrue(engine.servePreparation?.isTossing == true)
+      let guide = try XCTUnwrap(engine.swipeMovementGuide(0))
+      var gesture = PracticeGesture(side: 0, intent: .movement, movementEpoch: engine.contactSerial,
+        shotEpoch: engine.shotGestureEpoch(0), targetGuide: guide, movementOrigin: guide.from)
+      _ = gesture.update(at: guide.from, screenPoint: .zero, timestamp: 0)
+
+      func completeSwipe() throws -> CupInput {
+        let direction = guide.to.x > guide.from.x ? 1.0 : -1.0
+        let point = Vec(x: guide.from.x + 0.6 * direction, y: guide.from.y - 0.2)
+        let screen = Vec(x: 24 * direction, y: -8)
+        let action = try XCTUnwrap(gesture.update(at: point, screenPoint: screen, timestamp: 0.04))
+        XCTAssertEqual(action, .guidedMove(.receive))
+        return CupInput(action, shotEpoch: gesture.shotEpoch, movementEpoch: gesture.movementEpoch)
+      }
+
+      if !crossesContact { try completeSwipe().apply(to: &engine, side: 0) }
+      for _ in 0..<30 where engine.phase == .serving {
+        engine.step(1 / 120, interactiveRally: true, random: { 0.9 })
+      }
+      XCTAssertEqual(engine.phase, .live)
+      if crossesContact { try completeSwipe().apply(to: &engine, side: 0) }
+      engine.step(1 / 120, interactiveRally: true, random: { 0.9 })
+      XCTAssertEqual(engine.players[0].receiveFlight, engine.contactSerial)
+      let liveYellow = try XCTUnwrap(engine.contactGuide(0))
+      XCTAssertLessThanOrEqual(engine.players[0].destination.distance(to: liveYellow), PracticeEngine.contactRadius)
+
+      engine.launch(0, aim: Vec(x: 2, y: 3), kind: .line)
+      engine.launch(1, aim: Vec(x: 5, y: 22), kind: .cross)
+      let currentReceivingRun = engine.players[0].receiveFlight
+      CupInput(.guidedMove(.receive), shotEpoch: gesture.shotEpoch, movementEpoch: gesture.movementEpoch)
+        .apply(to: &engine, side: 0)
+      XCTAssertEqual(engine.players[0].receiveFlight, currentReceivingRun)
+    }
+  }
+
   func testServingPlayerCannotWalkOffBaselineOrSelectARallyShotBeforeContact() {
     var engine = humanServer()
     let server = engine.players[0].pos
