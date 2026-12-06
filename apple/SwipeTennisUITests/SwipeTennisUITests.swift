@@ -2239,3 +2239,49 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["Undo"].tap()
   }
 }
+
+extension SwipeTennisUITests {
+  func testJournalAffirmations() {
+    let app = XCUIApplication()
+    func capture(_ name: String) {
+      let image = XCTAttachment(screenshot: app.screenshot())
+      image.name = name
+      image.lifetime = .keepAlways
+      add(image)
+    }
+    launchReady(app)
+    let journal = app.buttons["lobbyJournal"]
+    XCTAssertTrue(journal.waitForExistence(timeout: 15))
+    journal.tap()
+    let open = app.buttons["journalAffirmations"]
+    XCTAssertTrue(open.waitForExistence(timeout: 8))
+    open.tap()
+    let line = app.staticTexts["affirmationLine"]
+    XCTAssertTrue(line.waitForExistence(timeout: 5))
+    capture("Affirmation card")
+    let first = line.label
+    app.buttons["Next card"].tap()
+    XCTAssertNotEqual(line.label, first)
+    app.buttons["affirmationQuiz"].tap()
+    for index in 0..<5 {
+      let answer = app.buttons.matching(identifier: "affirmationAnswer").firstMatch
+      XCTAssertTrue(answer.waitForExistence(timeout: 5))
+      answer.tap()
+      let next = app.buttons["affirmationContinue"]
+      XCTAssertTrue(next.waitForExistence(timeout: 4))
+      if !next.isHittable { app.swipeUp() }
+      if index == 0 { capture("Quiz feedback") }
+      next.tap()
+    }
+    XCTAssertTrue(app.staticTexts["Quiz results"].waitForExistence(timeout: 4))
+    app.buttons["affirmationProgress"].tap()
+    XCTAssertTrue(app.buttons["Back to cards"].waitForExistence(timeout: 4))
+    capture("Mastery progress")
+    app.buttons["Back to cards"].tap()
+    let last = line.label
+    app.buttons["Done"].tap()
+    open.tap()
+    XCTAssertTrue(line.waitForExistence(timeout: 4))
+    XCTAssertNotEqual(line.label, last)
+  }
+}

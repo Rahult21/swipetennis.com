@@ -5,6 +5,7 @@ struct HistoryView: View {
   @EnvironmentObject private var store: AppStore
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var cups: CupStore
+  @State private var showAffirmations = false
   @State private var online: OnlineJournal?
   @State private var loadFailed = false
 
@@ -104,6 +105,15 @@ struct HistoryView: View {
         if loadFailed { Button("Refresh online results") { Task { await reload() } } }
       }
     }.navigationTitle("Journal").listStyle(.insetGrouped)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Affirmations") { showAffirmations = true }
+            .buttonStyle(.plain).accessibilityIdentifier("journalAffirmations")
+        }
+      }
+      .sheet(isPresented: $showAffirmations) {
+        AffirmationView(owner: account.owner).id(account.owner)
+      }
       .task(id:account.owner) {
         online = nil
         loadFailed = false
