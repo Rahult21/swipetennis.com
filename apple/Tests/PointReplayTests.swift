@@ -984,6 +984,32 @@ extension PointReplayTests {
     }
   }
 
+  func testSaraSeparatesHerShoesBeforeDuringAndAfterNetContact() throws {
+    let cases: [(CourtSurface,Int,Int,Int,ClosedRange<Int>)] = [
+      (.hard,20021,6,7,-192 ... -158),
+      (.hard,20231,5,7,-24 ... 24),
+      (.clay,20108,1,11,4 ... 52)
+    ]
+    for (surface,seed,point,index,window) in cases {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:.approach)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(hit.hitter,0)
+      var previous: AthletePose?, before: AthletePose?
+      for i in window {
+        let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+        XCTAssertGreaterThan(simd_distance(pose[.leftShoe],pose[.rightShoe]),0.14,"seed \(seed), sample \(i)")
+        if let last = previous, let first = before {
+          for foot: BodyJoint in [.leftShoe,.rightShoe] {
+            let change = (pose[foot]-last[foot])-(last[foot]-first[foot])
+            XCTAssertLessThan(simd_length(change),0.018,"seed \(seed), sample \(i)")
+          }
+        }
+        before = previous
+        previous = pose
+      }
+    }
+  }
+
   func testSaraClearsTheTrailingFootWhenReversingIntoAVolley() throws {
     let cases: [(CourtSurface,Int,Int,Int,RallyPlan)] = [
       (.hard,31392,7,4,.shortAngles),(.grass,30823,3,4,.shortAngles),

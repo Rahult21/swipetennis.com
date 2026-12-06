@@ -798,7 +798,8 @@ struct PointReplay {
   private func playbackFrame(_ index: Int) -> RallyFrame {
     let frame = frames[index]
     guard let models = playerModels, models.contains(where: \.usesFittedMatchMotion) else { return frame }
-    func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
+    func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>, at index: Int) -> AthletePose {
+      let frame = frames[index]
       let center = frame[keyPath:key]
       guard models[side].usesFittedMatchMotion,
             center.walkWeight == 0, center.diveWeight < 0.90 else { return center }
@@ -816,12 +817,12 @@ struct PointReplay {
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())
         contactDistance = min(contactDistance,abs(index-impact))
-        if models[side] == .sara, abs(index-impact) < 88, frames.indices.contains(impact) {
+        if models[side] == .sara, abs(index-impact) < 120, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
           if strike.saraVolley || strike.saraSmash {
             // The shoes finish recovering after the racket. Keep each
             // on its own clock, including through a quick second volley.
-            let x = min(1,Float(88-abs(index-impact))/25)
+            let x = min(1,Float(120-abs(index-impact))/30)
             netStep = max(netStep,x*x*(3-2*x))
             let time = Float(index-impact)*Float(Self.tick)
             if abs(time) < abs(netStroke?.time ?? Self.netRelease), continuous(index,impact,for:key) {
@@ -944,7 +945,61 @@ struct PointReplay {
       fitFootwork(&result,at:index,for:key)
       return result
     }
-    return RallyFrame(near:filtered(0,\.near),far:filtered(1,\.far),ball:frame.ball,
+    func stepped(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
+      var pose = filtered(side,key,at:index)
+      guard models[side] == .sara, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
+      var weight: Float = 0
+      for hit in strikes where hit.hitter == side {
+        let impact = Int((hit.time/Self.tick).rounded())
+        let distance = abs(impact-index)
+        guard distance < 120, frames.indices.contains(impact) else { continue }
+        let strike = frames[impact][keyPath:key]
+        if strike.saraVolley || strike.saraSmash {
+          let t = min(1,Float(120-distance)/20)
+          weight = max(weight,t*t*(3-2*t))
+        }
+      }
+      guard weight > 0 else { return pose }
+      // Find the closest pass on the retimed stride. Sample on fixed
+      // replay ticks so each shoe follows the same arc at every speed.
+      let radius = 12
+      var total: Float = 0, release: Float = 1
+      var push = CourtPoint3D.zero
+      var last: CourtPoint3D?
+      for i in max(0,index-radius-4)...min(frames.count-1,index+radius+4) {
+        let sample = frames[i][keyPath:key]
+        if sample.plantedFoot != nil {
+          let t = min(1,Float(abs(i-index))/Float(radius))
+          release = min(release,t*t*(3-2*t))
+        }
+        guard i.isMultiple(of:4) else { continue }
+        guard continuous(index,i,for:key) else { last = nil; continue }
+        let probe = filtered(side,key,at:i)
+        let b = probe[.rightShoe]-probe[.leftShoe]
+        defer { last = b }
+        guard let a = last else { continue }
+        let delta = b-a
+        let f = min(1,max(0,-simd_dot(a,delta)/max(0.000001,simd_length_squared(delta))))
+        let gap = a+delta*f
+        let distance = simd_length(gap)
+        guard distance < 0.20 else { continue }
+        let t = min(1,abs(Float(index-i+4)-4*f)/Float(radius))
+        let arc = (1-t*t*(3-2*t))*min(1,(0.20-distance)/0.06)
+        let normal = distance > 0.004 ? gap/distance : CourtPoint3D(side == 0 ? 1 : -1,0,0)
+        push += normal*((0.20-distance)*arc)
+        total += arc
+      }
+      guard total > 0 else { return pose }
+      push *= weight*release/max(0.85,total)
+      let shift = CourtPoint3D(push.x,0,push.z)*0.5
+      pose[.leftShoe] -= shift
+      pose[.rightShoe] += shift
+      pose[.rightShoe].y += max(0,push.y)
+      pose[.leftShoe].y += max(0,-push.y)
+      pose.fitMatchLimbs()
+      return pose
+    }
+    return RallyFrame(near:stepped(0,\.near),far:stepped(1,\.far),ball:frame.ball,
                       bounce:frame.bounce,ballRotation:frame.ballRotation)
   }
 

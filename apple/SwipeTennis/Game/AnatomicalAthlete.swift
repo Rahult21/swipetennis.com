@@ -984,7 +984,27 @@ import UIKit
       hip += shift
       capturedShoulder += shift
     }
-    let feetTargets = (left:footTarget(0),right:footTarget(1))
+    var feetTargets = (left:footTarget(0),right:footTarget(1))
+    // A live stride has no replay lookahead. Check the centres of the
+    // fitted soles after toe roll, before either knee is solved. A level
+    // step opens sideways, a shoe already in flight passes over its mate.
+    if fittedMatch && hairStyle == .sara && p.plantedFoot == nil && p.diveWeight == 0 && p.serviceArmWeight == 0 {
+      let l = feetTargets.left, r = feetTargets.right
+      let gap = r.ankle-l.ankle + (r.rotation.act(r.toe+r.heel)-l.rotation.act(l.toe+l.heel))*0.5
+      let distance = simd_length(gap)
+      if distance < 0.205 {
+        let t = min(1,(0.205-distance)/0.095)
+        let room = (0.205-distance)*t*(2-t)
+        let raised = min(1,abs(gap.y)/0.082)
+        let lift = raised*raised*(3-2*raised)
+        let lateral = min(1,max(-1,(sign*gap.x+0.072)/0.048))
+        let width = sign*0.5*room*(1-0.50*lift)*lateral
+        feetTargets.left.ankle.x -= width
+        feetTargets.right.ankle.x += width
+        if gap.y > 0 { feetTargets.right.ankle.y += room*lift }
+        else { feetTargets.left.ankle.y += room*lift }
+      }
+    }
     // Start the walk at this model's standing height. The reach solve below
     // lowers the pelvis just enough for the planted heel at each step.
     if p.walkWeight > 0 {
@@ -996,6 +1016,7 @@ import UIKit
     // the reference hip is already within reach. Preserve the low airborne
     // and walking poses that have their own landing mechanics.
     let standing = max(0,min(1,(hip.y-0.53)/0.27))*(1-p.walkWeight)
+    let athletic: Float = fittedMatch && hairStyle == .sara ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
     var settle: Float = -0.12*standing
     for i in 0...1 {
       let right = i == 1
@@ -1007,7 +1028,7 @@ import UIKit
       let socket = hip+hipAxis*((anchor(right ? .thighR : .thighL).x-hipMid.x)*socketWidth)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
-      let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight)
+      let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight-0.017*athletic)
       let reach = min(span,limit)+max(0,limit-span)*p.walkWeight
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       var drop = d.y-height
@@ -1027,6 +1048,9 @@ import UIKit
         let range: Float = handshake ? 0.082 : 0.065
         let blend = max(0,1-abs(settle-drop)/range)
         settle = max(settle,drop)+0.25*range*blend*blend
+      } else if i == 1 && athletic > 0 {
+        let blend = max(0,1-abs(settle-drop)/0.064)
+        settle = max(settle,drop)+0.016*athletic*blend*blend
       } else { settle = max(settle,drop) }
     }
     hip.y -= min(0.21,settle)
@@ -1054,7 +1078,7 @@ import UIKit
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*((anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)*socketWidth)
         let leg = socket-ankle
-        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight)
+        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight-0.013*athletic)
         let distance = simd_length(leg)
         if distance > limit { hip -= leg*(1-limit/distance) }
       }
@@ -1497,7 +1521,7 @@ import UIKit
         // Bring the elbow around the front of the ribs as the hand
         // crosses the body. An inward bend here would cut the shirt.
         let inward = simd_dot(targetPalm-s,lateral)*(right ? -1 : 1)
-        let across = min(1,max(0,(inward-0.10)/0.28))
+        let across = min(1,max(0,(inward-0.025)/0.39))
         let wrap = across*across*(3-2*across)
         // Keep the bend behind the hand while it is out to the side.
         // Otherwise both routes around the ribs can be equally short.
@@ -1516,12 +1540,33 @@ import UIKit
         let inward = simd_dot(s-targetPalm,lateral)
         let across = min(1,max(0,(inward-0.035)/0.26))
         let wrap = across*across*(3-2*across)
-        let bend = lateral*1.22-up*0.96+ahead*(0.48*wrap-0.46)
-        let tucked = min(1,max(0,(0.59-simd_distance(targetPalm,s))/0.225))
-        let amount = max(wrap,0.72*tucked*tucked*(3-2*tucked))*(1-p.serviceArmWeight)
+        let open = min(1,max(0,(-inward-0.05)/0.21))
+        let high = min(1,max(0,simd_dot(targetPalm-s,up)/0.32))
+        let depth = (0.48+0.86*high*high*(3-2*high))*wrap-0.46-0.54*open*open*(3-2*open)
+        let bend = lateral*1.22-up*0.96+ahead*depth
+        let tucked = min(1,max(0,(0.68-simd_distance(targetPalm,s))/0.22))
+        let amount = max(wrap,(0.72+0.28*open)*tucked*tucked*(3-2*tucked))*(1-p.serviceArmWeight)
         elbowGuide += (s+bend*arms[index].upper-elbowGuide)*amount
       }
-      let clearPalm = outsideTorso(targetPalm,right:right,racket:hitting)
+      if freeSara && p.supportGrip > 0 {
+        let low = min(1,max(0,simd_dot(s-targetPalm,up)/0.20))*min(1,max(0,(0.27-simd_dot(targetPalm-s,lateral))/0.22))
+        let guide = s-lateral*0.32-up*0.10-ahead*0.02
+        elbowGuide += (guide-elbowGuide)*(low*low*(3-2*low)*p.supportGrip)
+      }
+      var clearPalm = outsideTorso(targetPalm,right:right,racket:hitting)
+      if saraStroke && p.supportGrip > 0 {
+        // Move both hands around the shirt together. The supporting
+        // wrist needs clearance before the handle crosses the torso.
+        let support = p[.leftHand]
+        let arm = support-shoulder
+        let x = abs(simd_dot(arm,lateral))
+        let y = simd_dot(arm,up)
+        let z = simd_dot(arm,ahead)
+        let overlap = min(1,max(0,(0.48-x)/0.31))*min(1,max(0,(0.64+y)/0.21))
+          * min(1,max(0,(0.16-y)/0.18))*min(1,max(0,(z+0.33)/0.25))
+        let need = max(0,0.255-z-simd_dot(clearPalm-targetPalm,ahead))
+        clearPalm += ahead*(need*overlap*overlap*(3-2*overlap)*p.supportGrip)
+      }
       let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
       // Align the knuckles with the forearm when the hand is free. Using the
@@ -1567,7 +1612,14 @@ import UIKit
           let confidence = min(1,simd_length(projected)/0.14)
           let facing = simd_slerp(aligned,handBasis(handle,towardWrist:projected)*bind.inverse,
                                    confidence*confidence*(3-2*confidence))
-          let held = simd_slerp(open,facing,attachment*attachment*(3-2*attachment))
+          var held = simd_slerp(open,facing,attachment*attachment*(3-2*attachment))
+          // Near parallel, the handle no longer determines a unique
+          // wrist roll. Ease toward the forearm before the axis flips.
+          if freeSara || saraStroke {
+            let straight = simd_length(simd_cross(alongArm,handle))
+            let t = min(1,max(0,(straight-0.24)/0.54))
+            held = simd_slerp(open,held,t*t*(3-2*t))
+          }
           // At the deepest racket drop and a low volley, let the handle sit
           // farther across the fingers before forcing a retroflexed wrist.
           // The wrist is behind the palm by |offset|. The sine rule converts
@@ -1591,7 +1643,8 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
-        if hairStyle == .sara, hitting || (fittedMatch && !freeSara) {
+        let carryGrip = hitting ? !saraStroke || p.serviceArmWeight > 0 : fittedMatch && !freeSara
+        if hairStyle == .sara && carryGrip {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
           // before solving the wrist and elbow around the fixed palm.
@@ -1640,7 +1693,7 @@ import UIKit
         }
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
-        let speed: Float = freeSara ? 48 : saraStroke ? 24 : 15
+        let speed: Float = freeSara ? 48 : saraStroke ? 46 : 15
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && hairStyle != .sara ? nil : p.sampleTime,floor:0.047,outward:bend,speed:speed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
@@ -1691,7 +1744,10 @@ import UIKit
       set(upper,at:s,rotation:upperRotation)
       set(fore,at:e,rotation:proximal)
       palms[index] = wristPoint-handRotation.act(offset)
-      if hitting { gripCorrection = palms[index]-palm }
+      if hitting {
+        gripCorrection = palms[index]-palm
+        if saraStroke { gripCorrection += palm-targetPalm }
+      }
       setBendArc(right ? (.deltoidInnerR,.deltoidR,.deltoidOuterR) : (.deltoidInnerL,.deltoidL,.deltoidOuterL),
            at:s,from:clavRotation,to:upperRotation)
       setBendArc(right ? (.elbowCapInnerR,.elbowCapR,.elbowCapOuterR) : (.elbowCapInnerL,.elbowCapL,.elbowCapOuterL),
@@ -1721,6 +1777,18 @@ import UIKit
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
       var kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
+      if athletic > 0 {
+        // A knee from the taller capture can fall behind the fitted
+        // hip-to-ankle line. Guide the patella along the forefoot and
+        // keep a small share of the captured direction while turning.
+        let axis = (ankle-h)/max(0.00001,simd_distance(ankle,h))
+        let toe = forwardKnee-axis*simd_dot(forwardKnee,axis)
+        let observed = kneeGuide-h
+        let radial = observed-axis*simd_dot(observed,axis)
+        let lead = simd_cross(SIMD3<Float>(0,1,0),hipAxis)
+        let pole = toe*0.72+lead*0.28
+        kneeGuide += (h+pole*0.34+radial*0.52-kneeGuide)*min(1,athletic*3)
+      }
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
       if handshake && hairStyle == .sara && p.walking {
         // Bend along the sole while it carries weight. A second hinge
