@@ -777,7 +777,7 @@ import UIKit
   /// Each course of pleats wraps around both thighs. The front panels can
   /// ride up on a bent lead knee while the back stays down over the other leg.
   private func poseSkirt(hip: SIMD3<Float>, hips: simd_quatf, up: SIMD3<Float>,
-                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float, straightPortrait: Bool, matchMotion: Bool) {
+                         wind: SIMD3<Float>, ripple: SIMD2<Float>, twist: Float, straightPortrait: Bool, matchMotion: Bool, walkingSara: Bool) {
     func leg(_ thigh: Joint,_ shin: Joint) -> (at:SIMD3<Float>,line:SIMD3<Float>,inverseLengthSquared:Float,swing:simd_quatf,bind:SIMD3<Float>) {
       let h = transforms[index[thigh]!].translation*modelScale
       let k = transforms[index[shin]!].translation*modelScale
@@ -795,7 +795,7 @@ import UIKit
     if #available(iOS 18, *) { fittedSkort = hairStyle.isWoman }
     else { fittedSkort = false }
     let fittedPortrait = straightPortrait && fittedSkort
-    let playingSara = saraSkort && matchMotion
+    let playingSara = saraSkort && (matchMotion || walkingSara)
     let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
     // Introduce clearance above the raised thigh before the leg reaches
@@ -1020,11 +1020,11 @@ import UIKit
         let projected = d.y*(1-reach/max(0.001,simd_length(d)))
         drop = projected+(drop-projected)*(t*t*(3-2*t))
       }
-      if i == 1 && hairStyle == .sara && p.walking {
+      if (i == 1 || handshake) && hairStyle == .sara && p.walking {
         // Round the handoff between the two reach limits. A sharp max
         // makes the seat change vertical direction in a single frame
         // as the leading heel arrives. The extra flex keeps both marks.
-        let range: Float = 0.065
+        let range: Float = handshake ? 0.082 : 0.065
         let blend = max(0,1-abs(settle-drop)/range)
         settle = max(settle,drop)+0.25*range*blend*blend
       } else { settle = max(settle,drop) }
@@ -1557,8 +1557,9 @@ import UIKit
         }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
-        let posed = freeSara ? guide : arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
-        let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right,freeSara:freeSara)
+        let distalClearance = freeSara || (handshake && hairStyle == .sara && p.walking)
+        let posed = distalClearance ? guide : arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
+        let clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right,freeSara:distalClearance)
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,time:handshake && hairStyle != .sara ? nil : p.sampleTime,
@@ -1625,6 +1626,12 @@ import UIKit
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
       var kneeGuide = p[right ? .rightKnee : .leftKnee]+forwardKnee*(0.20*p.walkWeight)
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
+      if handshake && hairStyle == .sara && p.walking {
+        // Bend along the sole while it carries weight. A second hinge
+        // inherited from the taller capture snaps when that leg straightens.
+        let axis = simd_normalize(hipAxis*(right ? 0.11 : -0.11)+simd_cross([0,1,0],hipAxis))
+        kneeGuide = h + axis*0.38 + forwardKnee*0.62
+      }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
       let outside = hips.act([right ? 1 : -1,0,0])
       let k: SIMD3<Float>
@@ -1698,7 +1705,8 @@ import UIKit
     if wearsSkort {
       poseSkirt(hip:hip,hips:hips,up:up,wind:wind*skortMotion,
                 ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion,straightPortrait:closeStance,
-                matchMotion:p.sampleTime != nil && !plantedPortrait && !handshake && p.walkWeight == 0)
+                matchMotion:p.sampleTime != nil && !plantedPortrait && !handshake && p.walkWeight == 0,
+                walkingSara:handshake && p.walking && hairStyle == .sara)
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29

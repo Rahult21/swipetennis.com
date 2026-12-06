@@ -407,17 +407,26 @@ struct PointReplay {
       rotation = simd_quatf(from:rotation.act(up),to:blade)*rotation
     }
     // A crowded two-handed return has no room for the full backswing.
-    // Preserve the timing of the extended two-handed drive.
     let crowded = contact.supportGrip > 0.5 && simd_distance(contact[.grip],contact[.rightShoulder]) < 0.45
-    if contact.saraVolley || (contact.saraGroundstroke && (contact.saraForehand || crowded || swingTicks > Self.driveTicks)) {
+    if contact.saraVolley || contact.saraGroundstroke {
       // A wide return can be reached while the whole body is still
       // retreating. Take the hand back earlier and punch through the
       // ball. This changes only the shared tangent, leaving both the
       // recorded strike and the two outside joins untouched.
       let duration = Float(swingTicks)*Float(Self.tick)
       let forward = -sign*Float(direction)
-      let speed = forward*(endpoint[.strings].z-other[.strings].z)*(1+drive)/(2*duration)
-      let target: Float = contact.saraVolley ? 1.85 : 2.8
+      var speed = forward*(endpoint[.strings].z-other[.strings].z)*(1+drive)/(2*duration)
+      var target: Float = contact.saraVolley ? 1.85 : 2.8
+      if contact.saraGroundstroke && !contact.saraForehand && !crowded && swingTicks == Self.driveTicks {
+        // On a long two-handed backhand the hoop can turn back toward
+        // the baseline even as the hands drive forward. Measure the
+        // tangent of the rotating shaft at contact, keeping the existing
+        // hand path on returns already travelling through the ball.
+        let shaft = origin.act([0,0.49,0])
+        let tangent = endpoint[.grip]-other[.grip]+simd_cross(arc-reverse,shaft)
+        speed = forward*tangent.z*(1+drive)/(2*duration)
+        target = 1.35
+      }
       let correction = min(8,max(0,target-speed))*duration*t*(1-t)*(1-t)*forward
       pose[.grip].z += correction
       pose[.rightElbow].z += 0.5*correction

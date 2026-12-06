@@ -122,7 +122,7 @@ extension AthleteModel {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
-      case "Hair", "SaraHair": return { hair($0, sara:true) }
+      case "Hair", "SaraHair": return { saraSweep(hair($0, sara:true)) }
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
         return { saraSnugFabric($0,hipHeight:hipHeight) }
       case "Eye", "SaraEye", "Lips", "SaraLips": return saraFace
@@ -188,6 +188,37 @@ extension AthleteModel {
     // produce a hard band across the lower orbital area.
     let lowerOrbit = falloff(p.y,at:1.684,radius:0.028)*falloff(abs(p.x),at:0.042,radius:0.040)
     return p+[p.x*0.045*cheek*plane,0,(0.0048*cheek+0.0027*brow-0.0058*lowerOrbit)*plane]
+  }
+
+  // Work in head space around the centre of Sara's scalp. Keep the
+  // imported hair UVs, skin weights, fringe and the tie at the crown.
+  private static func saraSweep(_ p: CourtPoint3D) -> CourtPoint3D {
+    let radial = SIMD2(p.x,p.z+0.045)
+    let radius = simd_length(radial)
+    guard radius > 0.001, p.y < 1.79 else { return p }
+    func ramp(_ value: Float, _ low: Float, _ high: Float) -> Float {
+      let t = min(1,max(0,(value-low)/(high-low)))
+      return t*t*(3-2*t)
+    }
+    let angle = atan2(p.x,radial.y)
+    let side = abs(angle)
+    let back = 1-ramp(side,1.05,1.67)
+    guard back > 0 else { return p }
+    // Curve the edge down behind the ear. Narrow the lowest strands
+    // along the base of the skull as it turns inward toward the neck.
+    let edge = 1.614+0.034*ramp(side,0.12,1.08)+0.050*ramp(side,1.03,1.58)
+    let roots = 1-ramp(p.y-edge,0,0.051)
+    let drop = (0.021+0.011*ramp(side,0.25,0.95)+0.0015*cos(13*angle))*roots*back
+    let y = p.y-drop
+    let taper = (0.014+0.007*ramp(side,0.4,1.1))*roots*back*(1-ramp(y,1.59,1.64))
+    // Gather the projecting lower layers into the upsweep, keeping a
+    // little strand volume above the close-fitting undercoat.
+    let base = 0.092-0.015*ramp(side,0.62,1.52)
+    let bundle = max(0,radius-base)
+    let gather = bundle*back*(0.86-0.46*ramp(p.y,1.64,1.72))*(1-ramp(p.y,1.72,1.79))
+    let r = radius-taper-gather
+    let v = radial*(r/radius)
+    return [v.x,y+0.24*gather,v.y-0.045]
   }
 
   private static func hair(_ p: CourtPoint3D, sara: Bool) -> CourtPoint3D {

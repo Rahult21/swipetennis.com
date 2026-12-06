@@ -373,6 +373,17 @@ enum CourtWalk {
     return a+(b-a)*(position-Float(index))
   }
 
+  // The capture has 26 keys per stride. A periodic cubic B-spline keeps
+  // velocity and acceleration continuous at each key and at the loop seam.
+  private static func walkingSample(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
+    let u = phase*Float(track.count)
+    let i = Int(u), t = u-Float(i), r = 1-t
+    let a = track[(i+track.count-1)%track.count], b = track[i%track.count]
+    let c = track[(i+1)%track.count], d = track[(i+2)%track.count]
+    let middle = b*(4-6*t*t+3*t*t*t)+c*(4-6*r*r+3*r*r*r)
+    return (a*(r*r*r)+middle+d*(t*t*t))/6
+  }
+
   static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
                    carryingLeft: Bool = false, sara: Bool = false, turningOut: Bool = false,
                    footprintOffset: (Int,Float) -> CourtPoint3D = { _,_ in .zero },
@@ -396,12 +407,16 @@ enum CourtWalk {
     let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/(sara ? 0.58 : 0.36)))
     // Keep the captured cadence. Land the next heel closer under the body
     // so the leading knee can take weight without pulling the torso down.
-    let lead: Float = 0.18, toeOff: Float = 83.0/130
+    let lead: Float = sara ? 0.210 : 0.18
+    let toeOff: Float = sara ? 0.574 : 83.0/130
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
-    let turn = sample(WalkingCapture.turn,phase:phase)
-    let tilt = sample(WalkingCapture.tilt,phase:phase)
-    let pelvis = sample(WalkingCapture.pelvis,phase:phase)
+    func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
+      sara ? walkingSample(track,phase:phase) : sample(track,phase:phase)
+    }
+    let turn = cyclic(WalkingCapture.turn,phase:phase)
+    let tilt = cyclic(WalkingCapture.tilt,phase:phase)
+    let pelvis = cyclic(WalkingCapture.pelvis,phase:phase)
     let yaw = headingAt(distance)
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
@@ -411,7 +426,8 @@ enum CourtWalk {
       // lands. Leave the footprints fixed through the gather and turn.
       let support = cos(2*Float.pi*(phase-0.31))
       weightShift.x = 0.70*pelvis.x-0.018*support
-      weightShift.y += 0.005*(2*support*support-1)
+      weightShift.y = -0.029+0.011*(2*support*support-1)
+      weightShift.z *= 0.40
     }
     let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
     let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
@@ -471,9 +487,21 @@ enum CourtWalk {
       // of this interval rejoin the recorded angle and angular velocity.
       let transfer = max(0,min(1,(footPhase-0.27)/0.45))
       let roll = sin(.pi*transfer)
-      let pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
+      let pitch: Float
+      if sara {
+        // Unload the heel before toe-off. Let it lead the next landing,
+        // keeping the foot level during the loaded part of the stance.
+        func ease(_ start: Float, _ end: Float) -> Float {
+          Float(StrokeAnimation.ease(Double((footPhase-start)/(end-start))))
+        }
+        let heel = ease(0.30,0.61)*(1-ease(0.63,0.89))
+        let toe = 1-ease(0,0.13)+ease(0.81,0.985)
+        pitch = (0.73*heel-0.135*toe)*effort
+      } else {
+        pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
+      }
       p.footRoll[i] = pitch
-      let clearance = sara ? (0.052+0.045*(1-swing))*arc*arc*step
+      let clearance = sara ? (0.034+0.030*(1-swing))*arc*arc*step
         : (flight.y+0.007*sin(.pi*swing))*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
@@ -481,9 +509,10 @@ enum CourtWalk {
       p[shoulder] = shoulders+chest.act([sign*0.18,0,0])
       let carry = carryingLeft ? !right : right
       func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
-        var measured = sample(track,phase:footPhase)
+        var measured = cyclic(track,phase:footPhase)
         if right { measured.x = -measured.x }
-        return simd_normalize(rest+(measured-rest)*(effort*(carry ? 0.66 : 1)))
+        let amplitude: Float = sara ? (carry ? 0.50 : 0.78) : (carry ? 0.66 : 1)
+        return simd_normalize(rest+(measured-rest)*(effort*amplitude))
       }
       let upper = armRay(WalkingCapture.upperArm,rest:[sign*0.17,-0.98,0.06])
       let lower = armRay(WalkingCapture.forearm,rest:[sign*0.06,-0.97,-0.24])
@@ -719,7 +748,10 @@ struct MatchHandshake {
     let acrossBody = simd_normalize(body[.rightHip]-body[.leftHip])
     let forward = simd_cross([0,1,0],acrossBody)
     let gazeToPartner = atan2(simd_dot(toOther,acrossBody),simd_dot(toOther,forward))
-    body.gaze.x += max(-0.66,min(0.66,gazeToPartner))*lookUp+0.28*hello+sign*0.73*glance
+    // Once she looks toward the chair, let the torso catch up to her
+    // gaze without reacquiring the opponent behind her on the exit.
+    let attention = sara ? 1-Float(StrokeAnimation.ease((turnTime+0.66)/0.57)) : 1
+    body.gaze.x += max(-0.66,min(0.66,gazeToPartner))*lookUp*attention+0.28*hello+sign*0.73*glance
     body.gaze.y = 0.025*hello
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
     body.blink = Float(StrokeAnimation.ease(blinkTime/0.075)*(1-StrokeAnimation.ease((blinkTime-0.075)/0.11)))
@@ -736,6 +768,14 @@ struct MatchHandshake {
       body.gaze.y -= 0.26*nod
       body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
+      if sara && speaking {
+        // Vary opening and rounding through the phrase, with soft closures.
+        let beat = Float(lineTime)
+        let syllable = sin(beat*10.3+0.42*sin(beat*4.2))
+        body.jawOpen = envelope*(0.075+0.21*syllable*syllable)
+        let round = 0.5+0.5*sin(beat*8.7)
+        body.lipRound = envelope*0.35*round*round
+      }
       body[.head] += [0,-0.012*nod,-sign*0.010*nod]
     }
     if sara {

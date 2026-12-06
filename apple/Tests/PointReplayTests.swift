@@ -704,6 +704,18 @@ extension PointReplayTests {
     }
   }
 
+  func testSaraDrivesTheHoopForwardOnAnExtendedTwoHandedBackhand() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:30017,through:7,plan:.shortAngles)
+    let hit = try XCTUnwrap(clip.strikes.first { abs($0.time-632*tick) < tick/2 })
+    let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+    let before = try XCTUnwrap(clip.frame(at:hit.time-tick/2)).near
+    XCTAssertTrue(contact.saraGroundstroke)
+    XCTAssertGreaterThan(contact.supportGrip,0.9)
+    XCTAssertGreaterThanOrEqual(simd_distance(contact[.grip],contact[.rightShoulder]),0.45)
+    XCTAssertGreaterThan(before[.strings].z,contact[.strings].z)
+    XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+  }
+
   func testSaraPunchesForwardOnACrowdedTwoHandedReturn() throws {
     let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10043,through:7)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(2).first)

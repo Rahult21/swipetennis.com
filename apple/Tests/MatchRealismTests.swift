@@ -426,6 +426,45 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testSaraCruisingStrideHasNoAbruptChangesAtCaptureKeysOrHeelStrikes() {
+    // Sample the cruising section at 120 Hz across several complete strides.
+    // A speed bound alone misses one-frame changes in velocity at a key.
+    func sample(_ tick: Int) -> AthletePose {
+      let distance = 1+Float(tick)*Float(CourtWalk.cruisingSpeed)/120
+      return CourtWalk.pose(distance:distance,total:9,travelYaw:0,side:0,
+        at:[0,0,-distance],carryingLeft:true,sara:true) { _ in 0 }
+    }
+    var a = sample(0), b = sample(1)
+    var head: Float = 0, hands: Float = 0, roll: Float = 0
+    for tick in 2...640 {
+      let c = sample(tick)
+      func change(_ joint: BodyJoint) -> Float {
+        simd_length((c[joint]-b[joint])-(b[joint]-a[joint]))
+      }
+      head = max(head,change(.head))
+      hands = max(hands,change(.grip),change(.leftHand))
+      roll = max(roll,simd_length((c.footRoll-b.footRoll)-(b.footRoll-a.footRoll)))
+      a = b
+      b = c
+    }
+    XCTAssertLessThan(head,0.0006)
+    XCTAssertLessThan(hands,0.002)
+    XCTAssertLessThan(roll,0.006)
+  }
+
+  func testSaraLooksAheadOnceSheHasTurnedAwayFromTheNet() {
+    for side in 0...1 {
+      let scene = MatchHandshake(afterFinalPointAt:[Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)],
+        ball:.zero,venue:.harbor,startTime:0,firstSpeaker:side,
+        models:side == 0 ? [.sara,.raul] : [.raul,.sara])
+      for i in 0...120 {
+        let frame = scene.frame(at:scene.duration-Double(i)/120)
+        let pose = side == 0 ? frame.near : frame.far
+        XCTAssertLessThan(abs(pose.gaze.x),0.1)
+      }
+    }
+  }
+
   func testSaraCarriesTheWalkingArmIntoTheClaspWithoutAnElbowCut() {
     let starts = [Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)]
     for side in 0...1 {
