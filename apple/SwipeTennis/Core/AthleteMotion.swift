@@ -62,6 +62,7 @@ struct AthletePose {
   var lateLunge = false
   var wideServePickup = false
   var greetingReach: Float = 0
+  var netStance: Float = 0
   var relaxedFreeArm: Float = 0
   var relaxedRacketArm: Float = 0
   var lobbyTap: LobbyTapArm?
@@ -176,6 +177,7 @@ struct AthletePose {
     result.approachCarry += (other.approachCarry-approachCarry)*fraction
     result.reachTransfer += (other.reachTransfer-reachTransfer)*fraction
     result.contactWeight += (other.contactWeight-contactWeight)*fraction
+    result.netStance += (other.netStance-netStance)*fraction
     result.greetingReach += (other.greetingReach-greetingReach)*fraction
     result.relaxedFreeArm += (other.relaxedFreeArm-result.relaxedFreeArm)*fraction
     result.relaxedRacketArm += (other.relaxedRacketArm-result.relaxedRacketArm)*fraction
@@ -576,7 +578,8 @@ struct AthleteMotion {
       let transfer = ramp(across,0.35,0.95)*ramp(chase,0.025,0.105)
       let step = max(simd_distance(result[.leftElbow],prior[.leftElbow]),
                      simd_distance(result[.rightElbow],prior[.rightElbow]))
-      let weight = transfer*(1-min(1,10.35*delta/max(0.001,step)))
+      let carrySpeed: Float = game.settings.surface == .clay ? 7.7 : 10.35
+      let weight = transfer*(1-min(1,carrySpeed*delta/max(0.001,step)))
       if weight > 0 {
         let carried = prior.blended(to:result,by:1-weight)
         for joint: BodyJoint in [.head,.leftShoulder,.rightShoulder,.leftElbow,.rightElbow,
@@ -624,7 +627,10 @@ struct AthleteMotion {
       let step = raw[shoe]-prior[shoe]+(i == 0 ? gather : -gather)
       let lifted = ramp(prior[shoe].y-0.06-0.14*sin(prior.heelPitch),0.03,0.08)
       let recovery = volley*lifted*ramp(raw.footRoll[i],0.22,0.48)
-      let travel = max((7.2+run-2.45*recovery)*delta,simd_length(step)*(reachFraction ?? 0))
+      // The outside foot follows the shoulders into the lunge. Let it
+      // accelerate through the step without overtaking the moving hips.
+      let pace = raw.wideServePickup && game.settings.surface == .clay ? min(7.6,7.2+run) : 7.2+run-2.45*recovery
+      let travel = max(pace*delta,simd_length(step)*(reachFraction ?? 0))
       result[shoe] = raw.plantedFoot == i ? raw[shoe] :
         prior[shoe]+step*min(1,travel/max(0.0001,simd_length(step)))
     }
@@ -650,7 +656,11 @@ struct AthleteMotion {
   }
 
   private static let pickupLead = 0.14
-  private static let returnLead = 0.30
+  // Prepare earlier for the sliding plant on clay. On grass and hard
+  // courts an early weight transfer can drag the shoe on the next step.
+  private static func returnLead(_ surface: CourtSurface) -> Double {
+    surface == .clay ? 0.45 : 0.30
+  }
   private static let lateSaveWindow = 0.08
 
   // Read a late defensive reach while there is still time to sink into the
@@ -662,7 +672,7 @@ struct AthleteMotion {
     // same decision ahead on a copy so the stance can open in time.
     if model.isWoman, game.phase == .live, side == 0 || game.settings.local,
        var serve = game.flight, serve.serve, serve.hitter != side, serve.fault == nil,
-       serve.time(at:1)-serve.elapsed < Self.returnLead, game.players[side].receiveFlight == game.contactSerial {
+       serve.time(at:1)-serve.elapsed < Self.returnLead(game.settings.surface), game.players[side].receiveFlight == game.contactSerial {
       if let active = game.players[side].netEffort {
         return active.serial == game.contactSerial && active.stroke == .dive &&
           active.afterBounce == true && active.fullExtension != true ? active : nil
@@ -1308,7 +1318,7 @@ struct AthleteMotion {
     let extendedDive = effort?.fullExtension == true
     let recovery = Float(effort?.recovery ?? NetStroke.dive.recovery)
     let wideReturn = earlyPickup != nil && game.flight?.serve == true
-    let loadStart = earlyPickup == nil ? windup : -Float(wideReturn ? Self.returnLead : Self.pickupLead)
+    let loadStart = earlyPickup == nil ? windup : -Float(wideReturn ? Self.returnLead(game.settings.surface) : Self.pickupLead)
     // Open into the last stride at a steady pace, with short eased
     // sections at lift-off and impact. A long ease-in bunches the weight
     // transfer and the shoulder turn together halfway through the step.
@@ -1548,12 +1558,20 @@ struct AthleteMotion {
         let planted = lead
           ? position(effort.landing.world())+step+right*(i == 1 ? 0.14 : -0.14)+up*0.06
           : base+step+up*trailHeight
-        pose[shoe] += (planted-pose[shoe])*reboundLunge-forward*retreat
+        // Turn before pushing off. Moving the outside shoe with the
+        // first shoulder turn drags the supporting toe across the court.
+        let clayReturn = wideReturn && game.settings.surface == .clay
+        let push = lead && clayReturn ? ramp(effortTime,-0.36,-0.17) : 1
+        pose[shoe] += ((planted-pose[shoe])*reboundLunge-forward*retreat)*push
         if lead, wideReturn {
           // Roll off the outside foot before the lateral step, then
           // let it accept the weight as the trailing heel releases.
-          let lift = ramp(effortTime,-0.29,-0.225)*(1-ramp(effortTime,-0.11,-0.025))
+          let roll = clayReturn ? ramp(effortTime,-0.36,-0.3) : ramp(effortTime,-0.29,-0.225)
+          let lift = roll*(1-ramp(effortTime,-0.11,-0.025))
           pose[shoe].y += 0.022*lift
+        } else if clayReturn {
+          let plant = ramp(effortTime,-0.29,-0.21)*(1-ramp(effortTime,-0.11,-0.04))
+          pose[shoe].y -= max(0,pose[shoe].y-0.06)*plant*0.72
         }
       }
     }

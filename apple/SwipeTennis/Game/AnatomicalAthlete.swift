@@ -1122,6 +1122,36 @@ import UIKit
         if distance > limit { hip -= leg*(1-limit/distance) }
       }
     }
+    let standingAtNet: Float = handshake ? p.netStance : 0
+    let legLimit: Float = 0.997+0.0024*standingAtNet
+    if standingAtNet > 0 {
+      // At rest, share weight between the staggered feet. Solve the
+      // highest comfortable pelvis for the shorter reach, with both soles
+      // fixed. Keep a little flex so neither knee locks or flips backward.
+      let left = feetTargets.left.ankle, right = feetTargets.right.ankle
+      let leftBase = left-hipAxis*(anchor(.thighL).x-hipMid.x)
+      let rightBase = right-hipAxis*(anchor(.thighR).x-hipMid.x)
+      let leftSpan = (legs[0].upper+legs[0].lower)*legLimit
+      let rightSpan = (legs[1].upper+legs[1].lower)*legLimit
+      // Balance differences in leg length and the resting shoe height.
+      // A rolling heel must not push the pelvis sideways mid-step.
+      let gap = rightBase-leftBase
+      let horizontal = SIMD3<Float>(gap.x,0,gap.z)
+      let width = max(0.001,simd_length(horizontal))
+      let leftRest = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
+      let rightRest = anchor(.footR).y-min(anchor(.heelR).y,anchor(.toeR).y)
+      let bias = (leftSpan*leftSpan-rightSpan*rightSpan
+        + (leftSpan+rightSpan)*(leftRest-rightRest))/(2*width)
+      var center = (leftBase+rightBase)*0.5+horizontal*(max(-0.04,min(0.04,bias))/width)
+      func hipHeight(_ base: SIMD3<Float>,_ span: Float) -> Float {
+        let d = center-base
+        return base.y+sqrt(max(0,span*span-d.x*d.x-d.z*d.z))
+      }
+      center.y = min(hipHeight(leftBase,leftSpan),hipHeight(rightBase,rightSpan))
+      let shift = (center-hip)*standingAtNet
+      hip += shift
+      capturedShoulder += shift
+    }
     let handRay = p[p.racketHand]-capturedShoulder-socketOffset
     let handDistance = simd_length(handRay)
     // Ease both ends of the torso lean during takeoff. The contact
@@ -1958,7 +1988,7 @@ import UIKit
         ankleTarget += SIMD3<Float>(offset.x,0,offset.z)*release
         ankleTarget.y += target.rotation.act(target.toe).y-feet.act(target.toe).y
       }
-      let ankle = legs[index].reachable(from:h,toward:ankleTarget)
+      let ankle = legs[index].reachable(from:h,toward:ankleTarget,extensionLimit:legLimit)
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
       let forwardKnee = feet.act([right ? 0.09 : -0.09,0,-1])
@@ -1982,7 +2012,7 @@ import UIKit
         let axis = simd_normalize(hipAxis*(right ? 0.11 : -0.11)+simd_cross([0,1,0],hipAxis))
         kneeGuide = h + axis*0.38 + forwardKnee*0.62
       }
-      let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
+      let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee,extensionLimit:legLimit)
       let k: SIMD3<Float>
       if p.diveWeight > 0 {
         // Slow the knee's turn toward the shoe while the hand still

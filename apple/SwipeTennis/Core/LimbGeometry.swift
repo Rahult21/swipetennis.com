@@ -13,10 +13,10 @@ struct LimbGeometry {
     return sqrt(max(0,upper*upper+lower*lower+2*upper*lower*cosine))
   }
 
-  func reachable(from root: SIMD3<Float>, toward target: SIMD3<Float>) -> SIMD3<Float> {
+  func reachable(from root: SIMD3<Float>, toward target: SIMD3<Float>, extensionLimit: Float = 0.997) -> SIMD3<Float> {
     let ray = target-root, length = simd_length(ray)
     let axis = length > 0.00001 ? ray/length : SIMD3<Float>(0,-1,0)
-    return root + axis*min((upper+lower)*0.997,max(abs(upper-lower)+0.0001,length))
+    return root + axis*min((upper+lower)*extensionLimit,max(abs(upper-lower)+0.0001,length))
   }
 
   /// Rotate a solved joint around the socket–endpoint axis until the skin clears
@@ -38,8 +38,8 @@ struct LimbGeometry {
   }
 
   func hinge(from root: SIMD3<Float>, to end: SIMD3<Float>, guide: SIMD3<Float>,
-             fallback: SIMD3<Float>) -> SIMD3<Float> {
-    let ray = reachable(from:root,toward:end)-root
+             fallback: SIMD3<Float>, extensionLimit: Float = 0.997) -> SIMD3<Float> {
+    let ray = reachable(from:root,toward:end,extensionLimit:extensionLimit)-root
     let distance = simd_length(ray), axis = ray/distance
     func projected(_ v: SIMD3<Float>) -> SIMD3<Float> { v-axis*simd_dot(v,axis) }
     var pole = projected(fallback)

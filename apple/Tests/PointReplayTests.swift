@@ -1204,14 +1204,17 @@ extension PointReplayTests {
         }
         let contact = try pose(0)
         XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001,model.rawValue)
-        var previous = try pose(-40)
-        for offset in stride(from:-36,through:12,by:4) {
-          let current = try pose(offset)
-          for joint: BodyJoint in [.leftElbow,.rightElbow,.leftKnee,.rightKnee] {
-            XCTAssertLessThan(simd_distance(previous[joint],current[joint]),0.46,
+        // Include the first shoulder turn and every possible phase of a
+        // 30 Hz sample. A single phase can miss a fast crossover entirely.
+        let samples = try (-60...12).map(pose)
+        for (i,current) in samples.enumerated() where i >= 4 {
+          let offset = i-60
+          let previous = samples[i-4]
+          for joint: BodyJoint in [.leftElbow,.rightElbow,.leftKnee,.rightKnee,.leftShoe,.rightShoe] {
+            let limit: Float = joint == .leftShoe || joint == .rightShoe ? 0.29 : 0.325
+            XCTAssertLessThan(simd_distance(previous[joint],current[joint]),limit,
               "\(model.rawValue) \(joint) replay=\(replay) at \(offset)")
           }
-          previous = current
         }
       }
     }

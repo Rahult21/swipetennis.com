@@ -136,6 +136,15 @@ extension AthleteModel {
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
+      case "Shorts" where athlete == .tessa:
+        // Tessa's shorts overlap her tank at the back of the waist.
+        // Tuck only the upper band, keeping the fitted leg openings.
+        return { point in
+          let p = snugShorts(point)
+          let band = min(1,max(0,(p.y-hipHeight+0.028)/0.076))
+          let tuck = band*band*(3-2*band)
+          return [p.x*(1-0.095*tuck),p.y,p.z*(1-0.16*tuck)]
+        }
       case "Shorts": return snugShorts
       default: return nil
       }

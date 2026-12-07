@@ -704,6 +704,11 @@ struct MatchHandshake {
     let lead = side == firstSpeaker
     let reach = Float(StrokeAnimation.ease((t+(lead ? 0.62 : 0.50))/0.78)*(1-StrokeAnimation.ease((t-1.08)/0.54)))
     body.greetingReach = reach
+    // Follow each player's last step and first push-off. The hands release
+    // well before the conversation ends, so clasp weight cannot drive this.
+    let settle = StrokeAnimation.ease((seconds-walks[side]+0.36)/0.36)
+    let pushOff = StrokeAnimation.ease((t-departure(side))/0.28)
+    body.netStance = Float(settle*(1-pushOff))
     let dip = Float(StrokeAnimation.ease((t-0.32)/0.23)*(1-StrokeAnimation.ease((t-0.55)/0.35)))
     let meet = CourtPoint3D(4.115,1.19-0.035*dip,Float(PracticeEngine.net))
     if reach > 0 {

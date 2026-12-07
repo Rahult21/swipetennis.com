@@ -3,6 +3,33 @@ import simd
 @testable import TennisCore
 
 final class CourtPresentationTests: XCTestCase {
+  func testNetStanceLastsThroughBothLinesAndReleasesOnEachPlayersFirstStep() {
+    for leader in 0...1 {
+      let scene = MatchHandshake(afterFinalPointAt:[Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)],
+        ball:.zero,venue:.harbor,startTime:0,firstSpeaker:leader,models:[.tessa,.iconPlayer])
+      let end = MatchHandshake.Greeting.reply.end
+      for side in 0...1 {
+        func pose(_ t: Double) -> AthletePose {
+          let frame = scene.frame(at:scene.arrival+t)
+          return side == 0 ? frame.near : frame.far
+        }
+        let leave = end + (leader == side ? 0 : 0.51)
+        let planted = pose(0)
+        XCTAssertEqual(pose(-1).netStance,0)
+        for tick in 0...Int(leave*120) {
+          let p = pose(Double(tick)/120)
+          XCTAssertEqual(p.netStance,1,accuracy:0.00001)
+          for foot in [BodyJoint.leftShoe,.rightShoe] {
+            XCTAssertLessThan(simd_distance(p[foot],planted[foot]),0.00001)
+          }
+        }
+        XCTAssertEqual(pose(leave+0.14).netStance,0.5,accuracy:0.001)
+        XCTAssertEqual(pose(leave+0.3).netStance,0)
+        XCTAssertEqual(pose(2.4).greetingReach,0)
+      }
+    }
+  }
+
   func testWomensHandshakeKeepsTheClaspContinuousAndLeavesMensWalkUnchanged() {
     let starts = [Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)]
     for side in 0...1 {
