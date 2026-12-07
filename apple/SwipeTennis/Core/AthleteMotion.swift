@@ -509,9 +509,28 @@ struct AthleteMotion {
       result.supportGrip = carried.supportGrip
       result.floorBrace = carried.floorBrace
     }
+    // Keep the feet moving through a lob redirect. Let the long stride
+    // close progressively as the lead shoe descends, without delaying
+    // its vertical motion or shifting the midpoint of the pair.
+    var gather = CourtPoint3D.zero
+    if model == .sara, let lob = game.flight, lob.netExchangeLob, lob.hitter != side,
+       lob.elapsed < 0.10, raw.plantedFoot == nil, prior.plantedFoot == nil {
+      let gap = raw[.leftShoe]-raw[.rightShoe]
+      let old = prior[.leftShoe]-prior[.rightShoe]
+      let span = hypot(old.x,old.z)
+      let pace = -2.6+10*ramp(Float(lob.elapsed)+delta,0,0.063)
+      let contraction = span-hypot(gap.x,gap.z)
+      let closing = max(0,contraction-max(0,pace)*delta)-min(0,pace)*delta*ramp(contraction,0.04,0.12)
+      let free = ramp(min(raw[.leftShoe].y,raw[.rightShoe].y)-0.06-0.14*sin(raw.heelPitch),0,0.025)
+      let reach = ramp(span,0.58,0.80)
+      let axis = CourtPoint3D(old.x,0,old.z)/max(span,0.001)
+      let slip = old-gap-axis*contraction
+      let turn = ramp(contraction,0.05,0.12)
+      gather = (axis*closing+CourtPoint3D(slip.x,0,slip.z)*turn)*(0.5*free*reach)
+    }
     for i in 0...1 {
       let shoe: BodyJoint = i == 0 ? .leftShoe : .rightShoe
-      let step = raw[shoe]-prior[shoe]
+      let step = raw[shoe]-prior[shoe]+(i == 0 ? gather : -gather)
       let travel = max((7.2+run)*delta,simd_length(step)*(reachFraction ?? 0))
       result[shoe] = raw.plantedFoot == i ? raw[shoe] :
         prior[shoe]+step*min(1,travel/max(0.0001,simd_length(step)))
@@ -575,6 +594,33 @@ struct AthleteMotion {
       flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
       var window = game.contactWindow(side)
+      // A low, wide pass can enter volley range only at the end of the run.
+      // Read the interception at the advancing feet, before the arm has
+      // to drop from the ready position to below the knee.
+      if fitted, model == .sara, side == 0, game.attacking[side], player.velocity.y < -1,
+         !BallContactWindow.inServiceBox(player.pos,side:side),
+         player.receiveFlight == game.contactSerial,
+         player.netEffort == nil, flight.rallyDive == nil, !flight.serve, flight.fault == nil,
+         flight.progress < 0.76, flight.progress > 0.44 {
+        var runner = game
+        var ball = flight
+        for _ in 0..<24 {
+          runner.time += PointReplay.tick
+          runner.updateFootwork(PointReplay.tick,humanReceiver:side,only:side)
+          ball.elapsed += PointReplay.tick
+          let feet = runner.players[side].pos
+          if let pass = BallContactWindow.volley(flight:flight,player:feet,side:side),
+             ball.progress >= pass.entry {
+            let phase = min(ball.progress,pass.exit)
+            let target = ball.worldBall(at:phase)
+            if target.y < 0.8, abs(Double(target.x)-feet.x) > 0.40 {
+              window = BallContactWindow(entry:phase,exit:pass.exit,volley:true)
+            }
+            break
+          }
+          if ball.progress >= 0.76 { break }
+        }
+      }
       // A lateral run can enter volley range on the very tick of impact.
       // Read the incoming pass at the intended stopping place while the
       // feet close the gap. This prediction is only for Sara’s preparation.
@@ -2393,14 +2439,18 @@ struct AthleteMotion {
       let planar = unit(shaft-line*simd_dot(shaft,line),fallback:unit(simd_cross(line,right),fallback:forward))
       shaft = unit(line*cosine+planar*sqrt(max(0,1-cosine*cosine)),fallback:line)
     }
-    if fitted, hit, preparedDrive, let previous = carryingPalm, delta > 0 {
+    // On a forehand slice that crosses the body, stay on the same side
+    // of the handle as the racket drops and starts its follow-through.
+    let slicingAcross = model == .sara && slice && sideOfBall > 0
+      && simd_dot(strike-centre,right) < 0 && abs(time) < 0.18
+    if fitted, (hit && preparedDrive) || slicingAcross, let previous = carryingPalm, delta > 0 {
       // When the moving contact window closes early, meet the actual ball
       // by pivoting around the strings. Pick the handle nearest the preceding
       // palm before projecting back into both arms’ reach cones.
       let ray = strings-pose[.rightShoulder]-previous
       let gap = simd_length(ray-shaft*handleToStrings)
       let turn = simd_quatf(from:shaft,to:unit(ray,fallback:shaft))
-      let weight = ramp(gap,delta*9,delta*22)
+      let weight = ramp(gap,delta*9,delta*22) * (slicingAcross ? 1-ramp(abs(time),0.05,0.18) : 1)
       shaft = simd_slerp(simd_quatf(real:1,imag:.zero),turn,weight).act(shaft)
     }
     if saraVolley {
@@ -2482,6 +2532,14 @@ struct AthleteMotion {
     }
     pose[.strings] = strings
     pose[.grip] = strings - shaft * 0.49
+    // Load the high backhand through the fitted shoulder before contact.
+    // The shorter socket-to-wrist span otherwise pulls the strings off the ball.
+    if saraVolley && sideOfBall < 0 && strike.y > 1.65 {
+      let reach = pose[.grip]-pose[.rightShoulder]
+      let span = simd_length(reach)
+      let load = ramp(strike.y,1.65,1.90)*ramp(time,-0.12,-0.025)*(1-ramp(time,0.035,0.16))
+      pose.reachTransfer = reach*(max(0,span-0.525)*load/max(0.001,span))
+    }
     var across = unit(simd_cross(shaft, forward + up * (slice ? 0.42 : volley ? 0.24 : 0.08)), fallback: right)
     if dive > 0 || swing.style == .lob {
       let normal = unit(forward*0.58+up*0.81,fallback:up)
@@ -2641,6 +2699,13 @@ struct AthleteMotion {
     // closing on the handle during the actual backhand preparation.
     let recoveringLob = fitted && model == .sara && game.flight?.netExchangeLob == true
       && (arrival ?? 0) > 0.65 && elapsed == nil
+    if recoveringLob, let flight = game.flight {
+      // Round the outside of the ribs while the torso reverses direction.
+      let age = Float(flight.elapsed)
+      let swingOut = ramp(age,0,0.065)*(1-ramp(age,0.14,0.28))
+      let lane = chest-shoulders*0.32+chestFront*0.23-up*0.26
+      offHand += (lane-offHand)*swingOut
+    }
     if let last = freePalm, delta > 0, !twoHands || recoveringLob, service == nil {
       let offset = offHand-pose[.leftShoulder]
       let difference = offset-last

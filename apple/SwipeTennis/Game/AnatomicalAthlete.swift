@@ -1544,7 +1544,7 @@ import UIKit
       let divePhase = min(1,p.diveWeight/0.30)
       let upright = 1-divePhase*divePhase*(3-2*divePhase)
       let freeSara = fittedMatch && hairStyle == .sara && !hitting
-        && p.serviceArmWeight < 1 && upright > 0 && p.floorBrace == 0
+        && p.serviceArmWeight < 1 && upright > 0 && (p.floorBrace == 0 || p.diveWeight > 0)
         && relaxedArm == 0 && fistAccent == 0
       if freeSara {
         // Returning from a wide volley, the straight path to the throat
@@ -1774,17 +1774,24 @@ import UIKit
         }
         wristPoint = arms[index].reachable(from:s,toward:wristPoint)
         let guide = arms[index].hinge(from:s,to:wristPoint,guide:elbowGuide,fallback:bend)
-        let distalClearance = freeSara || (saraStroke && p.serviceArmWeight == 0) || (handshake && hairStyle == .sara && p.walking)
+        let distalClearance = (freeSara && p.floorBrace == 0) || (saraStroke && p.serviceArmWeight == 0) || (handshake && hairStyle == .sara && p.walking)
         let posed = distalClearance ? guide : arms[index].hinge(from:s,to:wristPoint,guide:outsideTorso(guide,right:right),fallback:bend)
         var clear = clearElbow(posed,socket:s,wrist:wristPoint,right:right,freeSara:distalClearance)
+        if !hitting && brace > 0 && p.diveWeight < 0.58 && p.floorBrace < 0.23 {
+          // Ease from the braced upper arm to the free elbow as the
+          // palm unloads. Keep the wrist fixed throughout the handoff.
+          let loose = clearElbow(guide,socket:s,wrist:wristPoint,right:right,freeSara:true)
+          let t = p.floorBrace/0.23
+          clear = arms[index].hinge(from:s,to:wristPoint,guide:loose+(clear-loose)*(t*t*(3-2*t)),fallback:bend)
+        }
         if saraStroke {
           let across = min(1,max(0,(simd_dot(s-palm,lateral)-0.04)/0.19))
           clear = arms[index].hinge(from:s,to:wristPoint,guide:clear+(guide-clear)*(across*across*(3-2*across)),fallback:bend)
         }
-        if fittedMatch && hairStyle == .sara && hitting && p.floorBrace > 0 && p.diveWeight < 0.85 {
+        if fittedMatch && hairStyle == .sara && hitting && p.floorBrace > 0 && p.diveWeight < 0.90 {
           // As the trunk comes up, carry the racket elbow down and out
           // around the rib cage before releasing the supporting hand.
-          let rise = min(1,(0.85-p.diveWeight)/0.21)
+          let rise = min(1,(0.90-p.diveWeight)/0.23)
           let release = min(1,p.floorBrace/0.13)
           let phase = min(1,max(0,(0.70-p.diveWeight)/0.37))
           let pole = ahead*(0.85-1.60*phase)-up*(0.55+0.55*sin(.pi*phase))+lateral*(0.90*phase-0.30)
@@ -1916,8 +1923,12 @@ import UIKit
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee)
       let k: SIMD3<Float>
       if p.diveWeight > 0 {
+        // Slow the knee's turn toward the shoe while the hand still
+        // carries the trunk. Restore the running speed as it lifts.
+        let rise = min(1,max(0,(0.90-p.diveWeight)/0.15))
+        let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = divingKnees[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
-                                      floor:0.106*modelScale,outward:outside,speed:10)
+                                      floor:0.106*modelScale,outward:outside,speed:kneeSpeed)
       } else {
         divingKnees[index] = LimbBend()
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)

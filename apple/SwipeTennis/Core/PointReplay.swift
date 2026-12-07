@@ -1021,6 +1021,23 @@ struct PointReplay {
         let next = frames[index+1][keyPath:key].supportGrip
         result.supportGrip = min(center.supportGrip,max(prior,next))
       }
+      // A wide two-handed save can land before the racket curve reaches
+      // contact. Follow the recorded descent between the two joins so the
+      // swing cannot lift both shoes off the court a second time.
+      if models[side] == .sara, let nearest, index < nearest.impact, center.plantedFoot == nil {
+        let strike = frames[nearest.impact][keyPath:key]
+        let edge = min(nearest.impact-index,index-nearest.anchor)
+        let u = min(1,Float(edge)/4)
+        if !nearest.blocked, !strike.saraVolley, !strike.saraSmash, strike.plantedFoot == nil,
+           strike.serviceArmWeight == 0, strike.diveWeight == 0, strike.supportGrip > 0.5 {
+          let distance = abs(strike[.leftShoe].x-strike[.rightShoe].x)
+          let wide = min(1,max(0,(distance-0.48)/0.19))
+          let weight = u*u*(3-2*u)*wide
+          for joint: BodyJoint in [.leftShoe,.rightShoe] {
+            result[joint].y -= max(0,result[joint].y-center[joint].y)*weight
+          }
+        }
+      }
       if let foot = center.plantedFoot {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
         result[shoe] = center[shoe]
