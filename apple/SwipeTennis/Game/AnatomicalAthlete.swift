@@ -1797,6 +1797,19 @@ import UIKit
             wristPoint = palm+handRotation.act(offset)
           }
         }
+        if fittedRacketArm && p.saraTouch && p.contactWeight > 0 && p.diveWeight == 0 {
+          // A short forearm can run out of reach even after the wrist
+          // straightens on a wide slice. Let the scapula finish the reach
+          // without lengthening the forearm or displacing the planted foot.
+          let ray = wristPoint-s
+          let span = simd_length(ray)
+          let excess = span-(arms[index].upper+arms[index].lower)*0.997
+          let ease: Float = 0.004
+          if excess > -ease {
+            let glide = excess >= ease ? excess : (excess+ease)*(excess+ease)/(4*ease)
+            s += ray*(min(0.012,glide)*p.contactWeight/max(0.001,span))
+          }
+        }
         if twoHandedStroke && fittedFreeArm && p.supportGrip > 0 && p.serviceArmWeight == 0 {
           // Pronation changes the distance to the wrist. Allow the
           // scapula up to 2 cm more travel before the elbow locks out.

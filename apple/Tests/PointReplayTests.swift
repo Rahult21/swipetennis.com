@@ -1149,6 +1149,34 @@ extension PointReplayTests {
     }
   }
 
+  func testWomenPrepareTheWideClayReturnBeforeTheLastStride() throws {
+    for model in AthleteModel.allCases where model.isWoman {
+      let clip = fittedReplay([model,.raul],surface:.clay,seed:20053,through:1,plan:.approach)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst().first)
+      XCTAssertEqual(hit.hitter,0)
+      let impact = Int((hit.time/tick).rounded())
+      // Sample both the recorded live pose and replay, including the
+      // last step before the running save and the start of recovery.
+      for replay in [false,true] {
+        func pose(_ offset: Int) throws -> AthletePose {
+          if replay { return try XCTUnwrap(clip.frame(at:hit.time+Double(offset)*tick)).near }
+          return clip.frames[impact+offset].near
+        }
+        let contact = try pose(0)
+        XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001,model.rawValue)
+        var previous = try pose(-40)
+        for offset in stride(from:-36,through:12,by:4) {
+          let current = try pose(offset)
+          for joint: BodyJoint in [.leftElbow,.rightElbow,.leftKnee,.rightKnee] {
+            XCTAssertLessThan(simd_distance(previous[joint],current[joint]),0.46,
+              "\(model.rawValue) \(joint) replay=\(replay) at \(offset)")
+          }
+          previous = current
+        }
+      }
+    }
+  }
+
   func testWomensFittedReplayAndVictoryRespectRacketSide() throws {
     for model in AthleteModel.allCases where model.isWoman {
       let clip = fittedReplay([model,.raul],surface:.grass,seed:30823,through:3,plan:.shortAngles)

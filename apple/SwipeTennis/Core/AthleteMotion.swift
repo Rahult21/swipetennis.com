@@ -60,6 +60,7 @@ struct AthletePose {
   var approachCarry: Float = 0
   var reachTransfer = CourtPoint3D.zero
   var lateLunge = false
+  var wideServePickup = false
   var greetingReach: Float = 0
   var relaxedFreeArm: Float = 0
   var relaxedRacketArm: Float = 0
@@ -606,12 +607,35 @@ struct AthleteMotion {
   }
 
   private static let pickupLead = 0.14
+  private static let returnLead = 0.30
   private static let lateSaveWindow = 0.08
 
   // Read a late defensive reach while there is still time to sink into the
   // last stride. Advance only the runner on a copy, leaving the ball and
   // the actual decision to commit to the save on the match clock.
   private func anticipatedPickup(game: PracticeEngine, side: Int) -> NetEffort? {
+    // On a wide serve a guided receiver can still be setting up a normal
+    // return when the final running step becomes a grounded save. Read the
+    // same decision ahead on a copy so the stance can open in time.
+    if model.isWoman, game.phase == .live, side == 0 || game.settings.local,
+       var serve = game.flight, serve.serve, serve.hitter != side, serve.fault == nil,
+       serve.time(at:1)-serve.elapsed < Self.returnLead, game.players[side].receiveFlight == game.contactSerial {
+      if let active = game.players[side].netEffort {
+        return active.serial == game.contactSerial && active.stroke == .dive &&
+          active.afterBounce == true && active.fullExtension != true ? active : nil
+      }
+      guard game.contactWindow(side) == nil else { return nil }
+      var runner = game
+      while serve.elapsed < serve.time(at:1) {
+        runner.time += PointReplay.tick
+        runner.attemptRunningDive(side,incoming:serve,guided:true)
+        if let effort = runner.players[side].netEffort { return effort }
+        runner.updateFootwork(PointReplay.tick,humanReceiver:side,only:side)
+        serve.elapsed += PointReplay.tick
+        runner.flight = serve
+      }
+      return nil
+    }
     guard side == 1, model.isWoman, game.phase == .live, !game.settings.local,
           var shot = game.flight, shot.defendedAttack, shot.time(at:1)-shot.elapsed < Self.pickupLead else { return nil }
     if let active = game.players[side].netEffort {
@@ -1020,7 +1044,8 @@ struct AthleteMotion {
       let behind = max(overrun,min(0.38,max(0,0.70+travel-gap))*allowance)
       wantedOffset = -forward*(behind*ramp(-Float(arrival),-0.45,-0.115))
     } else if swing.style == .groundstroke || swing.style == .lob || slice,
-              player.netEffort == nil, game.flight?.rallyDive == nil, let target, let arrival, activePower == nil {
+              player.netEffort == nil, game.flight?.rallyDive == nil, let target, let arrival, activePower == nil,
+              earlyPickup == nil || game.flight?.serve != true {
       var base = closingOnBall ? position(player.destination.world()) : centre
       var contact = target
       var remaining = arrival
@@ -1069,6 +1094,12 @@ struct AthleteMotion {
       if let serve = game.flight, serve.serve {
         wantedOffset *= ramp(Float(serve.elapsed),0.17,0.38)
       }
+    }
+    if let save = earlyPickup, game.flight?.serve == true {
+      // On the racket side the shoulder leads the torso. Preserve room
+      // for the forearm as the feet turn into the lifting shot.
+      let across = simd_dot(vector(save.target-save.from.world()),right)
+      wantedOffset -= right*(0.235*ramp(across,0.35,0.95))
     }
     let adjustment = wantedOffset - stanceOffset
     let spacingSpeed: Float = saraDrive && game.flight?.serve == true ? 3.05 : 2.45
@@ -1194,7 +1225,7 @@ struct AthleteMotion {
     let actionScale: Float = reduceMotion ? 0.72 : 1
     let extendedDive = effort?.fullExtension == true
     let recovery = Float(effort?.recovery ?? NetStroke.dive.recovery)
-    let loadStart = earlyPickup == nil ? windup : -Float(Self.pickupLead)
+    let loadStart = earlyPickup == nil ? windup : -Float(game.flight?.serve == true ? Self.returnLead : Self.pickupLead)
     let dive = effort?.stroke == .dive ? ramp(effortTime,loadStart,0)
       * (1-ramp(effortTime,extendedDive ? 0.26 : 0.18,recovery-0.04))*actionScale : 0
     let airborneDive = extendedDive ? dive : 0
@@ -1425,6 +1456,12 @@ struct AthleteMotion {
           ? position(effort.landing.world())+step+right*(i == 1 ? 0.14 : -0.14)+up*0.06
           : base+step+up*trailHeight
         pose[shoe] += (planted-pose[shoe])*reboundLunge-forward*retreat
+        if lead, earlyPickup != nil, game.flight?.serve == true {
+          // Roll off the outside foot before the lateral step, then
+          // let it accept the weight as the trailing heel releases.
+          let lift = ramp(effortTime,-0.29,-0.225)*(1-ramp(effortTime,-0.11,-0.025))
+          pose[shoe].y += 0.022*lift
+        }
       }
     }
     if saving {
@@ -2911,6 +2948,8 @@ struct AthleteMotion {
       pose.fingerCurl.x = 0.44-0.34*ramp(t,0.12,0.42)+0.21*ramp(t,0.60,0.94)
     }
     pose.lateLunge = latePickup
+    pose.wideServePickup = earlyPickup != nil && game.flight?.serve == true
+      || (hit && pickup && lastMatchPose?.wideServePickup == true)
     pose.diveWeight = airborneDive
     pose.floorBrace = handBrace
     pose.fingerCurl.x *= 1-0.84*handBrace

@@ -396,7 +396,15 @@ struct PointReplay {
         pose[free].y += rise*lift*(1-t*t*(3-2*t))
       }
     }
-    if woman, direction < 0, swingTicks > Self.driveTicks,
+    if woman, direction < 0, contact.wideServePickup, let gait = smoothedPose(at:index,for:key) {
+      // A wide return has already taken its last running step on the
+      // live clock. The long racket chord would otherwise drag both
+      // soles along the court between takeoff and the planted lunge.
+      let u = min(1,Float(impact-index)/4)
+      for joint: BodyJoint in [.leftShoe,.rightShoe] {
+        pose[joint] = center[joint]+(gait[joint]-center[joint])*(u*u*(3-2*u))
+      }
+    } else if woman, direction < 0, swingTicks > Self.driveTicks,
        !contact.saraVolley, !contact.saraSmash, contact.serviceArmWeight == 0 {
       // A long reach can carry both shoes with the racket curve even
       // though a low foot stops and steps again in the recorded gait.
@@ -1110,7 +1118,10 @@ struct PointReplay {
         let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
         result[shoe] = center[shoe]
       }
-      clearCrossover(&result,at:index,contactDistance:contactDistance,netStep:netStep,for:key)
+      // The last lateral stride on a wide serve can cross just like a
+      // reflex volley. Give the moving shoe the same clearance.
+      let crossover = center.wideServePickup ? Float(1) : netStep
+      clearCrossover(&result,at:index,contactDistance:contactDistance,netStep:crossover,for:key)
       let reaching = models[side].isWoman && nearest.map { $0.blocked && index < $0.impact } == true
       fitFootwork(&result,at:index,for:key,reaching:reaching)
       return result
