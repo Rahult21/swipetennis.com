@@ -1491,10 +1491,14 @@ import UIKit
       let across: Joint = right ? .gripAxisR : .gripAxisL
       let index = right ? 1 : 0
       let capturedElbow = p[right ? .rightElbow : .leftElbow]
+      let tap = plantedPortrait && hitting ? p.lobbyTap : nil
       var elbowGuide = outsideTorso(capturedElbow,right:right)
       let clav: Joint = right ? .clavR : .clavL
       let pivot = shoulder+chest.act(anchor(clav)-shoulderMid)
       let socket = shoulder+chest.act(anchor(upper)-shoulderMid)
+      if let tap {
+        elbowGuide = tap.joints(from:socket,arm:arms[index],right:right).elbow
+      }
       let arm = simd_normalize(elbowGuide-socket)
       // The shoulder blade rises with an overhead arm and glides forward on
       // a two-handed drive. The shirt collar follows the collarbone weights.
@@ -1724,6 +1728,18 @@ import UIKit
           let turn = simd_quatf(from:palmAxis,to:alongArm)
           guard turn.angle > allowed, turn.angle > 0.001 else { return held }
           return simd_slerp(simd_quatf(real:1,imag:.zero),turn,1-allowed/turn.angle)*held
+        }
+        if let tap {
+          // Drive the wrist from the fitted elbow. A fixed low palm target
+          // otherwise forces the elbow up and out as the racket descends.
+          let (e,wrist) = tap.joints(from:s,arm:arms[index],right:right)
+          let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
+                                    pole:(anchor(hand)-anchor(fore),wrist-e))
+          let proximal = align(fore,end:hand,from:e,to:wrist,base:upperRotation)
+          palm = wrist+simd_normalize(wrist-e)*simd_length(offset)
+          let first = orientHand(elbow:e)
+          palm = wrist-first.act(offset)
+          return (upperRotation,proximal,orientHand(elbow:e))
         }
         // The offset from the grip centre to the wrist changes with pronation.
         // Resolve it against the retargeted elbow, then keep that palm fixed.

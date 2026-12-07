@@ -493,7 +493,7 @@ struct MatchdayPlayer: UIViewRepresentable {
             moveTime -= move.duration
             releasePosition = nil
           }
-          if elapsed-lastPose >= (model == .sara ? 1.0/60 - 0.0005 : 1.0/30) {
+          if elapsed-lastPose >= (model.isWoman ? 1.0/60 - 0.0005 : 1.0/30) {
             drawPose(at:elapsed,moving:true)
             lastPose = elapsed
           }
@@ -523,13 +523,15 @@ struct MatchdayPlayer: UIViewRepresentable {
       if move == .racketTaps {
         let taps = RacketTapSequence(t)
         var sequence = taps.pose()
-        if model == .sara {
+        if model.isWoman {
           // Return the wrist to its starting angle only after the catch.
           let reset = min(1,max(0,(t-4.99)/0.58))
           if reset > 0 { sequence = sequence.blended(to:RacketTapSequence(0).pose(),by:reset*reset*(3-2*reset)) }
           let look = sequence.gaze
           sequence.eyeTarget = [look.x+0.10,look.y-0.17]
-          sequence.smile = [0.52,0.46] + SIMD2<Float>(0.22,0.19)*max(0,cos(t*2 * .pi/5.6))
+          if model == .sara {
+            sequence.smile = [0.52,0.46] + SIMD2<Float>(0.22,0.19)*max(0,cos(t*2 * .pi/5.6))
+          }
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
         let pose = draw(sequence, time: time, clip:t, moving: moving)
@@ -540,7 +542,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       } else {
         ball.isEnabled = false
         let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
-        let lift = model == .sara ? raise*raise*(3-2*raise) : raise
+        let lift = model.isWoman ? raise*raise*(3-2*raise) : raise
         var pose = LobbyPose.standing(dip:0.01)
         let hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
         let mouth: CourtPoint3D = [0,-0.074,-0.073]
@@ -583,6 +585,11 @@ struct MatchdayPlayer: UIViewRepresentable {
 
     @discardableResult private func draw(_ original: AthletePose, time: Double, clip: Float, moving: Bool) -> AthletePose {
       var pose = original
+      // Both the five cached ball contacts and the displayed pose pass here.
+      // Read the lane before weight transfer or handedness changes the grip.
+      if move == .racketTaps && model.isWoman {
+        pose.lobbyTap = LobbyTapArm(grip:pose[.grip])
+      }
       LobbyPose.stageStance(&pose,model:model,move:move,time:clip)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)

@@ -15,6 +15,33 @@ enum CourtBodyFrame {
   }
 }
 
+/// The two bounce lanes and the stroke height are authored in the unmirrored
+/// lobby clip. Resolve the directions on the actual skeleton after reflection.
+struct LobbyTapArm {
+  let lane: Float
+  let rise: Float
+
+  init(grip: CourtPoint3D) {
+    lane = (grip.x-0.27)/0.125
+    rise = grip.y-1.02
+  }
+
+  func joints(from shoulder: CourtPoint3D, arm: LimbGeometry, right: Bool)
+      -> (elbow: CourtPoint3D, wrist: CourtPoint3D) {
+    // The upper arm hangs beside the ribs and slightly behind the shoulder.
+    // Open the forearm toward the outside bounce instead of flaring the elbow.
+    let side: Float = right ? 1 : -1
+    let upper = simd_normalize(CourtPoint3D(side*(0.14+0.035*lane),-1,0.22))
+    let elbow = shoulder+upper*arm.upper
+    let yaw = side*(0.17+0.39*lane)
+    // At the bottom of the downstroke the forearm is almost level.
+    let pitch = min(0.68,max(0.025,0.23+3.35*rise))
+    let forward = cos(pitch)
+    let lower = CourtPoint3D(sin(yaw)*forward,sin(pitch),-cos(yaw)*forward)
+    return (elbow,elbow+lower*arm.lower)
+  }
+}
+
 struct AthletePose {
   private var joints = Array(repeating: CourtPoint3D.zero, count: BodyJoint.allCases.count)
   var leftHanded = false
@@ -35,6 +62,7 @@ struct AthletePose {
   var greetingReach: Float = 0
   var relaxedFreeArm: Float = 0
   var relaxedRacketArm: Float = 0
+  var lobbyTap: LobbyTapArm?
   var walkWeight: Float = 0
   var walking: Bool { walkWeight > 0.5 }
   var sampleTime: Double?

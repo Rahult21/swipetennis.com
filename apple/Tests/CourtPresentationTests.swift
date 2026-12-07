@@ -3,6 +3,35 @@ import simd
 @testable import TennisCore
 
 final class CourtPresentationTests: XCTestCase {
+  func testLobbyTapKeepsTheElbowBehindTheWaistAndBelowTheWrist() {
+    // Cover the inside clearance, ground bounce, outside lift and catch
+    // across a range of fitted limb lengths. The grip is still unmirrored.
+    for scale: Float in [0.90, 1, 1.12] {
+      let arm = LimbGeometry(upper:0.29*scale, lower:0.26*scale)
+      for x: Float in [0.21, 0.27, 0.395] {
+        var lastHeight: Float = 0
+        for i in 0...160 {
+          let grip = CourtPoint3D(x,0.962+Float(i)*0.001,-0.20)
+          let tap = LobbyTapArm(grip:grip)
+          let shoulder = CourtPoint3D(0.18,1.40,-0.03)
+          let (elbow,wrist) = tap.joints(from:shoulder,arm:arm,right:true)
+          XCTAssertEqual(simd_distance(shoulder,elbow),arm.upper,accuracy:0.00001)
+          XCTAssertEqual(simd_distance(elbow,wrist),arm.lower,accuracy:0.00001)
+          XCTAssertGreaterThan(elbow.z,shoulder.z+0.04)
+          XCTAssertLessThan(abs(elbow.x-shoulder.x),0.06)
+          XCTAssertGreaterThan(wrist.y,elbow.y)
+          XCTAssertLessThan(wrist.z,elbow.z-0.15)
+          XCTAssertGreaterThan(wrist.y,lastHeight)
+          lastHeight = wrist.y
+          let mirror = CourtPoint3D(-1,1,1)
+          let left = tap.joints(from:shoulder*mirror,arm:arm,right:false)
+          XCTAssertEqual(left.elbow,elbow*mirror)
+          XCTAssertEqual(left.wrist,wrist*mirror)
+        }
+      }
+    }
+  }
+
   func testLockerIdleKeepsFeetPlantedAndRacketAttachedAcrossTheRoster() {
     for model in AthleteModel.allCases {
       var game = PracticeEngine(settings:.init())
