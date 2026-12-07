@@ -132,18 +132,29 @@ extension AthleteModel {
     }
     if athlete != .raul {
       switch material {
+      case "Tank" where athlete == .tessa, "TankBinding" where athlete == .tessa:
+        return { point in
+          let p = snugTop(point)
+          let overlap = 0.055*falloff(p.y,at:hipHeight+0.078,radius:0.086)
+          return [p.x*(1+overlap),p.y,(p.z+0.024)*(1+overlap)-0.024]
+        }
       case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket": return snugTop
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
       case "Shorts" where athlete == .tessa:
-        // Tessa's shorts overlap her tank at the back of the waist.
-        // Tuck only the upper band, keeping the fitted leg openings.
+        // The tank covers this band through the torso's walking twist.
+        // Add room at the inner thigh separately, below the tucked band.
         return { point in
           let p = snugShorts(point)
-          let band = min(1,max(0,(p.y-hipHeight+0.028)/0.076))
+          let band = min(1,max(0,(p.y-hipHeight+0.043)/0.076))
           let tuck = band*band*(3-2*band)
-          return [p.x*(1-0.095*tuck),p.y,p.z*(1-0.16*tuck)]
+          let inner = falloff(abs(p.x),at:0.041,radius:0.054)
+          let leg = falloff(p.y,at:hipHeight-0.133,radius:0.074)
+          let center = max(-0.116,min(0.116,p.x*2))
+          let cuff = 0.038*falloff(p.y,at:hipHeight-0.169,radius:0.078)
+          return [p.x*(1-0.13*tuck-0.14*inner*leg)+(p.x-center)*cuff,
+                  p.y,(p.z+0.024)*(1-0.23*tuck+cuff)-0.024]
         }
       case "Shorts": return snugShorts
       default: return nil

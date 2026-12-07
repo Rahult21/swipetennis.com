@@ -1189,6 +1189,33 @@ extension PointReplayTests {
     }
   }
 
+  func testGuidedApproachKeepsTheGripMovingThroughLowContacts() throws {
+    for (model,surface,seed,point,index,limit) in [
+      (AthleteModel.zuri,CourtSurface.hard,20793,5,3,Float(0.14)),
+      (.sara,.clay,20053,2,6,0.19)
+    ] {
+      let clip = fittedReplay([model,.raul],surface:surface,seed:seed,through:point,plan:.approach)
+      let strike = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(strike.hitter,0)
+      let impact = Int((strike.time/tick).rounded())
+      for replay in [false,true] {
+        func sample(_ offset: Int) throws -> AthletePose {
+          if replay { return try XCTUnwrap(clip.frame(at:strike.time+Double(offset)*tick)).near }
+          return clip.frames[impact+offset].near
+        }
+        let contact = try sample(0)
+        XCTAssertLessThan(simd_distance(contact[.strings],strike.point),0.0001)
+        var prior = try sample(-12)
+        for offset in -11...3 {
+          let pose = try sample(offset)
+          XCTAssertLessThan(simd_distance(prior[pose.racketHand],pose[pose.racketHand]),limit,
+            "\(model.rawValue) replay=\(replay) at \(offset)")
+          prior = pose
+        }
+      }
+    }
+  }
+
   func testWomenPrepareTheWideClayReturnBeforeTheLastStride() throws {
     for model in AthleteModel.allCases where model.isWoman {
       let clip = fittedReplay([model,.raul],surface:.clay,seed:20053,through:1,plan:.approach)

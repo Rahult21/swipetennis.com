@@ -541,7 +541,11 @@ struct AthleteMotion {
       // for the final three ticks concentrates the shoulder turn at impact.
       let runningSlice = model.isWoman && raw.saraTouch && raw.supportGrip > 0.5
         && game.flight?.serve == true && game.players[side].receiveFlight == game.contactSerial
-      let lock = reachFraction ?? ramp(raw.contactWeight,runningSlice ? 0.04 : 0.64,1)
+      // A descending lob can reverse the runner as the forehand opens.
+      // Let the grip travel with the turn before the last few ticks.
+      let lobDrive = game.settings.surface == .clay && raw.saraGroundstroke && swing.stance == .forehand && game.flight?.stroke == .lob
+        && game.players[side].receiveFlight == game.contactSerial
+      let lock = reachFraction ?? ramp(raw.contactWeight,runningSlice || lobDrive ? 0.04 : 0.64,1)
       amount += (1-amount)*lock
     }
     // A low running volley finishes as the arm swing resumes. Carry both
@@ -578,7 +582,7 @@ struct AthleteMotion {
       let transfer = ramp(across,0.35,0.95)*ramp(chase,0.025,0.105)
       let step = max(simd_distance(result[.leftElbow],prior[.leftElbow]),
                      simd_distance(result[.rightElbow],prior[.rightElbow]))
-      let carrySpeed: Float = game.settings.surface == .clay ? 7.7 : 10.35
+      let carrySpeed: Float = game.settings.surface == .clay ? 7.25 : 10.35
       let weight = transfer*(1-min(1,carrySpeed*delta/max(0.001,step)))
       if weight > 0 {
         let carried = prior.blended(to:result,by:1-weight)
@@ -622,6 +626,7 @@ struct AthleteMotion {
       }
       volley *= ramp(feet.runBlend,0.5,0.9)
     }
+    let grassDrive = raw.saraGroundstroke && swing.stance == .forehand && game.settings.surface == .grass
     for i in 0...1 {
       let shoe: BodyJoint = i == 0 ? .leftShoe : .rightShoe
       let step = raw[shoe]-prior[shoe]+(i == 0 ? gather : -gather)
@@ -629,16 +634,23 @@ struct AthleteMotion {
       let recovery = volley*lifted*ramp(raw.footRoll[i],0.22,0.48)
       // The outside foot follows the shoulders into the lunge. Let it
       // accelerate through the step without overtaking the moving hips.
-      let pace = raw.wideServePickup && game.settings.surface == .clay ? min(7.6,7.2+run) : 7.2+run-2.45*recovery
+      var pace = raw.wideServePickup && game.settings.surface == .clay ? 7.2 : 7.2+run-2.45*recovery
+      // On grass, brake the loaded sole through the follow-through.
+      // Let it gather as the heel lifts and the recovery stride begins.
+      if grassDrive, let elapsed = swing.timeAfterContact, elapsed < 0.27, raw.diveWeight == 0 {
+        let low = 1-ramp(raw[shoe].y-0.06-0.14*sin(raw.heelPitch),0.004,0.024)
+        pace -= (pace-3.1)*low*(1-ramp(Float(elapsed),0.13,0.27))
+      }
       let travel = max(pace*delta,simd_length(step)*(reachFraction ?? 0))
       result[shoe] = raw.plantedFoot == i ? raw[shoe] :
         prior[shoe]+step*min(1,travel/max(0.0001,simd_length(step)))
     }
-    // Under a descending lob one foot can already be planted while
-    // the other is still crossing the court. Roll the travelling sole
+    // Under a descending lob or on a running grass drive, one foot
+    // can already be planted while the other crosses the court. Roll it
     // off the ground, easing it back down as the weight transfers.
     if model.isWoman, raw.saraGroundstroke, let pass = game.flight,
-       pass.stroke == .lob, pass.hitter != side, pass.progress >= 0.8,
+       pass.stroke == .lob || (grassDrive && pass.stroke == .groundstroke),
+       pass.hitter != side, pass.progress >= 0.8,
        game.players[side].receiveFlight == game.contactSerial, raw.diveWeight == 0 {
       let floor = 0.06 + 0.14*sin(result.heelPitch)
       for i in 0...1 where raw.plantedFoot != i {
@@ -712,7 +724,7 @@ struct AthleteMotion {
   // Use the same order as the match clock, advancing the receiver
   // before testing the swept contact window. Only the copy moves.
   private func movingInterception(_ game: PracticeEngine, flight: BallFlight,
-                                  side: Int, ticks: Int) -> Double? {
+                                  side: Int, ticks: Int, lowVolley: Bool = false) -> Double? {
     var runner = game
     var ball = flight
     for _ in 0..<ticks {
@@ -724,6 +736,11 @@ struct AthleteMotion {
       runner.flight = ball
       if let pass = runner.contactWindow(side,after:before),
          ball.progress+0.000001 >= pass.entry {
+        if lowVolley {
+          guard pass.volley, !pass.overhead, BallContactWindow.inServiceBox(runner.players[side].pos,side:side)
+          else { return nil }
+          return min(ball.progress,pass.exit)
+        }
         return !pass.volley && pass.netStroke == nil ? ball.progress : nil
       }
     }
@@ -796,6 +813,16 @@ struct AthleteMotion {
           }
           if ball.progress >= 0.76 { break }
         }
+      }
+      // Crossing the service line changes the playable window. Read a
+      // low block at the advancing feet so the handle does not jump to
+      // a new height when the runner steps inside the box.
+      if fitted, model.isWoman, side == 0, game.attacking[side], player.receiveFlight == game.contactSerial,
+         let pass = window, pass.volley, !pass.overhead, player.netEffort == nil, !flight.serve, flight.rallyDive == nil,
+         player.velocity.y < 0, flight.worldBall(at:pass.entry).y < 0.63,
+         flight.time(at:pass.entry)-flight.elapsed < 0.15,
+         let phase = movingInterception(game,flight:flight,side:side,ticks:20,lowVolley:true) {
+        window = BallContactWindow(entry:phase,exit:phase,volley:true)
       }
       // A lateral run can enter volley range on the very tick of impact.
       // Read the incoming pass at the intended stopping place while the
@@ -2705,7 +2732,9 @@ struct AthleteMotion {
     // around before the receiver steps into the path of the serve.
     let sliceReturn = fitted && model.isWoman && slice && game.flight?.serve == true
       && player.receiveFlight == game.contactSerial && earlyPickup == nil
-    let release = ramp(time,sliceReturn ? -0.145 : -0.085,-0.005)*(1-ramp(time,0.012,0.095))
+    let lobDrive = game.settings.surface == .clay && saraDrive && game.flight?.stroke == .lob && player.receiveFlight == game.contactSerial
+    let releaseStart: Float = sliceReturn ? -0.145 : lobDrive ? -0.105 : -0.085
+    let release = ramp(time,releaseStart,-0.005)*(1-ramp(time,0.012,0.095))
     pose.contactWeight = hit ? 1 : release
     if !hit, delta > 0, let previous = carryingPalm, let oldAxis = carryingAxis {
       let intendedShaft = shaft

@@ -140,7 +140,7 @@ private enum LobbyPose {
     // A slightly quicker inhale leaves more time for the shoulders
     // to settle. The phase still closes at the end of the idle loop.
     let cycle = 2*phase-0.35
-    let breath: Float = sara ? sin(cycle+0.17*sin(cycle)) : 0
+    let breath: Float = closeStance ? sin(cycle+0.17*sin(cycle)) : 0
     var shift = ((raul ? -0.037 : 0.028)+transfer)*(closeStance ? 0.58 : 1)
     // Sara stands with her left foot behind her. Settle over that hip
     // and let the front knee soften. The upper body follows a little
@@ -560,7 +560,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
         pose.gaze = [0.19+0.08*sin(1.8*t),0.055]
         pose.blink = max(0,1-abs(t-3.1)*9)
-        if model == .sara {
+        if model.isWoman {
           let phase = t * (2 * .pi / Float(move.duration))
           let nod = max(0,cos(phase*3-1.42))
           let answer = max(0,-cos(phase))
@@ -572,10 +572,13 @@ struct MatchdayPlayer: UIViewRepresentable {
           let round = 0.5+0.5*sin(10.5*t+0.6)
           pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
           pose.lipRound = voice*0.21*round*round
-          pose.gaze = [0.14+0.085*sin(phase),0.039-0.092*nod*nod]
-          pose.eyeTarget = [0.17+0.11*sin(phase+0.26),0.024-0.042*nod]
+          let sara = model == .sara
+          pose.gaze = [0.14+(sara ? 0.085 : 0.055)*sin(phase),0.039-0.092*nod*nod]
+          // Keep eye contact through the nod and reacquire the interviewer
+          // before the head has finished rising.
+          pose.eyeTarget = [0.17+(sara ? 0.11 : 0.05)*sin(phase+0.26),0.024-0.042*nod]
           pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.1))
-          pose.smile = [0.81-0.44*answer,0.71-0.41*answer]
+          pose.smile = sara ? [0.81-0.44*answer,0.71-0.41*answer] : [0.65-0.26*answer,0.59-0.24*answer]
           LobbyPose.relaxArm(&pose, weight:1, sway:sin(phase*2))
         }
         let posed = draw(pose,time:time,clip:t,moving:moving)

@@ -807,9 +807,20 @@ import UIKit
     let highKnee = max(simd_dot(thighAxes[0],up),simd_dot(thighAxes[1],up))
     let kneeRise = activeDrape ? min(1,max(0,(highKnee+0.82)/0.42)) : 0
     let rise = kneeRise*kneeRise*(3-2*kneeRise)
+    let thighFlex = thighAxes.map { axis -> Float in
+      let height = min(1,max(0,(simd_dot(axis,up)+0.80)/0.42))
+      return height*height*(3-2*height)
+    }
+    let localLegs = thighs.map { (start:inverse.act($0.at-hip),line:inverse.act($0.line)) }
+    func thighLoad(_ side: Int, facing radial: SIMD3<Float>) -> Float {
+      let wrap = min(1,max(0,(simd_dot(thighAxes[side],radial)+0.16)/0.66))
+      return wrap*wrap*(3-2*wrap)*thighFlex[side]
+    }
     // As the legs separate, draw in the free pleats before the clearance pass.
     let separation = simd_length(thighAxes[0]-thighAxes[1])
     let hemTuck = (saraSkort || activeDrape) ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
+    let split = activeDrape ? min(1,max(0,(separation-0.82)/0.72)) : 0
+    let splitLoad = split*split*(3-2*split)
     for course in courses {
       let q = course.release
       // Let the hem hang between the thighs in a split stance. Following
@@ -817,13 +828,28 @@ import UIKit
       let carry = q*(activeDrape ? 0.53-0.085*rise : 0.70)
       let l = simd_slerp(hips,left.swing,carry), r = simd_slerp(hips,right.swing,carry)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
-      var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float)] = []
+      let clothFollow = q*(0.40+0.14*q)
+      let slack = min(1,max(0,(q-0.06)/0.49))
+      let bridge = 4*q*(1-q)
+      let support = 0.22*(1-0.34*q)+(saraSkort ? 0.106 : 0.078)*bridge*bridge
+      let liftWeight = modelScale*support*slack*slack*(3-2*slack)
+      var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float,
+                    fit:SIMD3<Float>,load:Float)] = []
       for panel in course.panels {
         let out = hips.act(panel.outward)
-        let a = left.at+l.act(panel.point-left.bind), b = right.at+r.act(panel.point-right.bind)
+        let horizontal = out-up*simd_dot(out,up)
+        let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
+        // The raised thigh takes up the slack across a broad part of the
+        // hem. Blend back to the hanging direction across the side seams.
+        let leftLoad = activeDrape ? thighLoad(0,facing:radial) : 0
+        let rightLoad = activeDrape ? thighLoad(1,facing:radial) : 0
+        let leftDrape = leftLoad > 0 ? simd_slerp(l,left.swing,clothFollow*leftLoad) : l
+        let rightDrape = rightLoad > 0 ? simd_slerp(r,right.swing,clothFollow*rightLoad) : r
+        let a = left.at+leftDrape.act(panel.point-left.bind)
+        let b = right.at+rightDrape.act(panel.point-right.bind)
         let share = max(0,min(1,panel.rightShare+simd_dot(b-a,out)*q*4.4))
         let w = share*share*(3-2*share)
-        let rotation = simd_slerp(l,r,w)
+        let rotation = simd_slerp(leftDrape,rightDrape,w)
         let normal = rotation.act(panel.outward)
         let wave = ripple.x+(ripple.y-ripple.x)*w
         var at = hip+turn.act(a+(b-a)*w-hip)
@@ -835,11 +861,11 @@ import UIKit
         // The free hem lifts on the exposed side. The fitted upper courses stay close to the hips.
         at += (wind*(0.24*q)+normal*((pressure*0.15+0.050*abs(wave))*q))*0.65
         at += up*((wave*0.085+pressure*0.19)*q*q)
-        let horizontal = out-up*simd_dot(out,up)
-        let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
         let release = min(1,max(0,(q-0.10+0.079*rise)/(0.65-0.25*rise)))
         let drape = saraPortrait ? min(1,q/0.61) : release
         let ease = drape*drape*(3-2*drape)
+        let load = max(leftLoad,rightLoad)
+        at += up*(liftWeight*load)
         // When a knee lifts forward, the nearby portion of the hem rides up
         // over that thigh. In a wide stance it clears sideways instead.
         var lift: Float = 0
@@ -871,7 +897,8 @@ import UIKit
             let targetedRadius: Float = fittedPortrait && !clothProbes.isEmpty ? (saraPortrait ? 0.100-0.024*along : 0.091-0.029*along)
               : (clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along)
             let quad = max(0,simd_dot(thighAxes[side],radial))
-            let hemRadius = modelScale*(targetedRadius+0.014*quad*(1-q)*rise)
+            let sideTension = 0.033*splitLoad*quad*(0.5+0.5*q)
+            let hemRadius = modelScale*(targetedRadius+0.014*quad*(1-q)*rise+sideTension)
             let restRadius = min(panel.thighClearance[side],hemRadius)
             let radius = restRadius+(hemRadius-restRadius)*ease
             let gap = radius*radius-simd_length_squared(delta)
@@ -910,7 +937,7 @@ import UIKit
             }
           }
         }
-        fitted.append((panel.joint,at,outward,turn*rotation,correction))
+        fitted.append((panel.joint,at,outward,turn*rotation,correction,surface-at,load))
       }
       for i in fitted.indices {
         let guide = fitted[i], count = fitted.count
@@ -922,6 +949,35 @@ import UIKit
         // displacement into adjacent loose panels at the front hem.
         let spread: Float = saraPortrait ? 0.61 : activeDrape ? 0.55+rise*(0.065-0.16*q*q) : 0.36
         var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
+        let edgeLift = 0.67*splitLoad*q*q
+        if max(guide.load,edgeLift) > 0 {
+          // Once radial spreading is complete, check the vertical silhouette
+          // of the elevated thigh. A radial ray can miss a leg above the hem.
+          let sample = inverse.act(at+guide.fit-hip)
+          let base = SIMD2(sample.x,sample.z)
+          var lift: Float = 0
+          for (side,leg) in localLegs.enumerated() {
+            let support = max(thighFlex[side],edgeLift)
+            guard support > 0 else { continue }
+            let start = SIMD2(leg.start.x,leg.start.z)
+            let line = SIMD2(leg.line.x,leg.line.z)
+            let squared = simd_length_squared(line)
+            guard squared > 0.006 else { continue }
+            let center = min(1,max(0,simd_dot(base-start,line)/squared))
+            for offset: Float in [-0.12,0,0.12] {
+              let t = min(1,max(0,center+offset))
+              let radius = modelScale*(0.142-0.051*t)
+              let distance = simd_distance(base,start+line*t)
+              let inside = min(1,max(0,(radius+0.018*modelScale-distance)/(0.041*modelScale)))
+              let cap = sqrt(max(0,radius*radius-distance*distance))
+              let top = leg.start.y+leg.line.y*t+cap+0.014*modelScale
+              lift = max(lift,max(0,top-sample.y)*inside*inside*(3-2*inside)*support)
+            }
+          }
+          let release = min(1,max(0,(q-0.07)/0.48))
+          let raised = min(1,1.7*guide.load)
+          at += hips.act([0,min(0.135*modelScale,lift)*release*release*(3-2*release)*max(raised,edgeLift),0])
+        }
         if saraPortrait {
           let hem = min(1,max(0,(q-0.42)/0.50))
           // The free leg angles forward. Carry the lower pleats over the
@@ -1173,7 +1229,7 @@ import UIKit
     let chest = CourtBodyFrame.orientation(across:p[.rightShoulder]-p[.leftShoulder],up:up)
     // Sara’s fitted skort follows the leg with less free swing.
     let skortMotion: Float = hairStyle == .sara ? 0.65 : 1
-    let hemMotion = wearsSkort ? skortMotion : 0.16
+    let hemMotion: Float = wearsSkort ? skortMotion : woman ? 0.04 : 0.16
     let fistAccent: Float = woman ? p.reactionFist : 0
     let gaze = p.gaze * (1 - 0.36*fistAccent)
     let headYaw = gaze.x * (woman ? 0.65 : 0.84)
