@@ -55,6 +55,7 @@ struct AthletePose {
   var saraLob = false
   var saraTouch = false
   var saraVolley = false
+  var lowBlock = false
   var volleyGuide: Float = 0
   var saraSmash = false
   var approachCarry: Float = 0
@@ -574,6 +575,29 @@ struct AthleteMotion {
       result.supportGrip = carried.supportGrip
       result.floorBrace = carried.floorBrace
     }
+    // A shoulder-space filter alone can add the entire running stride
+    // to the wrist's travel. Ease both arms in court space on a low
+    // block, releasing them as the racket locks onto the incoming ball.
+    if model.isWoman, swing.timeAfterContact == nil {
+      if game.settings.surface == .hard, raw.saraVolley, raw.lowBlock {
+        let travel = simd_distance(result[.grip],prior[.grip])
+        let weight = (1-ramp(raw.contactWeight,0.12,0.9))*max(0,1-8.5*delta/max(0.001,travel))
+        let offset = (prior[.grip]-result[.grip])*weight
+        for joint: BodyJoint in [.grip,.strings,.racketEdge] { result[joint] += offset }
+        result[.rightElbow] += (prior[.rightElbow]-result[.rightElbow])*weight
+        let free = simd_distance(result[.leftHand],prior[.leftHand])
+        let ease = (1-ramp(raw.contactWeight,0.12,0.9))*max(0,1-8.6*delta/max(0.001,free))
+        for joint: BodyJoint in [.leftHand,.leftElbow] { result[joint] += (prior[joint]-result[joint])*ease }
+      }
+      // The counterbalancing elbow can overtake the wrist as the
+      // player reverses under a lob. Carry the whole free arm together.
+      if raw.saraForehand, game.players[side].receiveFlight == game.contactSerial,
+         game.settings.surface == .clay, game.flight?.stroke == .lob {
+        let travel = max(simd_distance(result[.leftElbow],prior[.leftElbow]),simd_distance(result[.leftHand],prior[.leftHand]))
+        let weight = (1-ramp(raw.contactWeight,0.3,0.95))*max(0,1-8.9*delta/max(0.001,travel))
+        for joint: BodyJoint in [.leftHand,.leftElbow] { result[joint] += (prior[joint]-result[joint])*weight }
+      }
+    }
     if raw.wideServePickup, let pickup, let chase {
       // On the backhand the two hands must cross together. Carry
       // the turn over the loaded leg and let the arms finish opening
@@ -634,12 +658,24 @@ struct AthleteMotion {
       let recovery = volley*lifted*ramp(raw.footRoll[i],0.22,0.48)
       // The outside foot follows the shoulders into the lunge. Let it
       // accelerate through the step without overtaking the moving hips.
-      var pace = raw.wideServePickup && game.settings.surface == .clay ? 7.2 : 7.2+run-2.45*recovery
+      var pace = 7.2+run-2.45*recovery
+      if raw.wideServePickup && game.settings.surface == .clay {
+        // Once the knee has crossed, let the landing shoe catch up
+        // with the hip before the trailing toe leaves the clay.
+        pace = 7.2+1.2*(1-ramp(chase ?? 1,0.105,0.145))
+      }
       // On grass, brake the loaded sole through the follow-through.
       // Let it gather as the heel lifts and the recovery stride begins.
       if grassDrive, let elapsed = swing.timeAfterContact, elapsed < 0.27, raw.diveWeight == 0 {
         let low = 1-ramp(raw[shoe].y-0.06-0.14*sin(raw.heelPitch),0.004,0.024)
         pace -= (pace-3.1)*low*(1-ramp(Float(elapsed),0.13,0.27))
+      }
+      // Brake the loaded foot as the player recovers from a low block.
+      // Leave the airborne step free to swing through.
+      if model.isWoman, game.settings.surface == .hard, let pass = game.flight, pass.hitter == side,
+         pass.stroke == .volley, let strike = pass.strikeOrigin, strike.y < 0.85, pass.elapsed < 0.42 {
+        let low = 1-ramp(prior[shoe].y-0.06-0.14*sin(prior.heelPitch),0.015,0.05)
+        pace -= (pace-2.4)*low*ramp(Float(pass.elapsed),0.1,0.18)*(1-ramp(Float(pass.elapsed),0.32,0.42))
       }
       let travel = max(pace*delta,simd_length(step)*(reachFraction ?? 0))
       result[shoe] = raw.plantedFoot == i ? raw[shoe] :
@@ -768,6 +804,7 @@ struct AthleteMotion {
     }
     var style = player.kind.strokeStyle
     var plantedLob = false
+    var lowBlock = false
     var arrival: Double?
     var target: CourtPoint3D?
     var runningSmash = false
@@ -820,8 +857,9 @@ struct AthleteMotion {
       if fitted, model.isWoman, side == 0, game.attacking[side], player.receiveFlight == game.contactSerial,
          let pass = window, pass.volley, !pass.overhead, player.netEffort == nil, !flight.serve, flight.rallyDive == nil,
          player.velocity.y < 0, flight.worldBall(at:pass.entry).y < 0.63,
-         flight.time(at:pass.entry)-flight.elapsed < 0.15,
-         let phase = movingInterception(game,flight:flight,side:side,ticks:20,lowVolley:true) {
+         flight.time(at:pass.entry)-flight.elapsed < (game.settings.surface == .hard ? 0.165 : 0.15),
+         let phase = movingInterception(game,flight:flight,side:side,ticks:game.settings.surface == .hard ? 22 : 20,lowVolley:true) {
+        lowBlock = true
         window = BallContactWindow(entry:phase,exit:phase,volley:true)
       }
       // A lateral run can enter volley range on the very tick of impact.
@@ -1526,6 +1564,8 @@ struct AthleteMotion {
     pose.saraGroundstroke = saraGroundstroke
     pose.saraLob = fitted && model.isWoman && swing.style == .lob && effort?.stroke != .dive
     pose.saraTouch = netMotion && (slice || swing.style == .drop) && player.netEffort == nil
+    pose.lowBlock = lowBlock || (saraVolley && strike.y < 0.85 && side == 0 && game.attacking[side]
+      && player.receiveFlight == game.contactSerial && player.velocity.y < 0)
     pose.saraVolley = saraVolley
     // Release the high cross-body elbow guide as the volley unwinds.
     pose.volleyGuide = saraVolley ? finish : 0

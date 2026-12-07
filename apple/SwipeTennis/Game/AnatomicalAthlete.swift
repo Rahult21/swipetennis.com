@@ -72,7 +72,8 @@ import UIKit
     let influences: [ClothInfluence]
   }
   private let courses: [SkirtCourse]
-  private let clothProbes: [ClothProbe]
+  private let clothProbes, skirtSamples: [ClothProbe]
+  private static var samplesByModel: [AthleteModel:[ClothProbe]] = [:]
   private static var probesByModel: [AthleteModel:[ClothProbe]] = [:]
   private let bobLocks: [Int]
   private let groomGuides: [Int?]
@@ -301,6 +302,12 @@ import UIKit
           probes = Self.clothProbes(mesh:component.mesh,slots:materialSlots,bindNames:copy.jointNames,
                                     standardJoints:keys,hip:bindHip)
           Self.probesByModel[kit.model] = probes
+          let fabrics: Set<String> = kit.model == .sara ? ["Fabric","SaraFabric","Piping","SaraPiping"] : ["Skort"]
+          let clothSlots = Set(component.materials.indices.filter { i in
+            fabrics.contains(component.materials[i].name ?? (i < parts.count ? parts[i] : ""))
+          })
+          Self.samplesByModel[kit.model] = Self.clothProbes(mesh:component.mesh,slots:clothSlots,
+            bindNames:copy.jointNames,standardJoints:keys,hip:bindHip,garment:true)
         }
       }
       var shoeIndex: Int?
@@ -379,6 +386,7 @@ import UIKit
       copy.model = component
     }
     clothProbes = probes
+    skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
     self.skinSlots = skinSlots
     if fittedAnchors.isEmpty {
       walkingHeels = heels
@@ -706,11 +714,12 @@ import UIKit
 
   @available(iOS 18.0, *)
   private static func clothProbes(mesh: MeshResource, slots: Set<Int>, bindNames: [String],
-                                  standardJoints: [Joint:Int], hip: Float) -> [ClothProbe] {
+                                  standardJoints: [Joint:Int], hip: Float, garment: Bool = false) -> [ClothProbe] {
     let geometry = mesh.contents
     let runtime = Dictionary(uniqueKeysWithValues:bindNames.enumerated().map { ($0.element,$0.offset) })
     var result: [ClothProbe] = []
     var cells: Set<SIMD3<Int32>> = []
+    var vertices: Set<SIMD3<Float>> = []
     for model in geometry.models {
       for part in model.parts where slots.contains(part.materialIndex) {
         let rig = geometry.skeletons.first { $0.id == part.skeletonID }
@@ -732,9 +741,11 @@ import UIKit
           }
           // Drape bones already move with the skirt. They cannot act as an
           // obstacle for its collision solver or it will push against itself.
-          guard onLeg > 0.45, !influences.contains(where:{ names[$0.jointIndex].hasPrefix("drape") }) else { continue }
+          let draped = influences.contains { names[$0.jointIndex].hasPrefix("drape") }
+          guard garment ? draped : (onLeg > 0.45 && !draped) else { continue }
           let cell = SIMD3<Int32>(Int32(floor(p.x/0.029)), Int32(floor(p.y/0.026)), Int32(floor(p.z/0.029)))
-          if cells.contains(cell) { continue }
+          if !garment && cells.contains(cell) { continue }
+          if garment && !vertices.insert(p).inserted { continue }
           let points = influences.compactMap { influence -> ClothInfluence? in
             let source = rig.joints[influence.jointIndex]
             let joint = runtime[source.name] ?? Joint(rawValue:names[influence.jointIndex]).flatMap { standardJoints[$0] }
@@ -996,6 +1007,56 @@ import UIKit
         at.y = max(0.013*modelScale,at.y)
         transforms[guide.index].translation = at/modelScale
         transforms[guide.index].rotation = guide.rotation
+      }
+    }
+    guard matchMotion, fittedSkort, splitLoad > 0, rise > 0, !skirtSamples.isEmpty else { return }
+    fitSkinnedPleats(legs:thighs.map { ($0.at/modelScale,$0.line/modelScale) },
+                     up:up,flex:thighFlex,load:splitLoad*rise)
+  }
+
+  // A pleat can cross a thigh between two clear guides. Evaluate the imported
+  // blend at the actual fabric vertices, then share the deepest contact with
+  // the guides that skin that vertex. Work in unscaled model coordinates.
+  private func fitSkinnedPleats(legs: [(start:SIMD3<Float>,line:SIMD3<Float>)],
+                                up: SIMD3<Float>, flex: [Float], load: Float) {
+    let matrices = transforms.map(\.matrix)
+    let inverseLengths = legs.map { 1/max(0.0001,simd_length_squared($0.line)) }
+    var offsets = [SIMD3<Float>](repeating:.zero,count:transforms.count)
+    for sample in skirtSamples {
+      let p = sample.influences.reduce(SIMD4<Float>.zero) { sum,binding in
+        sum+matrices[binding.joint]*binding.weightedBindPoint
+      }
+      let point = SIMD3<Float>(p.x,p.y,p.z)
+      for side in legs.indices {
+        let leg = legs[side]
+        let t = simd_dot(point-leg.start,leg.line)*inverseLengths[side]
+        guard t > 0, t < 0.95 else { continue }
+        let delta = point-leg.start-leg.line*t
+        let radius: Float = 0.131-0.046*t
+        let distance = simd_length(delta)
+        guard distance < radius else { continue }
+        let support = min(1,t/0.16)
+        let normal = delta/max(0.001,distance)
+        let lift = up*flex[side]*max(0,1-simd_dot(normal,up))
+        let direction = normal+lift
+        let gap = min(0.052,(radius-distance)*1.25)*support*load
+        let shift = direction*(gap/max(0.1,simd_length(direction)))
+        for binding in sample.influences {
+          let joint = binding.joint
+          let candidate = shift*min(1,2*binding.weightedBindPoint.w)
+          if simd_length_squared(candidate) > simd_length_squared(offsets[joint]) {
+            offsets[joint] = candidate
+          }
+        }
+      }
+    }
+    for course in courses {
+      let ring = course.panels
+      for (i,panel) in ring.enumerated() {
+        let before = offsets[ring[(i+ring.count-1)%ring.count].joint]
+        let after = offsets[ring[(i+1)%ring.count].joint]
+        let offset = offsets[panel.joint]*0.82+(before+after)*0.15
+        transforms[panel.joint].translation += offset
       }
     }
   }

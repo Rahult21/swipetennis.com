@@ -271,7 +271,15 @@ extension AthleteModel {
   private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float) -> CourtPoint3D {
     if p.y < 1.0 { return straightSkort(p,hipHeight:hipHeight,athlete:.sara) }
     let fold = saraFabric(p)-p
-    return snugTop(p)+fold*0.70
+    let top = snugTop(p)+fold*0.70
+    // The lower shirt and the waistband share the atlas. Keep the narrow
+    // tucked rows inside the waistband as the pelvis rolls under the torso.
+    let band = falloff(max(p.y,1.028),at:1.028,radius:0.044)
+    let radial = SIMD2<Float>(p.x/0.142,(p.z+0.020)/0.106)
+    let inner = min(1,max(0,(1.00-simd_length(radial))/0.10))
+    let edge = min(1,max(0,(p.y-1.012)/0.006))
+    let tuck = band*inner*inner*(3-2*inner)*edge*edge*(3-2*edge)
+    return top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
   }
 
   static func straightSkort(_ p: CourtPoint3D, hipHeight: Float, athlete: AthleteModel) -> CourtPoint3D {

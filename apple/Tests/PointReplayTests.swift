@@ -1216,6 +1216,31 @@ extension PointReplayTests {
     }
   }
 
+  func testGuidedTurnsAndVolleyRecoveryAtThirtyHertz() throws {
+    // Check the four-tick interval around each change of direction.
+    // The single-tick contact checks miss the combined turn and stride.
+    for (model,surface,seed,point,index,joint,end,replay,limit) in [
+      (AthleteModel.sara,CourtSurface.clay,20053,2,6,BodyJoint.leftElbow,-8,false,Float(0.30)),
+      (.tessa,.hard,20793,7,6,.leftHand,-8,false,0.295),
+      (.tessa,.hard,20793,5,3,.leftHand,-16,true,0.295),
+      (.zuri,.hard,20793,5,3,.grip,-12,false,0.28),
+      (.lina,.hard,20793,5,3,.rightShoe,32,true,0.10)
+    ] {
+      let clip = fittedReplay([model,.raul],surface:surface,seed:seed,through:point,plan:.approach)
+      let strike = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(strike.hitter,0)
+      let impact = Int((strike.time/tick).rounded())
+      func pose(_ offset: Int) throws -> AthletePose {
+        if replay { return try XCTUnwrap(clip.frame(at:strike.time+Double(offset)*tick)).near }
+        return clip.frames[impact+offset].near
+      }
+      let before = try pose(end-4), after = try pose(end)
+      XCTAssertLessThan(simd_distance(before[joint],after[joint]),limit,
+        "\(model.rawValue) \(joint) replay=\(replay) at \(end)")
+      XCTAssertLessThan(simd_distance(try pose(0)[.strings],strike.point),0.0001)
+    }
+  }
+
   func testWomenPrepareTheWideClayReturnBeforeTheLastStride() throws {
     for model in AthleteModel.allCases where model.isWoman {
       let clip = fittedReplay([model,.raul],surface:.clay,seed:20053,through:1,plan:.approach)
