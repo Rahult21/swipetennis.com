@@ -795,6 +795,10 @@ import UIKit
     if #available(iOS 18, *) { fittedSkort = hairStyle.isWoman }
     else { fittedSkort = false }
     let fittedPortrait = straightPortrait && fittedSkort
+    // In Sara’s staggered lobby stance the near thigh comes forward
+    // under the hem while the opposite hip bears the weight. Let the
+    // fabric bridge both contours without changing her stance.
+    let saraPortrait = fittedPortrait && saraSkort
     let playingSara = saraSkort && (matchMotion || walkingSara)
     let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
@@ -834,7 +838,8 @@ import UIKit
         let horizontal = out-up*simd_dot(out,up)
         let radial = simd_length_squared(horizontal) > 0.001 ? simd_normalize(horizontal) : out
         let release = min(1,max(0,(q-0.10+0.079*rise)/(0.65-0.25*rise)))
-        let ease = release*release*(3-2*release)
+        let drape = saraPortrait ? min(1,q/0.61) : release
+        let ease = drape*drape*(3-2*drape)
         // When a knee lifts forward, the nearby portion of the hem rides up
         // over that thigh. In a wide stance it clears sideways instead.
         var lift: Float = 0
@@ -847,7 +852,7 @@ import UIKit
         at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
-        let allowance = modelScale*(fittedPortrait ? 0.051 : 0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
+        let allowance = modelScale*(saraPortrait ? 0.072 : fittedPortrait ? 0.051 : 0.144-0.015*sideSeam*sideSeam+0.072*lift)*ease
         var surface = at
         if fittedSkort {
           let bind = panel.point/modelScale
@@ -863,7 +868,7 @@ import UIKit
             let delta = fromHip-thigh.line*along
             // The upper liner is wider than the skin-only debug capsule.
             // As the course releases, give the outside quad room to spread.
-            let targetedRadius: Float = fittedPortrait && !clothProbes.isEmpty ? 0.091-0.029*along
+            let targetedRadius: Float = fittedPortrait && !clothProbes.isEmpty ? (saraPortrait ? 0.100-0.024*along : 0.091-0.029*along)
               : (clothProbes.isEmpty ? 0.136-0.050*along : 0.112-0.038*along)
             let quad = max(0,simd_dot(thighAxes[side],radial))
             let hemRadius = modelScale*(targetedRadius+0.014*quad*(1-q)*rise)
@@ -889,16 +894,16 @@ import UIKit
           let heightAxis = simd_cross(direction,tangent)
           let sector = Self.clothSector(local)
           let n = Self.clothSectors
-          let span = modelScale*(fittedPortrait ? 0.055 : 0.092+0.025*lift)
-          let width = modelScale*(fittedPortrait ? 0.046 : 0.048+0.028*q)
-          let clearance = modelScale*(fittedPortrait ? 0.011 : 0.016)+hemTuck*0.60
+          let span = modelScale*(saraPortrait ? 0.080 : fittedPortrait ? 0.055 : 0.092+0.025*lift)
+          let width = modelScale*(saraPortrait ? 0.061 : fittedPortrait ? 0.046 : 0.048+0.028*q)
+          let clearance = modelScale*(saraPortrait ? 0.014 : fittedPortrait ? 0.011 : 0.016)+hemTuck*0.60
           for offset in -2...2 {
             for point in obstacles[(sector+offset+n)%n] {
               let delta = point-local
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let response: Float = fittedPortrait ? 1.25 : playingSara ? 1.65-0.045*rise : 2.4
+                let response: Float = saraPortrait ? 1.47 : fittedPortrait ? 1.25 : playingSara ? 1.65-0.045*rise : 2.4
                 let over = (simd_dot(delta,direction)+clearance)*height*near*response
                 correction = max(correction,min(allowance,over))
               }
@@ -915,8 +920,17 @@ import UIKit
         let right = fitted[(i+1)%count].offset
         // Keep clearance over the knee without carrying the full
         // displacement into adjacent loose panels at the front hem.
-        let spread: Float = playingSara ? 0.55+rise*(0.065-0.16*q*q) : 0.36
+        let spread: Float = saraPortrait ? 0.61 : playingSara ? 0.55+rise*(0.065-0.16*q*q) : 0.36
         var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
+        if saraPortrait {
+          let hem = min(1,max(0,(q-0.42)/0.50))
+          // The free leg angles forward. Carry the lower pleats over the
+          // quadriceps in the direction the thigh projects, keeping the
+          // side seam close to the hip.
+          let lead = thighAxes[1]-up*simd_dot(thighAxes[1],up)
+          let forward = min(1,max(0,simd_dot(guide.outward,lead)*4))
+          at += lead*(modelScale*0.055*hem*hem*(3-2*hem)*forward)
+        }
         if rise > 0 {
           // Lift the fabric between the waist and the hem, with the most
           // give at the forward-facing pleat over the raised knee.
@@ -1596,7 +1610,7 @@ import UIKit
         let height = min(1,max(0,(targetPalm.y-1.10)/0.30))
         let crossBody = min(1,max(0,inward/0.16))
         let carry = height*height*(3-2*height)*crossBody*crossBody*(3-2*crossBody)
-        let follow = p.saraVolley ? carry*(0.45+0.55*min(1,p.contactWeight/0.8)) : 0
+        let follow = p.volleyGuide*carry*(0.45+0.55*min(1,p.contactWeight/0.8))
         elbowGuide += (s+bend*arms[index].upper-elbowGuide)*(amount*(1-follow)*upright)
       }
       if freeSara && p.supportGrip > 0 {
@@ -1633,8 +1647,21 @@ import UIKit
         let need = max(0,gap)+0.015*approach*approach
         clearPalm += ahead*(need*overlap*overlap*(3-2*overlap)*p.supportGrip)
       }
-      let palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
+      var palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
       let offset = anchor(hand)-anchor(palmJoint)
+      // The free hand follows a high lob past the fitted arm’s reach.
+      // Ease toward full extension so the elbow can open and fold back
+      // without a hard stop. Leave the swing and all held grips alone.
+      if freeSara, p.saraSmash, p.supportGrip == 0, p.floorBrace == 0, p.diveWeight == 0 {
+        let ray = palm-s
+        let span = simd_length(ray)
+        let limit = (arms[index].upper+arms[index].lower+simd_length(offset))*0.997
+        let width: Float = 0.045
+        if abs(span-limit) < width {
+          let u = 1-abs(span-limit)/width
+          palm = s+ray*((min(span,limit)-0.25*width*u*u)/span)
+        }
+      }
       // Align the knuckles with the forearm when the hand is free. Using the
       // bind-pose forearm alone leaves the wrist cocked as the running arm swings.
       let bend = chest.act([right ? 0.6 : -0.6,-0.6,0.5])

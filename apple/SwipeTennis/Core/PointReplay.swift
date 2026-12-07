@@ -699,6 +699,31 @@ struct PointReplay {
     let shoe: BodyJoint = foot == 0 ? .leftShoe : .rightShoe
     let floor = 0.06+0.14*sin(contact.heelPitch)
     guard contact[shoe].y < floor+0.016 else { return }
+    // If the far heel is already rolling off, the landing foot must
+    // descend ahead of the swing curve. Retain the exact impact pose.
+    if time < 0 {
+      let t = min(1,phase/0.147)
+      let early = min(1,max(0,(contact.footRoll[1-foot]-0.45)/0.12))
+      let u = max(0,t-(1-t)*early)
+      let landing = u*u*u*(4-3*u)
+      let roll = min(1,max(0,(contact.footRoll[1-foot]-0.25)/0.18))
+      let level = 0.06+0.14*sin(pose.heelPitch)
+      let height = max(0,pose[shoe].y-level)
+      pose[shoe].y -= height*height/(height+0.011)*roll*(1-landing)
+    }
+    if time > 0 {
+      // Keep the crossing shoe high while the other toe finishes its
+      // push. Release them together as the recovery step clears.
+      let gap = simd_distance(contact[.leftShoe],contact[.rightShoe])
+      let close = min(1,max(0,(0.60-gap)/0.15))
+      let roll = close*min(1,max(0,(contact.footRoll[1-foot]-0.50)/0.08))
+      let u = phase/0.147
+      let arc = 4*u*(1-u)
+      let level = 0.06+0.14*sin(pose.heelPitch)
+      pose[shoe].y -= max(0,pose[shoe].y-level)*roll*arc*arc*0.78
+      let free: BodyJoint = foot == 0 ? .rightShoe : .leftShoe
+      pose[free].y += 0.036*roll*arc*arc
+    }
     // Use one weight for the whole landing. Changing the lock on
     // every sample makes the toe skid when a knee nears full extension.
     let hip: BodyJoint = foot == 0 ? .leftHip : .rightHip
@@ -1008,6 +1033,19 @@ struct PointReplay {
         let phase = max(0,1-abs(netStroke.time)/0.115)
         result.contactWeight = max(result.contactWeight,phase*phase*(3-2*phase))
         guideNetRacket(&result,smash:netStroke.smash,time:netStroke.time,sign:side == 0 ? 1 : -1,impact:netStroke.impact,key:key)
+        // A grounded overhead can finish between two running steps.
+        // Settle the last step and keep it low through the release.
+        if netStroke.smash, abs(netStroke.time) < 0.13 {
+          let hit = frames[netStroke.impact][keyPath:key]
+          let level = 0.06+0.14*sin(result.heelPitch)
+          let rise = max(0,result[.rightShoe].y-level)
+          let t = abs(netStroke.time)/0.13
+          let roll = 4*t*(1-t)
+          let low = min(1,max(0,(2.22-hit[.strings].y)/0.075))
+          let grounded = min(1,max(0,(0.085+0.14*sin(hit.heelPitch)-hit[.rightShoe].y)/0.015))
+          let pressure: Float = netStroke.time < 0 ? 0.26 : 0.72
+          result[.rightShoe].y -= rise*roll*roll*low*grounded*pressure
+        }
         if !netStroke.smash {
           settleVolley(&result,impact:netStroke.impact,time:netStroke.time,key:key)
         }

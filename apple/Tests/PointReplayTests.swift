@@ -728,6 +728,26 @@ extension PointReplayTests {
     XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
   }
 
+  func testSaraPreparesThePlantedLobBeforeContactOnBothWings() throws {
+    let cases: [(CourtSurface,Int,Int,Int,RallyPlan)] = [
+      (.hard,20793,8,4,.approach), (.clay,31671,8,4,.shortAngles), (.hard,10113,10,7,.balanced)
+    ]
+    for (surface,seed,point,shot,plan) in cases {
+      let clip = fittedReplay([.raul,.sara],surface:surface,seed:seed,through:point,plan:plan)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(shot).first)
+      XCTAssertEqual(hit.hitter,1)
+      let index = Int((hit.time/tick).rounded())
+      for i in (index-15)...(index+15) {
+        let before = clip.frames[i-1].far, after = clip.frames[i].far
+        for joint: BodyJoint in [.leftHip,.rightHip,.grip,.leftElbow,.rightElbow] {
+          let limit: Float = joint == .leftHip || joint == .rightHip ? 0.05 : 0.10
+          XCTAssertLessThan(simd_distance(before[joint],after[joint]),limit,"\(seed) \(joint) at \(i-index)")
+        }
+      }
+      XCTAssertLessThan(simd_distance(clip.frames[index].far[.strings],hit.point),0.0001)
+    }
+  }
+
   func testSaraRollsIntoDefensiveContactWithoutDroppingTheHeelInOneTick() throws {
     let clip = fittedReplay([.raul,.sara],surface:.clay,seed:31671,through:8,plan:.shortAngles)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
@@ -930,6 +950,43 @@ extension PointReplayTests {
     }
   }
 
+  func testSaraTracksTheMovingInterceptionThroughLowVolleysAndOverheads() throws {
+    let cases: [(CourtSurface,Int,Int,Int,RallyPlan)] = [
+      (.hard,31487,8,4,.shortAngles), (.clay,20793,6,8,.approach),
+      (.grass,20793,6,8,.approach), (.clay,20042,2,10,.approach)
+    ]
+    for (surface,seed,point,stroke,plan) in cases {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:plan)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(stroke).first)
+      XCTAssertEqual(hit.hitter,0)
+      let index = Int((hit.time/tick).rounded())
+      let contact = clip.frames[index].near
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      for i in (index-10)...index {
+        let a = clip.frames[i-1].near, b = clip.frames[i].near
+        if hit.point.y > 2 { XCTAssertTrue(a.saraSmash) }
+        for joint: BodyJoint in [.rightShoulder,.rightElbow,.leftElbow,.grip] {
+          XCTAssertLessThan(simd_distance(a[joint],b[joint]),0.15,"\(seed) \(surface) \(joint) at \(i-index)")
+        }
+      }
+    }
+  }
+
+  func testSaraCarriesBothArmsThroughTheRunningVolleyRelease() throws {
+    for (surface,seed,point) in [(CourtSurface.hard,31392,7),(.grass,30823,3)] {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:.shortAngles)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
+      let index = Int((hit.time/tick).rounded())
+      for i in (index+33)...(index+46) {
+        let a = clip.frames[i-1].near, b = clip.frames[i].near, c = clip.frames[i+1].near
+        for joint: BodyJoint in [.grip,.rightElbow,.leftElbow] {
+          let change = simd_distance(b[joint]-a[joint],c[joint]-b[joint])
+          XCTAssertLessThan(change,0.055,"\(seed) \(joint) at \(i-index)")
+        }
+      }
+    }
+  }
+
   func testSaraPreparesTheMovingVolleyBeforeEnteringTheContactWindow() throws {
     let clip = fittedReplay([.sara,.raul],surface:.grass,seed:21388,through:17,plan:.approach)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(9).first)
@@ -985,6 +1042,64 @@ extension PointReplayTests {
     let floor = 0.06+0.14*sin(step.heelPitch)
     XCTAssertLessThan(step[.leftShoe].y-floor,0.004)
     XCTAssertGreaterThan(step[.rightShoe].y-floor,0.008)
+  }
+
+  func testSaraTransfersWeightOntoTheLandingFootOnLowVolleys() throws {
+    let cases: [(CourtSurface,Int,Int,BodyJoint)] = [
+      (.hard,31392,7,.rightShoe),(.grass,30823,3,.rightShoe),(.clay,30022,14,.leftShoe)
+    ]
+    for (surface,seed,point,free) in cases {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:.shortAngles)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(4).first)
+      let index = Int((hit.time/tick).rounded())
+      let stance: BodyJoint = free == .leftShoe ? .rightShoe : .leftShoe
+      let shot = clip.frames[index].near
+      XCTAssertTrue(shot.saraVolley)
+      XCTAssertLessThan(simd_distance(shot[.strings],hit.point),0.0001)
+      for i in index...(index+6) {
+        let pose = clip.frames[i].near
+        let floor = 0.06+0.14*sin(pose.heelPitch)
+        XCTAssertLessThan(pose[stance].y-floor,0.005)
+        XCTAssertGreaterThan(pose[free].y-floor,0.020)
+      }
+      if free == .rightShoe {
+        for i in (index-26)...(index+18) {
+          for knee: BodyJoint in [.leftKnee,.rightKnee] {
+            let step = simd_distance(clip.frames[i-1].near[knee],clip.frames[i].near[knee])
+            XCTAssertLessThan(step,0.105,"\(seed) \(knee) at \(i-index)")
+          }
+        }
+      }
+    }
+  }
+
+  func testSaraKeepsTheVolleyLandingWhenBrakingIntoAShuffle() throws {
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:20231,through:5,plan:.approach)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(7).first)
+    let impact = Int((hit.time/tick).rounded())
+    let landing = clip.frames[impact+65].near[.rightShoe]
+    for i in (impact+66)...(impact+78) {
+      let pose = clip.frames[i].near
+      let shift = pose[.rightShoe]-landing
+      XCTAssertLessThan(hypot(shift.x,shift.z),0.005)
+      XCTAssertLessThan(pose[.rightShoe].y-0.06-0.14*sin(pose.heelPitch),0.005)
+    }
+  }
+
+  func testSaraBringsTheSoleDownBeforeABriefNetContact() throws {
+    let cases: [(CourtSurface,Int,Int,Int,RallyPlan)] = [
+      (.grass,31213,1,7,.shortAngles),(.clay,20042,2,10,.approach),(.clay,20059,7,4,.approach)
+    ]
+    for (surface,seed,point,index,plan) in cases {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:plan)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertFalse(hit.jumpingSmash)
+      for i in -24...24 {
+        let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(i)*tick/2)).near
+        let height = min(pose[.leftShoe].y,pose[.rightShoe].y)-0.06-0.14*sin(pose.heelPitch)
+        XCTAssertLessThan(height,0.030,"\(seed) at \(i)")
+      }
+    }
   }
 
   func testSaraVolleyRecoveryKeepsContactAndReplaysInEitherDirection() throws {

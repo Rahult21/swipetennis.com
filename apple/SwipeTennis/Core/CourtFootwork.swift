@@ -52,7 +52,7 @@ struct CourtFootwork {
   }
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false) {
+    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     let forward = -velocity.z*facing
     let remaining = simd_distance(destination,centre)
@@ -67,6 +67,7 @@ struct CourtFootwork {
       approachRun += (target-approachRun)*(1-exp(-dt*(target > approachRun ? 27 : 16)))
       if target == 0 && approachRun < 0.001 { approachRun = 0 }
     } else { approachRun = 0 }
+    let lastLeft = left, lastRight = right
     left = shuffleLeft
     right = shuffleRight
     if restarted || lateralDriveTime == nil {
@@ -114,6 +115,7 @@ struct CourtFootwork {
     // turn and the legs alternate under the direction of travel.
     let retreat = !lateral && forward < -0.4
     if !running && abs(velocity.x) > 0.5 { retreatTurn = velocity.x*facing > 0 ? -1 : 1 }
+    let wasRunning = running
     if running {
       running = speed > (retreat ? 2.9 : 2.45) && remaining > 0.48
     } else if speed > (retreat ? 3.4 : lateral ? 3.55 : 3.1) && remaining > 1.7 {
@@ -121,6 +123,38 @@ struct CourtFootwork {
       if runBlend < 0.02 {
         gaitPhase = simd_dot(right-left,velocity) > 0 ? 0.50 : 0
         strideVelocity = velocity
+      }
+    }
+    // The shuffle runs underneath the sprint. After a long volley chase
+    // its last footprint can be half a stride behind the landing shoe.
+    // Carry the actual touchdown into the first braking step and send
+    // only the raised shoe toward the new base.
+    if brakingVolley && wasRunning && !running && runBlend > 0.85,
+       min(lastLeft.y,lastRight.y) < 0.025, max(lastLeft.y,lastRight.y) > 0.055 {
+      let swingLeft = lastLeft.y > lastRight.y
+      let anchor = swingLeft ? lastRight : lastLeft
+      let stale = swingLeft ? right : left
+      // Carry a forward landing if it is beyond the ready stance or
+      // the shuffle would lift that same shoe back into the air.
+      let ahead = (centre.z-anchor.z)*facing
+      if ahead > 0, ahead > 0.28 || stale.y > 0.05, simd_distance(stale,anchor) > 0.36 {
+        left = lastLeft
+        right = lastRight
+        if swingLeft { right.y = 0 } else { left.y = 0 }
+        shuffleLeft = left
+        shuffleRight = right
+        leftSwings = swingLeft
+        liftOff = swingLeft ? left : right
+        let width = (swingLeft ? -1 : Float(1))*facing
+        let lead = velocity*(min(0.30,remaining)/max(0.01,speed))
+        touchdown = centre+CourtPoint3D(width*0.23,0,0)+lead
+        touchdown.x = anchor.x+width*max(0.28,width*(touchdown.x-anchor.x))
+        touchdown.y = 0
+        length = 0.45
+        lateralDirection = 0
+        progress = 0
+        stepping = true
+        replanting = false
       }
     }
     let settleRate: Float = speed < 0.12 ? 10 : 14
