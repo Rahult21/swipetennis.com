@@ -44,6 +44,15 @@ struct RecordedStrike {
   var fault = false
 }
 
+// Replay samples are already in court coordinates. Resolve the stroke
+// chain from the recorded pose, including after a change of ends.
+private extension AthletePose {
+  var supportHand: BodyJoint { leftHanded ? .grip : .leftHand }
+  var racketShoulder: BodyJoint { leftHanded ? .leftShoulder : .rightShoulder }
+  var racketElbow: BodyJoint { leftHanded ? .leftElbow : .rightElbow }
+  var supportElbow: BodyJoint { leftHanded ? .rightElbow : .leftElbow }
+}
+
 /// Only the active point is retained. All three cameras read the same fixed-step samples.
 struct PointReplay {
   static let tick = 1.0 / 120
@@ -115,7 +124,7 @@ struct PointReplay {
       }
       if !flight.serve { heights[flight.hitter] = ContactReading(frame: frame, hitter: flight.hitter, flight: flight) }
       let hitter = flight.hitter == 0 ? frame.near : frame.far
-      // Sara can take a short hop under a lob. Measure lift above her
+      // A fitted smash can use a short hop under a lob. Measure lift above the
       // toe line so these jumps still receive the full smash replay.
       let jumpLine: Float = hitter.saraSmash ? 0.105+0.14*sin(hitter.heelPitch) : 0.20
       let jumpingSmash = flight.stroke == .overhead && min(hitter[.leftShoe].y,hitter[.rightShoe].y) > jumpLine
@@ -223,6 +232,7 @@ struct PointReplay {
   private func smoothedPose(at anchor: Int, for key: KeyPath<RallyFrame,AthletePose>) -> AthletePose? {
     var low = anchor, high = anchor
     var pose = frames[anchor][keyPath:key]
+    let palm = pose.racketHand, support = pose.supportHand
     guard pose.walkWeight == 0 else { return nil }
     var total: Float = 4
     for offset in 1...3 {
@@ -235,7 +245,7 @@ struct PointReplay {
       total += weight
       pose = pose.blended(to:a.blended(to:b,by:0.5),by:weight/total)
     }
-    if playerModels?[key == \RallyFrame.near ? 0 : 1] == .sara,
+    if playerModels?[key == \RallyFrame.near ? 0 : 1].isWoman == true,
        pose.serviceArmWeight == 0, pose.floorBrace == 0, pose.relaxedFreeArm == 0,
        continuous(anchor-8,anchor+8,for:key) {
       // Carry the free palm through a reversal on the recording clock.
@@ -243,28 +253,28 @@ struct PointReplay {
       // the same path regardless of the display cadence or seek order.
       var grip = CourtPoint3D.zero
       var hand = CourtPoint3D.zero
-      var support: Float = 0
+      var supportWeight: Float = 0
       for delta in -8...8 {
         let sample = frames[anchor+delta][keyPath:key]
         let weight = Float(9-abs(delta))/81
-        hand += sample[.leftHand]*weight
+        hand += sample[support]*weight
         if abs(delta) <= 4 {
           // One extra [1,2,1] pass on the four-tick triangular filter.
           let weights: [Float] = [14,12,8,4,1]
-          grip += sample[.grip]*(weights[abs(delta)]/64)
+          grip += sample[palm]*(weights[abs(delta)]/64)
         }
-        support += sample.supportGrip*weight
+        supportWeight += sample.supportGrip*weight
       }
-      let free = max(0,1-support*1.5)
-      pose[.leftHand] += (hand-pose[.leftHand])*(free*free*(3-2*free))
+      let free = max(0,1-supportWeight*1.5)
+      pose[support] += (hand-pose[support])*(free*free*(3-2*free))
       // Damp preparation only. Move the racket as one unit and use the
       // same filtered endpoints for the strike curve on either side.
       if pose.saraVolley || pose.saraSmash {
-        let shift = grip-pose[.grip]
-        pose[.grip] += shift
+        let shift = grip-pose[palm]
+        pose[palm] += shift
         pose[.strings] += shift
         pose[.racketEdge] += shift
-        pose[.leftHand] += shift*pose.supportGrip
+        pose[support] += shift*pose.supportGrip
       }
     }
     // On a low pickup the shaft can briefly align with the intended
@@ -281,18 +291,18 @@ struct PointReplay {
         let t = Float(anchor-i+7)/14
         let blend = min(1,Float(7-abs(anchor-i))/5)
         let envelope = blend*blend*(3-2*blend)
-        let guide = simd_slerp(start.racketOrientation(at:start[.grip]),end.racketOrientation(at:end[.grip]),t)
+        let guide = simd_slerp(start.racketOrientation(at:start[palm]),end.racketOrientation(at:end[palm]),t)
         // The face turns about the shaft. Averaging the full turns
         // alone would make the tip loop back around the wrist.
         var shaft = CourtPoint3D.zero
         for offset in -3...3 {
           let sample = frames[anchor+offset][keyPath:key]
-          shaft += (sample[.strings]-sample[.grip])*Float(4-abs(offset))
+          shaft += (sample[.strings]-sample[palm])*Float(4-abs(offset))
         }
         guard simd_length_squared(shaft) > 0.01 else { break }
         let tilt = simd_quatf(from:guide.act([0,1,0]),to:simd_normalize(shaft))
-        let turn = simd_slerp(pose.racketOrientation(at:pose[.grip]),tilt*guide,envelope)
-        pose[.strings] = pose[.grip]+turn.act([0,0.49,0])
+        let turn = simd_slerp(pose.racketOrientation(at:pose[palm]),tilt*guide,envelope)
+        pose[.strings] = pose[palm]+turn.act([0,0.49,0])
         pose[.racketEdge] = pose[.strings]+turn.act([0.132,0,0])
         break
       }
@@ -319,6 +329,7 @@ struct PointReplay {
     guard continuous(impact,anchor,for:key), let endpoint = smoothedPose(at:anchor,for:key) else { return nil }
     let center = frames[index][keyPath:key]
     let contact = frames[impact][keyPath:key]
+    let palm = contact.racketHand
     let swingTicks = abs(anchor-impact)
     let t = Float(abs(index-impact))/Float(swingTicks)
     var pose = contact.blended(to:endpoint,by:t)
@@ -351,7 +362,7 @@ struct PointReplay {
       let chord = endpoint[joint]-contact[joint]
       let tangent = (after[joint]-before[joint])*scale
       let reverse = other[joint]-contact[joint]
-      let speed = joint == .grip ? drive : joint == .leftHand ? drive*contact.supportGrip : 0
+      let speed = joint == palm ? drive : joint == contact.supportHand ? drive*contact.supportGrip : 0
       pose[joint] += (chord+reverse-(chord-reverse)*speed)*ease+(tangent-chord)*exit
     }
     // Interpolating opposite shoulder lines as positions can collapse
@@ -374,8 +385,8 @@ struct PointReplay {
       pose[left] = mid-half
       pose[right] = mid+half
     }
-    let sara = playerModels?[key == \RallyFrame.near ? 0 : 1] == .sara
-    if sara, direction > 0, contact.saraGroundstroke, let support = contact.plantedFoot {
+    let woman = playerModels?[key == \RallyFrame.near ? 0 : 1].isWoman == true
+    if woman, direction > 0, contact.saraGroundstroke, let support = contact.plantedFoot {
       // A trailing shoe already rolling forward should rise with the
       // recorded stride instead of waiting for the racket to recover.
       let free: BodyJoint = support == 0 ? .rightShoe : .leftShoe
@@ -385,7 +396,7 @@ struct PointReplay {
         pose[free].y += rise*lift*(1-t*t*(3-2*t))
       }
     }
-    if sara, direction < 0, swingTicks > Self.driveTicks,
+    if woman, direction < 0, swingTicks > Self.driveTicks,
        !contact.saraVolley, !contact.saraSmash, contact.serviceArmWeight == 0 {
       // A long reach can carry both shoes with the racket curve even
       // though a low foot stops and steps again in the recorded gait.
@@ -470,13 +481,14 @@ struct PointReplay {
       let dt = Float(swingTicks)*Float(Self.tick)*Float(direction)
       let shaft = origin.act([0,1,0])
       let lift = max(-0.44,min(0.5,sign*shaft.z))
-      let through = CourtPoint3D(-sign*25,0,sign*2)
+      let lateral = contact.leftHanded ? -sign : sign
+      let through = CourtPoint3D(-sign*25,0,lateral*2)
       let shape = t*(1-t)*(1-t)
-      let palm = CourtPoint3D(-0.45*sign,-1.4-10*lift,-4.6*sign)*dt
-      let swing = (endpoint[.grip]-other[.grip])*((1+drive)*0.5)
-      let shift = (palm-swing)*shape
-      pose[.grip] += shift
-      pose[.rightElbow] += shift*0.5
+      let palmTravel = CourtPoint3D(-0.45*lateral,-1.4-10*lift,-4.6*sign)*dt
+      let swing = (endpoint[palm]-other[palm])*((1+drive)*0.5)
+      let shift = (palmTravel-swing)*shape
+      pose[palm] += shift
+      pose[contact.racketElbow] += shift*0.5
       let up = CourtPoint3D(0,1,0)
       let start = origin.act(up), end = orientation(endpoint).act(up)
       let bend = simd_quatf(from:start,to:end)
@@ -488,7 +500,7 @@ struct PointReplay {
       rotation = simd_quatf(from:rotation.act(up),to:blade)*rotation
     }
     // A crowded two-handed return has no room for the full backswing.
-    let crowded = contact.supportGrip > 0.5 && simd_distance(contact[.grip],contact[.rightShoulder]) < 0.45
+    let crowded = contact.supportGrip > 0.5 && simd_distance(contact[palm],contact[contact.racketShoulder]) < 0.45
     if contact.saraVolley || contact.saraGroundstroke {
       // A wide return can be reached while the whole body is still
       // retreating. Take the hand back earlier and punch through the
@@ -504,16 +516,16 @@ struct PointReplay {
         // tangent of the rotating shaft at contact, keeping the existing
         // hand path on returns already travelling through the ball.
         let shaft = origin.act([0,0.49,0])
-        let tangent = endpoint[.grip]-other[.grip]+simd_cross(arc-reverse,shaft)
+        let tangent = endpoint[palm]-other[palm]+simd_cross(arc-reverse,shaft)
         speed = forward*tangent.z*(1+drive)/(2*duration)
         target = 1.35
       }
       let correction = min(8,max(0,target-speed))*duration*t*(1-t)*(1-t)*forward
-      pose[.grip].z += correction
-      pose[.rightElbow].z += 0.5*correction
+      pose[palm].z += correction
+      pose[contact.racketElbow].z += 0.5*correction
       if contact.supportGrip > 0.5 {
-        pose[.leftHand].z += correction
-        pose[.leftElbow].z += 0.5*correction
+        pose[contact.supportHand].z += correction
+        pose[contact.supportElbow].z += 0.5*correction
       }
     }
     // A curved path can bow beyond a straight arm. Carry the
@@ -541,8 +553,9 @@ struct PointReplay {
   private func carryThroughContact(_ pose: inout AthletePose, at index: Int, impact: Int,
                                    anchor: Int, for key: KeyPath<RallyFrame,AthletePose>) {
     let strike = frames[impact][keyPath:key]
+    let palm = strike.racketHand, support = strike.supportHand, socket = strike.racketShoulder
     let crowded = strike.saraGroundstroke && strike.supportGrip > 0.5
-      && simd_distance(strike[.grip],strike[.rightShoulder]) < 0.45
+      && simd_distance(strike[palm],strike[socket]) < 0.45
     let ticks = abs(anchor-impact)
     let window = min(ticks,Self.driveTicks)
     guard (strike.saraTouch || crowded), abs(index-impact) < window,
@@ -554,7 +567,7 @@ struct PointReplay {
     let minimum: Float = crowded ? 1.15 : 0.55
     guard speed < minimum else { return }
     let forward = CourtPoint3D(0,0,-sign)
-    let shaft = strike[.strings]-strike[.grip]
+    let shaft = strike[.strings]-strike[palm]
     let axis = simd_cross(shaft,forward)
     let leverage = simd_length(axis)
 
@@ -566,33 +579,33 @@ struct PointReplay {
     let gain = (minimum-speed)*1.18
     // A nearly end-on racket has very little turning leverage. Use
     // the available elbow bend before adding a small wrist rotation.
-    let room = max(0,0.66-simd_distance(strike[.grip],strike[.rightShoulder]))
+    let room = max(0,0.66-simd_distance(strike[palm],strike[socket]))
     let push = min(0.65*gain,room*20)
     let turnRate = min(10,(gain-push)/max(0.12,leverage))
     // A reaching pickup behind the hip may already use all the wrist
     // turn. Sweep the extended arm about the shoulder for the balance.
     let residual = gain-push-turnRate*leverage
-    let sweep = simd_cross(strike[.grip]-strike[.rightShoulder],forward)
+    let sweep = simd_cross(strike[palm]-strike[socket],forward)
     let radius = simd_length(sweep)
     if residual > 0, radius > 0.01 {
       let angle = min(11,residual/radius)*shape
       let rotation = simd_quatf(angle:angle,axis:sweep/radius)
-      let ray = pose[.grip]-pose[.rightShoulder]
+      let ray = pose[palm]-pose[socket]
       let shift = rotation.act(ray)-ray
-      for joint in [BodyJoint.grip,.strings,.racketEdge] { pose[joint] += shift }
-      pose[.leftHand] += shift*pose.supportGrip
+      for joint in [palm,.strings,.racketEdge] { pose[joint] += shift }
+      pose[support] += shift*pose.supportGrip
     }
     if push > 0 {
       let shift = forward*(push*shape)
-      let shoulder = pose[.rightShoulder]
-      let ray = pose[.grip]+shift-shoulder
-      let delta = shoulder+ray*min(1,0.66/max(0.001,simd_length(ray)))-pose[.grip]
-      for joint in [BodyJoint.grip,.strings,.racketEdge] { pose[joint] += delta }
-      pose[.leftHand] += delta*pose.supportGrip
+      let shoulder = pose[socket]
+      let ray = pose[palm]+shift-shoulder
+      let delta = shoulder+ray*min(1,0.66/max(0.001,simd_length(ray)))-pose[palm]
+      for joint in [palm,.strings,.racketEdge] { pose[joint] += delta }
+      pose[support] += delta*pose.supportGrip
     }
     guard leverage > 0.0001 else { return }
     let turn = simd_quatf(angle:turnRate*shape,axis:axis/leverage)
-    let grip = pose[.grip]
+    let grip = pose[palm]
     for joint in [BodyJoint.strings,.racketEdge] {
       pose[joint] = grip+turn.act(pose[joint]-grip)
     }
@@ -609,7 +622,9 @@ struct PointReplay {
       return x*x*(3-2*x)
     }
     guard pose.diveWeight == 0 else { return }
-    let hand = pose[.grip]
+    let palm = pose.racketHand, support = pose.supportHand, socket = pose.racketShoulder
+    let lateral = pose.leftHanded ? -sign : sign
+    let hand = pose[palm]
     let lead = time < 0
     let phase = abs(time)
     guard phase < Self.netRelease else { return }
@@ -618,7 +633,7 @@ struct PointReplay {
     // the nose on the way down. Let it continue out over the court before
     // folding the elbow. The contact point and shaft angle stay fixed.
     let follow = smash && !lead
-    if follow && (phase >= 0.25 || sign*(stroke[.strings].x-stroke[.head].x) >= 0.16) { return }
+    if follow && (phase >= 0.25 || lateral*(stroke[.strings].x-stroke[.head].x) >= 0.16) { return }
     var amount: Float = 0
     let latePickup = lead && !smash && stroke[.strings].y < 0.58
       && continuous(impact-22,impact,for:key)
@@ -632,13 +647,13 @@ struct PointReplay {
       guard continuous(previous,sample,for:key) else { break }
       previous = sample
       let frame = frames[sample][keyPath:key]
-      let handle = frame[.grip]-frame[.head]
-      let shaft = frame[.strings]-frame[.grip]
+      let handle = frame[palm]-frame[.head]
+      let shaft = frame[.strings]-frame[palm]
       let along = min(1,max(0,-simd_dot(handle,shaft)/max(0.001,simd_length_squared(shaft))))
       let nearest = handle+shaft*along
       let gap = simd_length(nearest)
       let risk = follow ? 1-ramp(gap,0.14,0.235) : 1-ramp(gap,0.17,0.36)
-      let margin = sideStep ? 0.30-sign*nearest.x : (follow ? 0.245 : 0.32)+sign*nearest.z
+      let margin = sideStep ? 0.30-lateral*nearest.x : (follow ? 0.245 : 0.32)+sign*nearest.z
       amount = max(amount,min(0.40,max(0,margin))*risk)
     }
     if latePickup {
@@ -646,12 +661,12 @@ struct PointReplay {
       // both recorded ends are clear. Carry a late takeback around the
       // hitting shoulder when it began behind the head.
       let start = frames[impact-22][keyPath:key]
-      let behind = sign*(start[.grip].z-start[.head].z)
+      let behind = sign*(start[palm].z-start[.head].z)
       amount = max(amount,0.24*ramp(behind,0.02,0.21))
     }
     if sideStep && smash {
       let late = continuous(impact-16,impact,for:key) && !frames[impact-16][keyPath:key].saraSmash
-      let crowded = 1-ramp(sign*(stroke[.strings].x-stroke[.head].x),0.10,0.39)
+      let crowded = 1-ramp(lateral*(stroke[.strings].x-stroke[.head].x),0.10,0.39)
       amount = max(amount,0.23*crowded*(late ? 1 : 0.42))
     }
     // For a high backhand already behind the head, a straight lift
@@ -659,33 +674,47 @@ struct PointReplay {
     // Go around the outside of the temple before reaching back.
     var around: Float = 0
     if lead && !smash {
-      let relative = stroke[.grip]-stroke[.head]
+      let relative = stroke[palm]-stroke[.head]
       let high = ramp(relative.y,-0.24,-0.04)
       let back = ramp(sign*relative.z,0.025,0.16)
-      around = high*back*ramp(-sign*relative.x,0.08,0.23)
+      around = high*back*ramp(-lateral*relative.x,0.08,0.23)
     }
     guard amount > 0 || around > 0 else { return }
     let weight = follow ? ramp(phase,0,0.09)*(1-ramp(phase,0.115,0.25))
       : sideStep ? ramp(phase,0,0.089)*(1-ramp(phase,0.205,0.365))
       : ramp(phase,0,0.135)*(1-ramp(phase,0.265,Self.netRelease))
-    var shift = (sideStep ? CourtPoint3D(sign,0,0) : CourtPoint3D(0,0,-sign))*(weight*amount)
+    var shift = (sideStep ? CourtPoint3D(lateral,0,0) : CourtPoint3D(0,0,-sign))*(weight*amount)
     if around > 0 {
-      shift.x -= sign*0.35*around*ramp(phase,0,0.145)*(1-ramp(phase,0.17,0.34))
+      shift.x -= lateral*0.35*around*ramp(phase,0,0.145)*(1-ramp(phase,0.17,0.34))
       shift.z -= sign*0.22*around*ramp(phase,0.087,0.19)*(1-ramp(phase,0.22,0.35))
     }
-    let shoulder = pose[.rightShoulder]
+    let shoulder = pose[socket]
     let ray = hand+shift-shoulder
     let length = simd_length(ray)
     let limit = max(0.61,simd_distance(hand,shoulder))
     let ease = max(0,1-abs(length-limit)/0.056)
     let room = min(1,simd_length(shift)/0.065)
     let reach = min(length,limit)-0.014*ease*ease*room*room*(3-2*room)
-    let delta = shoulder+ray*(reach/max(0.001,length))-hand
-    pose[.grip] += delta
-    pose[.rightElbow] += delta*0.5
+    var delta = shoulder+ray*(reach/max(0.001,length))-hand
+    if lead && !smash && !sideStep && phase < 0.12 {
+      // On a high block, pushing the shaft clear of the face can spend
+      // the whole forward stroke before impact. Keep a short punch in
+      // reserve where the hoop already has room to pass the cheek.
+      let shaft = pose[.strings]-hand
+      let headToGrip = hand+delta-pose[.head]
+      let along = min(1,max(0,-simd_dot(headToGrip,shaft)/max(0.001,simd_length_squared(shaft))))
+      let gap = simd_length(headToGrip+shaft*along)
+      let available = min(0.035,max(0,gap-0.18))
+      let travel = (pose[.strings].z+delta.z-stroke[.strings].z)*sign
+      let reserve = max(0,0.90*phase-travel)
+      let envelope = ramp(phase,0,0.04)*(1-ramp(phase,0.065,0.12))
+      delta.z += sign*min(available,reserve)*envelope
+    }
+    pose[palm] += delta
+    pose[stroke.racketElbow] += delta*0.5
     pose[.strings] += delta
     pose[.racketEdge] += delta
-    if stroke.supportGrip > 0.5 { pose[.leftHand] += delta }
+    if stroke.supportGrip > 0.5 { pose[support] += delta }
   }
 
   // A running volley can land between two gait plants. In that case
@@ -913,7 +942,7 @@ struct PointReplay {
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())
         contactDistance = min(contactDistance,abs(index-impact))
-        if models[side] == .sara, abs(index-impact) < 120, frames.indices.contains(impact) {
+        if models[side].isWoman, abs(index-impact) < 120, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
           if strike.saraVolley || strike.saraSmash {
             // The shoes finish recovering after the racket. Keep each
@@ -929,7 +958,7 @@ struct PointReplay {
         // Carry a difficult groundstroke over the loaded leg in advance.
         // Waiting for the grip to reach full extension in the fitted rig
         // concentrates the entire weight shift into the last few frames.
-        if models[side] == .sara, abs(index-impact) < 23, frames.indices.contains(impact) {
+        if models[side].isWoman, abs(index-impact) < 23, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
           let uninterrupted = continuous(index,impact,for:key)
           if uninterrupted {
@@ -941,7 +970,7 @@ struct PointReplay {
           let pickup = strike.saraTouch || (hit.blocked && !hit.serve && strike.diveWeight == 0 && strike.floorBrace == 0)
           if uninterrupted && (fittedStroke || strike.saraSmash || strike.saraVolley || pickup) {
             let trunk = (strike[.rightShoulder]+strike[.leftShoulder]-strike[.rightHip]-strike[.leftHip])*0.5
-            let wrist = strike[.grip]-strike[.rightShoulder]
+            let wrist = strike[strike.racketHand]-strike[strike.racketShoulder]
             let reach = wrist+CourtPoint3D(0.40*trunk.x,0.13,0.40*trunk.z)
             let span = simd_length(reach)
             let u = min(1,max(0,Float(abs(index-impact)-3)/20))
@@ -988,7 +1017,7 @@ struct PointReplay {
       if let nearest {
         guard let swing = swingPose(at:index,impact:nearest.impact,anchor:nearest.anchor,for:key) else { return center }
         var adjusted = swing
-        if models[side] == .sara && !nearest.blocked {
+        if models[side].isWoman && !nearest.blocked {
           carryThroughContact(&adjusted,at:index,impact:nearest.impact,anchor:nearest.anchor,for:key)
         }
         pose = adjusted
@@ -1003,7 +1032,7 @@ struct PointReplay {
       var result = center
       result.reachTransfer = transfer
       result.saraGroundstroke = fittedStroke
-      if models[side] == .sara, let nearest, index < nearest.impact, nearest.impact-index < 7 {
+      if models[side].isWoman, let nearest, index < nearest.impact, nearest.impact-index < 7 {
         // A defensive switch can drop the raised heel in a single tick.
         // Ease the pitch into the recorded strike before refitting the knee.
         let hit = frames[nearest.impact][keyPath:key]
@@ -1019,7 +1048,7 @@ struct PointReplay {
       for joint in BodyJoint.allCases { result[joint] = pose[joint] }
       if overheadArc != .zero {
         let hand = result.racketHand
-        let shoulder = result[result.leftHanded ? .leftShoulder : .rightShoulder]
+        let shoulder = result[result.racketShoulder]
         let reach = result[hand]+overheadArc-shoulder
         let shift = shoulder+reach*min(1,0.66/max(0.001,simd_length(reach)))-result[hand]
         result[hand] += shift
@@ -1037,20 +1066,21 @@ struct PointReplay {
         // Settle the last step and keep it low through the release.
         if netStroke.smash, abs(netStroke.time) < 0.13 {
           let hit = frames[netStroke.impact][keyPath:key]
+          let shoe: BodyJoint = hit.leftHanded ? .leftShoe : .rightShoe
           let level = 0.06+0.14*sin(result.heelPitch)
-          let rise = max(0,result[.rightShoe].y-level)
+          let rise = max(0,result[shoe].y-level)
           let t = abs(netStroke.time)/0.13
           let roll = 4*t*(1-t)
           let low = min(1,max(0,(2.22-hit[.strings].y)/0.075))
-          let grounded = min(1,max(0,(0.085+0.14*sin(hit.heelPitch)-hit[.rightShoe].y)/0.015))
+          let grounded = min(1,max(0,(0.085+0.14*sin(hit.heelPitch)-hit[shoe].y)/0.015))
           let pressure: Float = netStroke.time < 0 ? 0.26 : 0.72
-          result[.rightShoe].y -= rise*roll*roll*low*grounded*pressure
+          result[shoe].y -= rise*roll*roll*low*grounded*pressure
         }
         if !netStroke.smash {
           settleVolley(&result,impact:netStroke.impact,time:netStroke.time,key:key)
         }
       }
-      if models[side] == .sara, contactDistance > 7, center.serviceArmWeight == 0,
+      if models[side].isWoman, contactDistance > 7, center.serviceArmWeight == 0,
          center.floorBrace == 0, center.relaxedFreeArm == 0,
          continuous(index-1,index+1,for:key) {
         // A lone recorded touch while crossing the throat is not a hold.
@@ -1062,7 +1092,7 @@ struct PointReplay {
       // A wide two-handed save can land before the racket curve reaches
       // contact. Follow the recorded descent between the two joins so the
       // swing cannot lift both shoes off the court a second time.
-      if models[side] == .sara, let nearest, index < nearest.impact, center.plantedFoot == nil {
+      if models[side].isWoman, let nearest, index < nearest.impact, center.plantedFoot == nil {
         let strike = frames[nearest.impact][keyPath:key]
         let edge = min(nearest.impact-index,index-nearest.anchor)
         let u = min(1,Float(edge)/4)
@@ -1081,13 +1111,13 @@ struct PointReplay {
         result[shoe] = center[shoe]
       }
       clearCrossover(&result,at:index,contactDistance:contactDistance,netStep:netStep,for:key)
-      let reaching = models[side] == .sara && nearest.map { $0.blocked && index < $0.impact } == true
+      let reaching = models[side].isWoman && nearest.map { $0.blocked && index < $0.impact } == true
       fitFootwork(&result,at:index,for:key,reaching:reaching)
       return result
     }
     func stepped(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
       var pose = filtered(side,key,at:index)
-      guard models[side] == .sara, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
+      guard models[side].isWoman, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
       var weight: Float = 0
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())

@@ -385,10 +385,10 @@ enum CourtWalk {
   }
 
   static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
-                   carryingLeft: Bool = false, sara: Bool = false, turningOut: Bool = false,
+                   carryingLeft: Bool = false, womenStride: Bool = false, turningOut: Bool = false,
                    footprintOffset: (Int,Float) -> CourtPoint3D = { _,_ in .zero },
                    headingAt: (Float) -> Float) -> AthletePose {
-    let nominalStride = strideLength*(sara ? 0.936 : side == 0 ? 1 : 0.96)
+    let nominalStride = strideLength*(womenStride ? 0.936 : side == 0 ? 1 : 0.96)
     // Footprints draw closer as the player starts and stops. In the middle
     // of the path the stride clock advances metre for metre with the hips.
     let ramp = min(nominalStride,total/2)
@@ -404,15 +404,15 @@ enum CourtWalk {
     else if distance > total-ramp/2 { clock = path-sqrt(2*ramp*max(0,total-distance)) }
     else { clock = distance+ramp/2 }
     let stride = path > 0 ? 2*path/max(1,(2*path/nominalStride).rounded(.up)) : nominalStride
-    let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/(sara ? 0.58 : 0.36)))
+    let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/(womenStride ? 0.58 : 0.36)))
     // Keep the captured cadence. Land the next heel closer under the body
     // so the leading knee can take weight without pulling the torso down.
-    let lead: Float = sara ? 0.210 : 0.18
-    let toeOff: Float = sara ? 0.574 : 83.0/130
+    let lead: Float = womenStride ? 0.210 : 0.18
+    let toeOff: Float = womenStride ? 0.574 : 83.0/130
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
-      sara ? walkingSample(track,phase:phase) : sample(track,phase:phase)
+      womenStride ? walkingSample(track,phase:phase) : sample(track,phase:phase)
     }
     let turn = cyclic(WalkingCapture.turn,phase:phase)
     let tilt = cyclic(WalkingCapture.tilt,phase:phase)
@@ -421,7 +421,7 @@ enum CourtWalk {
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
     var weightShift = CourtPoint3D(pelvis.x,0.18*pelvis.y-0.012,pelvis.z)
-    if sara {
+    if womenStride {
       // Weight passes over the standing leg before the opposite heel
       // lands. Leave the footprints fixed through the gather and turn.
       let support = cos(2*Float.pi*(phase-0.31))
@@ -432,7 +432,7 @@ enum CourtWalk {
     let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
     let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
       * simd_quatf(angle:tilt.x*effort,axis:[0,0,1])
-    let counter = sara ? -0.040*sin(2*Float.pi*(phase-0.12)) : 0
+    let counter = womenStride ? -0.040*sin(2*Float.pi*(phase-0.12)) : 0
     let chest = simd_quatf(angle:(turn.y-0.019+counter)*effort,axis:[0,1,0])
       * simd_quatf(angle:tilt.y*effort,axis:[0,0,1])
     let shoulders = center + CourtPoint3D(-pelvis.x*0.45*effort,0.49,-0.027*effort)
@@ -464,14 +464,14 @@ enum CourtWalk {
       }
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = footHeading(mark)
-        let lane: Float = sara ? 0.102-0.031*Float(StrokeAnimation.ease(Double(min(mark,total-mark))/0.63)) : 0.088
+        let lane: Float = womenStride ? 0.102-0.031*Float(StrokeAnimation.ease(Double(min(mark,total-mark))/0.63)) : 0.088
         return forward*(mark-distance)+[sign*lane*cos(heading),0,-sign*lane*sin(heading)]+footprintOffset(i,mark)
       }
       let back = footprint(from), front = footprint(to)
       // The captured toe advances in small bursts near the heel strike.
       // Give the sole one continuous path with level speed at mid-swing
       // and zero speed at each fixed footprint.
-      let progress = sara ? swing*swing*(3-2*swing) : flight.x
+      let progress = womenStride ? swing*swing*(3-2*swing) : flight.x
       var foot = back+(front-back)*progress
       let arc = max(0,sin(.pi*swing))
       if turningOut {
@@ -488,7 +488,7 @@ enum CourtWalk {
       let transfer = max(0,min(1,(footPhase-0.27)/0.45))
       let roll = sin(.pi*transfer)
       let pitch: Float
-      if sara {
+      if womenStride {
         // Unload the heel before toe-off. Let it lead the next landing,
         // keeping the foot level during the loaded part of the stance.
         func ease(_ start: Float, _ end: Float) -> Float {
@@ -501,7 +501,7 @@ enum CourtWalk {
         pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
       }
       p.footRoll[i] = pitch
-      let clearance = sara ? (0.034+0.030*(1-swing))*arc*arc*step
+      let clearance = womenStride ? (0.034+0.030*(1-swing))*arc*arc*step
         : (flight.y+0.007*sin(.pi*swing))*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
@@ -511,7 +511,7 @@ enum CourtWalk {
       func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
         var measured = cyclic(track,phase:footPhase)
         if right { measured.x = -measured.x }
-        let amplitude: Float = sara ? (carry ? 0.50 : 0.78) : (carry ? 0.66 : 1)
+        let amplitude: Float = womenStride ? (carry ? 0.50 : 0.78) : (carry ? 0.66 : 1)
         return simd_normalize(rest+(measured-rest)*(effort*amplitude))
       }
       let upper = armRay(WalkingCapture.upperArm,rest:[sign*0.17,-0.98,0.06])
@@ -681,7 +681,7 @@ struct MatchHandshake {
     let root = start + delta*u + CourtPoint3D(depart,0,0)
     let facing: Float = side == 0 ? 0 : .pi
     let heading = distance > 0.01 ? atan2(-sign*delta.x,-sign*delta.z) : 0
-    let sara = models?[side] == .sara
+    let isWoman = models?[side].isWoman == true
     let leaving = depart > 0
     let path = leaving ? Float.pi / -2 : facing+heading
     let length = leaving ? Self.exitDistance : distance
@@ -689,12 +689,12 @@ struct MatchHandshake {
     // Land slightly split at the net. Reuse the same world-space marks when
     // turning toward the chair so the supporting shoe stays on the ground.
     func stagger(_ foot: Int, _ mark: Float) -> CourtPoint3D {
-      let weight = leaving ? 1-StrokeAnimation.ease(Double(mark)/(sara ? 0.15 : 0.8))
+      let weight = leaving ? 1-StrokeAnimation.ease(Double(mark)/(isWoman ? 0.15 : 0.8))
         : StrokeAnimation.ease(Double(mark-distance+0.8)/0.8)
       return [0,0,sign*(foot == 1 ? -0.105 : 0.07)*Float(weight)]
     }
     var body = CourtWalk.pose(distance:travelled,total:length,travelYaw:path,side:side,at:root,
-                              carryingLeft:true,sara:sara,turningOut:sara && leaving,footprintOffset:stagger) { mark in
+                              carryingLeft:true,womenStride:isWoman,turningOut:isWoman && leaving,footprintOffset:stagger) { mark in
       if leaving {
         return facing-sign*(.pi/2)*Float(StrokeAnimation.ease(Double(mark)/0.66))
       }
@@ -716,7 +716,7 @@ struct MatchHandshake {
       let arm = LimbGeometry(upper:0.34,lower:0.34)
       let pole = across*0.43-simd_cross([0,1,0],across)
       let clasp = arm.hinge(from:body[.rightShoulder],to:body[.grip],guide:body[.rightShoulder]+pole,fallback:pole)
-      if sara {
+      if isWoman {
         // Walk and clasp use different arm lengths. Ease the bend guide
         // in before the palms meet, and back out on release. A hard switch
         // here moves the retargeted wrist even at a nearly zero reach.
@@ -750,7 +750,7 @@ struct MatchHandshake {
     let gazeToPartner = atan2(simd_dot(toOther,acrossBody),simd_dot(toOther,forward))
     // Once she looks toward the chair, let the torso catch up to her
     // gaze without reacquiring the opponent behind her on the exit.
-    let attention = sara ? 1-Float(StrokeAnimation.ease((turnTime+0.66)/0.57)) : 1
+    let attention = isWoman ? 1-Float(StrokeAnimation.ease((turnTime+0.66)/0.57)) : 1
     body.gaze.x += max(-0.66,min(0.66,gazeToPartner))*lookUp*attention+0.28*hello+sign*0.73*glance
     body.gaze.y = 0.025*hello
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
@@ -768,7 +768,7 @@ struct MatchHandshake {
       body.gaze.y -= 0.26*nod
       body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
-      if sara && speaking {
+      if isWoman && speaking {
         // Vary opening and rounding through the phrase, with soft closures.
         let beat = Float(lineTime)
         let syllable = sin(beat*10.3+0.42*sin(beat*4.2))
@@ -778,7 +778,7 @@ struct MatchHandshake {
       }
       body[.head] += [0,-0.012*nod,-sign*0.010*nod]
     }
-    if sara {
+    if isWoman {
       // Her reaction continues through the walk. Notice the other player
       // before the reach, then follow the turn with the eyes first.
       let meeting = Float(StrokeAnimation.ease((t+1.26)/1.05))

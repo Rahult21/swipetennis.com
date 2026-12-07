@@ -1149,6 +1149,35 @@ extension PointReplayTests {
     }
   }
 
+  func testWomensFittedReplayAndVictoryRespectRacketSide() throws {
+    for model in AthleteModel.allCases where model.isWoman {
+      let clip = fittedReplay([model,.raul],surface:.grass,seed:30823,through:3,plan:.shortAngles)
+      let hits = clip.strikes.filter { $0.hitter == 0 }
+      XCTAssertFalse(hits.isEmpty,model.rawValue)
+      for hit in hits {
+        let pose = try XCTUnwrap(clip.frame(at:hit.time)).near
+        XCTAssertTrue(pose.fittedMatch,model.rawValue)
+        XCTAssertEqual(pose.leftHanded,model.leftHanded)
+        XCTAssertLessThan(simd_distance(pose[.strings],hit.point),0.0001)
+        for hz in [30,48,60,80,120,240] {
+          for delta in [-1.0,1.0] {
+            let t = hit.time+delta/Double(hz)
+            guard t >= 0, t <= clip.duration else { continue }
+            let sample = try XCTUnwrap(clip.frame(at:t)).near
+            XCTAssertEqual(simd_distance(sample[.strings],sample[sample.racketHand]),0.49,accuracy:0.0001)
+          }
+        }
+      }
+      let walk = try XCTUnwrap(WinnerWalk(shot:clip,winner:0,celebration:.matchWin))
+      let start = walk.sample(at:0,leftHanded:model.leftHanded).pose
+      let high = walk.sample(at:0.94,leftHanded:model.leftHanded).pose
+      XCTAssertEqual(high[.leftShoe],start[.leftShoe])
+      XCTAssertEqual(high[.rightShoe],start[.rightShoe])
+      XCTAssertGreaterThan(high[high.racketHand].y,high[model.leftHanded ? .leftShoulder : .rightShoulder].y+0.25)
+      XCTAssertNotNil(walk.victoryCamera(aspect:0.46))
+    }
+  }
+
   func testSaraVictoryLoadsBeforeTheAsymmetricRaiseAndKeepsBothSolesDown() throws {
     let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10057,through:12)
     let walk = try XCTUnwrap(WinnerWalk(shot:clip,winner:0,celebration:.matchWin))

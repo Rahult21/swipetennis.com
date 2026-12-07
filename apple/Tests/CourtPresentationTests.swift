@@ -3,7 +3,44 @@ import simd
 @testable import TennisCore
 
 final class CourtPresentationTests: XCTestCase {
-  func testLobbyTapKeepsTheElbowBehindTheWaistAndBelowTheWrist() {
+  func testWomensHandshakeKeepsTheClaspContinuousAndLeavesMensWalkUnchanged() {
+    let starts = [Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)]
+    for side in 0...1 {
+      func scene(_ models: [AthleteModel]?) -> MatchHandshake {
+        MatchHandshake(afterFinalPointAt:starts,ball:.zero,venue:.harbor,startTime:0,
+          firstSpeaker:0,models:models)
+      }
+      let original = scene(nil)
+      for model in AthleteModel.allCases {
+        let walk = scene(AthleteModel.roster(localSide:side,selected:model))
+        func pose(_ scene: MatchHandshake, _ time: Double) -> AthletePose {
+          let frame = scene.frame(at:time)
+          return side == 0 ? frame.near : frame.far
+        }
+        if model.isWoman {
+          let onset = walk.arrival-(side == 0 ? 0.62 : 0.50)
+          for time in [onset,walk.arrival+1.62] {
+            let before = pose(walk,time-0.002), after = pose(walk,time+0.002)
+            XCTAssertLessThan(simd_distance(before[.rightElbow],after[.rightElbow]),0.020,model.rawValue)
+          }
+          let clasp = walk.frame(at:walk.arrival+0.55)
+          XCTAssertLessThan(simd_distance(clasp.near[.grip],clasp.far[.grip]),0.0001,model.rawValue)
+          XCTAssertNotNil(pose(walk,1).eyeTarget,model.rawValue)
+          XCTAssertLessThan(abs(pose(walk,walk.duration-0.5).gaze.x),0.1,model.rawValue)
+        } else {
+          for time in [1,walk.arrival+0.55,walk.duration-0.5] {
+            let current = pose(walk,time), legacy = pose(original,time)
+            for joint in BodyJoint.allCases {
+              XCTAssertEqual(current[joint],legacy[joint],model.rawValue)
+            }
+            XCTAssertEqual(current.gaze,legacy.gaze,model.rawValue)
+          }
+        }
+      }
+    }
+  }
+
+  func testLobbyTapKeepsTheElbowTuckedAndWristSlightlyLower() {
     // Cover the inside clearance, ground bounce, outside lift and catch
     // across a range of fitted limb lengths. The grip is still unmirrored.
     for scale: Float in [0.90, 1, 1.12] {
@@ -18,8 +55,9 @@ final class CourtPresentationTests: XCTestCase {
           XCTAssertEqual(simd_distance(shoulder,elbow),arm.upper,accuracy:0.00001)
           XCTAssertEqual(simd_distance(elbow,wrist),arm.lower,accuracy:0.00001)
           XCTAssertGreaterThan(elbow.z,shoulder.z+0.04)
-          XCTAssertLessThan(abs(elbow.x-shoulder.x),0.06)
-          XCTAssertGreaterThan(wrist.y,elbow.y)
+          XCTAssertLessThan(abs(elbow.x-shoulder.x),0.075)
+          XCTAssertLessThan(wrist.y,elbow.y-0.009)
+          XCTAssertGreaterThan(wrist.y,elbow.y-0.065)
           XCTAssertLessThan(wrist.z,elbow.z-0.15)
           XCTAssertGreaterThan(wrist.y,lastHeight)
           lastHeight = wrist.y

@@ -472,10 +472,13 @@ struct MatchdayPlayer: UIViewRepresentable {
     override func layoutSubviews() {
       super.layoutSubviews()
       guard !bounds.isEmpty else { return }
-      let target = CourtPoint3D(0,0.92,0)
+      let leftTap = move == .racketTaps && model.isWoman && model.leftHanded
+      let target = CourtPoint3D(leftTap ? -0.095 : 0,0.92,0)
       let aspect = Float(bounds.width/bounds.height)
       let distance = max(3.98,1.80/max(0.1,aspect))
-      camera.look(at:target,from:target+[sin(0.10)*distance,0.30,-cos(0.10)*distance],relativeTo:nil)
+      // Mirror the viewing angle with the tap so the outside rim stays in frame.
+      let yaw: Float = leftTap ? -0.10 : 0.10
+      camera.look(at:target,from:target+[sin(yaw)*distance,0.30,-cos(yaw)*distance],relativeTo:nil)
     }
 
     func animate(_ moving: Bool) {
@@ -589,6 +592,12 @@ struct MatchdayPlayer: UIViewRepresentable {
       // Read the lane before weight transfer or handedness changes the grip.
       if move == .racketTaps && model.isWoman {
         pose.lobbyTap = LobbyTapArm(grip:pose[.grip])
+        // Present the hoop outside the wrist so the shaft crosses the
+        // knuckles. Rotate the rim with it to preserve the bounce normal.
+        let open = simd_quatf(angle:-0.65,axis:[0,1,0])
+        let grip = pose[.grip]
+        pose[.strings] = grip+open.act(pose[.strings]-grip)
+        pose[.racketEdge] = grip+open.act(pose[.racketEdge]-grip)
       }
       LobbyPose.stageStance(&pose,model:model,move:move,time:clip)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }

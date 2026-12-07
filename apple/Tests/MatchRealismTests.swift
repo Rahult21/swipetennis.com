@@ -432,7 +432,7 @@ final class MatchRealismTests: XCTestCase {
     func sample(_ tick: Int) -> AthletePose {
       let distance = 1+Float(tick)*Float(CourtWalk.cruisingSpeed)/120
       return CourtWalk.pose(distance:distance,total:9,travelYaw:0,side:0,
-        at:[0,0,-distance],carryingLeft:true,sara:true) { _ in 0 }
+        at:[0,0,-distance],carryingLeft:true,womenStride:true) { _ in 0 }
     }
     var a = sample(0), b = sample(1)
     var head: Float = 0, hands: Float = 0, roll: Float = 0
