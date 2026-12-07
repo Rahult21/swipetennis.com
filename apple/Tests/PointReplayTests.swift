@@ -1149,6 +1149,46 @@ extension PointReplayTests {
     }
   }
 
+  func testReversingUnderALobKeepsTheStrokeContinuous() throws {
+    for (model,seed,point,plan) in [(AthleteModel.faye,21602,9,RallyPlan.approach),
+                                     (.sylvie,30103,5,.shortAngles)] {
+      let clip = fittedReplay([model,.raul],surface:.clay,seed:seed,through:point,plan:plan)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(3).first)
+      XCTAssertEqual(hit.hitter,0)
+      let index = Int((hit.time/tick).rounded())
+      XCTAssertLessThan(simd_distance(clip.frames[index].near[.strings],hit.point),0.0001)
+      for i in (index-10)...(index+4) {
+        let a = clip.frames[i-1].near, b = clip.frames[i].near
+        for joint: BodyJoint in [.grip,.leftHand,.rightElbow,.leftElbow] {
+          XCTAssertLessThan(simd_distance(a[joint],b[joint]),0.18,
+            "\(model.rawValue) \(joint) at \(i-index)")
+        }
+      }
+    }
+  }
+
+  func testRunningSliceMeetsTheServeWithoutReversingTheWrist() throws {
+    for model in [AthleteModel.mara,.tessa,.bea,.sara] {
+      let clip = fittedReplay([model,.raul],surface:.hard,seed:20793,through:5,plan:.approach)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst().first)
+      let index = Int((hit.time/tick).rounded())
+      let contact = clip.frames[index].near
+      XCTAssertTrue(contact.saraTouch)
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      // The returner steps inside the service trajectory. The racket
+      // should arrive at the meeting point without reaching past it.
+      let previous = clip.frames[index-1].near
+      XCTAssertLessThan(simd_distance(previous[.strings],hit.point),0.09,model.rawValue)
+      for i in (index-12)...index {
+        let a = clip.frames[i-1].near, b = clip.frames[i].near
+        for joint: BodyJoint in [.leftElbow,.rightElbow,b.racketHand] {
+          XCTAssertLessThan(simd_distance(a[joint],b[joint]),0.18,
+            "\(model.rawValue) \(joint) at \(i-index)")
+        }
+      }
+    }
+  }
+
   func testWomenPrepareTheWideClayReturnBeforeTheLastStride() throws {
     for model in AthleteModel.allCases where model.isWoman {
       let clip = fittedReplay([model,.raul],surface:.clay,seed:20053,through:1,plan:.approach)

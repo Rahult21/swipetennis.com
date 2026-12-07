@@ -799,22 +799,22 @@ import UIKit
     // under the hem while the opposite hip bears the weight. Let the
     // fabric bridge both contours without changing her stance.
     let saraPortrait = fittedPortrait && saraSkort
-    let playingSara = saraSkort && (matchMotion || walkingSara)
+    let activeDrape = (matchMotion && (fittedSkort || saraSkort)) || walkingSara
     let bindHipHeight = hipMid.y/modelScale
     let thighAxes = thighs.map { $0.line*sqrt($0.inverseLengthSquared) }
     // Introduce clearance above the raised thigh before the leg reaches
     // horizontal. Keep the original drape on a quiet or planted stance.
     let highKnee = max(simd_dot(thighAxes[0],up),simd_dot(thighAxes[1],up))
-    let kneeRise = playingSara ? min(1,max(0,(highKnee+0.82)/0.42)) : 0
+    let kneeRise = activeDrape ? min(1,max(0,(highKnee+0.82)/0.42)) : 0
     let rise = kneeRise*kneeRise*(3-2*kneeRise)
-    // As Sara's legs separate, draw in the free pleats before the clearance pass.
+    // As the legs separate, draw in the free pleats before the clearance pass.
     let separation = simd_length(thighAxes[0]-thighAxes[1])
-    let hemTuck = saraSkort ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
+    let hemTuck = (saraSkort || activeDrape) ? modelScale*0.016*min(1,max(0,(separation-0.20)/0.65)) : 0
     for course in courses {
       let q = course.release
       // Let the hem hang between the thighs in a split stance. Following
       // the entire leg swing lifts the side seams into rigid wings.
-      let carry = q*(playingSara ? 0.53-0.085*rise : 0.70)
+      let carry = q*(activeDrape ? 0.53-0.085*rise : 0.70)
       let l = simd_slerp(hips,left.swing,carry), r = simd_slerp(hips,right.swing,carry)
       let turn = simd_quatf(angle:twist*q*0.36,axis:up)
       var fitted: [(index:Int,point:SIMD3<Float>,outward:SIMD3<Float>,rotation:simd_quatf,offset:Float)] = []
@@ -848,7 +848,7 @@ import UIKit
           let facesPanel = max(0,simd_dot(axis,radial))
           lift = max(lift,1.85*flex*facesPanel*ease)
         }
-        if playingSara { lift *= 0.76-0.13*rise }
+        if activeDrape { lift *= 0.76-0.13*rise }
         at -= radial*(hemTuck*ease)
         let outward = simd_normalize(radial+up*lift)
         let sideSeam = abs(panel.outward.x)
@@ -903,7 +903,7 @@ import UIKit
               let height = 1-abs(simd_dot(delta,heightAxis))/span
               let near = 1-abs(simd_dot(delta,tangent))/width
               if height > 0, near > 0 {
-                let response: Float = saraPortrait ? 1.47 : fittedPortrait ? 1.25 : playingSara ? 1.65-0.045*rise : 2.4
+                let response: Float = saraPortrait ? 1.47 : fittedPortrait ? 1.25 : activeDrape ? 1.65-0.045*rise : 2.4
                 let over = (simd_dot(delta,direction)+clearance)*height*near*response
                 correction = max(correction,min(allowance,over))
               }
@@ -920,7 +920,7 @@ import UIKit
         let right = fitted[(i+1)%count].offset
         // Keep clearance over the knee without carrying the full
         // displacement into adjacent loose panels at the front hem.
-        let spread: Float = saraPortrait ? 0.61 : playingSara ? 0.55+rise*(0.065-0.16*q*q) : 0.36
+        let spread: Float = saraPortrait ? 0.61 : activeDrape ? 0.55+rise*(0.065-0.16*q*q) : 0.36
         var at = guide.point+guide.outward*max(guide.offset,max(left,right)*spread)
         if saraPortrait {
           let hem = min(1,max(0,(q-0.42)/0.50))

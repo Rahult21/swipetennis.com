@@ -911,7 +911,12 @@ struct PointReplay {
       let lane = max(0,0.23-spacing)*weight
         + max(0,0.16-spacing)*0.12*weight
       let settle = min(1,max(0,(Float(contactDistance)-5)/14))
-      let lift = max(0,0.12+0.035*netStep-abs(gap.y))*weight*(1-netStep*(1-settle))
+      // The wide return follows the recorded shoe heights. Keep the
+      // passing lane, but only add lift if the support foot is down.
+      let support = foot == .rightShoe ? BodyJoint.leftShoe : .rightShoe
+      let height = pose[support].y-0.06-0.14*sin(pose.heelPitch)
+      let grounded: Float = pose.wideServePickup ? min(1,max(0,(0.024-height)/0.024)) : 1
+      let lift = max(0,0.12+0.035*netStep-abs(gap.y))*weight*(1-netStep*(1-settle))*grounded
       let forward = (gap.z < 0) == (foot == .rightShoe)
       var offset = CourtPoint3D(0,lift,forward ? -lane : lane)
       if net {
