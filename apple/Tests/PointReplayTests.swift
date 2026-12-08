@@ -682,6 +682,36 @@ extension PointReplayTests {
     return clip
   }
 
+  func testSaraCarriesTheArmsAndKneesThroughTheReturnToReady() throws {
+    // These events are after impact, when the grip returns to the running
+    // pose, the leading knee takes weight, or the free hand braces a dive.
+    let cases: [(CourtSurface,Int,Int,Int,Int,BodyJoint)] = [
+      (.hard,21394,1,9,35,.leftHand), (.clay,21394,1,11,69,.grip),
+      (.clay,20712,4,3,15,.grip), (.grass,21438,9,3,20,.leftHip)
+    ]
+    for (surface,seed,point,index,offset,joint) in cases {
+      let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point,plan:.approach)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(hit.hitter,0)
+      let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      let i = Int((hit.time/tick).rounded())+offset
+      guard clip.frames.indices.contains(i-3), clip.frames.indices.contains(i+3) else {
+        return XCTFail("Missing recovery frames for seed \(seed)")
+      }
+      for j in (i-2)...(i+2) {
+        let a = clip.frames[j-1].near[joint], b = clip.frames[j].near[joint], c = clip.frames[j+1].near[joint]
+        // Bound the change in displacement at 120 Hz, including direction.
+        XCTAssertLessThan(simd_distance(b-a,c-b),0.065,"\(seed) \(joint) at \(j-i+offset)")
+      }
+      if contact.diveWeight > 0 {
+        let loaded = try XCTUnwrap(clip.frames.dropFirst(i).first { $0.near.floorBrace > 0.99 }).near
+        XCTAssertEqual(loaded[.leftHand].y,0.046,accuracy:0.005)
+        XCTAssertLessThan(loaded.supportGrip,0.05)
+      }
+    }
+  }
+
   func testSaraDrivesThroughLateReturnsWithoutStretchingTheHittingArm() throws {
     for (surface,seed,point,index) in [(CourtSurface.hard,10019,9,1),(.grass,10089,5,13),(.clay,10097,3,4)] {
       let clip = fittedReplay([.sara,.raul],surface:surface,seed:seed,through:point)
@@ -901,6 +931,32 @@ extension PointReplayTests {
       }
     }
     XCTAssertLessThan(simd_distance(clip.frames[index].near[.strings],hit.point),0.0001)
+  }
+
+  func testDiagonalBackhandChaseSetsBothHandsBeforeLiveContact() throws {
+    // Sara meets this rebound well before she reaches the receive mark.
+    // Inspect the original live ticks, as replay eases a last-tick regrip.
+    let clip = fittedReplay([.sara,.raul],surface:.hard,seed:10046,through:3)
+    for (index,side) in [(2,0),(3,1)] {
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(hit.hitter,side)
+      let i = Int((hit.time/tick).rounded())
+      let key: KeyPath<RallyFrame,AthletePose> = side == 0 ? \.near : \.far
+      guard clip.frames.indices.contains(i-13), clip.frames.indices.contains(i) else {
+        return XCTFail("Missing approach to strike \(index)")
+      }
+      for j in (i-12)...i {
+        let p = clip.frames[j][keyPath:key], prev = clip.frames[j-1][keyPath:key]
+        XCTAssertGreaterThan(p.supportGrip,0.90)
+        XCTAssertEqual(simd_distance(p[.leftHand],p[.grip]),0.095,accuracy:0.005)
+        for hand: BodyJoint in [.leftHand,.grip] {
+          XCTAssertLessThan(simd_distance(p[hand],prev[hand]),0.14,"\(index) \(hand) at \(j-i)")
+        }
+      }
+      XCTAssertLessThan(simd_distance(clip.frames[i][keyPath:key][.strings],hit.point),0.0001)
+      let contact = try XCTUnwrap(clip.frame(at:hit.time))[keyPath:key]
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+    }
   }
 
   func testSaraLoadsTheFarSideLobBeforeTheLastStride() throws {

@@ -390,6 +390,7 @@ struct AthleteMotion {
   private var hipMomentum = TurnMomentum()
   private var chestMomentum = TurnMomentum()
   private var lastMatchPose: AthletePose?
+  private var netRelease: (impact: Double, duration: Double)?
   private var walkStart: (elapsed: Double, pose: AthletePose)?
 
   var model: AthleteModel = .woman
@@ -474,7 +475,7 @@ struct AthleteMotion {
   private var insideOutWeight: Float = 0
   private var runningBackhandSerial: Int?
   private var runningSmashSerial: Int?
-  private var strokeRead: (serial:Int, compact:Bool)?
+  private var strokeRead: (serial:Int, compact:Bool, compactChase:Bool)?
   private var transitionStart: CourtPoint3D?
   private var transitionTime: Double = 0
 
@@ -488,6 +489,10 @@ struct AthleteMotion {
   private mutating func sampleAnatomical(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool) -> AthletePose {
     let pickup = !reduceMotion && game.demo == nil ? anticipatedPickup(game:game,side:side) : nil
     let raw = sampleMotion(game:game,side:side,hit:hit,dt:dt,reduceMotion:reduceMotion,pickup:pickup)
+    if hit || game.phase != .live || reduceMotion {
+      netRelease = hit && model == .sara && (raw.saraVolley || raw.saraSmash)
+        ? (game.time,swing.recoveryDuration) : nil
+    }
     guard model.usesFittedMatchMotion, !reduceMotion, game.demo == nil, dt > 0, dt <= 0.05,
           game.phase == .live || game.isResolvingPoint || game.servePreparation?.isTossing == true else {
       lastMatchPose = nil
@@ -556,6 +561,14 @@ struct AthleteMotion {
       let age = Float(pass.elapsed)
       let blend = ramp(age,0.15,0.24)*(1-ramp(age,0.35,0.47))*ramp(run,0.9,2.1)
       amount = min(amount,1-blend*exp(-delta*39))
+    }
+    // The next ball can already be in flight when the volley or smash
+    // finishes. Ease both arms across that switch on the hitter's clock,
+    // without holding back the running stride or the next strike.
+    if let release = netRelease {
+      let t = Float(game.time-release.impact-release.duration)
+      let carry = ramp(t,-0.080,-0.025)*(1-ramp(t,0.045,0.125))
+      amount = min(amount,1-carry*(1-raw.contactWeight)*exp(-delta*42))
     }
     if amount < 1 {
       let carried = prior.blended(to:raw,by:amount)
@@ -700,6 +713,19 @@ struct AthleteMotion {
       }
     }
     result.fitMatchLimbs()
+    if model == .sara, raw.diveWeight > 0, let elapsed = swing.timeAfterContact,
+       elapsed > 0.07, elapsed < 0.20 {
+      // Settle only the racket arm as the opposite palm takes the landing.
+      // Keep the original pose in lastMatchPose so the loaded hand, torso
+      // and subsequent swings never inherit the racket's half-tick lag.
+      let t = Float(elapsed)
+      let brace = ramp(t,0.070,0.115)*(1-ramp(t,0.150,0.200))
+      let carried = prior.blended(to:result,by:1-brace*min(0.5,Float(PointReplay.tick)*0.5/delta))
+      let shift = result[.rightShoulder]-carried[.rightShoulder]
+      var landing = result
+      for joint: BodyJoint in [.rightElbow,.grip,.strings,.racketEdge] { landing[joint] = carried[joint]+shift }
+      return landing
+    }
     return result
   }
 
@@ -1063,6 +1089,7 @@ struct AthleteMotion {
     let runningReturn = fitted && style == .groundstroke && player.netEffort == nil
       && game.flight?.serve == false && game.flight?.rallyDive == nil
       && game.contactGuide(side).map { player.destination.distance(to:$0) < PracticeEngine.contactRadius+0.18 } == true
+    var compactChase = false
     let plannedStance = target.flatMap { point -> StrokeStance? in
       if plantedLob {
         // The runner may still be crossing the ball's line on the last step.
@@ -1072,6 +1099,27 @@ struct AthleteMotion {
          let window = BallContactWindow.groundstroke(flight:flight,player:player.destination) {
         let meeting = position(flight.worldBall(at:window.entry))
         let gap = (meeting.x-position(player.destination.world()).x)*sign
+        // A diagonal chase can intercept the rebound a stride short of
+        // the destination. Read the hands at the moving contact, not at
+        // the centre of the receive mark. Keep body balls on their usual
+        // wing unless the ball will clearly be outside the backhand hip.
+        if (model == .sara || model == .raul), abs(gap) <= 0.12,
+           flight.stroke == .groundstroke, !flight.defendedAttack, !game.attacking[1-side],
+           !BallContactWindow.inServiceBox(player.destination,side:side),
+           (point.x-Float(PracticeEngine.width/2))*sign < -0.18,
+           let arrival, arrival <= 0.60, Float(player.velocity.x)*sign < -0.8 {
+          let distance = player.pos.distance(to:player.destination)
+          let travel = game.runningReach(side,toward:player.destination,in:arrival)
+          let remaining = max(0,1-travel/max(0.001,distance))
+          let feetX = player.destination.x+(player.pos.x-player.destination.x)*remaining
+          if (point.x-Float(feetX))*sign < -0.35 {
+            // The lateral running backhand below already has room for
+            // both hands. Keep the short step for a deeper diagonal.
+            compactChase = model == .sara
+              && abs(player.pos.x-player.destination.x) <= abs(player.pos.y-player.destination.y)
+            return .backhand
+          }
+        }
         // On a lateral chase to a centered ball, the runner can
         // still be a full stride away at contact. Read the wing at entry to
         // the contact circle so both hands turn onto the handle together.
@@ -1137,9 +1185,12 @@ struct AthleteMotion {
     // ring cannot send the racket back to a different preparation pose.
     let serial = hit || elapsed != nil ? game.contactSerial-1 : game.contactSerial
     if elapsed == nil, let arrival, arrival <= 0.27, strokeRead?.serial != serial {
-      strokeRead = (serial,needsBlock)
+      strokeRead = (serial,needsBlock,compactChase)
     }
-    let shortSwing = strokeRead?.serial == serial ? strokeRead!.compact : needsBlock
+    let committedRead = strokeRead.flatMap { $0.serial == serial ? $0 : nil }
+    let shortSwing = committedRead?.compact ?? needsBlock
+    // Changing direction during the last stride cannot widen a committed block.
+    let compactStep = committedRead?.compactChase ?? compactChase
     let blocked = shortSwing && !saving && swing.style != .serve && swing.style != .overhead
     let planted = quality == .planted && swing.style == .groundstroke
     let volley = swing.style == .volley
@@ -1239,7 +1290,12 @@ struct AthleteMotion {
       let runningRoom: Float = runningReturn ? ramp(simd_length(velocity),0.9,2.8) : 0
       let inset: Float = saraSwing ? 0.153 : model.isWoman ? 0.082 : 0.044
       let spacing = (fittedDrive ? width-inset : width) - 0.085*runningRoom
-      let required = contact - base - right*(sideOfBall*spacing) - forward*lead
+      // Sara can prepare with two hands and still meet a blocked ball
+      // close to her chest. Carry the feet through the diagonal instead
+      // of stepping away to make room for a full backhand extension.
+      let required = compactStep && blocked
+        ? contact - base - right*0.12 - forward*0.72
+        : contact - base - right*(sideOfBall*spacing) - forward*lead
       // A late reach takes only the adjustment steps time permits.
       let retreat: Float = slice ? 1.24 : saraDrive ? 1.10 : fittedDrive ? 0.81 : 0.66
       wantedOffset = right*max(-1.10,min(1.10,simd_dot(required,right)))
@@ -1820,24 +1876,39 @@ struct AthleteMotion {
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))
     var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
-    // The shared women's forehand also drives blocks and runarounds. Keep
-    // Sara's extra weight transfer on her full, grounded swing only.
-    let saraFullDrive = model == .sara && saraSwing && !insideOut && game.phase == .live
+    // Keep the weight transfer out of blocks, runarounds and defensive
+    // pickups, which already have their own plant and reach.
+    let transferDrive = (model == .sara || model == .raul) && fitted && game.phase == .live
+      && swing.style == .groundstroke && !blocked && !insideOut && activePower == nil
+      && player.netEffort == nil && game.flight?.rallyDive == nil && (arrival != nil || elapsed != nil)
     var firstStride = CourtPoint3D.zero
-    if saraFullDrive {
-      // Sit over the right shoe as it accepts the load. A wide plant
+    if transferDrive {
+      // Sit over the outside shoe as it accepts the load. A wide plant
       // already carries the belt out over the foot in plantShift below.
-      let base = (1-ramp(feet.right.y,0.005,0.055))*(1-ramp(speed,1.1,3.4))
-      let press = base*ramp(time,-0.39,-0.215)*(1-ramp(time,-0.19,-0.065))
-      let room = max(0,min(0.072,simd_dot(feet.right-pelvis,right)-0.14))
-      pelvis += (right*room - forward*0.034 - up*(0.036*(1-lowBall)))*press
+      let shoe = backhand ? feet.left : feet.right
+      let outside = right*sideOfBall
+      let base = (1-ramp(shoe.y,0.005,0.055))*(1-ramp(speed,1.1,3.4))
+      // The two-handed turn stays on the left leg until the right foot
+      // steps across. Keep the hips behind the hands as the belt opens.
+      let press = backhand
+        ? base*ramp(time,-0.36,-0.20)*(1-ramp(time,-0.17,-0.060))
+        : base*ramp(time,-0.39,-0.215)*(1-ramp(time,-0.19,-0.065))
+      let width: Float = model == .raul ? 0.055 : backhand ? 0.062 : 0.072
+      let depth: Float = model == .raul ? 0.027 : 0.036
+      let room = max(0,min(width,simd_dot(shoe-pelvis,outside)-0.14))
+      pelvis += (outside*room - forward*(backhand ? 0.046 : 0.034) - up*(depth*(1-lowBall)))*press
 
-      // Follow the actual recovery direction. A player holding her finish
-      // should never tip toward centre before the first step is requested.
+      // Follow actual recovery travel. A player holding the finish
+      // should not tip toward centre before starting the first step.
       if driveRecoveryTime != nil {
-        let gather = ramp(time,0.085,0.23)*(1-ramp(time,0.31,0.49))
+        // Raúl braces a longer stride before pushing back off the lead leg.
+        let gather = model == .raul
+          ? ramp(time,0.115,0.265)*(1-ramp(time,0.345,0.515))
+          : ramp(time,0.085,0.23)*(1-ramp(time,0.31,0.49))
         firstStride = velocity*(gather/max(3.2,speed))
-        pelvis += firstStride*0.039 - up*(0.033*simd_length(firstStride))
+        // Keep Raúl's belt over the pushing foot until the other shoe
+        // lands. Lead with his chest without dragging the loaded toe.
+        pelvis += firstStride*(model == .raul ? 0.009 : 0.039) - up*(0.033*simd_length(firstStride))
       }
     }
     if saraServe {
@@ -2136,6 +2207,14 @@ struct AthleteMotion {
       let height = sqrt(max(0.30, legLength * legLength - leg.x * leg.x - leg.z * leg.z))
       pelvis.y = min(pelvis.y, shoe.y + height)
     }
+    if model == .sara, saraVolley, let prior = lastMatchPose, dt > 0,
+       let stamp = prior.sampleTime, game.time >= stamp, game.time-stamp <= 0.05 {
+      // When the trailing toe lifts, the leg-length constraint can release
+      // in one tick. Extend the loaded knee progressively after touchdown.
+      let landing = ramp(time,0.09,0.15)*(1-ramp(time,0.23,0.30))
+      let belt = (prior[.leftHip].y+prior[.rightHip].y)*0.5
+      pelvis.y -= max(0,pelvis.y-belt-2.1*Float(dt))*landing
+    }
     if serviceWeight > 0 {
       // Turn the back shoe toward the net as its heel unloads. Express
       // the heading relative to the same pelvic rotation used by the skin.
@@ -2155,11 +2234,16 @@ struct AthleteMotion {
       + forward * (0.015 + receiver.lean + kneeLoad * (0.065 + lowBall * 0.08))
     chest += runDirection*(0.079*courtStride)-up*(0.009*courtStride)
     chest += forward*(0.108*hipHinge)-up*(0.016*hipHinge)
-    if saraFullDrive {
+    if transferDrive {
       // Carry the ribs over the front leg after contact. Let the hips
       // lead the change of direction while the racket wraps across.
-      let carry = ramp(time,0.055,0.16)*(1-ramp(time,0.18,0.36))
-      chest += (forward*0.056-right*0.034)*carry + firstStride*0.046
+      // A two-handed finish stays closer to the centre of the stance.
+      let carry = backhand
+        ? ramp(time,0.085,0.185)*(1-ramp(time,0.215,0.38))
+        : ramp(time,0.055,0.16)*(1-ramp(time,0.18,0.36))
+      let through: Float = model == .raul ? 0.048 : 0.056
+      let across: Float = backhand ? 0.020 : -0.034
+      chest += (forward*through+right*across)*carry + firstStride*(model == .raul ? 0.060 : 0.046)
     }
     if swing.style == .groundstroke && !blocked {
       let throughLow = lowBall*ramp(time,-0.28,-0.09)*(1-ramp(time,0.08,0.25))

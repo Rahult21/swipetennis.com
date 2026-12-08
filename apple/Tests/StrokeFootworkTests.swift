@@ -97,9 +97,16 @@ final class StrokeFootworkTests: XCTestCase {
     try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.sara,.raul])
   }
 
-  private func checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models: [AthleteModel]?) throws {
+  func testSaraAndRaulLoadBothWingsAndRecoverAtEitherEnd() throws {
+    try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.sara,.raul],recover:true)
+    try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.raul,.sara],recover:true)
+  }
+
+  private func checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(
+    models: [AthleteModel]?, recover: Bool = false
+  ) throws {
     let tick = PointReplay.tick
-    for (side, local) in [(0,false),(1,true),(1,false)] {
+    for (side, local) in (recover ? [(0,true),(1,true)] : [(0,false),(1,true),(1,false)]) {
       for backhand in [false,true] {
         let facing: Float = side == 0 ? 1 : -1
         func court(_ x: Double, _ y: Double) -> Vec {
@@ -118,12 +125,17 @@ final class StrokeFootworkTests: XCTestCase {
         }
         var performance = CourtPerformance(game:game)
         var impact: AthletePose?
-        for _ in 0..<480 {
+        var impactTick: Int?
+        for i in 0..<480 {
+          if recover, let impactTick, i == impactTick+19 { game.apply(.guidedMove(.recover),side:side) }
           game.step(tick,interactiveRally:true,random:{0.75})
           performance.update(game:game,dt:tick)
           if game.flight?.hitter == side {
-            if impact == nil { impact = side == 0 ? performance.frame?.near : performance.frame?.far }
-            if (game.flight?.elapsed ?? 0) >= 0.28 { break }
+            if impact == nil {
+              impact = side == 0 ? performance.frame?.near : performance.frame?.far
+              impactTick = i
+            }
+            if (game.flight?.elapsed ?? 0) >= (recover ? 0.44 : 0.28) { break }
           }
         }
         let live = try XCTUnwrap(impact)
@@ -154,6 +166,23 @@ final class StrokeFootworkTests: XCTestCase {
         XCTAssertGreaterThan(hipCentre(contact).y-hipCentre(loaded).y,0.05)
         XCTAssertEqual(live[lead].z,contact[lead].z,accuracy:0.001)
         XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.001)
+        if recover {
+          XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+          let press = try pose(-0.20), carry = try pose(0.17), step = try pose(0.35)
+          let outside = facing*(backhand ? -1 : 1)
+          XCTAssertGreaterThan((hipCentre(press).x-hipCentre(ready).x)*outside,backhand ? 0.085 : 0.055)
+          func lean(_ p: AthletePose) -> Float {
+            (hipCentre(p).z-(p[.leftShoulder].z+p[.rightShoulder].z)*0.5)*facing
+          }
+          XCTAssertGreaterThan(lean(carry)-lean(step),0.060)
+          XCTAssertGreaterThan((hipCentre(step).z-hipCentre(carry).z)*facing,0.25)
+          if backhand {
+            for p in [press,contact,carry,step] {
+              XCTAssertGreaterThan(p.supportGrip,0.90)
+              XCTAssertEqual(simd_distance(p[.leftHand],p[.grip]),0.095,accuracy:0.005)
+            }
+          }
+        }
       }
     }
   }

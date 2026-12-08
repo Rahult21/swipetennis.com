@@ -4,10 +4,16 @@ import simd
 
 final class RallyFootworkTests: XCTestCase {
   func testWideDrivePlantsOutsideAndOpensInsideOnRecoveryCommand() throws {
+    try checkWideDrive(models:nil)
+    try checkWideDrive(models:[.sara,.raul])
+  }
+
+  private func checkWideDrive(models: [AthleteModel]?) throws {
     for side in 0...1 {
       for direction in [-1.0, 1.0] {
         for requestRecovery in [false, true] {
           var game = PracticeEngine(settings: .init(local: true, surface: .hard, allCourtTraining: false))
+          if let models { game.playerModels = models }
           game.phase = .live
           game.players[side].pos = Vec(x: 4.115, y: side == 0 ? 22.6 : PracticeEngine.length-22.6)
           game.players[1-side].pos = Vec(x: 4.115, y: side == 0 ? 1 : PracticeEngine.length-1)
