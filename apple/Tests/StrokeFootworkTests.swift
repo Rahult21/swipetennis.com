@@ -3,6 +3,49 @@ import simd
 @testable import TennisCore
 
 final class StrokeFootworkTests: XCTestCase {
+  func testSaraLoadsTheOutsideLegAndFollowsTheFirstRecoveryStep() throws {
+    let tick = PointReplay.tick
+    var game = PracticeEngine(settings:.init(local:true,surface:.hard,allCourtTraining:false))
+    game.playerModels = [.sara,.raul]
+    game.phase = .live
+    game.players[0].pos = Vec(x:4.115,y:22.6)
+    game.players[1].pos = Vec(x:0.8,y:1)
+    for i in 0...1 { game.players[i].destination = game.players[i].pos }
+    game.launch(1,aim:Vec(x:4.115,y:22.6-PracticeEngine.bounceSpacing),kind:.cross)
+    game.apply(.guidedMove(.receive),side:0)
+    game.selectShotSwipe(Vec(x:0,y:-75),side:0)
+
+    // Render the same ticks with Sara's underlying body template as a
+    // control. Both motions see the very same ball and player positions.
+    var motion = CourtPerformance(game:game), template = AthleteMotion(model:.woman)
+    var samples: [(sara:AthletePose, base:AthletePose)] = []
+    var impact: Int?
+    for i in 0..<480 {
+      if let impact, i == impact+19 { game.apply(.guidedMove(.recover),side:0) }
+      game.step(tick,interactiveRally:true,random:{0.75})
+      let hit = motion.update(game:game,dt:tick) && game.flight?.hitter == 0
+      if hit { impact = i }
+      let frame = try XCTUnwrap(motion.frame)
+      samples.append((frame.near,template.sample(game:game,side:0,hit:hit,dt:tick,reduceMotion:false)))
+      if let impact, i == impact+36 { break }
+    }
+    let i = try XCTUnwrap(impact)
+    guard samples.indices.contains(i-24), samples.indices.contains(i+36) else {
+      return XCTFail("The fixture must include the full load and first recovery step")
+    }
+    let strike = try XCTUnwrap(motion.replay.strikes.last)
+    let contact = try XCTUnwrap(motion.replay.frame(at:strike.time)).near
+    XCTAssertTrue(samples[i].sara.saraForehand)
+    XCTAssertLessThan(simd_distance(contact[.strings],strike.point),0.0001)
+    let load = samples[i-24], finish = samples[i+19], step = samples[i+36]
+    XCTAssertGreaterThan(load.sara[.rightHip].x-load.base[.rightHip].x,0.025)
+    XCTAssertGreaterThan(finish.base[.leftShoulder].z-finish.sara[.leftShoulder].z,0.025)
+    let direction = game.players[0].velocity.world()
+    XCTAssertGreaterThan(simd_length(direction),0.5)
+    let shift = step.sara[.leftShoulder]-step.base[.leftShoulder]
+    XCTAssertGreaterThan(simd_dot(shift,simd_normalize(direction)),0.025)
+  }
+
   private func frames(on side: Int, startX: Double, aimX: Double, short: Bool) throws -> (frames: [AthletePose], hit: Int) {
     func court(_ x: Double, _ z: Double) -> Vec {
       side == 0 ? Vec(x:x,y:z) : Vec(x:PracticeEngine.width-x,y:PracticeEngine.length-z)

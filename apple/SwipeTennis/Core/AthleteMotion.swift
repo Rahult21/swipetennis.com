@@ -1820,6 +1820,26 @@ struct AthleteMotion {
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))
     var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
+    // The shared women's forehand also drives blocks and runarounds. Keep
+    // Sara's extra weight transfer on her full, grounded swing only.
+    let saraFullDrive = model == .sara && saraSwing && !insideOut && game.phase == .live
+    var firstStride = CourtPoint3D.zero
+    if saraFullDrive {
+      // Sit over the right shoe as it accepts the load. A wide plant
+      // already carries the belt out over the foot in plantShift below.
+      let base = (1-ramp(feet.right.y,0.005,0.055))*(1-ramp(speed,1.1,3.4))
+      let press = base*ramp(time,-0.39,-0.215)*(1-ramp(time,-0.19,-0.065))
+      let room = max(0,min(0.072,simd_dot(feet.right-pelvis,right)-0.14))
+      pelvis += (right*room - forward*0.034 - up*(0.036*(1-lowBall)))*press
+
+      // Follow the actual recovery direction. A player holding her finish
+      // should never tip toward centre before the first step is requested.
+      if driveRecoveryTime != nil {
+        let gather = ramp(time,0.085,0.23)*(1-ramp(time,0.31,0.49))
+        firstStride = velocity*(gather/max(3.2,speed))
+        pelvis += firstStride*0.039 - up*(0.033*simd_length(firstStride))
+      }
+    }
     if saraServe {
       // Drive from the loaded back leg toward the front toe. Clear the
       // adjustment before the strike so the existing reach stays intact.
@@ -2135,6 +2155,12 @@ struct AthleteMotion {
       + forward * (0.015 + receiver.lean + kneeLoad * (0.065 + lowBall * 0.08))
     chest += runDirection*(0.079*courtStride)-up*(0.009*courtStride)
     chest += forward*(0.108*hipHinge)-up*(0.016*hipHinge)
+    if saraFullDrive {
+      // Carry the ribs over the front leg after contact. Let the hips
+      // lead the change of direction while the racket wraps across.
+      let carry = ramp(time,0.055,0.16)*(1-ramp(time,0.18,0.36))
+      chest += (forward*0.056-right*0.034)*carry + firstStride*0.046
+    }
     if swing.style == .groundstroke && !blocked {
       let throughLow = lowBall*ramp(time,-0.28,-0.09)*(1-ramp(time,0.08,0.25))
       chest += forward*0.105*throughLow - up*0.044*throughLow
