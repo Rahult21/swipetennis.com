@@ -17,13 +17,53 @@ def verify_raul_legs(mesh, points):
         calf = shin & (height[side] < .46)
         peak = np.argmax(widths[side,calf])
         assert .35 < height[side,calf][peak] < .45, "Calf volume must sit above mid-shin"
-        assert widths[side,shin][0] < .100, "Calf bulges at the cuff"
-        assert .118 < widths[side,shin].max() < .129, "Calf does not match the tour profile"
+        assert widths[side,shin][0] < .78*widths[side,calf].max(), "Calf bulges at the cuff"
         assert np.max(np.abs(np.diff(widths[side,shin]))) < .018, "Abrupt change in shin width"
     # Neither leg should pick up the shadow baked into the other photo panel.
     assert np.max(abs(uv[0,:35,:,0].mean(axis=1)-uv[1,:35,:,0].mean(axis=1))) < .003
     rows = (1-uv[:,:,:,1])*3584
     assert rows.min() > 2980 and rows.max() < 3300, "Legs outside Raul's skin shader region"
+
+
+def verify_raul_proportions(players):
+    # Slice triangles, not rows of vertices. Nico and Raul use different
+    # topologies, face opposite directions and have different bind heights.
+    def meshes(name):
+        stage = Usd.Stage.Open(str(players/f'Court{name}.usdz'))
+        parts = {}
+        for prim in stage.Traverse():
+            if prim.IsA(UsdGeom.Mesh):
+                mesh = UsdGeom.Mesh(prim)
+                part = prim.GetName().split('_')[0]
+                if part in {'Legs', 'Skin', 'Jersey', 'Shirt', 'SidePanel', 'Shorts'}:
+                    assert set(mesh.GetFaceVertexCountsAttr().Get()) == {3}
+                    faces = np.array(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+                    parts[part] = np.array(mesh.GetPointsAttr().Get())[faces]
+        return parts
+
+    def section(triangles, y, side):
+        a = triangles.reshape(-1,3)
+        b = np.roll(triangles,1,axis=1).reshape(-1,3)
+        cut = (a[:,1] < y) != (b[:,1] < y)
+        a, b = a[cut], b[cut]
+        hits = a+(b-a)*((y-a[:,1])/(b[:,1]-a[:,1]))[:,None]
+        if side:
+            hits = hits[side*hits[:,0] > 0]
+        return np.ptp(hits[:,[0,2]],axis=0)
+
+    raul, nico = meshes('Raul'), meshes('Nico')
+    for y, reference in [(.273,.280), (.375,.385), (.520,.533), (.620,.636), (.680,.697)]:
+        for side in (-1,1):
+            actual = section(raul['Legs'],y,side)
+            target = section(nico['Skin'],reference,-side)
+            assert np.allclose(actual,target,atol=.010,rtol=0), (y,side,actual,target)
+    shirt = np.concatenate([nico['Shirt'],nico['SidePanel']])
+    for part, y, reference, target in [('Shorts',.725,.743,nico['Shorts']),
+                                       ('Jersey',1.200,1.217,shirt),
+                                       ('Jersey',1.360,1.372,shirt)]:
+        actual = section(raul[part],y,0)
+        size = section(target,reference,0)
+        assert np.allclose(actual,size,atol=.015,rtol=0), (part,y,actual,size)
 
 
 def verify_raul_socks(points, indices, weights):
@@ -46,7 +86,7 @@ def verify(path):
         assert archive.testzip() is None, path
         if path.stem in {"CourtRaul", "CourtSara"}:
             name = "FaceAtlas.png" if path.stem == "CourtRaul" else "SaraAtlas.png"
-            assert name in archive.namelist(), path
+            assert [Path(item).name for item in archive.namelist()].count(name) == 1, path
     stage = Usd.Stage.Open(str(path))
     skeleton, = [UsdSkel.Skeleton(p) for p in stage.Traverse() if p.IsA(UsdSkel.Skeleton)]
     joints = list(skeleton.GetJointsAttr().Get())
@@ -96,3 +136,4 @@ if __name__ == '__main__':
     assert len(roster) == 23, 'Update the expected roster size when adding a new model'
     for asset in roster:
         verify(asset)
+    verify_raul_proportions(players)

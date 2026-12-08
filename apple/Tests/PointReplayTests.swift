@@ -918,6 +918,35 @@ extension PointReplayTests {
     }
   }
 
+  func testRaulTracksTheReboundThroughTheLastLateralStride() throws {
+    // An overhead to the forehand and a low volley to the backhand.
+    // Replay already eased both shots, so inspect the original live ticks.
+    for (surface,seed,point,index) in [(CourtSurface.clay,30628,8,11),(.grass,30848,5,5)] {
+      let clip = fittedReplay([.zuri,.raul],surface:surface,seed:seed,through:point,plan:.shortAngles)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first)
+      XCTAssertEqual(hit.hitter,1)
+      XCTAssertFalse(hit.blocked)
+      let i = Int((hit.time/tick).rounded())
+      guard clip.frames.indices.contains(i-20), clip.frames.indices.contains(i+4) else {
+        return XCTFail("Missing lateral return for seed \(seed)")
+      }
+      for j in (i-19)...(i+4) {
+        let a = clip.frames[j-1].far, b = clip.frames[j].far
+        XCTAssertLessThan(simd_distance(a[.grip],b[.grip]),0.18,"\(seed) at \(j-i)")
+        XCTAssertLessThan(simd_distance(a[.head],b[.head]),0.11,"\(seed) at \(j-i)")
+      }
+      XCTAssertLessThan(simd_distance(clip.frames[i].far[.strings],hit.point),0.0001)
+      let contact = try XCTUnwrap(clip.frame(at:hit.time)).far
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      var previous = try XCTUnwrap(clip.frame(at:hit.time-5*tick/2)).far
+      for j in -4...4 {
+        let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(j)*tick/2)).far
+        XCTAssertGreaterThan(pose[.strings].z,previous[.strings].z)
+        previous = pose
+      }
+    }
+  }
+
   func testSaraSetsBothHandsBeforeTheRunningBackhand() throws {
     let clip = fittedReplay([.sara,.raul],surface:.hard,seed:20094,through:7,plan:.approach)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(2).first)

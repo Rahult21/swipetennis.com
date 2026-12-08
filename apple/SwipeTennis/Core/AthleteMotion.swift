@@ -488,7 +488,19 @@ struct AthleteMotion {
 
   private mutating func sampleAnatomical(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool) -> AthletePose {
     let pickup = !reduceMotion && game.demo == nil ? anticipatedPickup(game:game,side:side) : nil
-    let raw = sampleMotion(game:game,side:side,hit:hit,dt:dt,reduceMotion:reduceMotion,pickup:pickup)
+    // The computer has no guided receive mark. On a lateral pass Raúl
+    // must start opening the arms while the feet are still moving.
+    let player = game.players[side]
+    let lateralPass = model == .raul && side == 1 && !game.settings.local
+      && player.kind.strokeStyle == .groundstroke && abs(player.velocity.x) > 1.8
+      && strokeRead?.serial == game.contactSerial && strokeRead?.compact == false
+      && player.netEffort == nil && player.receiveFlight == nil && game.flight.map {
+        $0.hitter != side && ($0.stroke == .volley || $0.stroke == .overhead)
+          && !$0.defendedAttack && $0.rallyDive == nil && $0.fault == nil
+          && $0.progress >= 0.8 && player.destination == $0.contact
+      } == true
+    let raw = sampleMotion(game:game,side:side,hit:hit,dt:dt,reduceMotion:reduceMotion,
+                           pickup:pickup,lateralPass:lateralPass)
     if hit || game.phase != .live || reduceMotion {
       netRelease = hit && model == .sara && (raw.saraVolley || raw.saraSmash)
         ? (game.time,swing.recoveryDuration) : nil
@@ -551,7 +563,11 @@ struct AthleteMotion {
       // Let the grip travel with the turn before the last few ticks.
       let lobDrive = game.settings.surface == .clay && raw.saraGroundstroke && swing.stance == .forehand && game.flight?.stroke == .lob
         && game.players[side].receiveFlight == game.contactSerial
-      let lock = reachFraction ?? ramp(raw.contactWeight,runningSlice || lobDrive ? 0.04 : 0.64,1)
+      // Release the lag over the final stride. Waiting for the last
+      // two ticks here would put both the shoulder and grip into a rush.
+      let lock = reachFraction ?? (lateralPass
+        ? ramp(-Float(swing.timeUntilContact ?? 1),-0.115,-0.01)
+        : ramp(raw.contactWeight,runningSlice || lobDrive ? 0.04 : 0.64,1))
       amount += (1-amount)*lock
     }
     // A low running volley finishes as the arm swing resumes. Carry both
@@ -810,7 +826,7 @@ struct AthleteMotion {
   }
 
   private mutating func sampleMotion(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool,
-                                     pickup earlyPickup: NetEffort?) -> AthletePose {
+                                     pickup earlyPickup: NetEffort?, lateralPass: Bool) -> AthletePose {
     let player = game.players[side]
     let fitted = model.usesFittedMatchMotion && game.demo == nil && !reduceMotion
     var centre = position(player.pos.world())
@@ -954,23 +970,25 @@ struct AthleteMotion {
           if ball.progress >= 0.8 { break }
         }
       }
-      // A retreating computer player has no guided receiveFlight. Read the
-      // first playable rebound on moving feet before the stationary window
-      // opens, so the hands can travel to the ball over the last stride.
-      if fitted, model.isWoman, side == 1, !game.settings.local, flight.stroke == .volley,
-         !flight.defendedAttack, flight.fault == nil, flight.progress >= 0.8,
-         flight.rallyDive == nil, player.netEffort == nil, player.receiveFlight == nil,
-         player.velocity.y < 0, player.velocity.length > 1.8, window?.volley != true,
-         player.destination == flight.contact {
+      // Read the first playable rebound on moving feet. A retreating
+      // player needs the early hand guide. A lateral pass only needs the
+      // last part of the stride, after the turn and plant are established.
+      let retreat = model.isWoman && side == 1 && !game.settings.local && flight.stroke == .volley
+        && !flight.defendedAttack && flight.fault == nil && flight.progress >= 0.8
+        && flight.rallyDive == nil && player.netEffort == nil && player.receiveFlight == nil
+        && player.velocity.y < 0 && player.velocity.length > 1.8 && player.destination == flight.contact
+      if fitted, retreat || lateralPass, window?.volley != true {
         var runner = game
         var ball = flight
-        for step in 1...20 {
+        for step in 1...(lateralPass ? 10 : 20) {
           runner.time += PointReplay.tick
           runner.updateFootwork(PointReplay.tick,only:side)
           ball.elapsed += PointReplay.tick
           if let moving = BallContactWindow.groundstroke(flight:flight,player:runner.players[side].pos),
              ball.progress + 0.000001 >= moving.entry {
-            movingRebound = (position(ball.worldBall(at:ball.progress)),Float(Double(step)*PointReplay.tick))
+            if retreat {
+              movingRebound = (position(ball.worldBall(at:ball.progress)),Float(Double(step)*PointReplay.tick))
+            }
             // Keep the braking step intact. The hands track the rebound
             // first, then the trunk follows for the final 90 ms.
             if step <= 11 { window = BallContactWindow(entry:ball.progress,exit:moving.exit,volley:false) }
