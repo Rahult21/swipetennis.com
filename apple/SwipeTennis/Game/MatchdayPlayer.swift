@@ -231,7 +231,13 @@ private enum LobbyPose {
       if closeStance { guide.x = pose[shoe].x-0.012*sign*Float(model.heightCM)/169 }
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
-    pose.shoeYaw = sara ? [0.15,-0.065] : closeStance ? [-0.09,0.09] : (raul ? [-0.11,0.18] : [-0.085,0.13])
+    if raul {
+      // Facing −Z, positive yaw opens the left shoe and negative opens
+      // the right. Keep the soles planted as his weight shifts over them.
+      pose.soleHeading = [0.14,-0.17]
+    } else {
+      pose.shoeYaw = sara ? [0.15,-0.065] : closeStance ? [-0.09,0.09] : [-0.085,0.13]
+    }
   }
 
   static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {

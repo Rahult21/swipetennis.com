@@ -1,6 +1,6 @@
-"""Fit the build 208 CourtRaul body to CourtNico's athletic proportions.
+"""Refit the build 210 CourtRaul upper body, preserving the original rig.
 
-Run with a clean build 208 source and a separate output path. Requires
+Run with a clean build 210 source and a separate output path. Requires
 numpy and usd-core. Measures are in bind-space metres, forward along +Z.
 """
 import hashlib
@@ -23,7 +23,7 @@ def bell(centre, radius, x):
 
 
 def profile(y, rows):
-    """Cubic interpolation of the width and depth multipliers along the limb."""
+    """Cubic interpolation of the width and depth multipliers along the torso."""
     t, width, depth = np.array(rows).T
     i = np.clip(np.searchsorted(t, y)-1, 0, len(t)-2)
     h = t[i+1]-t[i]
@@ -37,119 +37,43 @@ def profile(y, rows):
     return sample(width), sample(depth)
 
 
-def legs(points, name):
-    x, y, z = points.T
-    # Nico's widest calf and lower quad are 141 × 147 and 170 × 201 mm.
-    # Register by shin/thigh length to the shorter leg. Keep the patella
-    # narrow, with a fuller medial quad above it and the sole fixed.
-    width, depth = profile(y, [
-        (.130,1,1), (.200,1.07,1.09), (.265,1.105,1.08),
-        (.365,1.11,1.045), (.440,1.09,1.04), (.520,1.045,1.01),
-        (.570,1.055,1.03), (.665,1.155,1.17), (.710,1.14,1.105),
-        (.780,1.03,1.01), (.850,1,1)])
-    side = np.sign(x)
-    # The original stance is asymmetric. Keep both legs on their own
-    # pivots, including the small outward bow below each knee.
-    axis = np.where(x < 0,
-                    np.interp(y,[.090,.520,.690,.780],[-.1945,-.139,-.125,-.109]),
-                    np.interp(y,[.090,.520,.690,.780],[.2044,.152,.106,.082]))
-    front = np.interp(y,[.090,.260,.380,.490,.520,.640,.790],
-                        [.010,-.008,-.019,-.005,.018,.005,0])
-    dx = x-axis
-    dz = z-front
-    # The calf bulges higher on the outer edge. Carry the same surface
-    # through the long socks, trim and exposed shin.
-    medial = ease(.025,-.045,side*dx)
-    calf = bell(.394-.034*medial,.108,y)
-    quad = bell(.669-.056*medial,.076,y)
-    x += dx*(width-1) + side*(.004*calf + .005*quad)
-    z += dz*(depth-1) + .005*calf + (.006+.005*medial)*quad
-    if name == 'Legs':
-        # Clear the ankle flexion inside the sock. Its cuff is weighted
-        # closer to the shin than the heel is during a deep plant.
-        inset = .78*(1-ease(.153,.217,y))
-        x -= dx*inset
-        z -= dz*inset
-    else:
-        room = .05*bell(.172,.086,y)
-        x += dx*room
-        z += dz*room
-
-
-def shorts(points):
-    x, y, z = points.T
-    # Make room over the quads without opening the inseam. Nico's shorts
-    # flare below the hip and sit flatter against the front of the belt.
-    width, depth = profile(y, [
-        (.705,1.175,1.16), (.760,1.165,1.10), (.820,1.12,1.015),
-        (.885,1.064,.918), (.945,1.015,.878), (.985,1.024,.933),
-        (1.026,1.07,1.06), (1.060,1.028,1.035), (1.088,1,1)])
-    x += (x+.012)*(width-1)
-    z *= depth
-
-
-def trunk(points):
-    x, y, z = points.T
-    # Fit the shirt and both piping runs together. The chest peaks below
-    # the armholes. Preserve the original seam at the crew neck.
-    width, depth = profile(y, [
-        (1.038,1.035,.982), (1.072,1.015,.976), (1.105,1.016,1.005),
-        (1.135,1.027,1.113), (1.162,1.087,1.156), (1.198,1.137,1.221),
-        (1.235,1.16,1.235), (1.270,1.142,1.269), (1.330,1.156,1.348),
-        (1.370,1.11,1.346), (1.415,1.046,1.149), (1.460,1.025,.970),
-        (1.520,1,1)])
-    # Carry more width from the waistband into the lower ribs. Account
-    # for the second, fitted taper applied to the jersey in CourtAvatarFit.
-    x *= width
-    # Keep the side seam near the sleeve and distribute extra depth
-    # over the pectorals and back, with a slight hollow at the sternum.
-    ribs = ease(.224,.121,np.abs(x))
-    chest = bell(1.360,.130,y)
-    pectoral = bell(.089,.083,np.abs(x))*ease(.015,.095,z)
-    z += ribs*(z*(depth-1) + chest*(.009+.005*pectoral))
-
-
-def arms(points):
-    x, y, z = points.T
-    # Project each sleeve and arm onto its own elbow-to-shoulder axis.
-    # Nico has a 135 mm cuff and a 98 mm forearm. Retain the taper to
-    # Raul's existing wristband, articulated hands and native grip.
-    side = np.sign(x)
-    wrist = np.where(x < 0,.3168,.2845)
-    lower = ease(1.265,1.035,y)
-    axis = .2545 + np.maximum(0,1.250-y)/.220*(wrist-.2545) - np.maximum(0,y-1.250)*.0635/.210
-    width, depth = profile(y,[
-        (1.105,1,1), (1.160,1.10,1.035), (1.208,1.055,1.015),
-        (1.250,1.045,1.075), (1.291,1.18,1.125), (1.345,1.20,1.10),
-        (1.395,1.185,1.035), (1.465,1.12,1.015), (1.525,1,1)])
-    outer = ease(.128,.222,np.abs(x))
-    delta = (np.abs(x)-axis)*(width-1)
-    x += side*(delta + .013*outer*bell(1.429,.146,y))
-    z += (z-.036*lower)*(depth-1)
-    # Round the sleeve along the deltoid. Leave the underarm against
-    # the jersey and fade into the original upper arm below the cuff.
-    cap = ease(.166,.283,np.abs(x))*bell(1.370,.145,y)
-    x += side*.036*cap
-    z *= 1+.08*cap
-
-
 def fit(points, name):
     result = points.copy()
-    if name in {'Legs','Socks','SockStripe','VarsityCrew','VarsityKnee'}:
-        legs(result, name)
-    elif name in {'Shorts','ShortsTrim'}:
-        shorts(result)
-    elif name in {'Arms','Sleeves','Cuffs'}:
-        arms(result)
-    elif name in {'Jersey','Hem','FlankPiping','ShoulderPiping'}:
-        trunk(result)
+    x, y, z = result.T
+    if name in {'Jersey', 'FlankPiping', 'ShoulderPiping'}:
+        # The waist is centred left of the root. CourtAvatarFit applies
+        # two lateral tapers, so a 17.65% bake gives 20% at rest.
+        width, front = profile(y, [
+            (1.045,1,1), (1.070,1.026,1), (1.090,1.070,1),
+            (1.110,1.136,1), (1.135,1.156,1), (1.157,1.1765,1),
+            (1.180,1.155,1), (1.200,1.105,.983), (1.220,1.067,.940),
+            (1.250,1.024,.897), (1.290,1,.844), (1.330,1,.814),
+            (1.365,1,.813), (1.400,1,.820), (1.445,1,.893),
+            (1.490,1,1), (1.520,1,1)])
+        x += (x+.016)*(width-1)
+        # Keep the back fixed and blend through the front side seam.
+        z += z*(front-1)*ease(0,.085,z)
+    elif name in {'Arms', 'Sleeves', 'Cuffs'}:
+        # The two arms rest at different angles. Carry the biceps
+        # reduction through the cuff and ease it out above the elbow.
+        side = np.sign(x)
+        axis = np.where(x < 0,.257,.244) - .19*(y-1.300)
+        blend = ease(1.251,1.323,y)*(1-ease(1.385,1.490,y))
+        x -= .20*(x-side*axis)*blend
+        z -= .20*(z-.004)*blend
+        if name == 'Sleeves':
+            # Draw the high outer corner inward along a continuous arc.
+            # Keep the underarm, cuff and collar anchors in place.
+            outer = ease(.187,.303,np.abs(x))
+            x -= side*.016*outer*bell(1.451,.063,y)
+            y += .008*ease(.160,.246,np.abs(x))*bell(1.493,.067,y)
     return result
 
 
 def bake(source, target):
     digest = hashlib.sha256(Path(source).read_bytes()).hexdigest()
-    if digest != '1ad08ae1b88ff74a3ac715ac08dee7ab434bf40eacfbcb0bb09cba2313aa59de':
-        raise ValueError('Expected the unmodified build 208 CourtRaul.usdz')
+    if digest != '153315feb9ae371a2c780aeff9dd7f1efa15fbc9ffc5319f910b445c0a273483':
+        raise ValueError('Expected the unmodified build 210 CourtRaul.usdz')
     if Path(source).resolve() == Path(target).resolve():
         raise ValueError('Choose a separate output path')
     with TemporaryDirectory() as folder, ZipFile(source) as package:
@@ -181,7 +105,7 @@ def bake(source, target):
             mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
             mesh.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(vertices))
             changed.append(name)
-        if len(changed) != 14:
+        if set(changed) != {'Jersey', 'FlankPiping', 'ShoulderPiping', 'Arms', 'Sleeves', 'Cuffs'}:
             raise RuntimeError('Unexpected set of fitted parts: '+str(changed))
         stage.GetRootLayer().Save()
         with Sdf.ZipFileWriter.CreateNew(str(target)) as writer:
