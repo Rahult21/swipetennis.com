@@ -35,11 +35,13 @@ The archived “Come on!” calls are human recordings, trimmed and levelled as 
 
 The umpire, line calls, score phrases, handshake, and courtside interview use the
 [Kokoro 82M v1.0 ONNX model (Apache 2.0)](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX).
-The score calls and woman umpire use `af_heart`. The man umpire uses
-`am_michael` for the coin toss. The two handshake roles use `af_bella` and
-`af_nova` for women and `am_liam` and `am_fenrir` for men. The seven lobby quotes use
-`af_bella` at 1.07× speed and `am_liam` at normal speed. Regenerate just these
-with `python Tools/render_score_voice.py MODEL_DIR --lobby-only`. Clips are level-matched mono 24 kHz PCM and play from the app
+Regular score calls use `af_heart`. The coin toss, match welcome, and opening
+“Love all” use `am_michael`. The randomized match handshake uses the same
+voices as the lobby (`af_bella` for women and `am_liam` for men), with a brighter
+winner delivery and a calmer reply. Render just the match dialogue and its Swift
+timing data with `python Tools/render_score_voice.py MODEL_DIR --match-only DIRECTORY`.
+Regenerate the lobby quotes with `python Tools/render_score_voice.py MODEL_DIR --lobby-only`.
+Clips are level-matched mono 24 kHz PCM and play from the app
 bundle. Common numeric scores through 12 are
 whole takes. Higher scores assemble matching number clips. A device-local name
 recording, when enabled, can still be inserted into a named score announcement.

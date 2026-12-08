@@ -87,16 +87,62 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
-  func testFarewellNeedsAServiceChoiceAndPlaysOnlyOnce() throws {
+  func testWelcomeNeedsAServiceChoiceAndPlaysOnlyOnce() throws {
     var game = PracticeEngine(settings:.init(local:true))
     var announcer = TossAnnouncer()
     game.beginCoinToss()
     game.callCoin(.heads,side:0,flip:{ true })
-    XCTAssertNil(announcer.finish(game.openingToss))
+    XCTAssertFalse(announcer.finish(game.openingToss))
     game.chooseOpeningServe(true,side:0)
-    XCTAssertEqual(announcer.finish(game.openingToss),.goodLuckBoth)
+    XCTAssertTrue(announcer.finish(game.openingToss))
     game.start()
-    XCTAssertNil(announcer.finish(game.matchToss))
+    XCTAssertFalse(announcer.finish(game.matchToss))
+  }
+
+  func testMatchDialogueKeepsItsChoicesAndAvoidsRepeats() throws {
+    var rotation = MatchVoiceRotation()
+    var previousOpening: String?
+    var previousDialogue: HandshakeDialogue?
+    for _ in 0..<25 {
+      let match = UUID()
+      let opening = try XCTUnwrap(rotation.opening(for:match))
+      XCTAssertNotEqual(opening,previousOpening)
+      XCTAssertNil(rotation.opening(for:match))
+      previousOpening = opening
+      XCTAssertNil(rotation.handshake(for:match,automatic:false).dialogue)
+      let selection = rotation.handshake(for:match,automatic:true)
+      let dialogue = try XCTUnwrap(selection.dialogue)
+      XCTAssertTrue(selection.speaks)
+      XCTAssertNotEqual(dialogue.winner.name,previousDialogue?.winner.name)
+      XCTAssertNotEqual(dialogue.reply.name,previousDialogue?.reply.name)
+      let repeated = rotation.handshake(for:match,automatic:true)
+      XCTAssertFalse(repeated.speaks)
+      XCTAssertEqual(repeated.dialogue?.winner.name,dialogue.winner.name)
+      XCTAssertEqual(repeated.dialogue?.reply.name,dialogue.reply.name)
+      previousDialogue = dialogue
+    }
+  }
+
+  func testHandshakeSpeakersAndTimingFollowTheRecordedClipLengths() {
+    let dialogue = HandshakeDialogue(winner:MatchVoiceLines.winner[2],reply:MatchVoiceLines.reply[9])
+    let models = [AthleteModel.sara,.raul]
+    for winner in 0...1 {
+      let handshake = MatchHandshake(starts:[Vec(x:4,y:16),Vec(x:4,y:7)],ball:.zero,
+                                     firstSpeaker:winner,models:models,dialogue:dialogue)
+      let first = handshake.greetingRange(.thanks), reply = handshake.greetingRange(.reply)
+      XCTAssertEqual(first.upperBound-first.lowerBound,dialogue.winner.duration(for:models[winner]),accuracy:0.000001)
+      XCTAssertEqual(reply.upperBound-reply.lowerBound,dialogue.reply.duration(for:models[1-winner]),accuracy:0.000001)
+      XCTAssertEqual(reply.lowerBound-first.upperBound,0.16,accuracy:0.000001)
+      XCTAssertEqual(handshake.words(for:.reply),dialogue.reply.words)
+      XCTAssertEqual(handshake.recording(for:.thanks, player:models[winner]),dialogue.winner.recording(for:models[winner]))
+      XCTAssertEqual(handshake.greeting(at:handshake.arrival+first.lowerBound+0.5)?.speaker,winner)
+      XCTAssertEqual(handshake.greeting(at:handshake.arrival+reply.lowerBound+0.5)?.speaker,1-winner)
+      XCTAssertNil(handshake.greeting(at:handshake.arrival+first.upperBound+0.08))
+      let frame = handshake.frame(at:handshake.arrival+reply.lowerBound+0.5)
+      XCTAssertGreaterThan(winner == 0 ? frame.far.jawOpen : frame.near.jawOpen,0.05)
+      XCTAssertEqual(winner == 0 ? frame.near.jawOpen : frame.far.jawOpen,0)
+      XCTAssertEqual(handshake.duration,handshake.arrival+reply.upperBound+MatchCeremony.exitDuration,accuracy:0.000001)
+    }
   }
 
   func testSecondServeOutOrInTheNetCallsDoubleFaultBeforeTheScore() {

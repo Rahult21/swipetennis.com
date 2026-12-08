@@ -681,7 +681,7 @@ import SwiftUI
   func announceToss(_ face: CoinFace?) {
     prepareTossAudio(for:engine)
     guard let toss = engine.openingToss, let cue = tossAnnouncer.call(for:toss,revealing:face) else { return }
-    Immersion.shared.announce(cue, official:engine.settings.matchVenue.official)
+    Immersion.shared.announce(cue, official:.man)
   }
 
   private func prepareTossAudio(for game: PracticeEngine) {
@@ -693,16 +693,18 @@ import SwiftUI
 
   private func announceOpening(_ game: PracticeEngine) {
     prepareTossAudio(for:game)
-    guard !spectating else { return }
-    if let farewell = tossAnnouncer.finish(game.matchToss) {
-      Immersion.shared.announce(farewell, official:game.settings.matchVenue.official)
-    }
-    guard announcesScores, Immersion.shared.scoreVoiceEnabled, game.demo == nil,
-          game.scoring.points == [0, 0], game.phase == .serving else { return }
+    guard !spectating, game.demo == nil else { return }
     let games = game.scoring.games.reduce(0,+)
+    let atLoveAll = game.scoring.points == [0, 0]
+    let firstServe = game.phase == .serving && games == 0 && atLoveAll
+    if game.phase == .ready || firstServe, tossAnnouncer.finish(game.matchToss) {
+      Immersion.shared.announceWelcome(for:game.coach.sessionID)
+    }
+    guard announcesScores, Immersion.shared.scoreVoiceEnabled, atLoveAll, game.phase == .serving else { return }
     guard announcedOpeningGame != games else { return }
     announcedOpeningGame = games
-    Immersion.shared.announce(.loveAll)
+    if games == 0 { Immersion.shared.announceMatchOpening("match-open-love-all") }
+    else { Immersion.shared.announce(.loveAll) }
   }
 
   private func soundLineCall(from phase: PracticePhase, to game: PracticeEngine) {

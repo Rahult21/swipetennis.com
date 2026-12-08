@@ -405,7 +405,7 @@ private struct CupMessage: Decodable {
   private func finishOpeningTossWhenReady() {
     guard isAuthority, ready, openingTossTask == nil, scene.engine.openingToss?.server != nil else { return }
     openingTossTask = Task { [weak self] in
-      do { try await Task.sleep(for:MatchCoinToss.farewellDuration) } catch { return }
+      do { try await Task.sleep(for:MatchCoinToss.welcomeDuration) } catch { return }
       guard let self else { return }
       openingTossTask = nil
       guard ready, result == nil, scene.engine.openingToss?.server != nil else { return }

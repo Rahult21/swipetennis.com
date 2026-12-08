@@ -11,6 +11,7 @@ import UIKit
   private var impacts: (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator)?
   private var hapticEngine: CHHapticEngine?
   private var greetingPlayer: AVAudioPlayer?
+  private var matchVoices = MatchVoiceRotation()
   private let scoreVoice = CourtScoreVoice()
   private var lastOvation: (time: Double, playing: Bool, longRally: Bool)?
   private let motion = CMMotionManager()
@@ -135,9 +136,27 @@ import UIKit
 
   func announce(_ cue: RefereeCall, official: CourtOfficial = .woman) {
     guard soundEnabled else { return }
-    let level = volume
+    let level = cue == .out ? volume * 0.72 : volume
     let recording = cue.recording(for:official)
-    playback.queue.async { [playback] in playback.announce(cue,recording:recording,volume:level) }
+    let sequential = cue != .out && cue != .doubleFault
+    playback.queue.async { [playback] in playback.announce(recording, volume:level, sequential:sequential) }
+  }
+
+  func announceWelcome(for match: UUID) {
+    guard let recording = matchVoices.opening(for:match) else { return }
+    announceMatchOpening(recording)
+  }
+
+  func announceMatchOpening(_ recording: String) {
+    guard soundEnabled, scoreVoiceEnabled else { return }
+    let level = volume
+    playback.queue.async { [playback] in
+      playback.announce(recording, volume:level, sequential:true, subdirectory:"MatchVoices")
+    }
+  }
+
+  func handshake(for match: UUID, automatic: Bool) -> (dialogue: HandshakeDialogue?, speaks: Bool) {
+    matchVoices.handshake(for:match,automatic:automatic)
   }
 
   func applaudPoint() {
@@ -182,10 +201,10 @@ import UIKit
     scoreVoice.announce(CourtScoreCall(game.scoring), localSide:localSide, recording:recording, volume:volume)
   }
 
-  func speakGreeting(_ line: MatchHandshake.Greeting, player: AthleteModel, offset: TimeInterval) {
+  func speakGreeting(_ recording: String, offset: TimeInterval) {
     stopGreeting()
-    guard soundEnabled, volume > 0,
-          let url = Bundle.main.url(forResource:line.recording(for:player), withExtension:"wav"),
+    guard soundEnabled, scoreVoiceEnabled, volume > 0,
+          let url = Bundle.main.url(forResource:recording, withExtension:"wav", subdirectory:"MatchVoices"),
           let clip = try? AVAudioPlayer(contentsOf: url), offset < clip.duration else { return }
     clip.currentTime = max(0, offset)
     clip.volume = volume
@@ -238,8 +257,8 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private var audio: [AVAudioPlayer] = []
   private var textures: [String:[AVAudioPlayer]] = [:]
   private var audioActive = false
-  private func texture(_ file: String) -> AVAudioPlayer? {
-    if textures[file] == nil, let url = Bundle.main.url(forResource:file,withExtension:"wav") {
+  private func texture(_ file: String, subdirectory: String? = nil) -> AVAudioPlayer? {
+    if textures[file] == nil, let url = Bundle.main.url(forResource:file,withExtension:"wav",subdirectory:subdirectory) {
       textures[file] = (0..<2).compactMap { _ in
         let player = try? AVAudioPlayer(contentsOf:url)
         player?.prepareToPlay()
@@ -324,18 +343,17 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
   private var refereeEnd: TimeInterval = 0
 
-  func announce(_ cue: RefereeCall, recording: String, volume: Float) {
+  func announce(_ recording: String, volume: Float, sequential: Bool, subdirectory: String? = nil) {
     guard volume > 0 else { return }
     activateAudio()
-    guard let call = texture(recording) else { return }
-    call.volume = cue == .out ? volume * 0.72 : volume
+    guard let call = texture(recording,subdirectory:subdirectory) else { return }
+    call.volume = volume
     call.currentTime = 0
     let now = call.deviceCurrentTime
-    let ceremony = cue != .out && cue != .doubleFault
-    let start = ceremony && refereeEnd > now ? refereeEnd + 0.07 : now
+    let start = sequential && refereeEnd > now ? refereeEnd + 0.07 : now
     let started = start == now ? call.play() : call.play(atTime:start)
     if started {
-      if ceremony { refereeEnd = start + call.duration }
+      if sequential { refereeEnd = start + call.duration }
       duckCrowd(for:start-now+call.duration)
       refereeLog.debug("Playing \(recording,privacy:.public)")
     }

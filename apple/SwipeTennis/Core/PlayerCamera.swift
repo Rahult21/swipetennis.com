@@ -280,11 +280,13 @@ enum MatchCeremony {
     return camera
   }
 
-  static let duration = MatchHandshake.Greeting.reply.end + 6.65
+  static let exitDuration = 6.65
+  static let duration = MatchHandshake.Greeting.reply.end + exitDuration
   static func distanceToNet(at seconds: Double) -> Double {
     0.54 + 1.18*(1-StrokeAnimation.ease(seconds/1.05))
   }
-  static func camera(seconds: Double, aspect: Float, reduceMotion: Bool) -> PlayerCamera {
+  static func camera(seconds: Double, aspect: Float, reduceMotion: Bool,
+                     conversationEnd: Double = MatchHandshake.Greeting.reply.end) -> PlayerCamera {
     let center = CourtPoint3D(4.115,0,11.885)
     // Fit both approaching bodies in a portrait frame, then close in on the clasp.
     // The stationary accessibility camera holds the initial two-player composition.
@@ -296,10 +298,11 @@ enum MatchCeremony {
                           target:center+[0,1.03,0],verticalFOV:46)
     }
     func ease(_ a: Double,_ b: Double) -> Float { Float(StrokeAnimation.ease((seconds-a)/(b-a))) }
-    let release = MatchHandshake.Greeting.reply.end+1.35
+    let duration = conversationEnd + exitDuration
+    let release = conversationEnd+1.35
     let rise = ease(release,duration-0.4), expand = ease(release,duration-1.95), orbit = ease(release,duration-0.15)
     // Settle at shoulder height for the exchange so the smile and clasp share the frame.
-    let greeting = ease(0.12,1.08)*(1-ease(MatchHandshake.Greeting.reply.end-1.50,MatchHandshake.Greeting.reply.end-0.10))
+    let greeting = ease(0.12,1.08)*(1-ease(conversationEnd-1.50,conversationEnd-0.10))
     let target = center+[0,1.04+0.37*greeting-0.68*rise,0]
     let angle = Float(1.12)-(2 * .pi+1.12)*orbit
     let claspRadius = max(2.20,0.80/horizontalTangent+0.32)

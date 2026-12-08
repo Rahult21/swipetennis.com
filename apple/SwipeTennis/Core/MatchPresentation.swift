@@ -23,12 +23,12 @@ enum CourtOfficial {
 enum RefereeCall: String {
   case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
   case networkRestart = "umpire-network-restart"
-  case doubleFault = "umpire-double-fault", goodLuckBoth = "umpire-good-luck-both"
+  case doubleFault = "umpire-double-fault"
   case loveAll = "umpire-love-all", oneLove = "umpire-one-love", love = "umpire-love", all = "umpire-all"
 
   func recording(for official: CourtOfficial) -> String {
     switch self {
-    case .tossQuestion,.heads,.tails,.goodLuckBoth:
+    case .tossQuestion,.heads,.tails:
       return official == .woman ? rawValue : rawValue + "-male"
     default:
       return rawValue
@@ -46,12 +46,12 @@ enum RefereeCall: String {
 
 struct TossAnnouncer {
   private var last: RefereeCall?
-  private var wishedLuck = false
+  private var greeted = false
 
-  mutating func finish(_ toss: MatchCoinToss?) -> RefereeCall? {
-    guard toss?.server != nil, !wishedLuck else { return nil }
-    wishedLuck = true
-    return .goodLuckBoth
+  mutating func finish(_ toss: MatchCoinToss?) -> Bool {
+    guard toss?.server != nil, !greeted else { return false }
+    greeted = true
+    return true
   }
 
   mutating func call(for toss: MatchCoinToss, revealing face: CoinFace?) -> RefereeCall? {
@@ -65,6 +65,58 @@ struct TossAnnouncer {
     guard cue != last else { return nil }
     last = cue
     return cue
+  }
+}
+
+struct HandshakeLine {
+  let words: String
+  let name: String
+  let maleFrames: Int
+  let femaleFrames: Int
+
+  func recording(for player: AthleteModel) -> String { name + (player.isWoman ? "-female" : "-male") }
+
+  func duration(for player: AthleteModel?) -> Double {
+    let frames = player.map { $0.isWoman ? femaleFrames : maleFrames } ?? max(maleFrames,femaleFrames)
+    return Double(frames)/24_000
+  }
+}
+
+struct HandshakeDialogue {
+  let winner: HandshakeLine
+  let reply: HandshakeLine
+
+  func line(for role: MatchHandshake.Greeting) -> HandshakeLine { role == .thanks ? winner : reply }
+}
+
+struct MatchVoiceRotation {
+  private var openings = Set<UUID>()
+  private var dialogues: [UUID: HandshakeDialogue] = [:]
+  private var previousOpening: Int?
+  private var previousWinner: Int?
+  private var previousReply: Int?
+
+  mutating func opening(for match: UUID) -> String? {
+    guard openings.insert(match).inserted else { return nil }
+    let index = Self.pick(MatchVoiceLines.openingCount, excluding:previousOpening)
+    previousOpening = index
+    return "match-open-\(index+1)"
+  }
+
+  mutating func handshake(for match: UUID, automatic: Bool) -> (dialogue: HandshakeDialogue?, speaks: Bool) {
+    if let dialogue = dialogues[match] { return (dialogue,false) }
+    guard automatic else { return (nil,false) }
+    let winner = Self.pick(MatchVoiceLines.winner.count, excluding:previousWinner)
+    let reply = Self.pick(MatchVoiceLines.reply.count, excluding:previousReply)
+    previousWinner = winner
+    previousReply = reply
+    let dialogue = HandshakeDialogue(winner:MatchVoiceLines.winner[winner],reply:MatchVoiceLines.reply[reply])
+    dialogues[match] = dialogue
+    return (dialogue,true)
+  }
+
+  private static func pick(_ count: Int, excluding previous: Int?) -> Int {
+    (0..<count).filter { $0 != previous }.randomElement()!
   }
 }
 
@@ -117,8 +169,8 @@ extension AthletePose {
 struct MatchCoinToss: Codable, Equatable {
   static let officialScale: Float = 1.12
   static let revealDuration = 1.13
-  // Leave room for the revealed face and the farewell when a player chooses immediately.
-  static let farewellDuration = Duration.milliseconds(2400)
+  // Allow the recorded toss result and longest welcome before presenting the first serve.
+  static let welcomeDuration = Duration.seconds(MatchVoiceLines.openingDuration + 0.65)
 
   var call: CoinFace?
   var result: CoinFace?
@@ -558,18 +610,22 @@ struct MatchHandshake {
   let startTime: Double
   let firstSpeaker: Int
   private let models: [AthleteModel]?
+  private let dialogue: HandshakeDialogue?
   private static let exitDistance: Float = 5.2
-  private func departure(_ side: Int) -> Double { Greeting.reply.end + (side == firstSpeaker ? 0 : 0.51) }
+  private var conversationEnd: Double { greetingRange(.reply).upperBound }
+  private func departure(_ side: Int) -> Double { conversationEnd + (side == firstSpeaker ? 0 : 0.51) }
   private func exitTravel(_ side: Int, at elapsed: Double) -> Float {
     Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:CourtWalk.duration(Double(Self.exitDistance))))
   }
   private let walks: [Double]
   let arrival: Double
-  var duration: Double { arrival + MatchCeremony.duration }
+  var duration: Double { arrival + conversationEnd + MatchCeremony.exitDuration }
 
   init(starts: [Vec], ball: CourtPoint3D, venue: TennisVenue = .harbor, startTime: Double = 0,
-       firstSpeaker: Int = 0, paces: SIMD2<Double> = [1,1], models: [AthleteModel]? = nil) {
+       firstSpeaker: Int = 0, paces: SIMD2<Double> = [1,1], models: [AthleteModel]? = nil,
+       dialogue: HandshakeDialogue? = nil) {
     self.models = models
+    self.dialogue = dialogue
     self.starts = starts
     self.ball = ball
     self.venue = venue
@@ -583,7 +639,7 @@ struct MatchHandshake {
   }
 
   init(afterFinalPointAt positions: [Vec], ball: CourtPoint3D, venue: TennisVenue,
-       startTime: Double, firstSpeaker: Int, models: [AthleteModel]? = nil) {
+       startTime: Double, firstSpeaker: Int, models: [AthleteModel]? = nil, dialogue: HandshakeDialogue? = nil) {
     let near = Self.place(0)
     let first = positions[0].distance(to:near) <= positions[1].distance(to:Self.place(1)) ? 0 : 1
     let paces: SIMD2<Double> = first == 0 ? [1.04,0.96] : [0.96,1.04]
@@ -599,7 +655,7 @@ struct MatchHandshake {
       let depth = sqrt(distance*distance-offset*offset)
       return Vec(x:target.x+offset,y:target.y+sign*depth)
     }
-    self.init(starts:midcourt,ball:ball,venue:venue,startTime:startTime,firstSpeaker:firstSpeaker,paces:paces,models:models)
+    self.init(starts:midcourt,ball:ball,venue:venue,startTime:startTime,firstSpeaker:firstSpeaker,paces:paces,models:models,dialogue:dialogue)
   }
 
   private static func place(_ side: Int) -> Vec {
@@ -613,16 +669,30 @@ struct MatchHandshake {
 
   func speaker(for line: Greeting) -> Int { line == .thanks ? firstSpeaker : 1-firstSpeaker }
 
+  func words(for line: Greeting) -> String { dialogue?.line(for:line).words ?? line.words }
+
+  func recording(for line: Greeting, player: AthleteModel) -> String {
+    dialogue?.line(for:line).recording(for:player) ?? line.recording(for:player)
+  }
+
+  func greetingRange(_ line: Greeting) -> Range<Double> {
+    guard let dialogue else { return line.start..<line.end }
+    let firstEnd = Greeting.thanks.start + dialogue.winner.duration(for:models?[firstSpeaker])
+    if line == .thanks { return Greeting.thanks.start..<firstEnd }
+    let replyStart = firstEnd + 0.16
+    return replyStart..<(replyStart + dialogue.reply.duration(for:models?[1-firstSpeaker]))
+  }
+
   func greeting(at seconds: Double) -> (speaker: Int, line: Greeting)? {
     let t = seconds-arrival
-    if (Greeting.thanks.start..<Greeting.thanks.end).contains(t) { return (speaker(for:.thanks),.thanks) }
-    if (Greeting.reply.start..<Greeting.reply.end).contains(t) { return (speaker(for:.reply),.reply) }
+    if greetingRange(.thanks).contains(t) { return (speaker(for:.thanks),.thanks) }
+    if greetingRange(.reply).contains(t) { return (speaker(for:.reply),.reply) }
     return nil
   }
 
   func camera(at seconds: Double, aspect: Float, reduceMotion: Bool) -> PlayerCamera {
     let elapsed = max(0,seconds-arrival)
-    var close = MatchCeremony.camera(seconds:elapsed,aspect:aspect,reduceMotion:reduceMotion)
+    var close = MatchCeremony.camera(seconds:elapsed,aspect:aspect,reduceMotion:reduceMotion,conversationEnd:conversationEnd)
     if reduceMotion && elapsed >= departure(firstSpeaker) {
       let focus = CourtPoint3D(4.115+Self.exitDistance/2,1,Float(PracticeEngine.net))
       var still = PlayerCamera(eye:focus+[6.5,1.25,2.1],target:focus,verticalFOV:46)
@@ -636,7 +706,7 @@ struct MatchHandshake {
     }
     if !reduceMotion {
       let middle = (exitTravel(0,at:elapsed)+exitTravel(1,at:elapsed))*0.5
-      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-Greeting.reply.end-2.05)/3.0))
+      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-conversationEnd-2.05)/3.0))
       close = PlayerCamera(eye:close.eye+[pan,0,0],target:close.target+[pan,0,0],verticalFOV:close.verticalFOV)
     }
     guard seconds < arrival else { return close }
@@ -733,7 +803,7 @@ struct MatchHandshake {
     body.fingerCurl = [0.92,0.47-0.21*reach+0.41*closeHand]
     // They notice one another before the clasp. The second player returns the smile a beat later.
     let hello = Float(StrokeAnimation.ease((t+(lead ? 0.94 : 0.54))/0.82)
-      * (1-StrokeAnimation.ease((t-Greeting.reply.end+0.29)/1.05)))
+      * (1-StrokeAnimation.ease((t-conversationEnd+0.29)/1.05)))
     let smile: Float = 0.07+(lead ? 0.81 : 0.70)*hello
     body.smile = [smile,smile+0.07*hello]
     // The head finds the chair, then the shoulders turn as the first shoe
@@ -761,9 +831,10 @@ struct MatchHandshake {
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
     body.blink = Float(StrokeAnimation.ease(blinkTime/0.075)*(1-StrokeAnimation.ease((blinkTime-0.075)/0.11)))
     if let greeting = greeting(at:seconds) {
-      let lineTime = t-greeting.line.start
+      let range = greetingRange(greeting.line)
+      let lineTime = t-range.lowerBound
       let envelope = Float(StrokeAnimation.ease(lineTime/0.14)
-        * (1-StrokeAnimation.ease((t-greeting.line.end+0.20)/0.20)))
+        * (1-StrokeAnimation.ease((t-range.upperBound+0.20)/0.20)))
       // The speaker mouths the caption while the other player acknowledges
       // it. They keep their eyes on each other until both have finished.
       let speaking = greeting.speaker == side

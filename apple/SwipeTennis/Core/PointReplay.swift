@@ -1282,7 +1282,7 @@ struct CourtPerformance {
 
 extension PointReplay {
   mutating func appendHandshake(from positions: [Vec]? = nil, finalFrame: RallyFrame? = nil, venue: TennisVenue = .harbor,
-                                winner: Int = 0) {
+                                winner: Int = 0, models: [AthleteModel]? = nil, dialogue: HandshakeDialogue? = nil) {
     guard ceremonyStart == nil else { return }
     let last = finalFrame ?? frames.last
     let feet = positions ?? last.map { frame in
@@ -1291,6 +1291,6 @@ extension PointReplay {
     guard let feet, feet.count == 2 else { return }
     ceremonyStart = frames.isEmpty ? 0 : duration + Self.tick
     handshake = MatchHandshake(afterFinalPointAt: feet, ball: last?.ball ?? .zero, venue:venue, startTime:last?.near.sampleTime ?? 0,
-                               firstSpeaker:winner,models:playerModels)
+                               firstSpeaker:winner,models:models ?? playerModels,dialogue:dialogue)
   }
 }

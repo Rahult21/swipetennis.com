@@ -19,7 +19,7 @@ app=uid('app'); test=uid('uitest')
 files=[]; source=[]; resources=[]
 for path in sorted((root/'SwipeTennis').rglob('*')):
     if not path.is_file() or 'Assets.xcassets/' in str(path): continue
-    if path.parent.name == 'NumericScores': continue
+    if path.parent.name in ('NumericScores', 'MatchVoices'): continue
     rel=str(path.relative_to(root)); ext=path.suffix
     if ext not in ['.swift','.metal','.wav','.xcprivacy','.pdf','.mp4','.csv','.usdz','.jpg','.png','.storyboard']: continue
     typ={'.swift':'sourcecode.swift','.metal':'sourcecode.metal','.wav':'audio.wav','.xcprivacy':'text.xml','.pdf':'image.pdf','.mp4':'file','.csv':'text','.usdz':'file','.jpg':'image.jpeg','.png':'image.png','.storyboard':'file.storyboard'}[ext]
@@ -29,6 +29,9 @@ for path in sorted((root/'SwipeTennis').rglob('*')):
 numeric_scores=add('numeric-scores','{isa = PBXFileReference; lastKnownFileType = folder; path = SwipeTennis/Audio/NumericScores; sourceTree = SOURCE_ROOT;}')
 files.append(numeric_scores)
 resources.append(add('numeric-scores-build','{isa = PBXBuildFile; fileRef = '+numeric_scores+';}'))
+match_voices=add('match-voices','{isa = PBXFileReference; lastKnownFileType = folder; path = SwipeTennis/Audio/MatchVoices; sourceTree = SOURCE_ROOT;}')
+files.append(match_voices)
+resources.append(add('match-voices-build','{isa = PBXBuildFile; fileRef = '+match_voices+';}'))
 asset=add('assets','{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = SwipeTennis/Assets.xcassets; sourceTree = SOURCE_ROOT;}'); files.append(asset)
 resources.append(add('assetsbuild','{isa = PBXBuildFile; fileRef = '+asset+';}'))
 product=add('product','{isa = PBXFileReference; explicitFileType = wrapper.application; path = SwipeTennis.app; sourceTree = BUILT_PRODUCTS_DIR;}')

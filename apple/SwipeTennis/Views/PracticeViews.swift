@@ -943,7 +943,7 @@ struct MatchTossPanel: View {
     }
     .task(id: toss.server) {
       guard toss.server != nil, let finish else { return }
-      do { try await Task.sleep(for:MatchCoinToss.farewellDuration) } catch { return }
+      do { try await Task.sleep(for:MatchCoinToss.welcomeDuration) } catch { return }
       finish()
     }
     .task(id: toss.result) {
@@ -963,7 +963,7 @@ struct MatchTossPanel: View {
     VStack(spacing: 8) {
       Text("Chair umpire").font(.caption.weight(.semibold)).foregroundStyle(.mint)
       if toss.server != nil {
-        Text("Good luck both").font(.headline)
+        Text("Ready to play").font(.headline).accessibilityIdentifier("matchOpeningReady")
       } else if let result = toss.result, let winner = toss.winner {
         if landed {
           Text((sound ? "" : result.rawValue + ". ") + (winner != game.openingChooser

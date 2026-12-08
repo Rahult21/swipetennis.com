@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import TennisCore
 
@@ -38,7 +39,7 @@ final class ScoreAudioTests: XCTestCase {
   func testUmpireAndHandshakeRecordingsMatchTheOnCourtSpeaker() {
     let app = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("SwipeTennis")
-    let calls: [RefereeCall] = [.tossQuestion,.heads,.tails,.goodLuckBoth]
+    let calls: [RefereeCall] = [.tossQuestion,.heads,.tails]
     XCTAssertEqual(TennisVenue.harbor.official,.woman)
     XCTAssertEqual(TennisVenue.lawn.official,.man)
     for cue in calls {
@@ -53,6 +54,32 @@ final class ScoreAudioTests: XCTestCase {
       let woman = greeting.recording(for:.sara), man = greeting.recording(for:.raul)
       XCTAssertNotEqual(woman,man)
       check([woman,man])
+    }
+  }
+
+  func testMatchVoiceBankContainsBothPlayerVoicesAndMatchesTheTimeline() throws {
+    let bank = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("SwipeTennis/Audio/MatchVoices")
+    func file(_ name: String) throws -> AVAudioFile {
+      let audio = try AVAudioFile(forReading:bank.appendingPathComponent(name+".wav"))
+      XCTAssertEqual(audio.fileFormat.sampleRate,24_000)
+      XCTAssertEqual(audio.fileFormat.channelCount,1)
+      XCTAssertGreaterThan(audio.length,0)
+      return audio
+    }
+    XCTAssertEqual(MatchVoiceLines.openingCount,10)
+    var longest: AVAudioFramePosition = 0
+    for number in 1...MatchVoiceLines.openingCount {
+      longest = max(longest,try file("match-open-\(number)").length)
+    }
+    XCTAssertEqual(Double(longest)/24_000,MatchVoiceLines.openingDuration)
+    _ = try file("match-open-love-all")
+    for pool in [MatchVoiceLines.winner,MatchVoiceLines.reply] {
+      XCTAssertEqual(Set(pool.map(\.words)).count,10)
+      for line in pool {
+        XCTAssertEqual(try file(line.recording(for:.sara)).length,Int64(line.femaleFrames))
+        XCTAssertEqual(try file(line.recording(for:.raul)).length,Int64(line.maleFrames))
+      }
     }
   }
 

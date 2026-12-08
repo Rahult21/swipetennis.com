@@ -71,9 +71,9 @@ final class SwipeTennisUITests: XCTestCase {
     let choose = app.buttons["coinServe"]
     XCTAssertTrue(choose.waitForExistence(timeout:10))
     choose.tap()
-    let farewell = app.staticTexts["Good luck both"]
-    XCTAssertTrue(farewell.waitForExistence(timeout:3))
-    XCTAssertTrue(farewell.waitForNonExistence(timeout:10))
+    let welcome = app.staticTexts["matchOpeningReady"]
+    XCTAssertTrue(welcome.waitForExistence(timeout:3))
+    XCTAssertTrue(welcome.waitForNonExistence(timeout:10))
     XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
     XCTAssertFalse(tails.exists)
     let serve = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
@@ -107,7 +107,7 @@ final class SwipeTennisUITests: XCTestCase {
     let receive = app.buttons["coinReceive"]
     XCTAssertTrue(receive.waitForExistence(timeout:10))
     receive.tap()
-    XCTAssertFalse(app.staticTexts["Good luck both"].exists)
+    XCTAssertFalse(app.staticTexts["matchOpeningReady"].exists)
     XCTAssertTrue(heads.waitForNonExistence(timeout:10))
     XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
   }

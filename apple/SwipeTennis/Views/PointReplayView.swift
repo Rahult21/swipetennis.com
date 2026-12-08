@@ -14,8 +14,9 @@ struct ReplayReview: Identifiable {
   let round: String?
   let broadcast: PointBroadcast
   let automatic: Bool
+  let speaksHandshake: Bool
   let stadium: CourtReplayView?
-  init(clip: PointReplay, game: PracticeEngine, side: Int = 0,
+  @MainActor init(clip: PointReplay, game: PracticeEngine, side: Int = 0,
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
     self.stadium = stadium
     score = game.scoring
@@ -30,9 +31,12 @@ struct ReplayReview: Identifiable {
     let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
     let matchVictory = automatic && game.phase == .finished && models[winner].isWoman
     broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : localWinner ? game.pointResolution?.celebration : nil)
-    if game.phase == .finished {
-      shot.appendHandshake(from: game.players.map(\.pos), finalFrame: recording.frames.last, venue:game.settings.matchVenue, winner:winner)
-    }
+    if game.phase == .finished, let matchWinner = game.scoring.winner {
+      let greeting = Immersion.shared.handshake(for:game.coach.sessionID,automatic:automatic)
+      speaksHandshake = greeting.speaks
+      shot.appendHandshake(from:game.players.map(\.pos),finalFrame:recording.frames.last,venue:game.settings.matchVenue,
+                           winner:matchWinner,models:models,dialogue:greeting.dialogue)
+    } else { speaksHandshake = false }
     self.clip = shot
     surface = game.settings.surface
     venue = game.settings.matchVenue
@@ -65,6 +69,7 @@ private struct ReplayPlayback: View {
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("sound") private var sound = true
+  @AppStorage("matchScoreVoice") private var matchVoice = true
   let review: ReplayReview
   @State private var angle = ReplayAngle.stroke
   @State private var offset: Double
@@ -131,10 +136,11 @@ private struct ReplayPlayback: View {
             .scaleEffect(highContact ? 0.8 : 1,anchor:.bottomTrailing).padding(8)
         }
         .overlay(alignment: .bottom) {
-          if !sound, let start = clip.ceremonyStart, let greeting = clip.handshake?.greeting(at:time-start) {
+          if (!sound || !matchVoice), let start = clip.ceremonyStart, let handshake = clip.handshake,
+             let greeting = handshake.greeting(at:time-start) {
             VStack(spacing: 3) {
               Text(review.names[greeting.speaker]).font(.caption.bold()).foregroundStyle(.mint)
-              Text(greeting.line.words)
+              Text(handshake.words(for:greeting.line))
                 .font(.subheadline.weight(.semibold))
             }.multilineTextAlignment(.center).foregroundStyle(.white)
               .padding(.horizontal, 14).padding(.vertical, 8)
@@ -278,14 +284,16 @@ private struct ReplayPlayback: View {
       hasStarted = true
     }
     .task(id: playbackID) {
-      guard review.automatic, let handshake = clip.handshake, anchor != nil else { return }
+      guard review.speaksHandshake, let handshake = clip.handshake, anchor != nil else { return }
       for line in MatchHandshake.Greeting.allCases {
-        let start = shotDuration + handshake.arrival + line.start
-        if cursor >= shotDuration + handshake.arrival + line.end { continue }
+        let range = handshake.greetingRange(line)
+        let start = shotDuration + handshake.arrival + range.lowerBound
+        if cursor >= shotDuration + handshake.arrival + range.upperBound { continue }
         do { try await Task.sleep(for: .seconds(max(0, start - cursor))) } catch { return }
         guard !Task.isCancelled, phase == .active, anchor != nil else { return }
         let speaker = handshake.speaker(for:line)
-        Immersion.shared.speakGreeting(line, player:review.models[speaker], offset:max(0,cursor-start))
+        let recording = handshake.recording(for:line,player:review.models[speaker])
+        Immersion.shared.speakGreeting(recording,offset:max(0,cursor-start))
       }
     }
     .task(id: anchor) {
