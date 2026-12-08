@@ -116,6 +116,19 @@ struct KitPreview: UIViewRepresentable {
     guard let base = holder.base else { return }
     var pose = base.near
     pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime)
+    if holder.model == .raul {
+      // The full-body camera is below his eye line. Let the eyes lead
+      // the head toward the spinning racket, then settle on the viewer.
+      let cycle = Float((windTime ?? 0).truncatingRemainder(dividingBy:8.8))
+      func look(_ start: Float, _ end: Float) -> Float {
+        let t = min(1,max(0,(cycle-start)/(end-start)))
+        return t*t*(3-2*t)
+      }
+      let glance = look(4.31,4.61)-look(5.31,5.66)
+      let follow = look(4.51,4.93)-look(5.51,5.99)
+      pose.gaze.y -= (closeUp ? 0 : 0.185) + 0.08*follow
+      pose.eyeTarget = pose.gaze + [0.08*follow-0.16*glance,0]
+    }
     if let windTime {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }

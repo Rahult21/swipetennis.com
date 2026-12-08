@@ -211,7 +211,8 @@ enum ReplayAngle: String, CaseIterable {
       let kit = (side == localSide ? previewKit : nil)
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,
-                           kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting)
+                           kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting,
+                           portrait:previewKit != nil)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])

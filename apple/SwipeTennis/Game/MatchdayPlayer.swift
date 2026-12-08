@@ -427,7 +427,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
-      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact)
+      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -577,6 +577,14 @@ struct MatchdayPlayer: UIViewRepresentable {
           if model == .sara {
             sequence.smile = [0.52,0.46] + SIMD2<Float>(0.22,0.19)*max(0,cos(t*2 * .pi/5.6))
           }
+          sequence.blink = LobbyPose.blink(t,at:5.12)
+        } else if model == .raul {
+          // Track the outside bounce, then glance back to the catching
+          // hand. Wait until the ball has settled before blinking.
+          let outside = LobbyPose.ease(t,1.66,1.94)-LobbyPose.ease(t,2.35,2.70)
+          let catchBall = LobbyPose.ease(t,4.03,4.62)-LobbyPose.ease(t,4.97,5.40)
+          sequence.eyeTarget = sequence.gaze + [0.13*catchBall-0.14*outside,0]
+          sequence.smile = [0.36,0.31] + SIMD2<Float>(0.31,0.28)*catchBall
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
         let pose = draw(sequence, time: time, clip:t, moving: moving)

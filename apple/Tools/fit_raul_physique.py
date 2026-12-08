@@ -82,7 +82,8 @@ def shorts(points):
     # flare below the hip and sit flatter against the front of the belt.
     width, depth = profile(y, [
         (.705,1.175,1.16), (.760,1.165,1.10), (.820,1.12,1.015),
-        (.900,1.07,.94), (.975,1,.90), (1.055,1,1)])
+        (.885,1.064,.918), (.945,1.015,.878), (.985,1.024,.933),
+        (1.026,1.07,1.06), (1.060,1.028,1.035), (1.088,1,1)])
     x += (x+.012)*(width-1)
     z *= depth
 
@@ -92,10 +93,13 @@ def trunk(points):
     # Fit the shirt and both piping runs together. The chest peaks below
     # the armholes. Preserve the original seam at the crew neck.
     width, depth = profile(y, [
-        (1.038,1,.99), (1.095,.975,1), (1.135,.985,1.12),
-        (1.195,1.08,1.21), (1.270,1.125,1.255), (1.330,1.15,1.31),
-        (1.370,1.105,1.31), (1.415,1.045,1.14), (1.460,1.025,.975),
+        (1.038,1.035,.982), (1.072,1.015,.976), (1.105,1.016,1.005),
+        (1.135,1.027,1.113), (1.162,1.087,1.156), (1.198,1.137,1.221),
+        (1.235,1.16,1.235), (1.270,1.142,1.269), (1.330,1.156,1.348),
+        (1.370,1.11,1.346), (1.415,1.046,1.149), (1.460,1.025,.970),
         (1.520,1,1)])
+    # Carry more width from the waistband into the lower ribs. Account
+    # for the second, fitted taper applied to the jersey in CourtAvatarFit.
     x *= width
     # Keep the side seam near the sleeve and distribute extra depth
     # over the pectorals and back, with a slight hollow at the sternum.
@@ -122,6 +126,11 @@ def arms(points):
     delta = (np.abs(x)-axis)*(width-1)
     x += side*(delta + .013*outer*bell(1.429,.146,y))
     z += (z-.036*lower)*(depth-1)
+    # Round the sleeve along the deltoid. Leave the underarm against
+    # the jersey and fade into the original upper arm below the cuff.
+    cap = ease(.166,.283,np.abs(x))*bell(1.370,.145,y)
+    x += side*.036*cap
+    z *= 1+.08*cap
 
 
 def fit(points, name):

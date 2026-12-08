@@ -19,7 +19,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { library in
       (standard: CustomMaterial.SurfaceShader(named:"raulPortrait",in:library),
-       night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library))
+       night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library),
+       lobby: CustomMaterial.SurfaceShader(named:"raulLobbyPortrait",in:library))
     }
   private var faces: [(ModelEntity, Int)] = []
   private var expression = SIMD4<Float>.zero
@@ -32,7 +33,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     "curl20", "curl21", "curl22", "curl30", "curl31", "curl32", "opposition",
   ]
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  init?(kit: AthleteKit, nightCourt: Bool = false) {
+  init?(kit: AthleteKit, nightCourt: Bool = false, portrait: Bool = false) {
     if Self.source == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
@@ -85,9 +86,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               base.baseColor.tint = kit.skinTone.pigment
             }
             component.materials[slot] = base
-            let useNightShader = nightCourt && part == "Head"
+            let head = part == "Head"
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
-               var face = (useNightShader ? try? CustomMaterial(from:base,surfaceShader:shaders.night) : nil)
+               var face = (head && (nightCourt || portrait) ? try? CustomMaterial(from:base,surfaceShader:portrait ? shaders.lobby : shaders.night) : nil)
                           ?? (try? CustomMaterial(from:base,surfaceShader:shaders.standard)) {
               face.custom.value = .zero
               component.materials[slot] = face

@@ -35,7 +35,7 @@ def verify_raul_proportions(players):
             if prim.IsA(UsdGeom.Mesh):
                 mesh = UsdGeom.Mesh(prim)
                 part = prim.GetName().split('_')[0]
-                if part in {'Legs', 'Skin', 'Jersey', 'Shirt', 'SidePanel', 'Shorts'}:
+                if part in {'Legs', 'Skin', 'Jersey', 'Shirt', 'SidePanel', 'Shorts', 'Sleeves'}:
                     assert set(mesh.GetFaceVertexCountsAttr().Get()) == {3}
                     faces = np.array(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
                     parts[part] = np.array(mesh.GetPointsAttr().Get())[faces]
@@ -59,11 +59,41 @@ def verify_raul_proportions(players):
             assert np.allclose(actual,target,atol=.010,rtol=0), (y,side,actual,target)
     shirt = np.concatenate([nico['Shirt'],nico['SidePanel']])
     for part, y, reference, target in [('Shorts',.725,.743,nico['Shorts']),
+                                       ('Shorts',.900,.923,nico['Shorts']),
                                        ('Jersey',1.200,1.217,shirt),
                                        ('Jersey',1.360,1.372,shirt)]:
         actual = section(raul[part],y,0)
         size = section(target,reference,0)
         assert np.allclose(actual,size,atol=.015,rtol=0), (part,y,actual,size)
+
+    # The arm rigs have different abduction at rest. Compare the widest
+    # part of each sleeve pair below its own shoulder line.
+    def shoulder_span(parts):
+        sleeves = parts['Sleeves']
+        return max(section(sleeves,y,0)[0] for y in np.arange(1.35,1.461,.005))
+
+    assert abs(shoulder_span(raul)-shoulder_span(nico)) < .028, "Sleeve span"
+
+    # Mirror the lateral component of CourtAvatarFit. The torso fabric
+    # gets a shared snugTop fit, plus a second waist taper on Raul.
+    def fitted_waist(triangles, raul_cut):
+        def falloff(x, centre, radius):
+            t = np.clip(1-abs(x-centre)/radius,0,1)
+            return t*t*(3-2*t)
+
+        fitted = triangles.copy()
+        x, y = fitted[:,:,0], fitted[:,:,1]
+        if raul_cut:
+            x *= 1-.068*falloff(y,1.163,.139)
+        x *= 1-.075*falloff(y,1.13,.20)*falloff(abs(x),.10,.13)
+        return fitted
+
+    jersey = fitted_waist(raul['Jersey'],True)
+    reference = fitted_waist(shirt,False)
+    for y, target in [(1.180,1.196), (1.220,1.237)]:
+        width = section(jersey,y,0)[0]
+        expected = section(reference,target,0)[0]
+        assert abs(width-expected) < .010, (y,width,expected)
 
 
 def verify_raul_socks(points, indices, weights):
