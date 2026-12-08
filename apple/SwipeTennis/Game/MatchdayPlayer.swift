@@ -130,6 +130,33 @@ private enum LobbyPose {
     return u*u*(3-2*u)
   }
 
+  static func ease(_ t: Float, _ start: Float, _ end: Float) -> Float {
+    let u = min(1,max(0,(t-start)/(end-start)))
+    return u*u*(3-2*u)
+  }
+
+  // Keep the relaxed arm's direction-based fitting. The elbow leads the
+  // thought, the hand opens last, then the forearm folds back to the side.
+  private static func interviewGesture(_ pose: inout AthletePose, sara: Bool, time t: Float) {
+    let lead = ease(t,1.15,1.86)*(1-ease(t,2.07,2.76))
+    let sweep = ease(t,1.29,1.99)*(1-ease(t,2.14,2.91))
+    let open = ease(t,1.53,2.03)*(1-ease(t,2.28,2.95))
+    let shoulder = pose[.leftShoulder]
+    let upper = pose[.leftElbow]-shoulder
+    let lower = pose[.leftHand]-pose[.leftElbow]
+    let elbowDirection: CourtPoint3D = sara ? [-0.24,-1,-0.18] : [-0.29,-1,-0.12]
+    let palmDirection: CourtPoint3D = sara ? [0.27,0.16,-1] : [0.14,0.04,-1]
+    func arc(_ segment: CourtPoint3D, toward end: CourtPoint3D, by weight: Float) -> CourtPoint3D {
+      let turn = simd_quatf(from:simd_normalize(segment),to:simd_normalize(end))
+      return simd_slerp(simd_quatf(angle:0,axis:[1,0,0]),turn,weight).act(segment)
+    }
+    pose[.leftElbow] = shoulder + arc(upper,toward:elbowDirection,by:lead)
+    pose[.leftHand] = pose[.leftElbow] + arc(lower,toward:palmDirection,by:sweep)
+    pose.fingerCurl.x -= 0.15*open
+    // Let the wrist turn with the reach. The driver times each digit separately.
+    if !sara { pose.relaxedFreeArm -= 0.44*open }
+  }
+
   static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0,
                           move: LobbyMove, time t: Float) {
     let closeStance = model.isWoman
@@ -154,6 +181,20 @@ private enum LobbyPose {
       torsoShift = 0.84*(load + reach*(1-cos(phase-0.14))*0.5 + 0.007*sin(phase-0.14))
       depthShift = -0.38*shift
     }
+    let speaking = move == .interview && (sara || raul)
+    if speaking {
+      // Transfer toward the front shoe before the ribs follow. The two
+      // stances have opposite staggers. Both shoes stay on their marks.
+      let load = ease(t,0.89,1.71)*(1-ease(t,2.23,2.99))
+      let follow = ease(t,1.05,1.89)*(1-ease(t,2.34,3.06))
+      let travel: Float = sara ? 0.030 : -0.025
+      shift += travel*load
+      torsoShift += 0.68*travel*follow
+      depthShift -= 0.012*load
+      let turn = (sara ? Float(0.013) : 0.016)*follow
+      pose[.leftShoulder].z -= turn
+      pose[.rightShoulder].z += turn
+    }
     let lift: Float = sara ? (move == .interview ? 0.023 : 0.013) : raul ? 0.014 : -0.007
     let pelvis = CourtPoint3D(shift,lift,depthShift)
     let chest = CourtPoint3D(torsoShift,lift+0.003*breath,depthShift-0.010)
@@ -176,6 +217,7 @@ private enum LobbyPose {
     pose[.leftShoulder].y += 0.32*shift
     pose[.rightHip].y += 0.20*shift
     pose[.leftHip].y -= 0.20*shift
+    if speaking { interviewGesture(&pose,sara:sara,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width = closeStance ? 0.081*Float(model.heightCM)/173 : (raul ? 0.157 : 0.146)
@@ -545,7 +587,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       } else {
         ball.isEnabled = false
         let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
-        let lift = model.isWoman ? raise*raise*(3-2*raise) : raise
+        let lift = (model.isWoman || model == .raul) ? raise*raise*(3-2*raise) : raise
         var pose = LobbyPose.standing(dip:0.01)
         let hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
         let mouth: CourtPoint3D = [0,-0.074,-0.073]
@@ -580,6 +622,15 @@ struct MatchdayPlayer: UIViewRepresentable {
           pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.1))
           pose.smile = sara ? [0.81-0.44*answer,0.71-0.41*answer] : [0.65-0.26*answer,0.59-0.24*answer]
           LobbyPose.relaxArm(&pose, weight:1, sway:sin(phase*2))
+        } else if model == .raul {
+          // His eyes settle on the interviewer just ahead of a single nod.
+          let focus = LobbyPose.ease(t,0.77,1.14)*(1-LobbyPose.ease(t,2.61,3.02))
+          let turn = LobbyPose.ease(t,0.91,1.37)*(1-LobbyPose.ease(t,2.75,3.17))
+          let nod = LobbyPose.ease(t,1.78,2.04)*(1-LobbyPose.ease(t,2.04,2.42))
+          pose.gaze = [0.16+0.052*turn,0.046-0.074*nod]
+          pose.eyeTarget = [0.16+0.052*focus,0.046-0.021*nod]
+          pose.blink = LobbyPose.blink(t,at:3.10)
+          LobbyPose.relaxArm(&pose,weight:1,sway:sin(t*4 * .pi / Float(move.duration)))
         }
         let posed = draw(pose,time:time,clip:t,moving:moving)
         let palm = player.palm(right:!model.leftHanded,pose:posed)
@@ -606,7 +657,8 @@ struct MatchdayPlayer: UIViewRepresentable {
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
-      player.draw(pose,plantedPortrait:true)
+      let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
+      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime)
       return pose
     }
 

@@ -1290,6 +1290,7 @@ struct AthleteMotion {
     }
     let motionWeight = ramp(time,-0.79,-0.47) * (1 - ramp(time,0.27,0.58))
     let measured = motionWeight > 0 && !blocked && !slice ? CapturedStroke.sample(captureKind,at:time) : nil
+    let saraServe = fitted && model == .sara && swing.style == .serve && activePower == nil
     func relative(_ v: CourtPoint3D) -> CourtPoint3D { right*v.x + up*v.y + forward*v.z }
     let readiness: Float
     switch game.phase {
@@ -1714,9 +1715,19 @@ struct AthleteMotion {
       // Let the trailing knee fold behind the server to counterbalance
       // the racket. Keep the two shoes separated as seen from the baseline.
       let trail: Float = fitted ? (model.isWoman ? 0.085 : 0.11)*rearKick : 0
-      let rearShoe = centre + right * (0.20-0.075*rearKick-0.045*gather+trail)
+      var rearShoe = centre + right * (0.20-0.075*rearKick-0.045*gather+trail)
         - forward * (0.22+0.19*rearKick-0.13*gather+trail)
         + lift + up * ((0.265*rearKick+0.043*gather)*actionScale)
+      if saraServe, let measured, time > 0.035, time < 0.56 {
+        // The serve capture stores the right ankle relative to the left.
+        // Follow its sweep after contact, keeping the platform's lead toe
+        // fixed and a lane between the shoes as the back knee comes through.
+        var gap = measured.rearFoot
+        gap.x = max(0.16,gap.x)
+        gap.y = max(0,gap.y)
+        let follow = 0.73*ramp(time,0.035,0.16)*(1-ramp(time,0.39,0.56))
+        rearShoe += (leadShoe+relative(gap)-rearShoe)*follow
+      }
       pose[.leftShoe] += (leadShoe - pose[.leftShoe]) * serviceWeight
       pose[.rightShoe] += (rearShoe - pose[.rightShoe]) * serviceWeight
     }
@@ -1809,6 +1820,16 @@ struct AthleteMotion {
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))
     var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
+    if saraServe {
+      // Drive from the loaded back leg toward the front toe. Clear the
+      // adjustment before the strike so the existing reach stays intact.
+      let press = ramp(time,-0.42,-0.20)*(1-ramp(time,-0.18,-0.055))
+      pelvis += (forward*0.056-right*0.082)*press - up*(0.032*kneeLoad)
+      // Receive the weight over the left knee, then push away from it as
+      // the recovery hop begins. Both legs are fitted to this shift below.
+      let land = ramp(time,0.09,0.345)*(1-ramp(time,0.405,0.56))
+      pelvis += (forward*0.072-right*0.105)*land - up*(0.035*landingLoad*land)
+    }
     // At a stretched pickup the pelvis passes over the outside shoe before the rear leg gathers.
     // Weight shifts laterally on a sideline chase and forward on a short ball.
     if outsideLoad > 0 {
@@ -2126,6 +2147,13 @@ struct AthleteMotion {
       // straighten through the toss and absorb the landing over the lead knee.
       chest += forward * (0.055*kneeLoad + 0.10*carry + 0.124*landingLoad)
         - right * (0.080*arch) - up * (0.035*kneeLoad + 0.036*landingLoad)
+      if saraServe {
+        // Let the ribs trail the hips through leg drive, then fold forward
+        // over the landing foot as the racket finishes across the body.
+        let through = ramp(time,0.045,0.225)*(1-ramp(time,0.32,0.50))
+        chest -= forward*(0.068*arch*(1-ramp(time,-0.18,-0.055)))
+        chest += (forward*0.082-up*0.030)*through
+      }
     }
     if slice { chest += (forward*0.07-up*0.028)*sliceTransfer }
     if volley { chest += (right * sideOfBall * 0.10 + forward * 0.12) * kneeLoad }

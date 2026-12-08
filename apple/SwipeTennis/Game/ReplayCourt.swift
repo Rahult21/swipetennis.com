@@ -157,6 +157,7 @@ enum ReplayAngle: String, CaseIterable {
   private weak var coinForearm: Entity?
   private weak var coinPalm: Entity?
   private let matchVenue: TennisVenue
+  private let nightCourt: Bool
   private weak var officialMouth: Entity?
   private weak var officialBrows: Entity?
   private weak var officialHead: Entity?
@@ -185,7 +186,10 @@ enum ReplayAngle: String, CaseIterable {
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
        models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil) {
-    matchVenue = venue ?? .standard(surface)
+    let selectedVenue = venue ?? .standard(surface)
+    let usesNightLighting = !studio && selectedVenue == .night
+    matchVenue = selectedVenue
+    nightCourt = usesNightLighting
     let sphere = MeshResource.generateSphere(radius: 1)
     let markColor: UIColor = surface == .clay ? UIColor(red:0.49,green:0.245,blue:0.14,alpha:1)
       : surface == .grass ? UIColor(red:0.35,green:0.40,blue:0.22,alpha:1) : UIColor(white:0.69,alpha:1)
@@ -206,7 +210,8 @@ enum ReplayAngle: String, CaseIterable {
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
       let kit = (side == localSide ? previewKit : nil)
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
-      return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,kitOverride:kit,footShadow:footShadow)
+      return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,
+                           kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])
@@ -217,7 +222,7 @@ enum ReplayAngle: String, CaseIterable {
     court.addChild(camera); court.addChild(ball); court.addChild(shadow); court.addChild(impression)
     powerTrail.forEach { court.addChild($0) }
     players.forEach { court.addChild($0.root) }
-    let selected = venue ?? .standard(surface)
+    let selected = selectedVenue
     let sun = DirectionalLight()
     let lightPosition: CourtPoint3D
     switch studio ? .harbor : selected {
@@ -891,7 +896,8 @@ enum ReplayAngle: String, CaseIterable {
     for side in players.indices where players[side].model != game.athleteModel(side) {
       let kit = AthleteKit.current(side:side,localSide:localSide,modelOverride:game.athleteModel(side),matchAppearance:game.avatarAppearance)
       let replacement = ReplayAthlete(side:side,sphere:.generateSphere(radius:1),
-                                     shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit,footShadow:Self.shadowStamp(opacity:0.66))
+                                     shadow:Self.shadowStamp(),localSide:localSide,kitOverride:kit,
+                                     footShadow:Self.shadowStamp(opacity:0.66),nightCourt:nightCourt)
       players[side].root.removeFromParent()
       court.addChild(replacement.root)
       players[side] = replacement

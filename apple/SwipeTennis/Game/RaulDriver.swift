@@ -15,9 +15,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private static var source: Entity?
-  private static let portraitShader = MTLCreateSystemDefaultDevice()
+  private static let portraitShaders = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
-    .map { CustomMaterial.SurfaceShader(named: "raulPortrait", in: $0) }
+    .map { library in
+      (standard: CustomMaterial.SurfaceShader(named:"raulPortrait",in:library),
+       night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library))
+    }
   private var faces: [(ModelEntity, Int)] = []
   private var expression = SIMD4<Float>.zero
   private var indices = [[Int]]()
@@ -29,7 +32,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     "curl20", "curl21", "curl22", "curl30", "curl31", "curl32", "opposition",
   ]
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  init?(kit: AthleteKit) {
+  init?(kit: AthleteKit, nightCourt: Bool = false) {
     if Self.source == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
@@ -82,8 +85,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               base.baseColor.tint = kit.skinTone.pigment
             }
             component.materials[slot] = base
-            if let shader = Self.portraitShader, base.baseColor.texture != nil,
-               var face = try? CustomMaterial(from:base,surfaceShader:shader) {
+            let useNightShader = nightCourt && part == "Head"
+            if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
+               var face = (useNightShader ? try? CustomMaterial(from:base,surfaceShader:shaders.night) : nil)
+                          ?? (try? CustomMaterial(from:base,surfaceShader:shaders.standard)) {
               face.custom.value = .zero
               component.materials[slot] = face
               faces.append((model,slot))
@@ -180,7 +185,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   }
 
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
-             racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool) {
+             racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool,
+             interviewTime: Float? = nil) {
     let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
     let next = (SIMD4(p.blink, p.smile.x, p.smile.y, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
@@ -240,7 +246,20 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let gripJointBend: [Float] = [0.20,1.04,1.13]
     posed[17].rotation *= Q(angle:-0.38*relaxed,axis:norm3([0,-1,0.24]))
     let wrist = posed[17]
+    // Index leads the opening. The little finger folds back first.
+    // Keep the wrist and every grip target on the existing arm solution.
+    func opening(_ lag: Float) -> Float {
+      guard let t = interviewTime, t > 1.53, t < 2.95 else { return 0 }
+      func ease(_ u: Float) -> Float {
+        let x = min(1,max(0,u))
+        return x*x*(3-2*x)
+      }
+      return ease((t-1.53-lag)/0.40)*ease((2.95-lag-t)/0.53)
+    }
+    let extensionBend: [Float] = [0.034,0.064,0.124,0.195]
+    let spread: [Float] = [-0.148,-0.038,0.053,0.149]
     for digit in 0..<4 {
+      let open = opening(Float(digit)*0.038)
       var previous = 17
       for segment in 0..<3 {
         let joint = 25+digit*3+segment
@@ -248,16 +267,19 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let pivot = parent.translation + parent.rotation.act(bind[joint]-bind[previous])
         let gripBend = closure*gripJointBend[segment]
         let looseBend = restingBend[digit]*relaxedJointBend[segment]
-        let bend = gripBend+(looseBend-gripBend)*relaxed
+        let rest = gripBend+(looseBend-gripBend)*relaxed
+        let bend = rest+(extensionBend[digit]*relaxedJointBend[segment]-rest)*open
         let curl = Q(angle:-bend,axis:norm3([0.35,0,1]))
-        let turn = segment == 0 ? Q(angle:fan[digit]*relaxed,axis:[1,0,0])*curl : curl
+        let base = fan[digit]*relaxed
+        let turn = segment == 0 ? Q(angle:base+(spread[digit]-base)*open,axis:[1,0,0])*curl : curl
         posed[joint] = Transform(scale:.one,rotation:parent.rotation*turn,translation:pivot)
         previous = joint
       }
     }
     let thumb = wrist.translation + wrist.rotation.act(bind[37]-bind[17])
-    let opposition = Q(angle:0.28*closure-0.13*relaxed,axis:[0,0,1])
-    let thumbRest = Q(angle:-0.14*relaxed,axis:[1,0,0])
+    let thumbOpen = opening(0.052)
+    let opposition = Q(angle:0.28*closure-0.13*relaxed-0.14*thumbOpen,axis:[0,0,1])
+    let thumbRest = Q(angle:-0.14*relaxed-0.19*thumbOpen,axis:[1,0,0])
     posed[37] = Transform(scale:.one,rotation:wrist.rotation*thumbRest*opposition,translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }

@@ -19,8 +19,13 @@ extension AthleteModel {
       MeshResource.Model(id:mesh.id,parts:mesh.parts.map { original in
         let slot = original.materialIndex
         guard component.materials.indices.contains(slot),
-              let material = component.materials[slot].name,
-              let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
+              let material = component.materials[slot].name else { return original }
+        if athlete == .raul, material.split(separator:"_").first == "Palms" {
+          var palm = original
+          if closeRaulPalm(&palm) { changed = true }
+          return palm
+        }
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
         var part = original
         if athlete == .sara, material == "Fabric" || material == "SaraFabric" {
           // The garment, liner, socks and shoes share a plain ivory atlas
@@ -30,8 +35,26 @@ extension AthleteModel {
           })
           changed = true
         }
+        if #available(iOS 27, *), athlete == .sara, material == "Skin" || material == "SaraSkin" {
+          // The arms and legs reuse the same atlas tile. Carry their masks
+          // through skinning without changing the original pigment UVs.
+          part.textureCoordinates1 = .init(part.positions.map { p in
+            let arm = min(1,max(0,(abs(p.x)-0.15)/0.092))*min(1,max(0,(p.y-0.90)/0.10))
+            let leg = min(1,max(0,(0.95-p.y)/0.12))
+            let elbow = falloff(abs(p.x),at:0.353,radius:0.094)*falloff(p.y,at:1.22,radius:0.11)
+            let knee = falloff(p.y,at:0.531,radius:0.096)
+            return SIMD2<Float>(arm-leg,arm*elbow+leg*knee)
+          })
+          changed = true
+        }
+        if athlete == .sara, material == "Skin" || material == "SaraSkin" || material.hasSuffix("Lips") {
+          refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
+        }
         if reshape(&part, using:fit) { changed = true }
-        if athlete == .sara, material.contains("LidMargin_5") || material.contains("LipSeam") || material.hasSuffix("Lips"),
+        if athlete == .raul, refineRaulHair(&part) { changed = true }
+        if athlete == .sara, material == "Hair" || material == "SaraHair",
+           groomSaraHair(&part) { changed = true }
+        if athlete == .sara, material.contains("LidMargin_5") || material.contains("LidMargin_6") || material.contains("LipSeam") || material.hasSuffix("Lips"),
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            bindExpression(&part, material:material, joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
           changed = true
@@ -52,16 +75,61 @@ extension AthleteModel {
     model.jointTransforms = transforms
   }
 
+  // Several rows of the imported lip and chin mesh double back across
+  // the centre, inverting triangles and their normals. Atlas U still runs
+  // in order, so restore spacing there before applying the facial fit.
+  private static func refineSaraFeatures(_ part: inout MeshResource.Part, lips: Bool) {
+    guard let texture = part.textureCoordinates, let source = part.normals,
+          texture.count == part.positions.count, source.count == part.positions.count else { return }
+    var points = Array(part.positions)
+    var normals = Array(source)
+    for (i,uv) in texture.enumerated() {
+      let p = points[i]
+      // The raised lid strip and the face underneath have discontinuous
+      // normals, especially at the two pointed ends. Blend both toward
+      // the same curved socket without moving skin across the eye patch.
+      if !lips, p.z < -0.095, p.y > 1.663, p.y < 1.686 {
+        let x = abs(p.x)
+        let span = falloff(max(0,abs(x-0.0335)-0.016),at:0,radius:0.008)
+        let height = falloff(max(0,abs(p.y-1.674)-0.004),at:0,radius:0.007)
+        let blend = span*height
+        if blend > 0 {
+          let offset = (x-0.032)/0.023
+          let slope = 0.35 + 0.32*offset*offset
+          let down = min(0.16,max(-0.55,(1.672-p.y)*56))
+          let socket = simd_normalize(CourtPoint3D(p.x < 0 ? -slope : slope,down,-1))
+          let weight = blend*(0.82-0.23*falloff(x,at:0.0335,radius:0.015))
+          normals[i] = simd_normalize(normals[i]*(1-weight)+socket*weight)
+        }
+        continue
+      }
+      guard lips || (p.y >= 1.565 && p.y < 1.621 && p.z < -0.108) else { continue }
+      let u = (lips ? Float(0.375) : Float(0.25))-uv.x
+      let radius: Float = lips ? 0.036 : 0.024
+      guard abs(u) < radius else { continue }
+      let amount = falloff(max(0,abs(u)-0.010),at:0,radius:radius-0.010)
+      let x = u*(lips ? 0.15 : 0.30)
+      points[i].x += (x-p.x)*amount
+      // The bottom ring faces down. The lip and front chin face -Z.
+      let inverted = p.y < 1.566 ? normals[i].y > 0 : normals[i].z > 0
+      if inverted { normals[i] = -normals[i] }
+    }
+    part.positions = .init(points)
+    part.normals = .init(normals)
+  }
+
   // Sara's imported lips and lash margins share their skinning with the
   // cheeks and eye whites. Use the spare facial joints for independent
   // articulation, leaving all other materials and the skeleton intact.
   @available(iOS 18, *)
   private static func bindExpression(_ part: inout MeshResource.Part, material: String, joints: [String]) -> Bool {
     let lash = material.contains("LidMargin_5")
+    let lowerRim = material.contains("LidMargin_6")
     let seam = material.contains("LipSeam")
     guard let source = part.jointInfluences?.influences, part.positions.count > 0,
           let left = joints.firstIndex(of:"lidBottomL"), let right = joints.firstIndex(of:"lidBottomR"),
-          let jaw = joints.firstIndex(of:"jaw"), let line = joints.firstIndex(of:"upperLip") else { return false }
+          let jaw = joints.firstIndex(of:"jaw"), let line = joints.firstIndex(of:"upperLip"),
+          let head = joints.firstIndex(of:"head") else { return false }
     let points = Array(part.positions)
     var weights = Array(source)
     guard !weights.isEmpty, weights.count.isMultiple(of:points.count) else { return false }
@@ -69,7 +137,11 @@ extension AthleteModel {
     for i in weights.indices {
       let joint = weights[i].jointIndex
       guard joints.indices.contains(joint) else { return false }
-      if lash {
+      if lowerRim {
+        // The lower strip already follows the edge of the socket in bind
+        // space. Scaling it with the white buries it inside the cheek.
+        if joints[joint] == "lidTopL" || joints[joint] == "lidTopR" { weights[i].jointIndex = head }
+      } else if lash {
         if joints[joint] == "lidTopL" { weights[i].jointIndex = left }
         if joints[joint] == "lidTopR" { weights[i].jointIndex = right }
       } else if joints[joint] == "head" {
@@ -77,7 +149,7 @@ extension AthleteModel {
         else if points[i/stride].y < 1.6056 { weights[i].jointIndex = jaw }
       }
     }
-    if !lash {
+    if !lash && !lowerRim {
       // Ease into the corner from a quiet centre. A linear ramp makes a
       // sharp V when both sides of the mouth lift together.
       for start in Swift.stride(from:0,to:weights.count,by:stride) {
@@ -122,10 +194,34 @@ extension AthleteModel {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
-      case "Hair", "SaraHair": return { saraSweep(hair($0, sara:true)) }
+      case "Hair", "SaraHair": return { saraSweep(saraCrown(hair($0, sara:true))) }
+      case "DetailBrows_9", "SaraDetailBrows_9":
+        return { p in
+          let arch = falloff(abs(p.x),at:0.036,radius:0.023)
+          let inner = falloff(abs(p.x),at:0.015,radius:0.019)
+          return saraFace(p)+[0,-0.0023*arch-0.0007*inner,0.0012*arch]
+        }
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
         return { saraSnugFabric($0,hipHeight:hipHeight) }
-      case "Eye", "SaraEye", "Lips", "SaraLips": return saraFace
+      case "Eye", "SaraEye": return saraFace
+      case "Lips", "SaraLips":
+        return { p in
+          // Round the central lower lip below the jaw split. Leave the
+          // shared seam and smile corners fixed as the mouth articulates.
+          let center = falloff(abs(p.x),at:0,radius:0.019)
+          let t = min(1,max(0,(1.6056-p.y)/0.0065))
+          let roll = 4*t*(1-t)
+          let fullness = center*roll*roll
+          let drop = center*t*t*(3-2*t)
+          return saraFace(p)+[0,-0.00064*drop,-0.00082*fullness]
+        }
+      case "DetailLidMargin_6", "SaraDetailLidMargin_6":
+        return { p in
+          // Seat the rounded margin just below the aperture. Retain the
+          // authored taper and let the ends sink into the skin.
+          let span = falloff(abs(p.x),at:0.0335,radius:0.018)
+          return saraFace(p)+[0,-0.00018*span,0.00016-0.00030*span]
+        }
       case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return saraFace
       default: return nil
       }
@@ -165,7 +261,8 @@ extension AthleteModel {
       return { snugTop(raulFabric($0)) }
     case "Arms": return raulTorso
     case "Legs": return { leg($0, forward:1, knee:0.52) }
-    case "Head", "Neck", "Ears", "EarInset", "Helix": return raulFace
+    case "Neck": return { raulFace(raulNeckline($0)) }
+    case "Head", "Ears", "EarInset", "Helix": return raulFace
     case "MFFFFFF", "MC37D4E":
       return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : hair($0,sara:false) }
     case "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
@@ -195,19 +292,136 @@ extension AthleteModel {
   }
 
   private static func saraFace(_ p: CourtPoint3D) -> CourtPoint3D {
-    let cheek = falloff(p.y,at:1.645,radius:0.042)*falloff(abs(p.x),at:0.045,radius:0.044)
-    let plane = falloff(p.z,at:-0.116,radius:0.074)
-    return p+[0.035*p.x*cheek*plane,0,-0.0042*cheek*plane]
+    guard p.y > 1.55, p.y < 1.73, p.z < -0.035 else { return p }
+    // Use the same continuous displacement for the face, lids, eye patches,
+    // nostrils and mouth. Sara faces -Z. All distances are in bind metres.
+    let x = abs(p.x)
+    let front = falloff(p.z,at:-0.121,radius:0.086)
+    let cheek = falloff(p.y,at:1.644,radius:0.047)*falloff(x,at:0.043,radius:0.045)
+    let orbit = falloff(x,at:0.033,radius:0.029)
+    let socket = orbit*falloff(p.y,at:1.671,radius:0.021)
+    let brow = orbit*falloff(p.y,at:1.689,radius:0.022)
+    let lid = orbit*falloff(p.y,at:1.678,radius:0.0055)
+    let rim = orbit*falloff(p.y,at:1.663,radius:0.008)
+    let bridge = falloff(x,at:0,radius:0.016)*falloff(p.y,at:1.658,radius:0.035)
+    let wing = falloff(x,at:0.014,radius:0.009)*falloff(p.y,at:1.635,radius:0.012)
+    let jaw = falloff(p.y,at:1.595,radius:0.043)*falloff(x,at:0.057,radius:0.039)
+    let chin = falloff(p.y,at:1.582,radius:0.018)*falloff(x,at:0,radius:0.034)
+    let corner = falloff(x,at:0.022,radius:0.012)*falloff(p.y,at:1.606,radius:0.011)
+    let lip = falloff(x,at:0,radius:0.023)*falloff(p.y,at:1.602,radius:0.006)
+    let eyeDepth: Float = 0.0024*socket-0.0017*brow-0.00085*lid-0.00065*rim
+    let midDepth: Float = -0.0028*cheek-0.0015*bridge+0.00085*wing
+    let lowerDepth: Float = 0.0016*corner-0.00085*lip-0.0019*chin
+    let width: Float = 0.021*cheek-0.058*jaw
+    return p+CourtPoint3D(p.x*width,0.0016*jaw,(eyeDepth+midDepth+lowerDepth))*front
   }
 
   private static func raulFace(_ p: CourtPoint3D) -> CourtPoint3D {
-    let cheek = falloff(p.y,at:1.712,radius:0.047)*falloff(abs(p.x),at:0.047,radius:0.037)
-    let brow = falloff(p.y,at:1.748,radius:0.032)*falloff(abs(p.x),at:0.038,radius:0.036)
-    let plane = falloff(p.z,at:0.087,radius:0.075)
-    // Ease the cheek ridge into the eye socket so side light does not
-    // produce a hard band across the lower orbital area.
-    let lowerOrbit = falloff(p.y,at:1.684,radius:0.028)*falloff(abs(p.x),at:0.042,radius:0.040)
-    return p+[p.x*0.045*cheek*plane,0,(0.0048*cheek+0.0027*brow-0.0058*lowerOrbit)*plane]
+    guard p.y > 1.59, p.y < 1.77, p.z > 0.025 else { return p }
+    // Head_0 faces +Z. The atlas puts the iris at 1.711 m and the
+    // lower lid at 1.705 m. Round the continuous mesh under the painted
+    // eyes and ease the steep ledge above them into the forehead.
+    let x = abs(p.x)
+    let front = min(1, (p.z-0.025)/0.051)
+    let face = front*front*(3-2*front)
+    let orbit = falloff(x,at:0.035,radius:0.040)
+    let ridge = falloff(p.y,at:1.723,radius:0.014)
+    let lid = falloff(p.y,at:1.706,radius:0.018)
+    let globe = falloff(x,at:0.035,radius:0.021)*falloff(p.y,at:1.710,radius:0.009)
+    let cheek = falloff(p.y,at:1.685,radius:0.023)*falloff(x,at:0.040,radius:0.044)
+    let forehead = falloff(p.y,at:1.744,radius:0.026)
+    let upper = orbit*(0.0039*lid-0.0032*ridge+0.0017*forehead)+0.0014*globe
+    // Keep the nasal bridge, soften the transition to the tip and
+    // recess the mouth corners around the volume of the lower lip.
+    let tip = falloff(x,at:0,radius:0.017)*falloff(p.y,at:1.665,radius:0.021)
+    let lip = falloff(x,at:0,radius:0.029)*falloff(p.y,at:1.637,radius:0.005)
+    let corner = falloff(x,at:0.032,radius:0.018)*falloff(p.y,at:1.637,radius:0.015)
+    let lower = -0.0025*cheek-0.0018*tip-0.0009*lip-0.0016*corner
+    return p+[p.x*0.026*cheek*face,0,(upper+lower)*face]
+  }
+
+  // Round the square temples into the crown. Lift the low swept fringe
+  // clear of the brow, retaining the side part and the high knot.
+  private static func saraCrown(_ p: CourtPoint3D) -> CourtPoint3D {
+    let fringe = falloff(p.z,at:-0.145,radius:0.055)*falloff(p.y,at:1.707,radius:0.051)
+    let side = falloff(abs(p.x),at:0.092,radius:0.065)
+    let temple = side*falloff(p.y,at:1.777,radius:0.083)
+    let front = falloff(p.z,at:-0.139,radius:0.078)*falloff(p.y,at:1.771,radius:0.064)
+    // The two cap rows beneath the side part nearly meet the scalp.
+    // Ease off the inward fit there so the curved scalp stays covered
+    // between rows as the swept locks turn away from each other.
+    let part = falloff(p.x,at:-0.017,radius:0.045)*falloff(p.y,at:1.758,radius:0.046)
+    return p+[-0.087*p.x*temple,0.008*fringe-0.009*temple,0.009*front*(1-0.65*part)]
+  }
+
+  // The original groom overlays five-column wire tubes on nine-column
+  // locks. Identify them by their atlas pitch, independent of the order
+  // RealityKit imports the vertices. Leave scalp and undercoat intact.
+  private static func groomSaraHair(_ part: inout MeshResource.Part) -> Bool {
+    guard let triangles = part.triangleIndices, triangles.count.isMultiple(of:3),
+          let texture = part.textureCoordinates, texture.count == part.positions.count,
+          let source = part.normals, source.count == part.positions.count else { return false }
+    let uv = Array(texture)
+    let indices = Array(triangles)
+    var kept = [UInt32]()
+    kept.reserveCapacity(indices.count)
+    var previous = Array(repeating:-1,count:uv.count)
+    var next = previous
+    var bun = Array(repeating:false,count:uv.count)
+    for i in stride(from:0,to:indices.count,by:3) {
+      let a = Int(indices[i]), b = Int(indices[i+1]), c = Int(indices[i+2])
+      let u = uv[a].x, v = uv[b].x, w = uv[c].x
+      let pitch = max(u,v,w)-min(u,v,w)
+      if abs(pitch-0.0078125) < 0.000001 { continue }
+      kept.append(contentsOf:indices[i...i+2])
+      if abs(pitch-0.005625) < 0.000001,
+         abs(max(uv[a].y,uv[b].y,uv[c].y)-min(uv[a].y,uv[b].y,uv[c].y)-1.0/30) < 0.00001 {
+        bun[a] = true
+        bun[b] = true
+        bun[c] = true
+      } else if abs(pitch-0.011963) < 0.000001 {
+        // A constant U edge runs along a lock, never across the part.
+        let (j,k) = u == v ? (a,b) : (v == w ? (b,c) : (c,a))
+        let (low,high) = uv[j].y < uv[k].y ? (j,k) : (k,j)
+        previous[high] = low
+        next[low] = high
+      }
+    }
+    guard !kept.isEmpty, kept.count < indices.count else { return false }
+    var points = Array(part.positions)
+    var normals = Array(source)
+    // Round the bends in the sweep while pinning both ends at their
+    // original attachments. The longer back locks have much closer rows.
+    for _ in 0..<3 {
+      let before = points
+      for i in points.indices where previous[i] >= 0 && next[i] >= 0 {
+        let midpoint = (before[previous[i]]+before[next[i]])*0.5
+        points[i] += (midpoint-before[i])*0.36
+      }
+    }
+    for i in points.indices {
+      let p = points[i]
+      if bun[i] {
+        // Ease the upper rings into a dome with a horizontal tangent
+        // at the pole. Keep the knot's lower wrap and tie in place.
+        let t = min(1,max(0,(uv[i].y-0.54)/0.36))
+        let blend = t*t*(3-2*t)
+        let radial = SIMD2(p.x,p.z-0.074)
+        let dome = 1.845 - 13*simd_length_squared(radial)
+        points[i].y += (dome-p.y)*blend
+        let up = simd_normalize(CourtPoint3D(26*radial.x,1,26*radial.y))
+        normals[i] = simd_normalize(normals[i]*(1-blend)+up*blend)
+      } else if previous[i] >= 0 || next[i] >= 0 {
+        // Light adjacent locks as a single mass, keeping enough of their
+        // local curvature to pick up fine highlights at grazing angles.
+        let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))
+        normals[i] = simd_normalize(outward*0.79+normals[i]*0.21)
+      }
+    }
+    part.triangleIndices = .init(kept)
+    part.positions = .init(points)
+    part.normals = .init(normals)
+    return true
   }
 
   // Work in head space around the centre of Sara's scalp. Keep the
@@ -241,6 +455,43 @@ extension AthleteModel {
     return [v.x,y+0.24*gather,v.y-0.045]
   }
 
+  // HairBase, Waves and Strands can arrive merged with other MFFFFFF
+  // surfaces. Only their shared atlas strip above the ears and nape is hair.
+  private static func refineRaulHair(_ part: inout MeshResource.Part) -> Bool {
+    guard let texture = part.textureCoordinates, let source = part.normals,
+          texture.count == part.positions.count, source.count == part.positions.count,
+          part.positions.contains(where: { $0.y > 1.59 }),
+          texture.contains(where: { (0.45...0.70).contains($0.y) }) else { return false }
+    var points = Array(part.positions)
+    var normals = Array(source)
+    var changed = false
+    for (i,uv) in texture.enumerated() where (0.45...0.70).contains(uv.y) {
+      var p = points[i]
+      guard p.y > 1.59 else { continue }
+      // Compress the flared ends beyond the undercoat. The same continuous
+      // displacement applies to all layers, including each lock's fine fibres.
+      let side = max(0,abs(p.x)-0.087)
+      let back = max(0,-p.z-0.098)
+      p.x -= (p.x < 0 ? -1 : 1)*0.58*side*side/(side+0.005)
+      p.z += 0.51*back*back/(back+0.007)
+      let fringe = falloff(p.x,at:0.026,radius:0.027)*falloff(p.z,at:0.10,radius:0.034)
+      p.y += 0.007*fringe*falloff(p.y,at:1.778,radius:0.020)
+      points[i] = p
+      // Blend the individual tube normals into the volume of the sweep.
+      // Keep more of the sculpted wave over the forehead than at the sides.
+      let volume = simd_normalize(CourtPoint3D(1.55*p.x,p.y-1.724,p.z))
+      let wave = falloff(p.z,at:0.095,radius:0.075)*falloff(p.y,at:1.804,radius:0.066)
+      let detail = 0.27+0.12*wave
+      normals[i] = simd_normalize(volume*(1-detail)+normals[i]*detail)
+      changed = true
+    }
+    if changed {
+      part.positions = .init(points)
+      part.normals = .init(normals)
+    }
+    return changed
+  }
+
   private static func hair(_ p: CourtPoint3D, sara: Bool) -> CourtPoint3D {
     let crown = falloff(p.y,at:sara ? 1.85 : 1.88,radius:0.106)
     let shape = sara ? -0.016 : -0.010
@@ -248,10 +499,57 @@ extension AthleteModel {
     return p+[0,(Float(shape)+sweep)*crown,(sara ? 0.006 : -0.005)*crown]
   }
 
+  // Palms_24 ends in an uncapped ring just below the free knuckles.
+  // Round its last two rows into the fingers, then close the convex rim
+  // with the existing hand-weighted vertices. Leave the grip side alone.
+  private static func closeRaulPalm(_ part: inout MeshResource.Part) -> Bool {
+    guard let source = part.triangleIndices, let original = part.normals,
+          original.count == part.positions.count else { return false }
+    var points = Array(part.positions)
+    var normals = Array(original)
+    var rim = points.indices.filter { points[$0].x > 0 && abs(points[$0].y-0.9485) < 0.0001 }
+    guard rim.count == 36 else { return false }
+    let center = rim.reduce(CourtPoint3D.zero) { $0 + points[$1] } / Float(rim.count)
+    func angle(_ i: Int) -> Float {
+      let d = points[i]-center
+      return atan2(d.x,d.z)
+    }
+    rim.sort { angle($0) < angle($1) }
+    for i in points.indices where points[i].x > 0 && points[i].y < 0.955 {
+      let edge = falloff(points[i].y,at:0.9485,radius:0.006)
+      let offset = points[i]-center
+      points[i].x -= offset.x*0.37*edge
+      points[i].z -= offset.z*0.19*edge
+      normals[i] = simd_normalize(normals[i]*(1-0.78*edge)+CourtPoint3D(0,-0.78*edge,0))
+    }
+    var indices = Array(source)
+    for i in 2..<rim.count {
+      indices.append(contentsOf:[UInt32(rim[0]),UInt32(rim[i]),UInt32(rim[i-1])])
+    }
+    part.positions = .init(points)
+    part.normals = .init(normals)
+    part.triangleIndices = .init(indices)
+    return true
+  }
+
+  // Front of the crew, jersey and visible neck move together. Fade to
+  // zero below the jaw and behind the clavicles, leaving the back rim high.
+  private static func raulNeckline(_ p: CourtPoint3D) -> CourtPoint3D {
+    let rim = falloff(p.y,at:1.523,radius:0.065)*falloff(p.z,at:0.080,radius:0.088)
+    let scoop = rim*falloff(p.x,at:0,radius:0.131)
+    return p+[0,-0.017*scoop,0.003*scoop]
+  }
+
   private static func raulTorso(_ p: CourtPoint3D) -> CourtPoint3D {
-    let shoulder = falloff(p.y,at:1.431,radius:0.106)*falloff(abs(p.x),at:0.211,radius:0.124)
+    // Use one continuous fit across the sleeve cap, piping and upper arm.
+    // Keep the cuff and elbow in place as the shoulder slopes outwards.
+    let side = abs(p.x)
+    let cap = falloff(p.y,at:1.454,radius:0.119)*falloff(side,at:0.235,radius:0.135)
+    let slope = falloff(p.y,at:1.520,radius:0.123)*falloff(side,at:0.224,radius:0.163)
     let waist = falloff(p.y,at:1.163,radius:0.139)
-    return p+[p.x*(0.052*shoulder-0.068*waist),0,0]
+    let chest = falloff(p.y,at:1.425,radius:0.124)*falloff(p.z,at:0.132,radius:0.103)
+    let drape = chest*falloff(side,at:0.048,radius:0.156)
+    return raulNeckline(p)+[-p.x*(0.030*cap+0.068*waist),-0.017*slope,-0.010*drape]
   }
 
   private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {

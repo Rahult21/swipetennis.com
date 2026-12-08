@@ -17,14 +17,16 @@ import UIKit
   private let stamp: ModelEntity
   private let footShadows: [ModelEntity]
 
-  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil, kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil) {
+  init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
+       kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
     // to the native asset's joint centres, palm and outsole measurements.
-    let customRig = model == .raul ? RaulDriver(kit:kit) : nil
+    let customRig = model == .raul ? RaulDriver(kit:kit,nightCourt:nightCourt) : nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
-    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:])
+    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
+                               nightCourt:nightCourt)
     raul = athlete == nil ? nil : customRig
     usesNativeRacket = raul != nil && kit.racket == .classic
     usesAnatomicalMesh = athlete != nil
@@ -57,9 +59,11 @@ import UIKit
     return racket.position + racket.orientation.act([0,strings,0]) + normal * (sign * 0.034)
   }
 
-  func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false) {
+  func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false,
+            interviewTime: Float? = nil) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
-    athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,plantedPortrait:plantedPortrait)
+    athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
+                  plantedPortrait:plantedPortrait,interviewTime:interviewTime)
     showingHandshake = handshake
     fallback?.draw(pose,handshake:handshake)
     racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]
@@ -69,7 +73,8 @@ import UIKit
       // Handshakes use the shared prop in the non-greeting hand.
       racket.isEnabled = (handshake || !usesNativeRacket) && racketVisible
       raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
-                 showRacket:usesNativeRacket && racketVisible && !handshake,plantedPortrait:plantedPortrait)
+                 showRacket:usesNativeRacket && racketVisible && !handshake,plantedPortrait:plantedPortrait,
+                 interviewTime:interviewTime)
     }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]

@@ -36,7 +36,7 @@ import UIKit
   private var transforms: [Transform]
   private let index: [Joint:Int]
   private struct Finger {
-    let index, side: Int
+    let index, side, digit, segment: Int
     let axis: SIMD3<Float>
     let bend: Float
     let grip, fist: simd_quatf
@@ -47,6 +47,7 @@ import UIKit
   private var elbowBends = [LimbBend(),LimbBend()]
   private var divingKnees = [LimbBend(),LimbBend()]
   private let fingers: [Finger]
+  private let leftPalmNormal: SIMD3<Float>
   private let arms, legs: [LimbGeometry]
   private let shoulderMid, hipMid: SIMD3<Float>
   private let side: Int
@@ -81,10 +82,18 @@ import UIKit
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
   private let skinSlots: [Int]
+  private let saraLowerRim: (slot: Int, material: PhysicallyBasedMaterial)?
+  private var shownRimOpacity: Float = 1
   private var shownFlush: Float = -1
-  private static let saraSkinShader = MTLCreateSystemDefaultDevice()
+  private static let saraSkinShaders = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
-    .map { CustomMaterial.SurfaceShader(named:"saraComplexion",in:$0) }
+    .map { library in
+      (standard: CustomMaterial.SurfaceShader(named:"saraComplexion",in:library),
+       night: CustomMaterial.SurfaceShader(named:"saraNightComplexion",in:library))
+    }
+  private static let saraHairShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"saraHair",in:$0) }
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
@@ -108,7 +117,7 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:]) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false) {
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
@@ -168,6 +177,7 @@ import UIKit
     let along = simd_normalize(knuckles.reduce(.zero,+)*0.25)
     let across = simd_normalize(knuckles[0]-knuckles[3])
     let inward = simd_normalize(simd_cross(-across,along))
+    leftPalmNormal = inward
     var fistRotations: [Int:simd_quatf] = [:]
     for digit in 1...5 {
       var parent = simd_quatf(real:1,imag:.zero), at = digitOffset(digit,1)
@@ -239,7 +249,7 @@ import UIKit
         right ? simd_quatf(real:rotation.real,imag:rotation.imag*[1,-1,-1]) : rotation
       }
       let grip = reflected(grips[finger*10+segment]!)
-      fingerRig.append(Finger(index:i,side:right ? 1 : 0,axis:simd_normalize(line),
+      fingerRig.append(Finger(index:i,side:right ? 1 : 0,digit:finger,segment:segment,axis:simd_normalize(line),
                               bend:bend*(right ? 1 : -1),grip:grip,fist:reflected(leftFist)))
     }
     fingers = fingerRig
@@ -283,6 +293,7 @@ import UIKit
     let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
     var skinSlots: [Int] = []
+    var lowerRim: (Int, PhysicallyBasedMaterial)?
     var probes: [ClothProbe] = []
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
@@ -333,9 +344,32 @@ import UIKit
             pbr.roughness = .init(floatLiteral:0.18)
             pbr.clearcoat = .init(floatLiteral:0.38)
             pbr.clearcoatRoughness = .init(floatLiteral:0.14)
+          case "DetailLipSeam_13", "SaraDetailLipSeam_13":
+            // A muted, matte crease between the separate textured lips.
+            pbr.baseColor.tint = UIColor(red:0.49,green:0.245,blue:0.205,alpha:1)
+            pbr.roughness = .init(floatLiteral:0.81)
+            pbr.specular = .init(floatLiteral:0.09)
+          case "Lips", "SaraLips":
+            pbr.roughness = .init(floatLiteral:0.54)
+            pbr.specular = .init(floatLiteral:0.23)
+          case "DetailBrows_9", "SaraDetailBrows_9":
+            pbr.baseColor.tint = UIColor(red:0.285,green:0.177,blue:0.135,alpha:1)
+            pbr.roughness = .init(floatLiteral:0.86)
+            pbr.specular = .init(floatLiteral:0.06)
+          case "DetailLidMargin_5", "SaraDetailLidMargin_5":
+            pbr.baseColor.tint = UIColor(red:0.225,green:0.119,blue:0.095,alpha:1)
+            pbr.roughness = .init(floatLiteral:0.72)
+            pbr.specular = .init(floatLiteral:0.12)
+          case "DetailLidMargin_6", "SaraDetailLidMargin_6":
+            pbr.baseColor.tint = UIColor(red:0.735,green:0.435,blue:0.345,alpha:1)
+            pbr.roughness = .init(floatLiteral:0.49)
+            pbr.specular = .init(floatLiteral:0.24)
+            lowerRim = (i,pbr)
           case "Hair", "SaraHair":
-            pbr.roughness = .init(floatLiteral:0.63)
-            pbr.specular = .init(floatLiteral:0.25)
+            if let shader = Self.saraHairShader, pbr.baseColor.texture != nil,
+               let hair = try? CustomMaterial(from:pbr,surfaceShader:shader) { return hair }
+            pbr.roughness = .init(floatLiteral:0.73)
+            pbr.specular = .init(floatLiteral:0.16)
           case "Fabric", "SaraFabric":
             if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
             if #available(iOS 18, *) {
@@ -344,8 +378,12 @@ import UIKit
             return Self.wovenCourtFabric(pbr,tiling:3.2,relief:0.34,roughness:0.82)
           case "Skin", "SaraSkin":
             if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
-            if let shader = Self.saraSkinShader, pbr.baseColor.texture != nil,
-               let skin = try? CustomMaterial(from:pbr,surfaceShader:shader) { return skin }
+            if pbr.baseColor.texture != nil, let shaders = Self.saraSkinShaders,
+               var skin = (nightCourt ? try? CustomMaterial(from:pbr,surfaceShader:shaders.night) : nil)
+                          ?? (try? CustomMaterial(from:pbr,surfaceShader:shaders.standard)) {
+              if #available(iOS 27, *) { skin.custom.value.w = 1 }
+              return skin
+            }
             pbr.roughness = .init(floatLiteral:0.64)
             pbr.specular = .init(floatLiteral:0.21)
           default: break
@@ -388,6 +426,7 @@ import UIKit
     clothProbes = probes
     skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
     self.skinSlots = skinSlots
+    saraLowerRim = lowerRim
     if fittedAnchors.isEmpty {
       walkingHeels = heels
     } else {
@@ -1061,7 +1100,34 @@ import UIKit
     }
   }
 
-  func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false) {
+  // Follow the interview's palm opening. Let the index lead and the
+  // outer fingers stay curved, with the tips following their knuckles.
+  private func interviewFinger(_ finger: Finger, relaxed: simd_quatf, time: Float) -> simd_quatf {
+    let delay: Float
+    let fold: Float
+    let fan: Float
+    switch finger.digit {
+    case 1: (delay,fold,fan) = (0.035,0.13,0.055)
+    case 2: (delay,fold,fan) = (0,0.012,0.092)
+    case 3: (delay,fold,fan) = (0.032,0.066,0.018)
+    case 4: (delay,fold,fan) = (0.065,0.133,-0.034)
+    default: (delay,fold,fan) = (0.095,0.205,-0.102)
+    }
+    let lag = delay + Float(finger.segment-1)*0.018
+    func ease(_ u: Float) -> Float {
+      let x = min(1,max(0,u))
+      return x*x*(3-2*x)
+    }
+    let open = ease((time-1.53-lag)/0.50)*(1-ease((time-2.28+lag)/0.67))
+    guard open > 0 else { return relaxed }
+    // The fitted fist already gives the thumb its own opposition axis.
+    let curl = simd_slerp(relaxed,finger.fist,fold*open)
+    guard finger.segment == 1 else { return curl }
+    return simd_quatf(angle:fan*open,axis:leftPalmNormal)*curl
+  }
+
+  func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
+            interviewTime: Float? = nil) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
@@ -1321,7 +1387,7 @@ import UIKit
     if hairStyle == .sara {
       // The seam is centred at 1.6057 m in the bind mesh. Let the lower
       // lip drop and the seam fill the gap, with the corners still anchored.
-      let open = min(0.88,jawOpen)
+      let open = min(0.92,jawOpen * 1.14)
       let drop = 0.006*open
       let stretch = 1+drop/0.00084
       let lower = anchor(.jaw)-anchor(.head)+SIMD3<Float>(0,-drop,-0.002*p.lipRound)*modelScale
@@ -1361,7 +1427,10 @@ import UIKit
       if hairStyle == .sara {
         // The lips are weighted to the corners. Curl the tips around the
         // real seam, rather than pulling the entire lower lip up with them.
-        let curl = simd_quatf(angle:sign*0.094*cheekSmile,axis:[0,0,1])
+        // Relax the corners as the jaw opens. A broad smile spreads
+        // laterally before it lifts the cheek.
+        mouth += SIMD3<Float>(sign*0.0021,-0.0014-0.0016*jawOpen,0.0006)*cheekSmile*modelScale
+        let curl = simd_quatf(angle:sign*0.068*cheekSmile,axis:[0,0,1])
         let pivot: SIMD3<Float> = [0,-0.019,0.018]
         mouth += (pivot-curl.act(pivot))*modelScale
         mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
@@ -1447,14 +1516,23 @@ import UIKit
         // Sara has curved eye patches, not spherical eyeballs. Close the
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
-        let warmth = max(0,(eye == .eyeL ? smile.x : smile.y)-0.32)
-        let aperture = max(0.002, (1 - p.blink) * (1.14 - 0.12*p.focus - 0.18*warmth))
-        let slide = max(-0.0014, min(0.0014, eyeYaw * 0.0075 - 0.00016))
+        let warmth = eye == .eyeL ? smile.x : smile.y
+        // The 11.2 mm eye patch opens about 2 mm farther at rest.
+        // A smile raises the lower rim and narrows the opening again.
+        let rest = 1.27 - 0.145*p.focus - 0.19*warmth + 0.16*eyePitch
+        let aperture = max(0.002, (1 - p.blink) * rest)
+        let slide = max(-0.00165, min(0.00165, eyeYaw * 0.009))
         let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
-        let lashScale = max(0.39,aperture)
+        // Ease the arch into a shallow line through the last part of
+        // closure. Only the upper lash strip keeps this residual height.
+        let contact = max(0,1-aperture/0.56)
+        let lashScale = aperture + 0.28*contact*contact
         var margin = anchor(lash)-anchor(.head)
-        margin.y += ((anchor(eye).y-anchor(lash).y)*(1-lashScale))
+        // Let the lower rim follow the smiling cheek without separating
+        // the eye layers as they close.
+        let rise = 0.0008*warmth*(1-p.blink)*modelScale
+        margin.y += (anchor(eye).y-anchor(lash).y)*(1-lashScale) + rise
         margin.y -= (0.0143*(1.17-lashScale)+0.0035*p.blink)*modelScale
         margin.z -= 0.0023*p.blink*modelScale
         set(lash,at:headCenter+head.act(margin),rotation:head)
@@ -1464,7 +1542,7 @@ import UIKit
           local.y += (anchor(eye).y - anchor(joint).y) * (1 - aperture)
           // The eye patch sits 14 mm below its joint in the bind mesh.
           // Scale around the lash line to avoid sliding up into the socket.
-          local.y -= (1.17-aperture)*0.0143*modelScale
+          local.y += rise - (1.17-aperture)*0.0143*modelScale
           local.z += pow(p.blink,4)*0.003*modelScale
           if joint == eye {
             local += SIMD3(slide, eyePitch * 0.0036 * aperture, depth - 0.00015) * modelScale
@@ -2214,7 +2292,11 @@ import UIKit
       let holding: Float = handshake ? (finger.side == 0 ? 1 : 0)
         : finger.side == hittingIndex ? 1 : p.supportGrip
       let fist = finger.side != hittingIndex ? max(p.reactionFist,p.victoryLift) : 0
-      let relaxed = simd_quatf(angle:finger.bend*relaxedCurl,axis:finger.axis)
+      var relaxed = simd_quatf(angle:finger.bend*relaxedCurl,axis:finger.axis)
+      if let interviewTime, hairStyle == .sara, plantedPortrait, !handshake,
+         finger.side == 0, hittingIndex == 1, holding == 0, fist == 0 {
+        relaxed = interviewFinger(finger,relaxed:relaxed,time:interviewTime)
+      }
       let grasp = simd_slerp(relaxed,finger.grip,holding)
       transforms[finger.index].rotation = simd_slerp(grasp,finger.fist,fist)*bindRotation[finger.index]
     }
@@ -2228,6 +2310,24 @@ import UIKit
       soles[i] = SoleContact(toe:soles[i].toe+airborneOffset,heel:soles[i].heel+airborneOffset)
     }
     if renderMesh { entity.jointTransforms = transforms }
+    if renderMesh, let rim = saraLowerRim {
+      // The socket stays still while the lash sweeps down. Fade its wet
+      // edge before contact so only the closing lash describes the seam.
+      let t = min(1,max(0,(p.blink-0.25)/0.33))
+      let opacity = 1-t*t*(3-2*t)
+      if opacity != shownRimOpacity, var component = entity.model {
+        var material = rim.material
+        if opacity == 0 {
+          Self.hide(&material)
+        } else if opacity < 1 {
+          material.blending = .transparent(opacity:.init(floatLiteral:opacity))
+          if #available(iOS 18.0, *) { material.writesDepth = false }
+        }
+        component.materials[rim.slot] = material
+        entity.model = component
+        shownRimOpacity = opacity
+      }
+    }
     // Quantize the slowly changing skin tint so the material array can stay
     // resident between frames, including during replay and steady idle shots.
     let flush = (p.exertion*32).rounded()/32
