@@ -621,7 +621,7 @@ extension PointReplayTests {
 
   // Repeat the touch controls that drew a low pickup near the umpire and
   // consecutive lobs over the receiver's shoulder in two match replays.
-  private enum RallyPlan { case balanced, approach, shortAngles }
+  private enum RallyPlan { case balanced, approach, shortAngles, alternating }
 
   private func fittedReplay(_ models: [AthleteModel], surface: CourtSurface,
                               seed: Int, through last: Int, interactive: Bool = true,
@@ -651,6 +651,7 @@ extension PointReplayTests {
             let approach: Bool
             switch plan {
             case .balanced: approach = choice%3 == 0
+            case .alternating: approach = !choice.isMultiple(of:2)
             case .approach: approach = choice%7 != 0
             case .shortAngles: approach = choice%4 != 0
             }
@@ -944,6 +945,64 @@ extension PointReplayTests {
         XCTAssertGreaterThan(pose[.strings].z,previous[.strings].z)
         previous = pose
       }
+    }
+  }
+
+  func testRaulDrivesThroughADeepBackhandInTheFullAndTrimmedReplay() throws {
+    // Raúl enters the receive circle on the hit tick. The live preparation
+    // and the two replay curves must meet the same low, rising ball.
+    for surface in [CourtSurface.clay,.hard] {
+      let clip = fittedReplay([.faye,.raul],surface:surface,seed:30259,through:12,plan:.shortAngles)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(6).first)
+      XCTAssertEqual(hit.hitter,1)
+      XCTAssertEqual(hit.rallyDriveStance,.backhand)
+      let i = Int((hit.time/tick).rounded())
+      guard clip.frames.indices.contains(i-40), clip.frames.indices.contains(i+40) else {
+        return XCTFail("Missing deep backhand on \(surface)")
+      }
+      let pre = clip.frames[i-1].far, at = clip.frames[i].far
+      XCTAssertGreaterThan(pre.supportGrip,0.95)
+      XCTAssertLessThan(simd_distance(pre[.grip],at[.grip]),0.08)
+      XCTAssertGreaterThan(at[.strings].z,pre[.strings].z)
+      XCTAssertLessThan(simd_distance(at[.strings],hit.point),0.0001)
+      let trimmed = clip.suffix(from:i-40,through:i+41)
+      for sample in [clip,trimmed] {
+        let strike = try XCTUnwrap(sample.strikes.first { $0.point == hit.point })
+        XCTAssertEqual(strike.rallyDriveStance,.backhand)
+        let before = try XCTUnwrap(sample.frame(at:strike.time-tick/2)).far
+        let contact = try XCTUnwrap(sample.frame(at:strike.time)).far
+        let after = try XCTUnwrap(sample.frame(at:strike.time+tick/2)).far
+        XCTAssertGreaterThan(contact[.strings].z,before[.strings].z)
+        XCTAssertGreaterThan(after[.strings].z,contact[.strings].z)
+        XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      }
+    }
+  }
+
+  func testRaulPreparesBothHandsWhileClosingOnADeepVolleyRebound() throws {
+    // The stationary contact window appears just two ticks before impact.
+    // Raúl is still closing laterally at nearly 3 m/s on both surfaces.
+    for surface in [CourtSurface.grass,.clay] {
+      let clip = fittedReplay([.finn,.raul],surface:surface,seed:20022,through:3,plan:.alternating)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(5).first)
+      XCTAssertEqual(hit.hitter,1)
+      let i = Int((hit.time/tick).rounded())
+      guard clip.frames.indices.contains(i-10), clip.frames.indices.contains(i) else {
+        return XCTFail("Missing volley return on \(surface)")
+      }
+      for j in (i-9)...i {
+        let a = clip.frames[j-1].far, b = clip.frames[j].far
+        XCTAssertLessThan(simd_distance(a[.grip],b[.grip]),0.22,"\(surface) at \(j-i)")
+      }
+      let before = clip.frames[i-1].far, contact = clip.frames[i].far
+      XCTAssertGreaterThan(before.supportGrip,0.95)
+      XCTAssertLessThan(simd_distance(before[.grip],contact[.grip]),0.10)
+      XCTAssertGreaterThan(contact[.strings].z,before[.strings].z)
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      let prior = try XCTUnwrap(clip.frame(at:hit.time-tick/2)).far
+      let replay = try XCTUnwrap(clip.frame(at:hit.time)).far
+      XCTAssertGreaterThan(replay[.strings].z,prior[.strings].z)
+      XCTAssertLessThan(simd_distance(replay[.strings],hit.point),0.0001)
     }
   }
 
@@ -1249,6 +1308,34 @@ extension PointReplayTests {
             "\(model.rawValue) \(joint) at \(i-index)")
         }
       }
+    }
+  }
+
+  func testLeftHandedReceiverSetsBothHandsBeforeBrakingOnTheServe() throws {
+    // The serve lands on Ellis's backhand half. As he brakes, it passes
+    // just 28 mm to the racket side of his feet. Read the finishing step
+    // early enough to avoid changing hands on the last simulation tick.
+    for surface in [CourtSurface.hard, .grass, .clay] {
+      let clip = fittedReplay([.ellis,.nico],surface:surface,seed:20001,through:1)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst().first)
+      XCTAssertEqual(hit.hitter,0)
+      XCTAssertTrue(clip.strikes.first?.serve == true)
+      let index = Int((hit.time/tick).rounded())
+      guard clip.frames.indices.contains(index-1), clip.frames.indices.contains(index) else {
+        return XCTFail("Missing receive frames on \(surface)")
+      }
+      let before = clip.frames[index-1].near, contact = clip.frames[index].near
+      XCTAssertGreaterThan(before.supportGrip,0.95)
+      XCTAssertGreaterThan(contact.supportGrip,0.95)
+      for hand in [BodyJoint.grip,.leftHand] {
+        XCTAssertLessThan(simd_distance(before[hand],contact[hand]),0.10,"\(surface) \(hand)")
+      }
+      XCTAssertGreaterThan(before[.strings].z,contact[.strings].z)
+      XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+      let prior = try XCTUnwrap(clip.frame(at:hit.time-tick/2)).near
+      let replay = try XCTUnwrap(clip.frame(at:hit.time)).near
+      XCTAssertGreaterThan(prior[.strings].z,replay[.strings].z)
+      XCTAssertLessThan(simd_distance(replay[.strings],hit.point),0.0001)
     }
   }
 

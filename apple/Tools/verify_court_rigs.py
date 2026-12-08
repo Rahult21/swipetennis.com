@@ -25,20 +25,25 @@ def verify_raul_legs(mesh, points):
     assert rows.min() > 2980 and rows.max() < 3300, "Legs outside Raul's skin shader region"
 
 
-def verify_raul_proportions(players):
+def verify_court_proportions(players):
     # Slice triangles, not rows of vertices. Nico and Raul use different
     # topologies, face opposite directions and have different bind heights.
-    def meshes(name):
+    def meshes(name, include_joints=False):
         stage = Usd.Stage.Open(str(players/f'Court{name}.usdz'))
         parts = {}
         for prim in stage.Traverse():
             if prim.IsA(UsdGeom.Mesh):
                 mesh = UsdGeom.Mesh(prim)
                 part = prim.GetName().split('_')[0]
-                if part in {'Legs', 'Skin', 'Jersey', 'Shorts', 'Sleeves', 'Arms'}:
+                if part in {'Legs', 'Skin', 'Jersey', 'Shorts', 'Sleeves', 'Arms', 'Shirt', 'Tank'}:
                     assert set(mesh.GetFaceVertexCountsAttr().Get()) == {3}
                     faces = np.array(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
                     parts[part] = np.array(mesh.GetPointsAttr().Get())[faces]
+        if include_joints:
+            rig, = [UsdSkel.Skeleton(p) for p in stage.Traverse() if p.IsA(UsdSkel.Skeleton)]
+            heights = {str(path).split('/')[-1]: t[3,1] for path, t in zip(
+                rig.GetJointsAttr().Get(), np.array(rig.GetBindTransformsAttr().Get()))}
+            return parts, heights
         return parts
 
     def slice_points(triangles, y, side):
@@ -67,11 +72,18 @@ def verify_raul_proportions(players):
 
     # Evaluate the same bind-space fit as CourtAvatarFit before slicing.
     # The neckline scoop is above the measured torso and arm sections.
-    def fitted(part):
-        def falloff(x, centre, radius):
-            t = np.clip(1-abs(x-centre)/radius,0,1)
-            return t*t*(3-2*t)
+    def falloff(x, centre, radius):
+        t = np.clip(1-abs(x-centre)/radius,0,1)
+        return t*t*(3-2*t)
 
+    def snug_top(points):
+        x, y, z = points.transpose(2,0,1)
+        waist = falloff(y,1.13,.20)*falloff(abs(x),.10,.13)
+        x *= 1-.075*waist
+        z *= 1-.060*waist
+        return points
+
+    def fitted(part):
         points = raul[part].copy()
         x, y, z = points.transpose(2,0,1)
         side = abs(x)
@@ -83,9 +95,7 @@ def verify_raul_proportions(players):
         z -= .010*drape
         if part != 'Arms':
             # The lower fabric folds affect only Z below the chest band.
-            waist = falloff(y,1.13,.20)*falloff(abs(x),.10,.13)
-            x *= 1-.075*waist
-            z *= 1-.060*waist
+            return snug_top(points)
         return points
 
     # Build 210 had a 289 mm waist, 169 mm front projection and
@@ -104,6 +114,30 @@ def verify_raul_proportions(players):
     spans = np.array([section(sleeves,h/1000,0)[0] for h in range(1370,1481,10)])
     assert abs(spans[0]-.624) < .003, spans
     assert np.all(np.diff(spans) < 0) and np.max(abs(np.diff(spans,2))) < .009, spans
+
+    # Standard men's rigs use different hip and knee heights, plus two
+    # distinct tank cuts. Check both selectable tops after runtime fitting.
+    for name in ('Man', 'Ilan', 'Nico', 'Emil', 'Anton', 'Luca', 'Finn',
+                 'Remy', 'Tomas', 'Ellis', 'MidnightBlue'):
+        parts, heights = meshes(name, include_joints=True)
+        for part in ('Shirt', 'Tank'):
+            cloth = snug_top(parts[part].copy())
+            belt = min(section(cloth,h/1000,0)[0] for h in range(1100,1241,2))
+            chest_width, depth = section(cloth,1.37,0)
+            assert .323 < belt < .355, (name,part,'waist',belt)
+            assert chest_width > belt+.025, (name,part,'chest',chest_width)
+            if part == 'Shirt':
+                assert .395 < chest_width < .437 and .275 < depth < .298, (name,chest_width,depth)
+        caps = [section(parts['Sleeves'],y,0)[0] for y in (1.37,1.42,1.46)]
+        assert caps[0] > caps[1] > caps[2], (name,'sleeve',caps)
+        knee = heights['shinR']
+        for side in (-1,1):
+            calf = section(parts['Skin'],knee*.72,side)
+            quad = section(parts['Skin'],knee+.125,side)
+            assert np.allclose(calf,[.139,.146],atol=.006,rtol=0), (name,side,calf)
+            assert np.allclose(quad,[.160,.190],atol=.008,rtol=0), (name,side,quad)
+        cuff = section(parts['Shorts'],heights['thighR']-.18,0)
+        assert np.allclose(cuff,[.460,.247],atol=.012,rtol=0), (name,'shorts',cuff)
 
 
 def verify_raul_socks(points, indices, weights):
@@ -176,4 +210,4 @@ if __name__ == '__main__':
     assert len(roster) == 23, 'Update the expected roster size when adding a new model'
     for asset in roster:
         verify(asset)
-    verify_raul_proportions(players)
+    verify_court_proportions(players)

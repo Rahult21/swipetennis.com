@@ -42,6 +42,7 @@ struct RecordedStrike {
   var preparation: Double { serve || power == .ace ? 1.05 : jumpingSmash ? 0.8 : 0.55 }
   var blocked = false
   var fault = false
+  var rallyDriveStance: StrokeStance? = nil
 }
 
 // Replay samples are already in court coordinates. Resolve the stroke
@@ -129,7 +130,8 @@ struct PointReplay {
       let jumpLine: Float = hitter.saraSmash ? 0.105+0.14*sin(hitter.heelPitch) : 0.20
       let jumpingSmash = flight.stroke == .overhead && min(hitter[.leftShoe].y,hitter[.rightShoe].y) > jumpLine
       strikes.append(RecordedStrike(time: duration, hitter: flight.hitter, point: frame.ball,
-        gain: flight.racketContactGain, power: flight.power, serve: flight.serve, jumpingSmash: jumpingSmash, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil))
+        gain: flight.racketContactGain, power: flight.power, serve: flight.serve, jumpingSmash: jumpingSmash, blocked: flight.contactQuality == .stretched || flight.contactQuality == .diving, fault:flight.fault != nil,
+        rallyDriveStance:flight.rallyDriveStance))
     }
   }
 
@@ -145,7 +147,8 @@ struct PointReplay {
     let origin = Double(first) * Self.tick
     clip.bounceTimes = bounceTimes.filter { $0 >= origin && $0 < Double(limit)*Self.tick }.map { $0 - origin }
     clip.strikes = strikes.filter { $0.time >= origin - 0.000001 && $0.time < Double(limit)*Self.tick - 0.000001 }.map {
-      RecordedStrike(time: max(0,$0.time-origin), hitter: $0.hitter, point: $0.point, gain: $0.gain, power: $0.power, serve: $0.serve, jumpingSmash: $0.jumpingSmash, blocked: $0.blocked, fault:$0.fault)
+      RecordedStrike(time: max(0,$0.time-origin), hitter: $0.hitter, point: $0.point, gain: $0.gain, power: $0.power, serve: $0.serve, jumpingSmash: $0.jumpingSmash, blocked: $0.blocked, fault:$0.fault,
+        rallyDriveStance:$0.rallyDriveStance)
     }
     clip.cuts = Set(cuts.filter { $0 >= first && $0 < limit }.map { $0 - first })
     return clip
@@ -325,7 +328,7 @@ struct PointReplay {
   // Interpolate out from the recorded hit in either direction. A shared
   // velocity through contact avoids a pause at the top of the swing.
   private func swingPose(at index: Int, impact: Int, anchor: Int,
-                         for key: KeyPath<RallyFrame,AthletePose>) -> AthletePose? {
+                         for key: KeyPath<RallyFrame,AthletePose>, guideDrive: Bool = false) -> AthletePose? {
     guard continuous(impact,anchor,for:key), let endpoint = smoothedPose(at:anchor,for:key) else { return nil }
     let center = frames[index][keyPath:key]
     let contact = frames[impact][keyPath:key]
@@ -509,7 +512,7 @@ struct PointReplay {
     }
     // A crowded two-handed return has no room for the full backswing.
     let crowded = contact.supportGrip > 0.5 && simd_distance(contact[palm],contact[contact.racketShoulder]) < 0.45
-    if contact.saraVolley || contact.saraGroundstroke {
+    if contact.saraVolley || contact.saraGroundstroke || guideDrive {
       // A wide return can be reached while the whole body is still
       // retreating. Take the hand back earlier and punch through the
       // ball. This changes only the shared tangent, leaving both the
@@ -518,8 +521,8 @@ struct PointReplay {
       let forward = -sign*Float(direction)
       var speed = forward*(endpoint[.strings].z-other[.strings].z)*(1+drive)/(2*duration)
       var target: Float = contact.saraVolley ? 1.85 : 2.8
-      if contact.saraGroundstroke && !contact.saraForehand && !crowded && swingTicks == Self.driveTicks {
-        // On a long two-handed backhand the hoop can turn back toward
+      if guideDrive || (contact.saraGroundstroke && !contact.saraForehand && !crowded && swingTicks == Self.driveTicks) {
+        // On a running drive the hoop can turn back toward
         // the baseline even as the hands drive forward. Measure the
         // tangent of the rotating shaft at contact, keeping the existing
         // hand path on returns already travelling through the ball.
@@ -944,7 +947,7 @@ struct PointReplay {
       // A desperate return can be called just 70 ms before impact. Use
       // the recorded approach to give that last stride time to develop.
       let lungeTicks = 34
-      var nearest: (impact: Int, anchor: Int, blocked: Bool)?
+      var nearest: (impact: Int, anchor: Int, blocked: Bool, guideDrive: Bool)?
       var overheadArc = CourtPoint3D.zero
       var netStroke: (smash: Bool, time: Float, impact: Int)?
       var netStep: Float = 0
@@ -1024,11 +1027,15 @@ struct PointReplay {
         let ticks = hit.serve ? 9 : stretched ? lungeTicks : Self.driveTicks
         guard distance < ticks else { continue }
         closest = distance
-        nearest = (impact,impact+(index < impact ? -ticks : ticks),hit.blocked)
+        // Raúl can still be retreating while his racket starts forward.
+        // Follow the recorded drive through the replay on either wing.
+        let guideDrive = models[side] == .raul && !hit.blocked && hit.rallyDriveStance != nil
+        nearest = (impact,impact+(index < impact ? -ticks : ticks),hit.blocked,guideDrive)
       }
       let pose: AthletePose
       if let nearest {
-        guard let swing = swingPose(at:index,impact:nearest.impact,anchor:nearest.anchor,for:key) else { return center }
+        guard let swing = swingPose(at:index,impact:nearest.impact,anchor:nearest.anchor,for:key,
+                                    guideDrive:nearest.guideDrive) else { return center }
         var adjusted = swing
         if models[side].isWoman && !nearest.blocked {
           carryThroughContact(&adjusted,at:index,impact:nearest.impact,anchor:nearest.anchor,for:key)

@@ -102,6 +102,12 @@ final class StrokeFootworkTests: XCTestCase {
     try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.raul,.sara],recover:true)
   }
 
+  func testMensRosterTurnsIntoTheBallAndRecoversOnEitherWing() throws {
+    for model in AthleteModel.allCases where !model.isWoman && model != .raul {
+      try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[model,model],recover:true)
+    }
+  }
+
   private func checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(
     models: [AthleteModel]?, recover: Bool = false
   ) throws {
@@ -109,6 +115,8 @@ final class StrokeFootworkTests: XCTestCase {
     for (side, local) in (recover ? [(0,true),(1,true)] : [(0,false),(1,true),(1,false)]) {
       for backhand in [false,true] {
         let facing: Float = side == 0 ? 1 : -1
+        let leftHanded = models?[side].leftHanded ?? false
+        let onLeft = backhand != leftHanded
         func court(_ x: Double, _ y: Double) -> Vec {
           side == 0 ? Vec(x:x,y:y) : Vec(x:PracticeEngine.width-x,y:PracticeEngine.length-y)
         }
@@ -116,7 +124,7 @@ final class StrokeFootworkTests: XCTestCase {
         if let models { game.playerModels = models }
         game.phase = .live
         game.players[side].pos = court(4.115,22.6)
-        game.players[1-side].pos = court(backhand ? 7.4 : 0.8,1)
+        game.players[1-side].pos = court(onLeft ? 7.4 : 0.8,1)
         for i in game.players.indices { game.players[i].destination = game.players[i].pos }
         game.launch(1-side,aim:court(4.115,22.6-PracticeEngine.bounceSpacing),kind:.cross)
         if side == 0 || local {
@@ -146,8 +154,8 @@ final class StrokeFootworkTests: XCTestCase {
           let frame = try XCTUnwrap(clip.frame(at:hit.time+offset))
           return side == 0 ? frame.near : frame.far
         }
-        let lead: BodyJoint = backhand ? .rightShoe : .leftShoe
-        let rear: BodyJoint = backhand ? .leftShoe : .rightShoe
+        let lead: BodyJoint = onLeft ? .rightShoe : .leftShoe
+        let rear: BodyJoint = onLeft ? .leftShoe : .rightShoe
         let ready = try pose(-0.40), loaded = try pose(-0.16), contact = try pose(0), finish = try pose(0.14)
         func hipCentre(_ p: AthletePose) -> CourtPoint3D { (p[.leftHip]+p[.rightHip])/2 }
         let advance = (ready[lead].z-contact[lead].z)*facing
@@ -169,8 +177,19 @@ final class StrokeFootworkTests: XCTestCase {
         if recover {
           XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
           let press = try pose(-0.20), carry = try pose(0.17), step = try pose(0.35)
-          let outside = facing*(backhand ? -1 : 1)
-          XCTAssertGreaterThan((hipCentre(press).x-hipCentre(ready).x)*outside,backhand ? 0.085 : 0.055)
+          let outside = facing*(onLeft ? -1 : 1)
+          // The incoming ball crosses the geometric window between ticks.
+          // The racket must still travel toward the net on the sampled hit.
+          let before = try pose(-tick)
+          XCTAssertGreaterThan((before[.strings].z-contact[.strings].z)*facing,0,
+                               "\(models?[side].displayName ?? "default") at end \(side)")
+          let loading = (hipCentre(press).x-hipCentre(ready).x)*outside
+          if !backhand, models?[side].playStyle == .pusher {
+            XCTAssertGreaterThan(loading,0.040)
+            XCTAssertLessThan(loading,0.070)
+          } else {
+            XCTAssertGreaterThan(loading,backhand ? 0.085 : 0.055)
+          }
           func lean(_ p: AthletePose) -> Float {
             (hipCentre(p).z-(p[.leftShoulder].z+p[.rightShoulder].z)*0.5)*facing
           }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Animation coordinates are player-relative: +x is the right-handed player's forehand side.
 /// The far-court figure mirrors those coordinates because it faces the opposite direction.
-enum StrokeStance: Equatable { case forehand, backhand }
+enum StrokeStance: String, Codable { case forehand, backhand }
 enum TennisStrokeStyle: String, Codable, Equatable { case groundstroke, volley, lob, serve, overhead, drop, slice }
 
 struct StrokePose {
@@ -43,6 +43,10 @@ struct StrokeAnimation {
 
   static func lateralBallOffset(ballX: Double, playerX: Double, courtSide: Int) -> Double {
     (ballX - playerX) * (courtSide == 0 ? 1 : -1)
+  }
+
+  static func racketSideOffset(ballX: Double, from originX: Double, courtSide: Int, leftHanded: Bool) -> Double {
+    lateralBallOffset(ballX:ballX,playerX:originX,courtSide:courtSide) * (leftHanded ? -1 : 1)
   }
 
   /// Favour the racket side at the baseline, including body balls on that half

@@ -8,6 +8,12 @@ final class RallyFootworkTests: XCTestCase {
     try checkWideDrive(models:[.sara,.raul])
   }
 
+  func testMensRosterWideDrivesPlantAndReleaseOnlyOnRecovery() throws {
+    for model in AthleteModel.allCases where !model.isWoman && model != .raul {
+      try checkWideDrive(models:[model,model])
+    }
+  }
+
   private func checkWideDrive(models: [AthleteModel]?) throws {
     for side in 0...1 {
       for direction in [-1.0, 1.0] {
@@ -32,6 +38,12 @@ final class RallyFootworkTests: XCTestCase {
             if let impact, tick >= impact+70 { break }
           }
           let hit = try XCTUnwrap(impact)
+          guard poses.indices.contains(hit-17), poses.indices.contains(hit+62) else {
+            return XCTFail("Missing wide return frames")
+          }
+          let facing: Float = side == 0 ? 1 : -1
+          let travel = poses[hit-1][.strings].z-poses[hit][.strings].z
+          XCTAssertGreaterThan(travel*facing,0,"\(models?[side].displayName ?? "default") at end \(side)")
           let rightPlant = (direction > 0) == (side == 0)
           let outside: BodyJoint = rightPlant ? .rightShoe : .leftShoe
           let inside: BodyJoint = rightPlant ? .leftShoe : .rightShoe

@@ -337,6 +337,8 @@ struct BallFlight: Codable {
   var stroke: TennisStrokeStyle = .groundstroke
   var tappedShot: Bool?
   var insideOutForehand: Bool?
+  var rallyDriveStance: StrokeStance?
+  var receiverResetAtWhite: Bool?
   var racketContactGain: Double { (power?.contactGain ?? 1) * (insideOutForehand == true ? 1.2 : 1) }
   var racketImpactIntensity: Double {
     if stroke == .overhead || power == .overhead || power == .rally { return 0.60 }
@@ -776,6 +778,11 @@ struct PracticeEngine: Codable {
     serve: Bool = false, serveNumber: Int = 1, serveProfile: ServeProfile? = nil, stroke: TennisStrokeStyle = .groundstroke,
     trainingApproach: Bool = false, trainingReply: Bool = false, finalizeFlight: Bool = true
   ) {
+    let receiver = 1 - side
+    let recovery = players[receiver]
+    let resetAtWhite = recovery.recoveryFlight == contactSerial && recoveryGuide(receiver).map {
+      recovery.destination.distance(to:$0) <= Self.contactRadius && recovery.pos.distance(to:$0) <= Self.contactRadius
+    } == true
     let from = players[side].pos
     if fault == nil { players[side].lastHittingPosition = from }
     // The next flight leaves the exact 3D point reached by the incoming ball on this tick.
@@ -854,7 +861,6 @@ struct PracticeEngine: Codable {
         distance: players[1].pos.distance(to: contact), speed: speed)
       duration = max(duration, (travel + 0.15) / 0.86)
     }
-    let receiver = 1 - side
     let closeRun = (receiver == 0 || settings.local) && flight?.hitter == receiver
       && (followingApproach[receiver] || ((flight?.progress ?? 1) < 0.8 && advancingToNet(receiver)))
     let returningServe = flight?.serve == true
@@ -866,7 +872,8 @@ struct PracticeEngine: Codable {
       from: from, landing: landing, contact: contact, strikeOrigin: impact, reboundDepth: serve ? nil : 1.83, duration: duration, hitter: side,
       fault: fault, explanation: explanation, loft: loft, serve: serve, serveNumber: serveNumber,
       serveProfile: profile, receiverWrongFooted: wrongFooted, kind: kind,
-      stroke: serve ? .serve : stroke == .groundstroke ? kind.strokeStyle : stroke, trainingApproach: trainingApproach,
+      stroke: serve ? .serve : stroke == .groundstroke ? kind.strokeStyle : stroke,
+      receiverResetAtWhite: resetAtWhite ? true : nil, trainingApproach: trainingApproach,
       trainingReply: trainingReply, rallyReturns: returns, returnedShortBall: returnedShort)
     if settings.rallyRatings != nil && !serve && demo == nil && queuedPower == nil && !trainingApproach && !trainingReply,
        stroke == .groundstroke || stroke == .slice, kind != .lob && kind != .drop {
@@ -1123,6 +1130,51 @@ struct PracticeEngine: Codable {
       && (aim.x - middle) * direction > 0.26
   }
 
+  /// Call the player's forehand on their racket-side half. Across the
+  /// centre line, a player needs time and room to set up a runaround.
+  func rallyDriveStance(_ side: Int, incoming: BallFlight, contact: CourtPoint3D,
+                       arrival: Double = 0) -> StrokeStance? {
+    let player = players[side]
+    guard demo == nil, queuedPower == nil, incoming.hitter != side,
+          incoming.fault == nil, incoming.power == nil, incoming.rallyDive == nil,
+          !incoming.defendedAttack, player.netEffort?.serial != contactSerial else { return nil }
+    let point = contact.courtPosition
+    // An approaching player may intercept before the bounce. Until that
+    // window opens, keep the close-range ready and volley reads together.
+    if !incoming.serve && (attacking[side] || BallContactWindow.inServiceBox(point,side:side)) { return nil }
+    let leftHanded = athleteModel(side).leftHanded
+    let courtOffset = StrokeAnimation.racketSideOffset(
+      ballX:point.x,from:Self.width/2,courtSide:side,leftHanded:leftHanded)
+    if courtOffset >= 0 { return .forehand }
+
+    // Estimate where the receiving move can settle before the unit turn.
+    // Match footwork owns the actual run. This read only chooses the wing.
+    let travel = player.pos.distance(to:player.destination)
+    let beforeTurn = max(0,arrival-0.22)
+    let plantReach = runningReach(side,toward:player.destination,in:beforeTurn)
+    // A server's pace often leaves only a compact block. Read the feet at
+    // impact so the finishing step does not change wings in the last tick.
+    let projected = incoming.serve ? runningReach(side,toward:player.destination,in:arrival) : plantReach
+    let fraction = travel > 0.01 ? min(1,projected/travel) : 0
+    let feet = Vec(x:player.pos.x+(player.destination.x-player.pos.x)*fraction,
+                   y:player.pos.y+(player.destination.y-player.pos.y)*fraction)
+    let reach = StrokeAnimation.racketSideOffset(
+      ballX:point.x,from:feet.x,courtSide:side,leftHanded:leftHanded)
+    let canPlant = player.velocity.length <= 2.2 || (beforeTurn > 0 && plantReach >= travel)
+    guard canPlant, feet.distance(to:point) <= 1.05,
+          (0.57...1.55).contains(contact.y) else { return .backhand }
+    // A returner already outside a serve can use the natural forehand.
+    // The faster ball leaves no time for the extra runaround movement.
+    if incoming.serve { return reach >= 0.08 ? .forehand : .backhand }
+
+    let bounceTime = incoming.time(at:0.8)
+    let incomingPace = incoming.launchPosition.distance(to:incoming.landing)/max(0.01,bounceTime)
+    guard incoming.stroke != .volley, incoming.stroke != .overhead, !attacking[incoming.hitter],
+          incoming.elapsed + arrival >= 0.90, incomingPace <= 19.5 else { return .backhand }
+    let outsideRoom = incoming.receiverResetAtWhite == true ? 0.195 : 0.08
+    return reach >= outsideRoom ? .forehand : .backhand
+  }
+
   mutating func returnBall(_ side: Int, volley: Bool, overhead: Bool = false, timing: ReturnSwipeTiming? = nil, random: () -> Double)
   {
     if side == 1 { prepareOpponentReply(random: random) }
@@ -1373,16 +1425,20 @@ struct PracticeEngine: Codable {
     else { title = settled ? "Early feet. Quiet contact." : "Give yourself more time." }
     feedback = Coaching(title: title, reason: reason,
       tip: risk ? "A red-zone target leaves less margin." : "Recover toward the coverage ring.")
+    let driveStance = rallyDriveStance(side,incoming:f,contact:f.worldBall(at:f.progress))
     launch(
       side, aim: aim, kind: kind, fault: fault,
       explanation: reason,
       stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
       trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false)
     if p.tappedLanding != nil { flight?.tappedShot = true }
-    if var outgoing = flight, outgoing.stroke == .groundstroke, kind == .cross || kind == .angle,
-       p.tappedLanding == nil, queuedPower == nil, quality != .stretched, quality != .diving,
-       isInsideOutForehand(side: side, player: p.pos, contact: outgoing.launchPosition, aim: aim) {
-      outgoing.insideOutForehand = true
+    if var outgoing = flight, outgoing.stroke == .groundstroke {
+      outgoing.rallyDriveStance = driveStance
+      if driveStance == .forehand, !f.serve, kind == .cross || kind == .angle, p.tappedLanding == nil,
+         quality != .stretched, quality != .diving,
+         isInsideOutForehand(side:side,player:p.pos,contact:outgoing.launchPosition,aim:aim) {
+        outgoing.insideOutForehand = true
+      }
       flight = outgoing
     }
     if jumpLob {
