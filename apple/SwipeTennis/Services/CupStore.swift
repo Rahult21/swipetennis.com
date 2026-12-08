@@ -276,6 +276,9 @@ private struct CupMessage: Decodable {
       scene.resetCupPlayback()
       if var snapshot = message.snapshot {
         if isAuthority {
+          if snapshot.settings.rallyRatings == nil {
+            snapshot.settings.rallyRatings = scene.engine.settings.rallyRatings
+          }
           snapshot.restoreCourtFootwork()
           scene.engine = snapshot
           scene.restorePresentation()

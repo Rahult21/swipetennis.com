@@ -356,6 +356,9 @@ struct PracticeGameView: View {
       .onAppear {
         session.scene.announcesScores = true
         session.restoreInventory(owner: owner)
+        if session.scene.engine.settings.rallyRatings == nil {
+          session.scene.engine.settings.rallyRatings = RallyRatings(near: account.identity?.stRating?.points)
+        }
         if startImmediately && game.phase == .ready { advance() }
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }
         if game.settings.slamRound == nil && (account.profile != nil || account.isSignedIn || session.scene.engine.settings.playerName.isEmpty) {

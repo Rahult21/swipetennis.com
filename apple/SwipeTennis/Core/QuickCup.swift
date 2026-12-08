@@ -223,6 +223,7 @@ struct QuickCup: Codable, Identifiable {
     var settings = PracticeSettings(local: far?.isBot == false, difficulty: (far?.level ?? level).difficulty,
       style: far?.botStyle ?? .baseline, surface: surfaceValue, allCourtTraining: false,
       scoring: .tiebreak, playerName: near?.name ?? "Player", opponentName: far?.name ?? "Opponent")
+    settings.rallyRatings = RallyRatings(near: near?.stRating?.points, far: far?.stRating?.points)
     if let far, far.isBot { settings.botST = far.botST ?? (far.level ?? level).startingBotSTR }
     settings.botCapabilities = far?.capabilities
     far?.avatarBot?.apply(to: &settings)

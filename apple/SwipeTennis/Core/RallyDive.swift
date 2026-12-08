@@ -70,7 +70,7 @@ extension PracticeEngine {
         candidate.loft = 1.04
         candidate.landing = Self.aim(shot.hitter,Vec(x:runner.x+across*offset,y:runner.y-0.9))
         candidate.contact = Self.receiveMark(landing:candidate.landing,receiver:side)
-        candidate.setRallySpeed(mph:45)
+        candidate.setRallySpeed(mph:45,scale:settings.rallySpeedScale(for:shot.hitter))
         if let plan = RallyDive(game:self,shot:candidate,side:side) {
           candidate.rallyDive = plan; shot = candidate; break
         }

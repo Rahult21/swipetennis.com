@@ -259,12 +259,13 @@ struct BallContactWindow {
     let hand = Vec(x:player.x+end.x-flight.contact.x,y:player.y+end.y-flight.contact.y)
     guard
       let segment = intersection(
-        from: flight.landing, to: end, player: hand,
+        from: flight.landing, to: flight.reboundPathEnd, player: hand,
         radius: PracticeEngine.contactRadius)
     else { return nil }
     // Let the ball rise off the bounce, then strike as soon as it enters racket reach.
-    let entry = max(flight.serve && flight.serveNumber == 2 ? 0.84 : 0.86, 0.8 + segment.lowerBound * 0.2)
-    let exit = min(1, 0.8 + segment.upperBound * 0.2)
+    let rise = flight.reboundRiseFraction
+    let entry = 0.8 + max((flight.serve && flight.serveNumber == 2 ? 0.04 : 0.06) * rise, segment.lowerBound * 0.2)
+    let exit = 0.8 + 0.2 * min(1.7*rise,segment.upperBound)
     guard entry <= exit else { return nil }
     return BallContactWindow(entry: entry, exit: exit, volley: false)
   }

@@ -101,15 +101,22 @@ enum CourtSurface: String, Codable, CaseIterable {
   case hard = "Hard"
   var pace: Double { self == .grass ? 1.08 : self == .clay ? 0.87 : 1 }
   var bounce: Double { self == .grass ? 0.7 : self == .clay ? 1.3 : 1 }
+  var reboundCarry: Double { self == .grass ? 1 : self == .clay ? 0.86 : 1.04 }
 }
 struct BotCapabilities: Codable, Equatable {
   let revision: Int
   let run, pace, reaction, error, risk: Double
 }
+struct RallyRatings: Codable {
+  var near: Double?
+  var far: Double?
+}
 struct PracticeSettings: Codable {
   var local = false
   var tournament = false
   var botST: Double?
+  // Live matches carry ratings, including an empty snapshot for unrated play.
+  var rallyRatings: RallyRatings?
   var botCapabilities: BotCapabilities?
   var avatarBot: AthleteModel?
   var clubEncounter: ClubEncounter?
@@ -138,6 +145,20 @@ struct PracticeSettings: Codable {
   }
   var botErrorScale: Double { clamp(botCapabilities?.error ?? 1, avatarBot == nil ? 0.65 : 0.60, 1.45) }
   var botRiskScale: Double { clamp(botCapabilities?.risk ?? 1, 0.8, 1.2) }
+  func rallySpeedScale(for hitter: Int) -> Double {
+    guard let rallyRatings else { return 1 }
+    let easy = CupLevel.easy.startingBotSTR
+    let medium = CupLevel.medium.startingBotSTR
+    let tough = CupLevel.hard.startingBotSTR
+    let fallback = CupLevel(difficulty).startingBotSTR
+    let savedRating = hitter == 0 ? rallyRatings.near : local ? rallyRatings.far : botST
+    let rating = clamp(savedRating ?? fallback, easy, tough)
+    let targetTime = rating <= medium
+      ? 1.4 - 0.1 * (rating - easy) / (medium - easy)
+      : 1.3 - 0.1 * (rating - medium) / (tough - medium)
+    // A neutral 20-metre drive on hard court takes 1.21 seconds at unscaled pace.
+    return 1.21 / targetTime
+  }
   func botNetMissChance(specialistAtNet: Bool) -> Double {
     let base = specialistAtNet ? difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
     guard avatarBot != nil else { return clamp(base * botErrorScale, 0, 1) }
@@ -189,7 +210,7 @@ struct PracticeSettings: Codable {
   var opponentName = ""
 
   enum CodingKeys: String, CodingKey {
-    case local, tournament, botST, botCapabilities, avatarBot, pressureDay, clubEncounter, slamRound, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
+    case local, tournament, botST, rallyRatings, botCapabilities, avatarBot, pressureDay, clubEncounter, slamRound, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
   }
   init(
     local: Bool = false, difficulty: Difficulty = .easy, style: BotStyle = .baseline,
@@ -209,6 +230,7 @@ struct PracticeSettings: Codable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     local = try values.decodeIfPresent(Bool.self, forKey: .local) ?? false
     botST = try values.decodeIfPresent(Double.self, forKey: .botST)
+    rallyRatings = try values.decodeIfPresent(RallyRatings.self, forKey: .rallyRatings)
     botCapabilities = try values.decodeIfPresent(BotCapabilities.self, forKey: .botCapabilities)
     avatarBot = try values.decodeIfPresent(AthleteModel.self, forKey: .avatarBot)
     slamRound = try values.decodeIfPresent(String.self, forKey: .slamRound)
@@ -275,6 +297,7 @@ struct BallFlight: Codable {
   var netImpactFraction: Double?
   /// Drag coefficient times flight distance. Absent on legacy and demonstration flights.
   var airDrag: Double?
+  var rallyReboundSurface: CourtSurface?
   var elapsed = 0.0
   var duration: Double
   var hitter: Int
@@ -845,13 +868,18 @@ struct PracticeEngine: Codable {
       serveProfile: profile, receiverWrongFooted: wrongFooted, kind: kind,
       stroke: serve ? .serve : stroke == .groundstroke ? kind.strokeStyle : stroke, trainingApproach: trainingApproach,
       trainingReply: trainingReply, rallyReturns: returns, returnedShortBall: returnedShort)
+    if settings.rallyRatings != nil && !serve && demo == nil && queuedPower == nil && !trainingApproach && !trainingReply,
+       stroke == .groundstroke || stroke == .slice, kind != .lob && kind != .drop {
+      flight?.rallyReboundSurface = settings.surface
+    }
     if serve, fault == nil, players[receiver].swipeDepth != nil {
       flight?.swipeFinishedAt = 0
     }
     if let profile { flight?.setLaunchSpeed(kph: profile.launchSpeedKPH) }
     if !serve && demo == nil {
       let baseline: Double = stroke == .overhead ? 50 : kind == .drop ? 40 : kind == .slice ? 41 : 45
-      flight?.setRallySpeed(mph:baseline + 8*(pace-1))
+      let scale = queuedPower == nil && stroke != .overhead ? settings.rallySpeedScale(for: side) : 1
+      flight?.setRallySpeed(mph: baseline + 8*(pace-1), scale: scale)
     }
     ball = origin
     players[1 - side].settled = 0
@@ -1420,18 +1448,19 @@ struct PracticeEngine: Codable {
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
       let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
       let speed = calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
+      let scale = queuedPower == nil && !smash ? settings.rallySpeedScale(for: side) : 1
       if var drive = flight, drive.stroke == .groundstroke, [.cross,.line,.angle].contains(kind),
          !bot, !controlledFeed, queuedPower == nil, !drive.trainingApproach, !drive.trainingReply,
          drive.fault == nil, p.swingStrength != nil {
         let firm = max(0,2*(effort-0.5))
         let height = 1.04 + (onTime ? 0.09 : 0) - (timing == .slightlyLate ? 0.11 : 0)
           - (quality == .stretched ? 0.08 : 0) - 0.06*firm
-        if drive.shapeDrive(overNetAt:height,speed:speed) {
+        if drive.shapeDrive(overNetAt:height,speed:speed,scale:scale) {
           feedback = Coaching(title:"Caught the net tape.", reason:drive.explanation,
             tip:"Aim crosscourt for more net clearance, or take the line with cleaner contact.")
         }
         flight = drive
-      } else { flight?.setRallySpeed(mph:speed) }
+      } else { flight?.setRallySpeed(mph:speed,scale:scale) }
     }
     if side == 0 {
       assessCoachReturn(incoming:f,aim:aim,kind:kind,clean:flight?.fault == nil,explicit:p.aim != nil)
@@ -1695,6 +1724,10 @@ struct PracticeEngine: Codable {
     if swingReady, let window, window.netStroke == nil,
       progress + 0.000001 >= window.entry
     {
+      if f.rallyReboundSurface != nil, progress > window.exit {
+        flight!.elapsed = f.time(at:window.exit)
+        ball = f.courtPosition(at:window.exit)
+      }
       returnBall(receiver, volley: window.volley, overhead: window.overhead, timing: timing, random: random)
       return
     }

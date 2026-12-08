@@ -544,6 +544,80 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testRatedBaselineDriveMeetsPaceTargetsAndCarriesThroughTheBounce() throws {
+    for (difficulty, seconds) in [(Difficulty.easy,1.4),(.medium,1.3),(.tough,1.2)] {
+      var contactTimes: [CourtSurface:Double] = [:]
+      var heights: [CourtSurface:Double] = [:]
+      for surface in CourtSurface.allCases {
+        var settings = PracticeSettings(local:true,difficulty:difficulty,surface:surface,allCourtTraining:false)
+        settings.rallyRatings = RallyRatings()
+        var game = PracticeEngine(settings:settings)
+        game.phase = .live
+        game.players[0].pos = Vec(x:4,y:22)
+        game.players[1].pos = Vec(x:4,y:2)
+        game.launch(1,aim:Vec(x:4,y:20.8),kind:.cross)
+        let incoming = try XCTUnwrap(game.flight)
+        let progress = 0.8+0.2*1.2/incoming.landing.distance(to:incoming.reboundPathEnd)
+        game.flight?.elapsed = incoming.time(at:progress)
+        game.ball = incoming.courtPosition(at:progress)
+        game.players[0].aim = Vec(x:4,y:2)
+        game.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
+        let drive = try XCTUnwrap(game.flight)
+        XCTAssertEqual(drive.hitter,0)
+        XCTAssertEqual(drive.contactQuality,.neutral)
+        let contact = try XCTUnwrap(BallContactWindow.groundstroke(flight:drive,player:drive.contact))
+        contactTimes[surface] = drive.time(at:contact.entry)
+        heights[surface] = drive.altitude(at:0.8+0.2*drive.reboundRiseFraction)
+        let dt = 0.0001
+        var before = drive, after = drive
+        before.elapsed = drive.time(at:0.8)-dt
+        after.elapsed = drive.time(at:0.8)+dt
+        let incidentSpeed = before.position.distance(to:drive.landing)/dt
+        let reboundSpeed = after.position.distance(to:drive.landing)/dt
+        XCTAssertEqual(reboundSpeed/incidentSpeed,surface.reboundCarry,accuracy:0.001)
+        XCTAssertGreaterThan(drive.landing.distance(to:drive.reboundPathEnd),drive.landing.distance(to:drive.reboundEnd))
+      }
+      XCTAssertEqual(try XCTUnwrap(contactTimes[.hard]),seconds,accuracy:0.03)
+      XCTAssertGreaterThan(try XCTUnwrap(contactTimes[.clay]),try XCTUnwrap(contactTimes[.grass]))
+      XCTAssertLessThan(try XCTUnwrap(heights[.grass]),try XCTUnwrap(heights[.hard]))
+      XCTAssertLessThan(try XCTUnwrap(heights[.hard]),try XCTUnwrap(heights[.clay]))
+    }
+  }
+
+  func testRatedRallyAcceptsACleanAndSlightlyLateSwipeOnTheMovingRebound() throws {
+    for fps in [30.0,60,120] {
+      for (delay, roll, expectsMishit) in [(0.0,0.16,false),(0.055,0.16,true),(0.055,0.83,false)] {
+        var settings = PracticeSettings(local:true,difficulty:.tough,surface:.hard,allCourtTraining:false)
+        settings.rallyRatings = RallyRatings(near:7.5,far:5.4)
+        var game = PracticeEngine(settings:settings)
+        game.phase = .live
+        game.players[1].pos = Vec(x:4,y:2)
+        game.players[1].destination = game.players[1].pos
+        game.launch(1,aim:Vec(x:4,y:22),kind:.cross)
+        let incoming = try XCTUnwrap(game.flight)
+        let release = incoming.time(at:0.8)+delay
+        game.players[0].pos = incoming.contact
+        game.players[0].destination = incoming.contact
+        for _ in 0..<300 where game.flight!.elapsed+0.000001 < release {
+          game.step(1/fps,interactiveRally:true,random:{ roll })
+        }
+        let swipe = Vec(x:24,y:-82)
+        game.apply(.shotSwipe(swipe),side:0,shotEpoch:try XCTUnwrap(game.shotGestureEpoch(0)))
+        for _ in 0..<30 where game.contactSerial == 1 {
+          game.step(1/fps,interactiveRally:true,random:{ roll })
+        }
+        let outgoing = try XCTUnwrap(game.flight)
+        XCTAssertEqual(outgoing.hitter,0,"\(fps) fps, delay \(delay)")
+        XCTAssertEqual(outgoing.fault != nil,expectsMishit,"\(fps) fps, delay \(delay)")
+        XCTAssertEqual(outgoing.swingStrength,ShotSwipe.strength(swipe.length))
+        let reloaded = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+        XCTAssertEqual(reloaded.settings.rallyRatings?.near,7.5)
+        XCTAssertEqual(reloaded.settings.rallyRatings?.far,5.4)
+        XCTAssertEqual(reloaded.flight?.reboundDuration,outgoing.reboundDuration)
+      }
+    }
+  }
+
   func testRereadingOrScrubbingAGustKeepsTheSameWindAndFabricMotion() {
     let position = Vec(x:3,y:19)
     var start = AthletePose(), end = AthletePose()

@@ -102,8 +102,8 @@ extension BallFlight {
     duration = 3.6 * initialPathDerivative / (0.8 * kph)
   }
 
-  mutating func setRallySpeed(mph: Double) {
-    let speed = clamp(mph, MatchPace.rally.lowerBound, MatchPace.rally.upperBound) * MatchPace.metresPerSecondPerMPH
+  mutating func setRallySpeed(mph: Double, scale: Double = 1) {
+    let speed = clamp(mph, MatchPace.rally.lowerBound, MatchPace.rally.upperBound) * scale * MatchPace.metresPerSecondPerMPH
     let range = launchPosition.distance(to:landing)
     airDrag = min(0.60,range*(kind == .slice || kind == .drop ? 0.025 : 0.014))
     if ballisticLob == true {
@@ -170,11 +170,12 @@ extension BallFlight {
     guard side == 0 ? depth > contact.y : depth < contact.y else { return }
     let distance = landing.distance(to: reboundEnd)
     guard distance > 0.001 else { return }
-    let speed = distance / reboundDuration
+    let previousDuration = reboundDuration
+    let speed = rallyReboundSpeed ?? distance / previousDuration
     contact = landing.projected(from: launchPosition, toDepth: depth)
     reboundDepth = abs(depth - landing.y)
     let end = serve ? reboundEnd : contact
-    extendedReboundDuration = max(reboundDuration, landing.distance(to: end) / speed)
+    extendedReboundDuration = max(previousDuration, landing.distance(to: end) / speed)
   }
 
   var reboundDuration: Double {
@@ -187,12 +188,39 @@ extension BallFlight {
       let exitSpeed = min(25,max(3,incidentSpeed*(power == .overhead ? 0.88 : 0.78)))
       return max(ordinary,landing.distance(to:reboundEnd)/exitSpeed)
     }
+    if let speed = rallyReboundSpeed {
+      let rise = max(0.001,landing.distance(to:reboundEnd)/speed)
+      // Keep moving past the ordinary strike point while the ball is still playable.
+      return min(2*rise,max(0.20,rise))
+    }
     if airDrag != nil {
       // A low drop completes its second bounce in just under half a second.
       // A drive rises through the playable window, a slice skids below it.
       return max(ordinary,kind == .drop ? 0.475 : kind == .slice ? 0.32 : 0.43)
     }
     return ordinary
+  }
+
+  private var rallyReboundSpeed: Double? {
+    guard let surface = rallyReboundSurface, fault == nil, power == nil else { return nil }
+    let drag = airDrag ?? 0
+    let endOfFlightFactor = drag > 0.0001 ? -expm1(-drag)/drag : 1
+    let incidentSpeed = launchPosition.distance(to:landing) * endOfFlightFactor / max(0.001,0.8*travelDuration)
+    return incidentSpeed > 0.001 ? incidentSpeed * surface.reboundCarry : nil
+  }
+
+  var reboundPathEnd: Vec {
+    let end = reboundEnd
+    guard let speed = rallyReboundSpeed else { return end }
+    let distance = landing.distance(to:end)
+    guard distance > 0.001 else { return end }
+    let scale = speed * reboundDuration / distance
+    return Vec(x:landing.x+(end.x-landing.x)*scale,y:landing.y+(end.y-landing.y)*scale)
+  }
+
+  var reboundRiseFraction: Double {
+    guard let speed = rallyReboundSpeed else { return 1 }
+    return clamp(landing.distance(to:reboundEnd)/(speed*reboundDuration),0.001,1)
   }
 
   func time(at progress: Double) -> Double {
@@ -206,7 +234,7 @@ extension BallFlight {
 
   func courtPosition(at progress: Double) -> Vec {
     let before = progress <= 0.8
-    let a = before ? launchPosition : landing, b = before ? landing : reboundEnd
+    let a = before ? launchPosition : landing, b = before ? landing : reboundPathEnd
     let t = clamp(before ? progress/0.8 : (progress-0.8)/0.2,0,1)
     if t == 1 { return b }
     return Vec(x: a.x+(b.x-a.x)*t, y: a.y+(b.y-a.y)*t)
@@ -214,16 +242,16 @@ extension BallFlight {
 
   /// Build the requested drive, then shorten its original trajectory to the
   /// instant the ball reaches the tape. The same flight is relayed to peers.
-  mutating func shapeDrive(overNetAt height: Double, speed: Double) -> Bool {
+  mutating func shapeDrive(overNetAt height: Double, speed: Double, scale: Double = 1) -> Bool {
     guard fault == nil, let crossing = CourtNet.crossing(from:launchPosition,to:landing) else {
-      setRallySpeed(mph:speed)
+      setRallySpeed(mph:speed,scale:scale)
       return false
     }
     let progress = 0.8*crossing.fraction
     let chord = Double(launchPoint.y)*(1-crossing.fraction)
     let arch = 1.7*sin(.pi*crossing.fraction)
     loft = max(0,(height-chord)/arch)
-    setRallySpeed(mph:speed)
+    setRallySpeed(mph:speed,scale:scale)
     guard altitude(at:progress)-CourtNet.ballRadius < CourtNet.height(at:crossing.x) else { return false }
     let impactTime = time(at:progress)
     landing = Vec(x:crossing.x,y:PracticeEngine.net)
@@ -255,7 +283,9 @@ extension BallFlight {
     if power == .overhead { return 5.5*sin(t * .pi/2) }
     if kind == .drop { return 0.28*4*t*(1-t) }
     let kick = (serveProfile?.kick ?? 1)*(power == .ace ? 1.25 : 1)
-    return sin(t * .pi/2)*(kind == .slice ? 0.54 : 1.14)*kick
+    let surfaceBounce = rallyReboundSurface?.bounce ?? 1
+    let arc = min(2,t/reboundRiseFraction)
+    return sin(arc * .pi/2)*(kind == .slice ? 0.54 : 1.14)*kick*surfaceBounce
   }
 
   func worldBall(at progress: Double) -> CourtPoint3D {
@@ -266,7 +296,7 @@ extension BallFlight {
   /// return window, then descend, bounce again and lose horizontal speed.
   func runout(after elapsed: Double) -> CourtPoint3D {
     let t = clamp(elapsed,0,PointResolution.resultDelay)
-    let end = reboundEnd, h = max(0,altitude(at: 1))
+    let end = reboundPathEnd, h = max(0,altitude(at: 1))
     let fallTime = sqrt(2*h/9.81), first = min(t,fallTime), after = max(0,t-first)
     let rebound = after*max(0,4.0*fallTime-4.905*after)
     let height = max(0,h-4.905*first*first)+rebound
