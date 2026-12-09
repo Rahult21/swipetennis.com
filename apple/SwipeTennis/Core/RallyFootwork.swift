@@ -53,7 +53,11 @@ extension PracticeEngine {
     else { gait = (showsGoldenContact(side) ? 1.5 : 1)*clamp(effort,0.6,1.5) }
     let fatigue = 0.70+0.30*min(1,p.energyLevel/0.9)
     let turning = flight?.receiverWrongFooted == true && flight?.hitter == 1-side && phase == .live
-    let base = bot ? settings.opponentRunSpeed(chasingDrop:flight?.hitter == 0 && flight?.kind == .drop) : 3.65
+    // Take a crossover step when a drive forces a long retreat. Keep the
+    // same acceleration, fatigue, wrong-foot penalty and sprint ceiling.
+    let backingUp = !bot && flight?.hitter == 1-side && flight?.isDeepDrive == true
+      && (target.y-p.pos.y)*(side == 0 ? 1.0 : -1.0) > 0.35
+    let base = bot ? settings.opponentRunSpeed(chasingDrop:flight?.hitter == 0 && flight?.kind == .drop) : (backingUp ? MatchPace.run.upperBound : 3.65)
     let forwardVelocity = p.velocity.x*(target.x-p.pos.x)+p.velocity.y*(target.y-p.pos.y)
     let braking = p.velocity.length > 1 && (forwardVelocity < 0 || distance < p.velocity.length*p.velocity.length/18)
     let traction = settings.surface == .clay ? (braking ? 0.71 : 0.96) : settings.surface == .hard ? 1.07 : (braking ? 0.89 : 1)
@@ -63,6 +67,22 @@ extension PracticeEngine {
     let maximum = bot ? settings.opponentRunCeiling : MatchPace.run.upperBound
     let pace = clamp(base*gait*fatigue*(turning ? 0.6 : 1),minimum,maximum)
     return (pace,acceleration,effort)
+  }
+
+  /// Back up along the rebound when there is time. On a rushed diagonal
+  /// chase, cut across to meet the rising ball instead of chasing its tail.
+  func deepReceiveMark(_ side: Int, incoming: BallFlight) -> Vec {
+    let player = players[side]
+    let sign = side == 0 ? 1.0 : -1.0
+    let carry = abs(incoming.reboundPathEnd.y-incoming.landing.y)
+    let space = min(2.95,carry+0.35)
+    let depth = incoming.landing.y+sign*space
+    let behind = incoming.landing.projected(from:incoming.launchPosition,toDepth:depth)
+    let arrival = incoming.time(at:0.8)+0.08
+    let margin = runningReach(side,toward:behind,in:arrival)-player.pos.distance(to:behind)
+    let spacing = max(2.10,space+min(0,margin))
+    let y = incoming.landing.y+sign*spacing
+    return Self.own(side,incoming.landing.projected(from:incoming.launchPosition,toDepth:y))
   }
 
   /// Leave space on the racket side of the body before a reachable

@@ -1652,6 +1652,11 @@ struct PracticeEngine: Codable {
       return
     }
     guard flight != nil else { return }
+    if interactiveRally, let incoming = flight, incoming.elapsed == 0, incoming.isDeepDrive,
+       queuedPower == nil, !attacking[1-incoming.hitter] {
+      let mark = deepReceiveMark(1-incoming.hitter,incoming:incoming)
+      flight?.contact = mark
+    }
     if flight?.power == nil { prepareOpponentReply(contestEveryBall: interactiveRally, random: random) }
     // Commit the first read to this incoming ball. A runner crossing the
     // service line should not repeatedly reverse between volley and bounce.

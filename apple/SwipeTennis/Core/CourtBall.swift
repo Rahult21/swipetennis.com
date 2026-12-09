@@ -209,6 +209,13 @@ extension BallFlight {
     return incidentSpeed > 0.001 ? incidentSpeed * surface.reboundCarry : nil
   }
 
+  var isDeepDrive: Bool {
+    let inside = hitter == 0 ? landing.y : PracticeEngine.length-landing.y
+    return rallyReboundSurface != nil && !serve && fault == nil && power == nil
+      && rallyDive == nil && !defendedAttack && (stroke == .groundstroke || stroke == .slice)
+      && (0...2.25).contains(inside)
+  }
+
   var reboundPathEnd: Vec {
     let end = reboundEnd
     guard let speed = rallyReboundSpeed else { return end }

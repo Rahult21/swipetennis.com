@@ -1938,7 +1938,11 @@ struct AthleteMotion {
     let serviceRock = serviceWeight*(0.075*heelRelease-0.068*ramp(time,-0.80,-0.47)*(1-ramp(time,-0.32,-0.13)))
     let stepPressure = stepIn*(0.045*stepTransfer-0.095*kneeLoad)
     let sliceTransfer = slice ? ramp(time,-0.075,0.15)*(1-ramp(time,0.25,0.54)) : 0
-    let weightForward = forward * ((0.08 + 0.14 * volleyStep) * drive + serviceRock + stepPressure + 0.13*sliceTransfer)
+    // Keep the weight on the back foot through a retreating groundstroke.
+    let fadeAway: Float = fullMotion && swing.style == .groundstroke && player.netEffort == nil && activePower == nil
+      ? ramp(-simd_dot(velocity,forward),0.55,2.6) : 0
+    let driveShift: Float = (0.08 + 0.14 * volleyStep - 0.13*fadeAway) * drive
+    let weightForward = forward * (driveShift + serviceRock + stepPressure + 0.13*sliceTransfer)
     let shoeMid = (pose[.leftShoe] + pose[.rightShoe]) / 2
     let offset = shoeMid - centre
     let support = CourtPoint3D(max(-0.19, min(0.19, offset.x)), 0, max(-0.14, min(0.14, offset.z)))

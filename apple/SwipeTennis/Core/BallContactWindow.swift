@@ -252,6 +252,19 @@ struct BallContactWindow {
       guard entry <= exit else { return nil }
       return Self(entry: entry, exit: exit, volley: false)
     }
+    if flight.isDeepDrive {
+      // The guide is a stance, not the ball. A retreating player can block
+      // the rise before planting, or catch the ball just past the hip.
+      let end = flight.reboundPathEnd
+      guard let segment = intersection(from:flight.landing,to:end,player:player,radius:1.05) else { return nil }
+      let sign = flight.hitter == 1 ? 1.0 : -1.0
+      let pastHip = ((player.y-flight.landing.y)*sign+0.65)/max(0.001,abs(end.y-flight.landing.y))
+      let rise = flight.reboundRiseFraction
+      let entry = max(0.30*rise,segment.lowerBound)
+      let exit = min(1.7*rise,segment.upperBound,pastHip)
+      guard entry <= exit else { return nil }
+      return Self(entry:0.8+0.2*entry,exit:0.8+0.2*exit,volley:false)
+    }
     guard player.distance(to: flight.contact) <= PracticeEngine.contactRadius + 0.000001 else {
       return nil
     }
