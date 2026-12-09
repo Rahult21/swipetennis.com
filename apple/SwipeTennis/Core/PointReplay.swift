@@ -829,6 +829,11 @@ struct PointReplay {
     var support: (foot: Int, weight: Float)?
     defer { pose.fitMatchLimbs(support:support) }
     guard pose.diveWeight == 0 else { return }
+    // Raul has already shortened the approach for his native reach. Let
+    // the recorded feet take over smoothly at impact so the lookahead
+    // cannot pull his lead leg toward a different frame's plant.
+    let native = playerModels?[key == \RallyFrame.near ? 0 : 1] == .raul
+    let blend: Float = native && pose.serviceArmWeight == 0 ? 1-pose.contactWeight : 1
     for direction in [-1,1] {
       let approach = direction == 1 && reaching
       for step in 1...(approach ? 13 : 8) {
@@ -849,7 +854,7 @@ struct PointReplay {
             }
             guard Float(step) < ticks else { break }
             let t = 1-Float(step)/ticks
-            let weight = t*t*(3-2*t)
+            let weight = t*t*(3-2*t)*blend
             pose[shoe] += (sample[shoe]-pose[shoe])*weight
             if weight > (support?.weight ?? 0) { support = (foot,weight) }
           }

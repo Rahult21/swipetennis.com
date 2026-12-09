@@ -97,6 +97,36 @@ final class StrokeFootworkTests: XCTestCase {
     try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.sara,.raul])
   }
 
+  func testRaulGroundstrokesStayWithinNativeReachThroughImpact() throws {
+    let defaults = UserDefaults.standard
+    let prior = defaults.string(forKey:"athleteModel")
+    defaults.set(AthleteModel.raul.rawValue,forKey:"athleteModel")
+    defer { defaults.set(prior,forKey:"athleteModel") }
+    for stroke in [StudioStroke.forehand,.backhand] {
+      for wide in [false,true] {
+        let clip = try XCTUnwrap(StrokeStudioClip(stroke,wideBall:wide))
+        let hit = try XCTUnwrap(clip.recording.strikes.last { $0.hitter == 0 })
+        let contact = try XCTUnwrap(clip.frame(clip.contactTime)).near
+        XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.001)
+        // Account for the native 38.2 cm shoulder span and 45 cm racket.
+        // Arm, palm and the available 10 cm weight shift must cover the grip.
+        for tick in -5...5 {
+          let p = try XCTUnwrap(clip.frame(clip.contactTime+Double(tick)*PointReplay.tick)).near
+          let across = simd_normalize(p[.rightShoulder]-p[.leftShoulder])
+          let center = (p[.rightShoulder]+p[.leftShoulder])*0.5
+          let shaft = p[.strings]-p[.grip]
+          let shift = (shaft-simd_normalize(shaft)*0.45)*p.contactWeight
+          let grip = p[.grip]+shift
+          XCTAssertLessThan(simd_distance(grip,center+across*0.191),0.635)
+          if stroke == .backhand {
+            XCTAssertGreaterThan(p.supportGrip,0.95)
+            XCTAssertLessThan(simd_distance(p[.leftHand]+shift,center-across*0.191),0.60)
+          }
+        }
+      }
+    }
+  }
+
   func testSaraAndRaulLoadBothWingsAndRecoverAtEitherEnd() throws {
     try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.sara,.raul],recover:true)
     try checkSetPlayerStepsIntoTheRecordedReturnOnEitherWingAndCourtEnd(models:[.raul,.sara],recover:true)

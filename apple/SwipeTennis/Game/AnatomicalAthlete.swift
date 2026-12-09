@@ -1131,6 +1131,9 @@ import UIKit
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
+    // Raul has his own measured arm and leg lengths. A marker from the
+    // longer capture can cross his hinge axis as he rotates through a shot.
+    let fittedStroke = fittedMatch && (woman || usesMeasuredFit)
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -1214,7 +1217,7 @@ import UIKit
     // the reference hip is already within reach. Preserve the low airborne
     // and walking poses that have their own landing mechanics.
     let standing = max(0,min(1,(hip.y-0.53)/0.27))*(1-p.walkWeight)
-    let athletic: Float = fittedMatch && woman ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
+    let athletic: Float = fittedStroke ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
     // A jumping save already transfers the whole body toward the racket.
     // Fade the running adjustment as that separate reach takes over.
     let lift = min(1,p.airborneReach*100)
@@ -1364,7 +1367,13 @@ import UIKit
     let head = simd_slerp(handshake ? hips : simd_slerp(facing,hips,p.walkWeight),chest,0.22) * simd_quatf(angle:-headYaw,axis:[0,1,0])
       * simd_quatf(angle:headPitch,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
-    let middle = simd_slerp(hips,chest,0.52)
+    var middle = simd_slerp(hips,chest,0.52)
+    if usesMeasuredFit && fittedMatch {
+      // The jersey is weighted directly to the pelvis, spine and chest.
+      // Keep its centre on the spine while the two ends turn independently.
+      let spine = middle.act([0,1,0])
+      middle = simd_quatf(from:spine,to:up)*middle
+    }
     let waistFraction = (anchor(.waist).y-hipMid.y)/(shoulderMid.y-hipMid.y)
     let spineMid = hip+(shoulder-hip)*waistFraction
     let waistRest = hipMid+(shoulderMid-hipMid)*waistFraction
@@ -1575,7 +1584,7 @@ import UIKit
       let spineHeight = max(0.24,simd_dot(shoulder-hip,up))
       let level = simd_dot(shoulder-target,up)/spineHeight
       let fade = min(1,max(0,(level+0.12)*9))*min(1,max(0,(1.48-level)*6))
-      let guideGrip = fittedMatch && racket && woman && p.serviceArmWeight < 0.65
+      let guideGrip = fittedStroke && racket && p.serviceArmWeight < 0.65
         && p.diveWeight < 0.35 && p.floorBrace < 0.35
       guard fade > 0 || guideGrip else { return target }
       let center = shoulder+(hip-shoulder)*level
@@ -1741,10 +1750,10 @@ import UIKit
       var s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
       // Follow the handle throughout a two-handed stroke. Waiting for
       // impact would retract the support shoulder during the follow-through.
-      let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch)
+      let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch || (usesMeasuredFit && fittedMatch))
       let supportLoad = twoHandedStroke ? 0.75 : p.contactWeight
       let shoulderLoad = hitting ? p.contactWeight : supportLoad*p.supportGrip
-      if fittedMatch && woman && shoulderLoad > 0 && p.serviceArmWeight == 0
+      if fittedStroke && shoulderLoad > 0 && p.serviceArmWeight == 0
           && p.diveWeight == 0 && p.floorBrace == 0 {
         // Allow the shoulder blade to glide over the ribs for the last
         // few centimetres of a stretched return. Keep the feet fixed,
@@ -1788,7 +1797,7 @@ import UIKit
       // Switching bend planes on the first nonzero dive sample pops the elbow.
       let divePhase = min(1,p.diveWeight/0.30)
       let upright = 1-divePhase*divePhase*(3-2*divePhase)
-      let fittedFreeArm = fittedMatch && woman && !hitting
+      let fittedFreeArm = fittedStroke && !hitting
         && p.serviceArmWeight < 1 && upright > 0 && (p.floorBrace == 0 || p.diveWeight > 0)
         && relaxedArm == 0 && fistAccent == 0
       if fittedFreeArm {
@@ -1821,7 +1830,7 @@ import UIKit
         elbowGuide += (s+pole*arms[index].upper-elbowGuide)*weight
       }
       // Fade the racket-arm guide on the same clock as the free arm.
-      let fittedRacketArm = fittedMatch && woman && hitting && upright > 0
+      let fittedRacketArm = fittedStroke && hitting && upright > 0
         && relaxedArm == 0
       if fittedRacketArm {
         // Give the elbow a consistent path in chest space when a

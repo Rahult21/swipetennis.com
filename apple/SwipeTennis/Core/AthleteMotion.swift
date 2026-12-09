@@ -1351,7 +1351,10 @@ struct AthleteMotion {
         slice ? 0.48 : sideOfBall > 0 ? (fittedDrive ? 0.49 : 0.38) : 0.54
       let runningRoom: Float = runningReturn ? ramp(simd_length(velocity),0.9,2.8) : 0
       let inset: Float = saraSwing ? 0.153 : model.isWoman ? 0.082 : 0.044
-      let spacing = (fittedDrive ? width-inset : width) - 0.085*runningRoom
+      // Raul's native palm and shorter racket need a closer plant. Take the
+      // adjustment step before loading the outside leg, on either wing.
+      let nativeDrive = model == .raul && swing.style == .groundstroke && !blocked && fitted
+      let spacing = (fittedDrive ? width-inset : width) - 0.085*runningRoom - (nativeDrive ? 0.12 : 0)
       // Sara can prepare with two hands and still meet a blocked ball
       // close to her chest. Carry the feet through the diagonal instead
       // of stepping away to make room for a full backhand extension.
@@ -3030,7 +3033,11 @@ struct AthleteMotion {
       strings -= forward*(min(0.090,max(0,remaining*1.8-trailing))*close)
     }
     let armReach: Float
-    if saraVolley || saraSmash {
+    if model == .raul && fitted && preparedDrive {
+      // Leave room for the native shaft and shoulder glide before projecting
+      // the handle onto the two arm reach limits.
+      armReach = 0.55
+    } else if saraVolley || saraSmash {
       // Reserve space for the fitted palm. A high volley needs a little
       // more lean than a low block, not a longer forearm.
       armReach = (saraSmash ? 0.565 : 0.585)-0.025*ramp(strike.y,1.48,2.05)
@@ -3338,8 +3345,11 @@ struct AthleteMotion {
       offHand += forward*(max(0,0.20-forwardGap)*carry)
     }
     let freeReach = offHand-pose[.leftShoulder]
-    if simd_length_squared(freeReach) > armReach*armReach {
-      offHand = pose[.leftShoulder]+unit(freeReach,fallback:forward)*armReach
+    // A diagonal backhand can use the fitted shoulder blade's 24 mm glide.
+    // Clipping the support palm before that solve separates the hands.
+    let supportReach = armReach + (model == .raul && fitted && preparedDrive && twoHands ? 0.024 : 0)
+    if simd_length_squared(freeReach) > supportReach*supportReach {
+      offHand = pose[.leftShoulder]+unit(freeReach,fallback:forward)*supportReach
     }
     // When the opponent lifts a lob, the next wing can change as soon as
     // the runner redirects. Let the free hand finish its stride before
