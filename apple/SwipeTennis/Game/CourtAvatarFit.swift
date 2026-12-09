@@ -193,7 +193,7 @@ extension AthleteModel {
                              hipHeight: Float) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
-      case "Skin", "SaraSkin": return { saraFace(saraSkin($0)) }
+      case "Skin", "SaraSkin": return { saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))) }
       case "Hair", "SaraHair": return { saraSweep(saraCrown(hair($0, sara:true))) }
       case "DetailBrows_9", "SaraDetailBrows_9":
         return { p in
@@ -228,13 +228,16 @@ extension AthleteModel {
     }
     if athlete != .raul {
       switch material {
-      case "Tank" where athlete == .tessa, "TankBinding" where athlete == .tessa:
+      case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
+        return { thighFit($0,hipHeight:hipHeight) }
+      case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket":
+        guard athlete.isWoman else { return snugTop }
         return { point in
           let p = snugTop(point)
-          let overlap = 0.055*falloff(p.y,at:hipHeight+0.078,radius:0.086)
+          let ease: Float = athlete == .tessa && (material == "Tank" || material == "TankBinding") ? 0.087 : 0.036
+          let overlap = ease*falloff(p.y,at:hipHeight+0.080,radius:0.096)
           return [p.x*(1+overlap),p.y,(p.z+0.024)*(1+overlap)-0.024]
         }
-      case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket": return snugTop
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
@@ -242,16 +245,18 @@ extension AthleteModel {
         // The tank covers this band through the torso's walking twist.
         // Add room at the inner thigh separately, below the tucked band.
         return { point in
-          let p = snugShorts(point)
+          let p = snugShorts(thighFit(point,hipHeight:hipHeight))
           let band = min(1,max(0,(p.y-hipHeight+0.043)/0.076))
           let tuck = band*band*(3-2*band)
           let inner = falloff(abs(p.x),at:0.041,radius:0.054)
           let leg = falloff(p.y,at:hipHeight-0.133,radius:0.074)
           let center = max(-0.116,min(0.116,p.x*2))
           let cuff = 0.038*falloff(p.y,at:hipHeight-0.169,radius:0.078)
-          return [p.x*(1-0.13*tuck-0.14*inner*leg)+(p.x-center)*cuff,
-                  p.y,(p.z+0.024)*(1-0.23*tuck+cuff)-0.024]
+          return [p.x*(1-0.095*tuck-0.14*inner*leg)+(p.x-center)*cuff,
+                  p.y,(p.z+0.024)*(1-0.19*tuck+cuff)-0.024]
         }
+      case "Shorts" where athlete.isWoman:
+        return { snugShorts(thighFit($0,hipHeight:hipHeight)) }
       case "Shorts": return snugShorts
       default: return nil
       }
@@ -275,12 +280,22 @@ extension AthleteModel {
     return x*x*(3-2*x)
   }
 
+  // Add volume around each leg axis without widening the stance. Fade
+  // before the knee and at the pelvis, and keep the liner on the same curve.
+  private static func thighFit(_ p: CourtPoint3D, hipHeight: Float) -> CourtPoint3D {
+    let weight = falloff(p.y,at:hipHeight-0.133,radius:0.175)
+    guard weight > 0, abs(p.x) < 0.30 else { return p }
+    let center = max(-0.116,min(0.116,p.x*2))
+    let outer = min(1,(0.30-abs(p.x))/0.065)
+    return p + CourtPoint3D((p.x-center)*0.075,0,(p.z+0.024)*0.045)*(weight*outer)
+  }
+
   private static func saraSkin(_ p: CourtPoint3D) -> CourtPoint3D {
     let collar = falloff(p.y,at:1.52,radius:0.035)*falloff(abs(p.x),at:0.073,radius:0.076)
     let shoulder = falloff(p.y,at:1.433,radius:0.070)*falloff(abs(p.x),at:0.178,radius:0.063)
     let delta = CourtPoint3D(p.x*0.037*shoulder,0,-0.0035*collar*falloff(p.z,at:-0.060,radius:0.086))
     let hip = falloff(p.y,at:0.850,radius:0.138)*falloff(abs(p.x),at:0.194,radius:0.100)
-    let skirtClearance = p.x*0.211*hip
+    let skirtClearance = p.x*0.174*hip
     return leg(p+delta-[skirtClearance,0,0],forward:-1,knee:0.531)
   }
 
@@ -569,7 +584,8 @@ extension AthleteModel {
   private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float) -> CourtPoint3D {
     if p.y < 1.0 { return straightSkort(p,hipHeight:hipHeight,athlete:.sara) }
     let fold = saraFabric(p)-p
-    let top = snugTop(p)+fold*0.70
+    let ease = 0.028*falloff(p.y,at:0.995,radius:0.085)
+    let top = snugTop(p)+fold*0.70+CourtPoint3D(p.x,0,p.z+0.024)*ease
     // The lower shirt and the waistband share the atlas. Keep the narrow
     // tucked rows inside the waistband as the pelvis rolls under the torso.
     let band = falloff(max(p.y,1.028),at:1.028,radius:0.044)
@@ -594,12 +610,13 @@ extension AthleteModel {
     let smooth = radius > 0.01 ? 1+(1/radius-1)*outerCloth*drape*0.62 : 1
     let sideEase = falloff(y,at:0.833,radius:0.085)*min(1,abs(p.x)/0.18)
     let sara = athlete == .sara
-    let taper: Float = sara ? 0.255 : 0.224
+    let taper: Float = sara ? 0.198 : 0.17
     // A separate jersey overlaps the top rows of the roster’s skorts.
+    let bandEase: Float = sara ? 0.028*falloff(y,at:0.995,radius:0.085) : 0
     let waist = sara ? 0 : min(1,max(0,(y-0.932)/0.077))
     let tuck = waist*waist*(3-2*waist)
-    return [p.x*smooth*(1-taper*drape+0.055*sideEase)*(1-0.13*tuck),p.y,
-            radial.y*smooth*(1-0.16*drape)*(1-0.27*tuck)-0.024]
+    return [p.x*smooth*(1-taper*drape+0.076*sideEase)*(1+bandEase-0.095*tuck),p.y,
+            radial.y*smooth*(1-0.126*drape)*(1+bandEase-0.23*tuck)-0.024]
   }
 
   private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {

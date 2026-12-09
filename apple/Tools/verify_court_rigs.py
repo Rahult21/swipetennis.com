@@ -124,10 +124,19 @@ def verify_court_proportions(players):
             cloth = snug_top(parts[part].copy())
             belt = min(section(cloth,h/1000,0)[0] for h in range(1100,1241,2))
             chest_width, depth = section(cloth,1.37,0)
-            assert .323 < belt < .355, (name,part,'waist',belt)
+            # The three box-cut tanks have a wider original waist.
+            if part == 'Shirt':
+                limits = (.241, .263)
+            elif name in {'Finn', 'Remy', 'Ellis'}:
+                limits = (.300, .344)
+            else:
+                limits = (.225, .245)
+            assert limits[0] < belt < limits[1], (name,part,'waist',belt)
             assert chest_width > belt+.025, (name,part,'chest',chest_width)
             if part == 'Shirt':
-                assert .395 < chest_width < .437 and .275 < depth < .298, (name,chest_width,depth)
+                assert .395 < chest_width < .437 and .250 < depth < .266, (name,chest_width,depth)
+            else:
+                assert .222 < depth < .247, (name,part,'tank depth',depth)
         caps = [section(parts['Sleeves'],y,0)[0] for y in (1.37,1.42,1.46)]
         assert caps[0] > caps[1] > caps[2], (name,'sleeve',caps)
         knee = heights['shinR']

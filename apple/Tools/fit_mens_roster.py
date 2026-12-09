@@ -87,6 +87,10 @@ def fit_for(stage):
                 rise = ease(1.22, 1.29, y)
                 width = width*(1-rise) + w*rise
                 depth = depth*(1-rise) + d*rise
+            # Recover each original waist beneath the broad shoulder fit.
+            # Keep the hem overlap at the belt and blend into the armholes.
+            waist = ease(1.035, 1.18, y)*ease(1.37, 1.18, y)
+            width += (w-width)*waist
             rows.append((y, 1+.96*(width/w-1), 1+.78*(depth/d-1)))
         return rows
 
@@ -132,6 +136,10 @@ def fit_for(stage):
             weight = blend*ease(1.51,1.415,y)*ease(.315,.198,side)
             x += x*(width-1)*weight
             z += (z+.025)*(depth-1)*weight
+            # Compress only the projecting front panel. Bring the centre
+            # and side panels onto a flatter plane without moving the back.
+            chest = ease(1.20,1.34,y)*ease(1.47,1.37,y)*ease(.205,.125,side)
+            z += .31*np.maximum(0, -.092-z)*chest
             if sleeveless and box_cut:
                 # Pull the open seam back from the upper arm, including its
                 # matching strip of exposed skin. Keep the waistband covered
