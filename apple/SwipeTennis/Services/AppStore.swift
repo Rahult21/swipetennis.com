@@ -4,6 +4,7 @@ struct PracticeJournalEntry: Codable, Identifiable {
   let id: UUID
   let playedAt: Date
   let opponent: String
+  var opponentModel: AthleteModel?
   let score: String
   let won: Bool
   let kind: String
@@ -60,6 +61,17 @@ struct SavedData: Codable {
         "Could not load saved matches. Your existing file has been kept. \(error.localizedDescription)"
     }
   }
+  func wins(for game: PracticeEngine) -> [Int] {
+    let opponent = game.name(1)
+    let unnamed = game.settings.opponentName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+    return (data.practiceHistory ?? []).reduce(into:[0,0]) { wins, entry in
+      guard entry.opponent.caseInsensitiveCompare(opponent) == .orderedSame else { return }
+      // Old anonymous "Opponent" entries have no reliable identity.
+      if unnamed && entry.opponentModel != game.athleteModel(1) { return }
+      wins[entry.won ? 0 : 1] += 1
+    }
+  }
+
   func recordPractice(_ match: PracticeEngine, owner: String) throws {
     guard owner == (self.owner ?? DemoProgressArchive.guest), let winner = match.scoring.winner,
           match.demo == nil, !match.settings.tournament else { return }
@@ -69,7 +81,7 @@ struct SavedData: Codable {
     let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
     let kind = match.settings.clubEncounter != nil ? "Career" : match.settings.pressureDay != nil ? "Daily challenge" : "Practice"
     let coaching = match.settings.local ? nil : CoachJournalStats(points: match.coach.records)
-    entries.append(.init(id: id, playedAt: .now, opponent: match.name(1),
+    entries.append(.init(id: id, playedAt: .now, opponent: match.name(1), opponentModel:match.athleteModel(1),
       score: "\(scoreboard[0])–\(scoreboard[1])", won: winner == 0, kind: kind, coaching: coaching))
     if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
     var next = data

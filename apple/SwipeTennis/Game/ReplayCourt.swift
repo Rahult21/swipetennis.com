@@ -428,7 +428,7 @@ enum ReplayAngle: String, CaseIterable {
     }
     let grounds = night ? UIColor(white:0.15,alpha:1) : UIColor(red:0.23,green:0.33,blue:0.24,alpha:1)
     let paving = night ? UIColor(white:0.25,alpha:1) : UIColor(red:0.59,green:0.57,blue:0.51,alpha:1)
-    box([4.115,-0.18,11.885], [210,0.1,220], grounds)
+    box([4.115,-0.18,11.885], [680,0.1,680], grounds)
     box([4.115,-0.12,11.885], [48.7,0.08,62.5], paving)
     box([4.115,-0.06,11.885], [31.6,0.09,45.0], surround)
     // The high broadcast camera sees the public walks outside the bowl.
@@ -650,6 +650,7 @@ enum ReplayAngle: String, CaseIterable {
       for dz: Float in [-0.82,0.82] { box([11.8,0.22,z+dz],[0.46,0.44,0.085],wall) }
     }
     ArenaCourtside.build(scenery:scenery,ends:ends,venue:venue)
+    TournamentGrounds.build(in:scenery,base:base,surround:surround,paving:paving)
     ArenaPromenade.build(in: scenery, venue: venue)
     if let grove = Self.grove(night:night) { scenery.addChild(grove) }
   }
@@ -664,7 +665,9 @@ enum ReplayAngle: String, CaseIterable {
     var points:[CourtPoint3D]=[], uv:[SIMD2<Float>]=[], indices:[UInt32]=[]
     for end in 0...1 { for i in 0..<24 {
       let variant = (i*5+i/6+end)%6, size = 9.4+Float((i*7+end*3)%9)*0.59
-      let x = -54+Float(i)*5.25, z = (end == 0 ? -26.0 : 49.77) + Float((i*17)%9)*(end == 0 ? -1 : 1)
+      let x = -54+Float(i)*5.25
+      let row: Float = abs(x-4.115) < 19 ? 38 : 89
+      let z: Float = 11.885 + (end == 0 ? -row : row) + Float((i*17)%9)*(end == 0 ? -1 : 1)
       let left = Float(variant)/6+0.001, right = Float(variant+1)/6-0.001
       let span = CourtPoint3D(end == 0 ? size/2 : -size/2,0,0)
       let root = CourtPoint3D(x,0,z), crown = root+[0,size,0]
@@ -697,6 +700,16 @@ enum ReplayAngle: String, CaseIterable {
   func showCheer(_ message: String?, side: Int) { courtside?.showCheer(message, side: side) }
 
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
+
+  func showFlyover(seconds: Double, reduceMotion: Bool) {
+    let view = MatchFlyover.camera(seconds:seconds,aspect:Float(bounds.width/max(1,bounds.height)),reduceMotion:reduceMotion)
+    hideBaselineStand(nil)
+    ball.isEnabled = false
+    shadow.isEnabled = false
+    camera.camera.far = 500
+    camera.camera.fieldOfViewInDegrees = view.verticalFOV
+    camera.look(at:view.target,from:view.eye,relativeTo:nil)
+  }
 
   func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, reduceMotion: Bool) {
     guard let toss else {

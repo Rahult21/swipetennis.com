@@ -62,7 +62,16 @@ final class SwipeTennisUITests: XCTestCase {
     launchReady(app)
     startConfiguredMatch(app)
     let tails = app.buttons["coinTails"]
-    XCTAssertTrue(tails.waitForExistence(timeout:20))
+    let matchup = app.descendants(matching:.any)["introWins"].firstMatch
+    XCTAssertTrue(matchup.waitForExistence(timeout:12))
+    XCTAssertFalse(tails.exists)
+    for scene in ["Tournament grounds","Stadium approach","Centre court"] {
+      let aerial = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+      aerial.name = scene; aerial.lifetime = .keepAlways; add(aerial)
+      if scene != "Centre court" { Thread.sleep(forTimeInterval:4.5) }
+    }
+    XCTAssertTrue(tails.waitForExistence(timeout:12))
+    XCTAssertFalse(matchup.exists)
     waitForHitTarget(tails)
     XCTAssertTrue(app.staticTexts["coinTossQuestion"].exists)
     let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
@@ -80,7 +89,7 @@ final class SwipeTennisUITests: XCTestCase {
     serve.name = "Server at the baseline"; serve.lifetime = .keepAlways; add(serve)
   }
 
-  func testHarborCoinTossWithTheWomanUmpire() {
+  private func startArena(_ name: String) -> XCUIApplication {
     let app = XCUIApplication()
     app.launchArguments = ["-sound","YES"]
     XCUIDevice.shared.orientation = .portrait
@@ -89,7 +98,7 @@ final class SwipeTennisUITests: XCTestCase {
     let arena = app.buttons["chooseArena"]
     for _ in 0..<5 where !arena.isHittable { app.swipeUp() }
     arena.tap()
-    app.buttons["Harbor Glass · Hard"].tap()
+    app.buttons[name].tap()
     let quick = app.buttons["quickGuestPlay"]
     let formTop = app.navigationBars.firstMatch.frame.maxY+18
     for _ in 0..<5 where !quick.isHittable || quick.frame.midY < formTop { app.swipeDown() }
@@ -97,6 +106,25 @@ final class SwipeTennisUITests: XCTestCase {
     let start = app.buttons["startPractice"]
     XCTAssertTrue(start.waitForExistence(timeout:15))
     start.tap()
+    return app
+  }
+
+  func testClayFlyoverBeforeCoinToss() {
+    let app = startArena("Copper Terraces · Clay")
+    let title = app.staticTexts["Copper Terraces"]
+    XCTAssertTrue(title.waitForExistence(timeout:12))
+    XCTAssertTrue(app.staticTexts["CLAY COURT"].exists)
+    let begin = Date()
+    Thread.sleep(forTimeInterval:2)
+    let aerial = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    aerial.name = "Clay grounds"; aerial.lifetime = .keepAlways; add(aerial)
+    XCTAssertTrue(app.buttons["coinHeads"].waitForExistence(timeout:20))
+    XCTAssertGreaterThan(Date().timeIntervalSince(begin),11)
+    XCTAssertFalse(title.exists)
+  }
+
+  func testHarborCoinTossWithTheWomanUmpire() {
+    let app = startArena("Harbor Glass · Hard")
     let heads = app.buttons["coinHeads"]
     XCTAssertTrue(heads.waitForExistence(timeout:20))
     waitForHitTarget(heads)

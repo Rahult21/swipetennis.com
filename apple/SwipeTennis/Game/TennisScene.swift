@@ -115,6 +115,7 @@ import SwiftUI
   private var missPresentation = CoachMissPresentation()
   private let missedOpportunityRing = SKShapeNode(ellipseOf: CGSize(width: 43, height: 15))
   private let courtReaction = CourtReaction()
+  let introduction = EntranceClock()
   private var tossAnnouncer = TossAnnouncer()
   private var tossSession: UUID?
   private var announcedOpeningGame: Int?
@@ -859,6 +860,10 @@ import SwiftUI
     dynamic.isHidden = (spectating || engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
     let courtFrame = performance.frame.map(betweenPoints)
     if let stadium, !stadium.isReviewing, let frame = courtFrame {
+      if !spectating && introduction.pending(engine) {
+        stadium.showFlyover(seconds:introduction.seconds,reduceMotion:reduceMotion)
+        return
+      }
       stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
       if engine.openingToss != nil { return }
       let sharedScreen = engine.settings.local && controlledSide == nil

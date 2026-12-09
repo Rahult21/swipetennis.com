@@ -286,7 +286,8 @@ struct PracticeGameView: View {
       .accessibilityHidden(game.showsPointResult && !session.paused)
       .overlay(alignment: .bottom) {
         if let toss = game.openingToss, !session.paused {
-          MatchTossPanel(game:game,toss:toss,viewer:nil,announce:session.scene.announceToss,finish:advance) { face in
+          MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,
+                         wins:journal.wins(for:game),viewer:nil,announce:session.scene.announceToss,finish:advance) { face in
             session.scene.engine.callCoin(face, side: 0)
             session.snapshot = session.scene.engine
             checkpoint()
@@ -927,6 +928,9 @@ struct DailyPressureSection: View {
 struct MatchTossPanel: View {
   let game: PracticeEngine
   let toss: MatchCoinToss
+  @ObservedObject var intro: EntranceClock
+  let wins: [Int]
+  var recordTitle = "HEAD TO HEAD"
   /// A nil viewer shares the device with both players.
   let viewer: Int?
   let announce: (CoinFace?) -> Void
@@ -938,6 +942,15 @@ struct MatchTossPanel: View {
   @State private var landed = false
 
   var body: some View {
+    if intro.pending(game) {
+      MatchIntroduction(game:game,clock:intro,wins:wins,recordTitle:recordTitle)
+        .id(game.coach.sessionID)
+    } else {
+      tossContent
+    }
+  }
+
+  private var tossContent: some View {
     VStack(spacing: 0) {
       if toss.server == nil || !sound { panel }
     }

@@ -335,6 +335,10 @@ struct CupFormatPicker: View {
 }
 
 struct CupMatchView: View {
+  @EnvironmentObject private var account: CoachAccountStore
+  @State private var rankedWins: [Int]?
+  private let drawWins: [Int]
+  private let opponentID: String?
   @AppStorage("showPointResults") private var showPointResults = true
   @StateObject private var session: CupMatchSession
   @Environment(\.dismiss) private var dismiss
@@ -361,6 +365,13 @@ struct CupMatchView: View {
   @State private var rematchError: String?
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void,
        onRematch: (() async -> String?)? = nil) {
+    let ids = match.playerIDs
+    opponentID = ids.first { $0 != identity.userID && cup.player($0)?.isBot == false }
+    drawWins = cup.matches.reduce(into:[0,0]) { wins, past in
+      guard past.complete, past.id != match.id, Set(past.playerIDs) == Set(ids),
+            let winner = past.winnerID, let side = ids.firstIndex(of:winner) else { return }
+      wins[side] += 1
+    }
     title = match.title
     requestRematch = cup.allowsRematches && match.playerIDs.allSatisfy { cup.player($0)?.isBot == false } ? onRematch : nil
     _session = StateObject(wrappedValue: CupMatchSession(cup: cup, match: match, identity: identity, onCup: onCup))
@@ -371,6 +382,12 @@ struct CupMatchView: View {
   }
   var body: some View {
     courtContent.statusBarHidden(true)
+    .task(id:opponentID) {
+      guard let opponentID, let career: TourCareer = try? await account.request("career",authenticated:true) else { return }
+      let rival = career.rivals.first { $0.id == opponentID }
+      let totals = [rival?.wins ?? 0,rival?.losses ?? 0]
+      rankedWins = session.side == 0 ? totals : Array(totals.reversed())
+    }
     .task(id: returnToDraw) {
       guard returnToDraw else { return }
       do { try await Task.sleep(for: .seconds(6)) } catch { return }
@@ -460,7 +477,8 @@ struct CupMatchView: View {
             if session.error != nil { Button("Return to draw") { dismiss() }.buttonStyle(.bordered) }
           }
         } else if let toss = game.openingToss {
-          MatchTossPanel(game:game,toss:toss,viewer:session.side,announce:session.scene.announceToss) { face in
+          MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,wins:rankedWins ?? drawWins,
+                         recordTitle:rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",viewer:session.side,announce:session.scene.announceToss) { face in
             session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))
