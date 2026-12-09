@@ -51,6 +51,26 @@ extension AthleteModel {
           refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
         }
         if reshape(&part, using:fit) { changed = true }
+        if !athlete.isWoman, ["Shirt","Tank","SidePanel"].contains(material),
+           let source = part.normals, source.count == part.positions.count {
+          // Original normals retain two round highlights even where the
+          // mesh is flat. Shade the jersey along the fitted chest arc.
+          part.normals = .init(zip(part.positions,source).map { p,n in
+            let mix = CourtGarmentFit.chestBlend(p)*0.88
+            let arc = simd_normalize(CourtPoint3D(1.88*p.x,0.48*(p.y-1.355),-1))
+            return simd_normalize(n*(1-mix)+arc*mix)
+          })
+        }
+        if material == "Skort", athlete.isWoman,
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
+           let pelvis = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "pelvis" }) {
+          anchorWaistband(&part,hip:hipHeight,pelvis:pelvis)
+        }
+        if material == "Shorts", !athlete.usesRefinedCourtModel,
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first {
+          softenShortsRise(&part,hip:hipHeight)
+          bindShorts(&part,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") })
+        }
         if athlete == .raul, material.hasPrefix("Sleeves"),
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
@@ -120,6 +140,78 @@ extension AthleteModel {
     }
     part.positions = .init(points)
     part.normals = .init(normals)
+  }
+
+  // The tucked jersey is pelvis-bound. Match that motion along the
+  // upper courses and fade into the original skirt rig below the band.
+  @available(iOS 18, *)
+  private static func anchorWaistband(_ part: inout MeshResource.Part, hip: Float, pelvis: Int) {
+    guard let skin = part.jointInfluences, part.positions.count > 0 else { return }
+    var weights = Array(skin.influences)
+    guard !weights.isEmpty, weights.count.isMultiple(of:part.positions.count) else { return }
+    let stride = weights.count/part.positions.count
+    for (i,p) in part.positions.enumerated() where p.y > hip+0.022 {
+      let row = (i*stride)..<((i+1)*stride)
+      guard let anchor = row.first(where:{ weights[$0].jointIndex == pelvis }) else { continue }
+      let t = min(1,(p.y-hip-0.022)/0.055)
+      let blend = t*t*(3-2*t)
+      for slot in row { weights[slot].weight *= 1-blend }
+      weights[anchor].weight += blend
+    }
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+  }
+
+  // On the inside of each panel the UV seam fans out from the fly
+  // to the cuff. Shade across that diagonal as one curved surface,
+  // keeping the folded lip and the underside of the saddle intact.
+  @available(iOS 18, *)
+  private static func softenShortsRise(_ part: inout MeshResource.Part, hip: Float) {
+    guard let source = part.normals, source.count == part.positions.count else { return }
+    part.normals = .init(zip(part.positions,source).map { p,n in
+      let drop = hip-p.y
+      guard drop > 0, p.z < -0.07 else { return n }
+      let a = min(1,max(0,(drop-0.044)/0.17))
+      let center = (p.x < 0 ? Float(-0.119) : Float(0.119))*a*a*(3-2*a)
+      let side = (p.x-center)/0.108
+      let arc = simd_normalize(CourtPoint3D(side,-0.08*a,-1))
+      let front = min(1,(-p.z-0.07)/0.061)
+      let inside = min(1,max(0,(0.17-abs(p.x))/0.077))
+      let lip = min(1,max(0,(0.232-drop)/0.030))
+      let blend = front*inside*lip*0.74
+      return simd_normalize(n*(1-blend)+arc*blend)
+    })
+  }
+
+  // The hem pivots share the thigh origins. Using them lets the shorts
+  // swing with the leg without inheriting the full rotation of the knee.
+  @available(iOS 18, *)
+  private static func bindShorts(_ part: inout MeshResource.Part, joints: [String]) {
+    guard let skin = part.jointInfluences, part.positions.count > 0,
+          let pelvis = joints.firstIndex(of:"pelvis"),
+          let left = joints.firstIndex(of:"thighL"), let right = joints.firstIndex(of:"thighR"),
+          let hemL = joints.firstIndex(of:"hemL"), let hemR = joints.firstIndex(of:"hemR") else { return }
+    var weights = Array(skin.influences)
+    guard !weights.isEmpty, weights.count.isMultiple(of:part.positions.count) else { return }
+    let stride = weights.count/part.positions.count
+    for (vertex,p) in part.positions.enumerated() {
+      let row = (vertex*stride)..<((vertex+1)*stride)
+      for i in row {
+        if weights[i].jointIndex == left { weights[i].jointIndex = hemL }
+        else if weights[i].jointIndex == right { weights[i].jointIndex = hemR }
+      }
+      guard let anchor = row.first(where:{ weights[$0].jointIndex == pelvis }) else { continue }
+      // Start the swing higher on the outside seam. Keep the shared
+      // front and back rise centered and the waistband entirely fixed.
+      let follow = 1-weights[anchor].weight
+      guard follow > 0.001, follow < 0.999 else { continue }
+      let outside = min(1,abs(p.x)/0.16)
+      let extra = (1-follow)*outside*min(0.47,2.5*follow)
+      weights[anchor].weight -= extra
+      for i in row where weights[i].jointIndex == hemL || weights[i].jointIndex == hemR {
+        weights[i].weight *= 1+extra/follow
+      }
+    }
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
   }
 
   // Sara's imported lips and lash margins share their skinning with the
@@ -197,7 +289,7 @@ extension AthleteModel {
                              hipHeight: Float) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
-      case "Skin", "SaraSkin": return { saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))) }
+      case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
       case "Hair", "SaraHair": return { saraSweep(saraCrown(hair($0, sara:true))) }
       case "DetailBrows_9", "SaraDetailBrows_9":
         return { p in
@@ -233,7 +325,11 @@ extension AthleteModel {
     if athlete != .raul {
       switch material {
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
-        return { thighFit($0,hipHeight:hipHeight) }
+        return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
+      case "Tank", "Shirt", "SidePanel", "TankBinding", "Placket", "Sleeves", "SleeveEdge", "TankSkin":
+        return { CourtGarmentFit.tourTop($0,hip:hipHeight,women:athlete.isWoman) }
+      case "Shorts":
+        return { CourtGarmentFit.tourShorts($0,hip:hipHeight,women:athlete.isWoman) }
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
@@ -719,7 +815,9 @@ extension AthleteModel {
     let tuck = waist*waist*(3-2*waist)
     let skirt = CourtPoint3D(p.x*smooth*(1-taper*drape+0.076*sideEase)*(1+bandEase-0.095*tuck),p.y,
             radial.y*smooth*(1-0.126*drape)*(1+bandEase-0.23*tuck)-0.024)
-    return sara ? skirt : CourtGarmentFit.womensHip(skirt,hip:hipHeight)
+    let fitted = sara ? skirt : CourtGarmentFit.skortWaist(
+      CourtGarmentFit.womensHip(skirt,hip:hipHeight),hip:hipHeight,athlete:athlete)
+    return CourtGarmentFit.hipVolume(fitted,hip:hipHeight)
   }
 
   private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {

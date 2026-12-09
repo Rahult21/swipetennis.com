@@ -2239,8 +2239,9 @@ import UIKit
       // patella. The men's panels follow most of the thigh rotation,
       // with the waistband held by the pelvis in the mesh weights.
       let swing = simd_quatf(from:hips.act(simd_normalize(anchor(shin)-anchor(thigh))),to:downLeg)*hips
-      let shorts = woman ? femur : simd_slerp(hips,femur,0.96)
-      let fabric = wearsSkort ? simd_slerp(swing,femur,0.22) : shorts
+      // The waistband stays pelvis-bound. Keep the full knee swing but
+      // transfer only part of its axial twist into the woven leg panels.
+      let fabric = simd_slerp(swing,femur,wearsSkort ? 0.22 : 0.83)
       let hem: Joint = right ? .hemR : .hemL
       set(hem,at:h,rotation:flutter*fabric)
       set(shin,at:k,rotation:tibia)

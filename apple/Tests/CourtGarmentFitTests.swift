@@ -2,64 +2,69 @@ import XCTest
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
-  func testStandardMensChestAndHemAcrossHipHeights() {
-    for hip: Float in [0.94,0.96,0.995] {
-      func fit(_ x: Float, _ y: Float, _ z: Float) -> CourtPoint3D {
-        CourtGarmentFit.mensTop([x,y,z],hip:hip)
-      }
+  func testMensChestHasOneContinuousFrontAcrossShirtCuts() {
+    for hip: Float in [0.94,0.96,0.997] {
       for y: Float in [1.335,1.37] {
-        let front = fit(0,y,-0.152), back = fit(0,y,0.105)
-        XCTAssertEqual(fit(0.238,y,0).x,0.238*0.88,accuracy:0.00001)
-        XCTAssertTrue((0.85...0.90).contains((back.z-front.z)/0.257))
-        XCTAssertGreaterThan(front.z+0.152,0.105-back.z)
+        let center = CourtGarmentFit.tourTop([0,y,-0.149],hip:hip,women:false)
+        for sign: Float in [-1,1] {
+          let panel = CourtGarmentFit.tourTop([sign*0.10,y,-0.155],hip:hip,women:false)
+          XCTAssertGreaterThan(panel.z,center.z)
+          XCTAssertLessThan(abs(panel.x),0.10)
+        }
+        for p in [CourtPoint3D(0,y,0.105),[0.32,y,-0.10],[0,1.50,-0.11]] {
+          XCTAssertEqual(CourtGarmentFit.tourTop(p,hip:hip,women:false),p)
+        }
       }
-      XCTAssertEqual(fit(-0.23,hip+0.035,-0.1).x,-0.207,accuracy:0.00001)
-      XCTAssertEqual(fit(0.25,1.50,0.08),[0.25,1.50,0.08])
-      XCTAssertEqual(fit(0.32,1.36,-0.10),[0.32,1.36,-0.10])
-      XCTAssertEqual(fit(0.135,1.18,0.09),[0.135,1.18,0.09])
     }
   }
 
-  func testSidePanelTipsSitJustOutsideTheShortsWithoutMovingTheSeam() {
-    let hip: Float = 0.95
+  func testFinnDefaultTankAndShortsHaveOneWaistAndRoomAtTheCuff() {
+    let hip: Float = 0.997
+    let top = CourtGarmentFit.tourTop([0.184,hip+0.112,-0.018],hip:hip,women:false)
+    let waist = CourtGarmentFit.tourShorts([0.209,hip+0.112,-0.018],hip:hip,women:false)
+    XCTAssertGreaterThan(waist.x,top.x)
+    XCTAssertLessThan(waist.x-top.x,0.014)
     for sign: Float in [-1,1] {
-      let seam = CourtPoint3D(sign*0.18,hip+0.035,0.06)
-      XCTAssertEqual(CourtGarmentFit.mensSidePanel(seam,hip:hip),CourtGarmentFit.mensTop(seam,hip:hip))
-      let tip = CourtPoint3D(sign*0.237,hip+0.035,0)
-      let edge = CourtGarmentFit.mensSidePanel(tip,hip:hip)
-      XCTAssertEqual(abs(edge.x),0.1983,accuracy:0.0001)
+      let cuff = CourtGarmentFit.tourShorts([sign*0.232,hip-0.268,-0.030],hip:hip,women:false)
+      XCTAssertTrue((0.213...0.220).contains(abs(cuff.x)))
+      XCTAssertEqual(cuff.y,hip-0.246,accuracy:0.0001)
+      let inside = CourtGarmentFit.tourShorts([sign*0.017,hip-0.268,-0.030],hip:hip,women:false)
+      XCTAssertEqual(inside.x,sign*0.017)
     }
   }
 
-  func testTankWaistFollowsSaraAcrossRoster() {
-    // Narrowest tank widths in millimetres from the original fitted meshes.
-    let widths: [AthleteModel:Float] = [.woman:217,.mara:238,.iconPlayer:226,.etta:218,
-      .zuri:233,.lina:235,.bea:229,.sylvie:214,.tessa:235,.faye:232]
-    for (athlete,width) in widths {
-      let hip: Float = 0.915
-      let waist = CourtGarmentFit.womensTop([width/2000,hip+0.22,0],hip:hip,athlete:athlete,tank:true)
-      XCTAssertTrue((0.240...0.249).contains(2*waist.x),athlete.rawValue)
-      let chest = CourtPoint3D(0.15,1.34,-0.12)
-      XCTAssertEqual(CourtGarmentFit.womensTop(chest,hip:hip,athlete:athlete,tank:true),chest)
-      XCTAssertGreaterThan(CourtGarmentFit.womensHip([0.17,hip,0],hip:hip).x,0.17)
-      let hem = CourtPoint3D(0.19,hip-0.17,-0.1)
-      XCTAssertEqual(CourtGarmentFit.womensHip(hem,hip:hip),hem)
+  func testSkortsOverlapTuckedTopsAcrossAllWaistHeights() {
+    let edges: [AthleteModel:Float] = [.sylvie:85,.mara:86,.faye:92,.lina:95,.bea:97,
+      .woman:122,.zuri:117,.iconPlayer:118,.etta:118,.tessa:119]
+    for (athlete,edge) in edges {
+      let hip: Float = 0.93
+      let band = CourtGarmentFit.skortWaist([0.127,hip+edge/1000,-0.026],hip:hip,athlete:athlete)
+      let hem = CourtGarmentFit.tourTop([0.17,hip+(athlete == .tessa ? 0.093 : 0.081),-0.026],
+                                       hip:hip,women:true)
+      XCTAssertGreaterThan(band.y-hem.y,0.025,athlete.rawValue)
+      XCTAssertGreaterThan(band.x-hem.x,0.01,athlete.rawValue)
+      XCTAssertEqual(band.y,hip+0.119,accuracy:0.0001)
+      // The back of the narrowest skorts originally sat only 26 mm
+      // behind the origin, even before the legacy rear taper.
+      let back = CourtGarmentFit.skortWaist([0,hip+edge/1000,0.015],hip:hip,athlete:athlete)
+      let tail = CourtGarmentFit.tourTop([0,hip+0.081,0.029],hip:hip,women:true)
+      XCTAssertGreaterThan(back.z-tail.z,0.012,athlete.rawValue)
     }
   }
 
-  func testMensWaistbandUnderlapAcrossShirtCuts() {
-    for athlete in AthleteModel.allCases where !athlete.isWoman && athlete != .raul {
-      let hip: Float = 0.96
-      let top = CourtPoint3D(0.19,hip+0.055,-0.15)
-      let crew = CourtGarmentFit.mensShortsWaistband(top,hip:hip,athlete:athlete,tank:false)
-      let tank = CourtGarmentFit.mensShortsWaistband(top,hip:hip,athlete:athlete,tank:true)
-      XCTAssertEqual(crew.x,0.19*0.925,accuracy:0.00001,athlete.rawValue)
-      XCTAssertLessThan(tank.x,crew.x,athlete.rawValue)
-      XCTAssertGreaterThan(tank.z,crew.z,athlete.rawValue)
-      XCTAssertEqual(tank.y,top.y)
-      for cut in [false,true] {
-        let cuff = CourtPoint3D(-0.22,hip-0.16,-0.05)
-        XCTAssertEqual(CourtGarmentFit.mensShortsWaistband(cuff,hip:hip,athlete:athlete,tank:cut),cuff)
+  func testHipIncreasePreservesWaistAndKnees() {
+    for hip: Float in [0.899,0.9145,0.962] {
+      for x: Float in [-0.221,-0.18,0,0.18,0.221] {
+        for h: Float in [-0.05,0] {
+          let q = CourtGarmentFit.hipVolume([x,hip+h,-0.04],hip:hip)
+          XCTAssertEqual(q.x,1.15*x,accuracy:0.00001)
+          XCTAssertEqual(q.y,hip+h)
+          XCTAssertEqual(q.z,-0.04)
+        }
+        for h: Float in [-0.37,0.119,0.20] {
+          let p = CourtPoint3D(x,hip+h,-0.10)
+          XCTAssertEqual(CourtGarmentFit.hipVolume(p,hip:hip),p)
+        }
       }
     }
   }

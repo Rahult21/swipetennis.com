@@ -458,7 +458,14 @@ void tourApparel(realitykit::surface_parameters parameters) {
             stitch = apparelLine(panel,.0019f);
             color *= half(1.0f - .12f*(1.0f-smoothstep(-.012f,.015f,panel)));
         }
-        if (piece == 0) stitch = max(stitch, apparelLine(v - .047f,.0025f));
+        if (piece != 1) {
+            // Shallow folds fan away from the tuck. Keep the chest clear
+            // for embroidery and feather each fold before the armhole.
+            const float gather = (1.0f-smoothstep(.09f,.38f,v)) * smoothstep(.04f,.11f,v);
+            const float phase = 6.2831853f*(12.0f*u + .43f*sin(18.84956f*u) + .87f*v);
+            const float crease = sin(phase) + .36f*sin(2.0f*phase+.72f);
+            color *= half(1.0f + .064f*gather*crease);
+        }
         if (piece == 1) stitch = max(stitch, apparelLine(v - .11f,.004f));
     } else if (piece == 4 || piece == 6) {
         // The narrow tipped bands are printed across the existing raised
@@ -478,13 +485,19 @@ void tourApparel(realitykit::surface_parameters parameters) {
         if (pattern == 4) {
             facing = max(facing, (1.0f-smoothstep(.016f,.028f,outerSeam)) * (1.0f-smoothstep(.15f,.26f,v)));
         }
-        const float fold = sin(116.0f*v + 8.0f*cos(u*25.1327f));
-        color *= half(1.0f + .074f*fold*(1.0f-smoothstep(.06f,.18f,side))*smoothstep(.19f,.48f,v));
+        // A few shallow tension lines end at the pocket, leaving the
+        // waistband, lower leg and central fly smooth.
+        const float crease = v + .085f*cos(u*25.1327f);
+        const float fold = sin(42.0f*crease) + .38f*sin(65.0f*crease+.53f);
+        const float pull = smoothstep(.32f,.60f,v)*(1.0f-smoothstep(.66f,.87f,v));
+        color *= half(1.0f + .048f*fold*(1.0f-smoothstep(.04f,.15f,side))*pull);
         textureStrength = .22f;
         roughness = .82f;
     } else if (piece == 8) {
         const float pressed = fract(u * 16.0f);
-        const float pleat = smoothstep(.03f,.17f,pressed) * (1.0f-smoothstep(.46f,.58f,pressed));
+        // A narrow return shadow and a broad lit face read as knife
+        // pleats, with the fabric pressed flat through the upper yoke.
+        const float pleat = smoothstep(.025f,.18f,pressed) * (1.0f-smoothstep(.18f,.97f,pressed));
         const float release = 1.0f-smoothstep(.57f,.96f,v);
         const bool heritage = pique || pattern == 3;
         const float rear = smoothstep(.17f,.35f,abs(u-.25f)) * (1.0f-smoothstep(.65f,.73f,abs(u-.25f)));
@@ -502,6 +515,16 @@ void tourApparel(realitykit::surface_parameters parameters) {
         stitch = apparelLine(panel,.0020f) * smoothstep(.015f,.065f,v) * (1.0f-smoothstep(.87f,.99f,v));
         const float pleats = cos(u*100.531f);
         color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
+    }
+    if (piece == 7 || piece == 8) {
+        const float join = piece == 7 ? .883f : .89f;
+        const float belt = smoothstep(join-.004f,join+.004f,v);
+        const float welt = apparelLine(v-join,.003f);
+        const float channel = apparelLine(v-(join+.014f),.0022f) + apparelLine(v-.978f,.0022f);
+        const float contact = smoothstep(.964f,1.0f,v);
+        color *= half(1.0f-.082f*belt-.18f*welt+.095f*channel-.15f*contact);
+        facing *= 1.0f-belt;
+        roughness -= .065f*belt;
     }
     const half3 seam = mix(color * .70h, color * 1.16h, half(smoothstep(.1f,.3f,side)));
     color = mix(color, accent, half(facing));

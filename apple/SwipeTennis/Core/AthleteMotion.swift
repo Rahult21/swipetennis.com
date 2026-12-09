@@ -3945,7 +3945,7 @@ struct WinnerWalk {
 extension AthletePose {
   /// Start from the standing frame every time. Leave the feet planted while
   /// the weight settles onto one leg, counter-rotating hips and shoulders.
-  mutating func poseForLocker(model: AthleteModel, closeUp: Bool, time: TimeInterval?) {
+  mutating func poseForLocker(model: AthleteModel, closeUp: Bool, time: TimeInterval?, garmentDetail: Bool = false) {
     let t = Float((time ?? 0).truncatingRemainder(dividingBy: 3600))
     let open: Bool
     let tempo: Float
@@ -3960,7 +3960,8 @@ extension AthletePose {
     let cadence = tempo + Float(model.heightCM - 180) * 0.006
     let beat = sin(t * cadence)
     let sway = sin(t * (0.56 * cadence))
-    let lively = model == .woman || model.playStyle == .counterpuncher
+    // Keep the racket below the chest for a clear view of the kit.
+    let lively = !garmentDetail && (model == .woman || model.playStyle == .counterpuncher)
     let wide = model == .man || model.playStyle == .bigServer
     let cycle = t.truncatingRemainder(dividingBy: 8.8)
     let flourish = min(1, max(0, (cycle - 4.6) / 1.15))

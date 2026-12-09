@@ -6,69 +6,87 @@ enum CourtGarmentFit {
     return t*t*(3-2*t)
   }
 
-  static func mensTop(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
-    // The shoulder line is shared across rigs, but the hem follows the pelvis.
-    // Blend the armhole and binding with the shirt, leaving the outer arm fixed.
-    let chest = ramp(p.y,1.195,1.322)*ramp(p.y,1.49,1.382)*ramp(abs(p.x),0.31,0.245)
-    let hem = ramp(p.y-hip,0.178,0.052)
-    guard chest > 0 || hem > 0 else { return p }
-    let width = 1-0.12*chest-0.10*hem
-    // Take most of the depth out of the projecting front, feathering into
-    // the sides so the back stays smooth through the shoulder turn.
-    let front = ramp(-p.z,0.032,0.116)
-    let depth = 1-(0.08+0.09*front)*chest-0.10*hem
-    return [p.x*width,p.y,(p.z+0.024)*depth-0.024]
+  // Match each panel to a common oval at the seam. A small fraction of
+  // the source relief survives so piping and overlapping panels keep depth.
+  private static func belt(_ p: CourtPoint3D, width: Float, depth: Float,
+                           center: Float, blend: Float) -> CourtPoint3D {
+    guard blend > 0 else { return p }
+    let x = p.x/width, z = (p.z-center)/depth
+    let radius = (x*x+z*z).squareRoot()
+    guard radius > 0.1 else { return p }
+    let scale = 1 + (1/radius-1)*blend*0.94*ramp(radius,0.16,0.36)
+    return [p.x*scale,p.y,(p.z-center)*scale+center]
   }
 
-  static func mensSidePanel(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
-    var fitted = mensTop(p,hip:hip)
-    // The outer tips still hang 15–20 mm beyond the shorts after the 10%
-    // hem reduction. Roll in only the free edge, leaving the seam fixed.
-    let edge = ramp(abs(p.x),0.195,0.233)*ramp(p.y-hip,0.155,0.041)
-    fitted.x -= (p.x < 0 ? -0.015 : 0.015)*edge
-    return fitted
+  static func tourTop(_ p: CourtPoint3D, hip: Float, women: Bool) -> CourtPoint3D {
+    let h = p.y-hip
+    let seam: Float = women ? 0.119 : 0.112
+    let tuck = ramp(h,seam+0.012,seam-0.026)
+    let ease = ramp(h,seam,seam+0.10)
+    let width: Float = women ? 0.144-0.014*ease : 0.178-0.009*ease
+    let depth: Float = women ? 0.093-0.005*ease : 0.122-0.003*ease
+    let lower = belt(p,width:width-0.016*tuck,depth:depth-0.014*tuck,
+                     center:women ? -0.026 : -0.018,blend:ramp(h,0.267,seam+0.020)*ramp(abs(p.x),0.269,0.218))
+    guard !women else { return lower }
+    // A continuous, gently curved front replaces the paired protrusions
+    // of the original rig. Fade to the neckline and armholes.
+    let chest = chestBlend(p)
+    let front: Float = -0.135 + 0.94*p.x*p.x + 0.24*(p.y-1.355)*(p.y-1.355)
+    let flank = ramp(p.y,1.19,1.307)*ramp(p.y,1.46,1.355)*ramp(abs(p.x),0.315,0.235)
+    let widthScale = 1-0.073*flank
+    return [lower.x*widthScale,lower.y,lower.z+(front-lower.z)*chest*0.88]
   }
 
-  static func mensShortsWaistband(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel, tank: Bool) -> CourtPoint3D {
-    let height = p.y-hip
-    // Keep the exposed shorts and leg openings on their original fit.
-    // The underlap begins where the lower part of each shirt covers the belt.
-    let underlap = ramp(height,-0.025,0.055)*(tank ? 0.18 : 0.075)
-    var inset = underlap
-    if tank {
-      let cut: Float
-      switch athlete {
-      case .ellis, .remy: cut = 0.048
-      case .finn: cut = 0.102
-      default: cut = 0.147
-      }
-      inset += cut*ramp(height,-0.095,0.035)
+  static func chestBlend(_ p: CourtPoint3D) -> Float {
+    ramp(p.y,1.195,1.304)*ramp(p.y,1.493,1.389)*ramp(abs(p.x),0.234,0.155)*ramp(-p.z,0.036,0.105)
+  }
+
+  static func tourShorts(_ p: CourtPoint3D, hip: Float, women: Bool) -> CourtPoint3D {
+    let h = p.y-hip
+    if women {
+      let rise = ramp(h,0.119,0)
+      let band = belt(p,width:0.149+0.036*rise,depth:0.098+0.017*rise,
+                      center:-0.026,blend:ramp(h,-0.046,0.057))
+      return hipVolume(band,hip:hip)
     }
-    guard inset > 0 else { return p }
-    return [p.x*(1-inset),p.y,(p.z+0.024)*(1-inset)-0.024]
+    // Trim the outside of each leg without closing the inseam or
+    // changing the stance. Keep the folded cuff and vent together.
+    let outside = ramp(abs(p.x),0.065,0.205)
+    let cuff = ramp(h,-0.088,-0.251)
+    let leg = CourtPoint3D(p.x*(1-(0.094-0.029*cuff)*outside),p.y+0.022*cuff,
+                           (p.z+0.030)*(0.866+0.055*cuff)-0.030)
+    let rise = ramp(h,0.112,-0.062)
+    return belt(leg,width:0.183+0.029*rise,depth:0.125+0.008*rise,
+                center:-0.018,blend:ramp(h,-0.056,0.062))
   }
 
-  static func womensTop(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel, tank: Bool) -> CourtPoint3D {
-    // Sara measures about 245 mm across the waist and 325 mm at the belt.
-    // Allow for different original panel widths and for the longer tanks.
-    let waistEase: Float
+  // Scale transverse width about the centerline, after the existing
+  // thigh/cloth corrections. Release above the knee and below the waist.
+  static func hipVolume(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let h = p.y-hip
+    let amount = ramp(h,-0.258,-0.065)*ramp(h,0.118,0.0)*ramp(abs(p.x),0.33,0.266)
+    return [p.x*(1+0.15*amount),p.y,p.z]
+  }
+
+  static func skortWaist(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
+    // Top course heights measured above thighR in the shipped USDZs.
+    let edge: Float
     switch athlete {
-    case .woman, .sylvie, .etta: waistEase = 0.125
-    case .iconPlayer, .bea: waistEase = 0.075
-    default: waistEase = 0.042
+    case .sylvie: edge = 0.085
+    case .mara: edge = 0.086
+    case .faye: edge = 0.092
+    case .lina: edge = 0.095
+    case .bea: edge = 0.097
+    case .woman: edge = 0.122
+    case .zuri: edge = 0.117
+    case .tessa: edge = 0.119
+    default: edge = 0.118
     }
     let h = p.y-hip
-    let waist = ramp(h,0.07,0.19)*ramp(h,0.365,0.263)
-    let belt = ramp(h,-0.055,0.025)*ramp(h,0.195,0.073)
-    guard waist > 0 || belt > 0 else { return p }
-    // The crew and polo have separate flared side panels. Ease the front
-    // and tuck the outer edge along the same curve on both sides of the seam.
-    let width = tank ? waistEase*waist + 0.068*belt : 0.035*waist + 0.045*belt
-    let outer = max(0,abs(p.x)-0.117)
-    let trim = tank ? 0 : 0.44*outer*belt
-    let x = p.x*(1+width) - (p.x < 0 ? -trim : trim)
-    let depth = 0.055*waist + (tank ? 0.105 : 0.047)*belt
-    return [x,p.y,(p.z+0.024)*(1+depth)-0.024]
+    let raised = p + CourtPoint3D(0,(0.119-edge)*ramp(h,0,edge),0)
+    let rise = ramp(raised.y-hip,0.119,0)
+    return belt(raised,width:0.149+0.032*rise,depth:0.098+0.013*rise,
+                center:-0.026,blend:ramp(h,-0.012,0.067))
   }
 
   static func womensHip(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {

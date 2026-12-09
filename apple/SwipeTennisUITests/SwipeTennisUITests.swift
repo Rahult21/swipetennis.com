@@ -923,11 +923,19 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
   }
 
-  func testTourApparelOnTheFourApprovedAvatars() {
+  func testTourApparelDefaultFit() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    for (model, name, bottom) in [("Icon player","Ria","skort"), ("Tessa","Tessa","shorts"),
-                                  ("Man","Theo","shorts"), ("Sara","Sara","skort")] {
+    for (model, name, bottom) in [
+      ("Finn","Finn","shorts"), ("Remy","Remy","shorts"), ("Man","Theo","shorts"),
+      ("Icon player","Ria","skort"), ("Woman","Asha","skort"), ("Lina","Lina","skort"),
+      ("Tessa","Tessa","shorts"), ("Sara","Sara","skort"), ("Etta","Etta","skort"),
+      ("Ellis","Ellis","shorts"), ("Nico","Nico","shorts"), ("Sylvie","Sylvie","skort"),
+      ("Mara","Mara","skort"), ("Zuri","Zuri","skort"), ("Bea","Bea","skort"),
+      ("Faye","Faye","skort"), ("Ilan","Ilan","shorts"), ("Emil","Emil","shorts"),
+      ("Anton","Anton","shorts"), ("Luca","Luca","shorts"), ("Tomas","Tomas","shorts"),
+      ("MidnightBlue","Paes","shorts"), ("Raul","Raul","shorts")
+    ] {
       app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
       launchReady(app)
       let wardrobe = app.buttons["playerOutfits"]
@@ -948,6 +956,34 @@ final class SwipeTennisUITests: XCTestCase {
       closeUp.name = "Kit detail " + name
       closeUp.lifetime = .keepAlways
       add(closeUp)
+      app.terminate()
+    }
+  }
+
+  func testTourApparelThroughWarmupAndTurns() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    for (model,name) in [("Finn","Finn"),("Man","Theo"),("Anton","Anton"),("Icon player","Ria"),
+                         ("Sylvie","Sylvie"),("Tessa","Tessa"),("Sara","Sara")] {
+      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
+      launchReady(app)
+      let wardrobe = app.buttons["playerOutfits"]
+      waitForHitTarget(wardrobe)
+      wardrobe.tap()
+      let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+      for angle in ["Front","Side","Back"] {
+        if angle != "Front" { app.segmentedControls.buttons[angle].tap() }
+        let ready = XCTNSPredicateExpectation(predicate:NSPredicate(
+          format:"label BEGINSWITH %@ AND value == %@",name,angle+" view"),object:preview)
+        XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:25),.completed,name)
+        for frame in 0..<(angle == "Front" ? 4 : 1) {
+          if angle == "Front" { Thread.sleep(forTimeInterval:0.56) }
+          let photo = XCTAttachment(screenshot:preview.screenshot())
+          photo.name = "Fit " + name + " " + angle + " " + String(frame)
+          photo.lifetime = .keepAlways
+          add(photo)
+        }
+      }
       app.terminate()
     }
   }

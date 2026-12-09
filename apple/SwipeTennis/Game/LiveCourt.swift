@@ -120,7 +120,7 @@ struct KitPreview: UIViewRepresentable {
     if frontWarmup, let windTime {
       pose.lockerWarmup(model:holder.model,at:windTime)
     } else {
-      pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime)
+      pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime, garmentDetail:garmentDetail)
     }
     if holder.model == .raul && !frontWarmup {
       // The full-body camera is below his eye line. Let the eyes lead
