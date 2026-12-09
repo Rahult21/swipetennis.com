@@ -123,11 +123,15 @@ import UIKit
     hairStyle = kit.model
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
-    var source = Self.models.object(forKey:name as NSString)
+    // A tank needs a different shorts overlap. Cache each cut separately
+    // so changing outfits never reuses the other cut’s waistband.
+    let mensTank = !kit.model.isWoman && kit.model != .raul && kit.shirt == .sleeveless
+    let cacheKey = (mensTank ? name + "-tank" : name) as NSString
+    var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model)
-      Self.models.setObject(model,forKey:name as NSString)
+      CourtAvatarFit.refine(model,athlete:kit.model,mensTank:mensTank)
+      Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
     guard let copy = source?.clone(recursive:true) else { return nil }

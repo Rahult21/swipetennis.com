@@ -8,7 +8,7 @@ extension AthleteModel {
 /// Fit Court models in bind space, preserving the imported material slots
 /// and skeleton. Sara also has local cloth UVs and separate facial controls.
 @MainActor enum CourtAvatarFit {
-  static func refine(_ model: ModelEntity, athlete: AthleteModel) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, mensTank: Bool = false) {
     guard #available(iOS 18, *), var component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -25,7 +25,7 @@ extension AthleteModel {
           if closeRaulPalm(&palm) { changed = true }
           return palm
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,mensTank:mensTank) else { return original }
         var part = original
         if athlete == .sara, material == "Fabric" || material == "SaraFabric" {
           // The garment, liner, socks and shoes share a plain ivory atlas
@@ -190,7 +190,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, mensTank: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))) }
@@ -228,15 +228,22 @@ extension AthleteModel {
     }
     if athlete != .raul {
       switch material {
+      case "Sleeves", "SleeveEdge", "TankSkin", "CrewSkin", "PoloButtons":
+        guard !athlete.isWoman else { return nil }
+        return { CourtGarmentFit.mensTop($0,hip:hipHeight) }
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
         return { thighFit($0,hipHeight:hipHeight) }
+      case "SidePanel" where !athlete.isWoman:
+        return { CourtGarmentFit.mensSidePanel(snugTop($0),hip:hipHeight) }
       case "Shirt", "SidePanel", "Tank", "TankBinding", "Collar", "CollarEdge", "Placket":
-        guard athlete.isWoman else { return snugTop }
+        guard athlete.isWoman else { return { CourtGarmentFit.mensTop(snugTop($0),hip:hipHeight) } }
+        let tank = material == "Tank" || material == "TankBinding"
         return { point in
           let p = snugTop(point)
-          let ease: Float = athlete == .tessa && (material == "Tank" || material == "TankBinding") ? 0.087 : 0.036
+          let ease: Float = athlete == .tessa && tank ? 0.087 : 0.036
           let overlap = ease*falloff(p.y,at:hipHeight+0.080,radius:0.096)
-          return [p.x*(1+overlap),p.y,(p.z+0.024)*(1+overlap)-0.024]
+          let base = CourtPoint3D(p.x*(1+overlap),p.y,(p.z+0.024)*(1+overlap)-0.024)
+          return CourtGarmentFit.womensTop(base,hip:hipHeight,athlete:athlete,tank:tank)
         }
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
@@ -252,11 +259,14 @@ extension AthleteModel {
           let leg = falloff(p.y,at:hipHeight-0.133,radius:0.074)
           let center = max(-0.116,min(0.116,p.x*2))
           let cuff = 0.038*falloff(p.y,at:hipHeight-0.169,radius:0.078)
-          return [p.x*(1-0.095*tuck-0.14*inner*leg)+(p.x-center)*cuff,
-                  p.y,(p.z+0.024)*(1-0.19*tuck+cuff)-0.024]
+          let shorts = CourtPoint3D(p.x*(1-0.095*tuck-0.14*inner*leg)+(p.x-center)*cuff,
+                  p.y,(p.z+0.024)*(1-0.19*tuck+cuff)-0.024)
+          return CourtGarmentFit.womensHip(shorts,hip:hipHeight)
         }
       case "Shorts" where athlete.isWoman:
-        return { snugShorts(thighFit($0,hipHeight:hipHeight)) }
+        return { CourtGarmentFit.womensHip(snugShorts(thighFit($0,hipHeight:hipHeight)),hip:hipHeight) }
+      case "Shorts" where mensTank:
+        return { CourtGarmentFit.tankWaistband(snugShorts($0),hip:hipHeight,athlete:athlete) }
       case "Shorts": return snugShorts
       default: return nil
       }
@@ -615,8 +625,9 @@ extension AthleteModel {
     let bandEase: Float = sara ? 0.028*falloff(y,at:0.995,radius:0.085) : 0
     let waist = sara ? 0 : min(1,max(0,(y-0.932)/0.077))
     let tuck = waist*waist*(3-2*waist)
-    return [p.x*smooth*(1-taper*drape+0.076*sideEase)*(1+bandEase-0.095*tuck),p.y,
-            radial.y*smooth*(1-0.126*drape)*(1+bandEase-0.23*tuck)-0.024]
+    let skirt = CourtPoint3D(p.x*smooth*(1-taper*drape+0.076*sideEase)*(1+bandEase-0.095*tuck),p.y,
+            radial.y*smooth*(1-0.126*drape)*(1+bandEase-0.23*tuck)-0.024)
+    return sara ? skirt : CourtGarmentFit.womensHip(skirt,hip:hipHeight)
   }
 
   private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {
