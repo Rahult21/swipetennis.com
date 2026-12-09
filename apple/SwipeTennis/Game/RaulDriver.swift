@@ -211,6 +211,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let solved = solver.solvedJoint(joint)
       put(native,solved.point,solved.rotation*Self.courtBasis)
     }
+    let pelvisForward = solver.solvedJoint(.pelvis).rotation.act([0,0,-1])
+    let levelShorts = Q(angle:atan2(-pelvisForward.x,-pelvisForward.z),axis:[0,1,0])*Self.courtBasis
     for (foot,footJoint,thigh,thighJoint,shinJoint,hem,hemJoint) in [
       (12,Joint.footR,10,Joint.thighR,Joint.shinR,22,Joint.hemR),
       (20,.footL,18,.thighL,.shinL,23,.hemL)
@@ -222,6 +224,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let leg = solver.solvedJoint(thighJoint)
       let fabric = solver.solvedJoint(hemJoint)
       var thighFrame = leg.rotation*Self.courtBasis
+      let panel: Q
       if plantedPortrait {
         let knee = solver.solvedJoint(shinJoint).point
         let forward = ankle.rotation.act([0,0,-1])
@@ -229,10 +232,21 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let shin = plantedRotation(thigh+1,end:foot,point:knee,nextPoint:ankle.point,forward:forward)
         put(thigh,leg.point,thighFrame)
         put(thigh+1,knee,shin)
+        // Follow the whole thigh swing so the leg stays inside the shorts.
+        // Soften the twist from shoe splay without pulling the hem off its axis.
+        let rest = levelShorts.act(norm3(bind[thigh+1]-bind[thigh]))
+        let swing = Q(from:rest,to:norm3(knee-leg.point))*levelShorts
+        panel = simd_slerp(swing,thighFrame,0.60)
+      } else {
+        panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
       }
       // Rotate each leg opening around the same hip pivot as its thigh.
-      let panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
       put(hem,leg.point+panel.act(bind[hem]-bind[thigh]),panel)
+      if plantedPortrait {
+        // Give the free opening a little room around a loaded upper thigh.
+        // The waistband is skinned to the pelvis and keeps its fitted shape.
+        posed[hem].scale = [1.06,1,1.08]
+      }
     }
     // Fold the support hand around the second grip during a backhand,
     // then release it for the toss, handshake and open-palm lobby poses.

@@ -566,14 +566,21 @@ extension AthleteModel {
 
   private static func raulTorso(_ p: CourtPoint3D) -> CourtPoint3D {
     // Use one continuous fit across the sleeve cap, piping and upper arm.
-    // Keep the cuff and elbow in place as the shoulder slopes outwards.
+    // Taper the biceps about each arm's bind axis so the sleeve and exposed
+    // arm narrow together, with the elbow and wrist left in place.
     let side = abs(p.x)
     let cap = falloff(p.y,at:1.454,radius:0.119)*falloff(side,at:0.235,radius:0.135)
     let slope = falloff(p.y,at:1.520,radius:0.123)*falloff(side,at:0.224,radius:0.163)
+    let shoulder = falloff(side,at:0.283,radius:0.107)*falloff(p.y,at:1.473,radius:0.092)
+    let arm = falloff(p.y,at:1.345,radius:0.102)*(1-falloff(side,at:0,radius:0.21))
+    let armAxis = (p.x < 0 ? Float(-1) : 1)*((p.x < 0 ? 0.252 : 0.240)-0.21*(p.y-1.345))
     let waist = falloff(p.y,at:1.163,radius:0.139)
     let chest = falloff(p.y,at:1.425,radius:0.124)*falloff(p.z,at:0.132,radius:0.103)
     let drape = chest*falloff(side,at:0.048,radius:0.156)
-    return raulNeckline(p)+[-p.x*(0.030*cap+0.068*waist),-0.017*slope,-0.010*drape]
+    return raulNeckline(p)+[
+      -p.x*(0.030*cap+0.068*waist+0.027*shoulder)-0.19*arm*(p.x-armAxis),
+      -0.017*slope-0.011*shoulder,
+      -0.010*drape-0.16*arm*(p.z-0.004)]
   }
 
   private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {
