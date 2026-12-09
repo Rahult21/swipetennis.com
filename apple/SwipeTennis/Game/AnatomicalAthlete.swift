@@ -516,19 +516,23 @@ import UIKit
       case .bea: rgb = (116,68,42)
       case .etta, .nico, .tomas: rgb = (51,40,35)
       case .lina: rgb = (50,31,23)
-      case .ilan, .remy: rgb = (69,48,34)
+      case .ilan: rgb = (69,48,34)
+      case .remy: rgb = (29,27,30)
       case .midnightBlue, .raul: rgb = (91,57,36)
       case .sylvie: rgb = (182,147,92)
       case .emil: rgb = (129,99,69)
       case .tessa: rgb = (144,106,75)
       case .luca: rgb = (66,54,48)
       case .faye: rgb = (151,60,31)
-      case .finn: rgb = (110,62,43)
+      case .finn: rgb = (206,154,80)
       case .man, .anton: rgb = (62,50,43)
-      case .ellis: rgb = (99,66,47)
+      case .ellis: rgb = (32,25,23)
       }
       let strands = name == "GroomStrands" || name == "LooseFringe"
-      hidden = name == "LooseFringe" && kit.headwear != .plain
+      hidden = name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas)
+      if kit.model == .ellis && ["LooseLayers","LockBody","SweepFibres"].contains(name) {
+        hidden = true
+      }
       let brightness: CGFloat = name == "SweepFibres" ? 1.08 : strands ? 1.18 : (name == "GroomBase" ? 1.11 : 0.95)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,
                       blue:CGFloat(rgb.2)*brightness/255,alpha:1)
@@ -546,8 +550,8 @@ import UIKit
         // This strip has a dense centre and feathered tips at court distance.
         // Keep individual fibres on the surrounding crown and flyaways.
         switch kit.model {
-        case .sylvie,.emil,.tessa: image = "WheatWaves.png"
-        case .finn,.faye: image = "AuburnWaves.png"
+        case .sylvie,.emil,.tessa,.finn: image = "WheatWaves.png"
+        case .faye: image = "AuburnWaves.png"
         default: image = "IconWaves.png"
         }
         color = UIColor(red:min(1,CGFloat(rgb.0)/58),green:min(1,CGFloat(rgb.1)/41),
@@ -597,8 +601,8 @@ import UIKit
       mat.specular = .init(floatLiteral:0.22)
     case "Eyes":
       switch kit.model {
-      case .sylvie, .anton, .emil: image = "SteelEyes.jpg"
-      case .bea, .finn, .ellis: image = "MossEyes.jpg"
+      case .sylvie, .anton, .emil, .finn: image = "SteelEyes.jpg"
+      case .bea, .ellis: image = "MossEyes.jpg"
       case .lina, .remy, .ilan: image = "HazelEyes.jpg"
       case .sara, .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue, .raul: image = "UmberEyes.jpg"
       }

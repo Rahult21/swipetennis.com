@@ -66,7 +66,7 @@ extension AthleteModel {
           let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
           return fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
         }) { changed = true }
-        if armPanel, ["Tank","TankBinding","TankSkin"].contains(material),
+        if armPanel,
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }) {
           steadyArmhole(&part,chest:chest)
@@ -79,6 +79,25 @@ extension AthleteModel {
             let mix = CourtGarmentFit.chestBlend(p)*0.94
             let arc = simd_normalize(CourtPoint3D(2.44*p.x,0.90*(p.y-1.373),-1))
             return simd_normalize(n*(1-mix)+arc*mix)
+          })
+        }
+        if armPanel, let normals = part.normals, normals.count == part.positions.count {
+          // Blend the split panel normals toward one rounded shoulder.
+          // The centre travels down the humerus, so the cap transitions
+          // into the arm without a circular highlight around the joint.
+          part.normals = .init(zip(part.positions,normals).map { p,n in
+            guard p.y > 1.27, abs(p.x) > 0.132 else { return n }
+            let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
+            let axis = simd_normalize(elbow-socket)
+            let d = p-socket
+            let along = simd_dot(d,axis)
+            let radial = d-axis*max(0,along)
+            let weight = falloff(along,at:0.044,radius:0.145)
+              * falloff(abs(p.x),at:abs(socket.x)+0.047,radius:0.116)
+            guard weight > 0, simd_length_squared(radial) > 0.0004 else { return n }
+            let target = simd_normalize(radial)
+            let blend = weight * (material.hasSuffix("Skin") ? 0.91 : 0.68)
+            return simd_normalize(n*(1-blend)+target*blend)
           })
         }
         if material == "Skort", athlete.isWoman,
@@ -171,7 +190,11 @@ extension AthleteModel {
     guard !weights.isEmpty, weights.count.isMultiple(of:part.positions.count) else { return }
     let stride = weights.count/part.positions.count
     for (i,p) in part.positions.enumerated() {
-      let blend = 0.36*falloff(p.y,at:1.322,radius:0.095)*falloff(abs(p.x),at:0.188,radius:0.069)
+      // Use one continuous attachment across the jersey, sleeve and
+      // exposed shoulder. Leave the cuff free to follow the upper arm.
+      let lower = 0.36*falloff(p.y,at:1.322,radius:0.095)*falloff(abs(p.x),at:0.188,radius:0.069)
+      let cap = 0.22*falloff(p.y,at:1.442,radius:0.112)*falloff(abs(p.x),at:0.184,radius:0.086)
+      let blend = lower + cap
       guard blend > 0.001 else { continue }
       let row = (i*stride)..<((i+1)*stride)
       let existing = row.first { weights[$0].jointIndex == chest }
@@ -365,6 +388,28 @@ extension AthleteModel {
       default: return nil
       }
     }
+    if [.ellis,.remy,.tomas,.finn].contains(athlete),
+       ["GroomBase","GroomStrands","HairlineFibres","SweepFibres","LockBody",
+        "LooseLayers","LooseFringe","HairRoots"].contains(material) {
+      return { p in
+        // Preserve the hairline and headband. Shape the outer layers as
+        // a group so that the fibres stay on the underlying cap.
+        let crown = max(0,p.y-1.719)
+        let lift = min(1,crown/0.105)
+        switch athlete {
+        case .ellis:
+          let side = min(1,max(0,(abs(p.x)-0.058)/0.044))
+          return [p.x*(1-0.13*side),p.y-0.29*crown,p.z+0.007*lift]
+        case .remy:
+          let sweep = lift*lift
+          return [p.x+0.024*sweep,p.y+crown*(-0.045+1.21*p.x),p.z-0.006*sweep]
+        case .tomas:
+          return [p.x*(1-0.068*lift),p.y+0.105*crown,p.z+0.035*lift*lift]
+        default:
+          return [p.x-0.013*lift,p.y-0.09*crown,p.z+0.011*lift]
+        }
+      }
+    }
     if athlete != .raul {
       switch material {
       case "Skin" where athlete == .tessa, "Liner" where athlete == .tessa:
@@ -372,7 +417,7 @@ extension AthleteModel {
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
         return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
       case "Skin":
-        return { athlete == .man ? CourtGarmentFit.theoLeg($0,hip:hipHeight) : $0 }
+        return { CourtGarmentFit.leanLeg($0,hip:hipHeight,athlete:athlete) }
       case "CrewSkin" where !athlete.isWoman, "TankSkin" where !athlete.isWoman:
         return { p in
           let fit = CourtGarmentFit.tourTop(p,hip:hipHeight,athlete:athlete)

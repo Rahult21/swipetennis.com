@@ -315,11 +315,11 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .nico: 187
     case .emil: 185
     case .anton: 195
-    case .luca: 185
-    case .finn: 189
-    case .remy: 182
+    case .luca: 189
+    case .finn: 191
+    case .remy: 177
     case .tomas: 193
-    case .ellis: 186
+    case .ellis: 183
     }
   }
   var leftHanded: Bool { [.mara,.nico,.tessa,.finn,.remy,.ellis].contains(self) }

@@ -441,7 +441,13 @@ void tourApparel(realitykit::surface_parameters parameters) {
     if (piece == 0 || piece == 1 || piece == 2) {
         // Sleeve and torso prints use separate mappings. Bold panel edges
         // survive the match camera, while the adjacent seam filters away.
-        const float upper = v - (piece == 1 ? .54f : .78f + .045f*cos(6.2831853f*u));
+        // The short sleeve covers the upper 45% of the jersey atlas.
+        // Match the stripe height at both armholes, including the back.
+        const bool yoke = (layout & 4096) != 0;
+        const float arc = .045f*cos(6.2831853f*u);
+        const float upper = yoke
+            ? (piece == 1 ? .50f + .446f*v - .78f : v - .78f - arc*smoothstep(.025f,.162f,side))
+            : v - (piece == 1 ? .54f : .78f + arc);
         const float flank = side - .055f;
         if (pattern == 1) {
             facing = smoothstep(-.012f,.012f,upper) * .92f;
@@ -451,7 +457,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
             stitch = apparelLine(flank - .004f,.0018f);
         } else if (piece == 2 && pattern == 0) {
             // Heritage polos reserve the contrast dye for their trim.
-            color *= .91h;
+            color *= yoke ? 1.0h : .91h;
             stitch = apparelLine(flank - .004f,.0018f);
         } else if (pattern == 3) {
             facing = apparelLine(fract(u * 28.0f) - .5f,.045f) * .43f;
@@ -554,8 +560,11 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing *= 1.0f-belt;
         roughness -= .065f*belt;
     }
-    const half3 seam = mix(color * .70h, color * 1.16h, half(smoothstep(.1f,.3f,side)));
-    color = mix(color, accent, half(facing));
+    const half3 dyed = mix(color, accent, half(facing));
+    // Tonal thread follows the finished yoke, including its dark panels.
+    const half3 stitchTint = (layout & 4096) != 0 ? dyed : color;
+    const half3 seam = mix(stitchTint * .70h, stitchTint * 1.16h, half(smoothstep(.1f,.3f,side)));
+    color = dyed;
     color = mix(color, seam, half(stitch*.56f));
     if (mark != 0) {
         const bool rear = backMark && u > .5f;

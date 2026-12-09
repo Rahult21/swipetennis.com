@@ -34,6 +34,24 @@ final class CourtGarmentFitTests: XCTestCase {
     XCTAssertLessThan(theo.x,nico.x-0.01)
   }
 
+  func testLucaHasALeanFrameAndTheFourTourBuildsAreDistinct() {
+    let players: [AthleteModel] = [.finn,.ellis,.remy,.tomas]
+    XCTAssertEqual(Set(players.map(\.heightCM)).count,4)
+    XCTAssertEqual(Set(players.map { CourtGarmentFit.MensCut($0).width }).count,4)
+    let hip: Float = 0.96
+    let thigh = CourtPoint3D(0.20,0.77,-0.06)
+    let luca = CourtGarmentFit.MensCut(.luca)
+    for athlete in AthleteModel.allCases where !athlete.isWoman && athlete != .raul && athlete != .luca {
+      let other = CourtGarmentFit.MensCut(athlete)
+      XCTAssertLessThan(luca.waist,other.waist)
+      XCTAssertLessThan(luca.width,other.width)
+      XCTAssertLessThan(CourtGarmentFit.leanLeg(thigh,hip:hip,athlete:.luca).x,
+                        CourtGarmentFit.leanLeg(thigh,hip:hip,athlete:athlete).x)
+    }
+    let ankle = CourtPoint3D(0.12,0.19,0)
+    XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
+  }
+
   func testShoulderCapTapersWithoutMovingTheElbowOrArmAxis() {
     for player in [AthleteModel.ellis,.finn,.remy,.man,.luca,.tomas] {
       let cut = CourtGarmentFit.MensCut(player)

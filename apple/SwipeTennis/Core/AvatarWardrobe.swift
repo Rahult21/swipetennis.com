@@ -104,10 +104,10 @@ struct AvatarWardrobe: Codable, Equatable {
     case .emil: return look(.crew,.white,.white,.chalk,.frost,.ivory)
     case .anton: return look(.polo,.violet,.graphite,.lilac,.iris,.porcelain,headwear:.visor)
     case .luca: return look(.crew,.white,.graphite,.midnight,.classic,.copper,wrist:.none)
-    case .finn: return look(.sleeveless,.tide,.white,.tide,.cay,.honey,headwear:.band)
+    case .finn: return look(.sleeveless,.tide,.white,.tide,.cay,.ivory,headwear:.band)
     case .remy: return look(.sleeveless,.navy,.white,.midnight,.frost,.sand)
     case .tomas: return look(.polo,.ember,.white,.coral,.ember,.umber)
-    case .ellis: return look(.sleeveless,.violet,.match,.lilac,.iris,.chestnut,wrist:.match)
+    case .ellis: return look(.sleeveless,.violet,.match,.lilac,.iris,.espresso,wrist:.match)
     case .midnightBlue: return look(.crew,.navy,.graphite,.chalk,.frost,.honey,headwear:.band,wrist:.match)
     case .raul: return look(.crew,.navy,.graphite,.midnight,.classic,.honey,wrist:.match)
     }

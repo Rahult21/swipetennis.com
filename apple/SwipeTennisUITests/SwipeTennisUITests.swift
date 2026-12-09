@@ -963,7 +963,8 @@ final class SwipeTennisUITests: XCTestCase {
   func testTourApparelThroughWarmupAndTurns() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    for (model,name) in [("Finn","Finn"),("Man","Theo"),("Anton","Anton"),("Icon player","Ria"),
+    for (model,name) in [("Finn","Finn"),("Man","Theo"),("Anton","Anton"),("Luca","Luca"),
+                         ("Ellis","Ellis"),("Remy","Remy"),("Tomas","Tomas"),("Icon player","Ria"),
                          ("Sylvie","Sylvie"),("Tessa","Tessa"),("Sara","Sara")] {
       app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
       launchReady(app)

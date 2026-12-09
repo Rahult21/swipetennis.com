@@ -31,10 +31,18 @@ enum CourtGarmentFit {
       switch athlete {
       case .man:
         (width,front,waist,shoulder,arm) = (0.837,0.108,0.846,0.18,0.14)
-      case .nico,.luca,.ellis:
+      case .luca:
+        (width,front,waist,shoulder,arm) = (0.813,0.105,0.824,0.19,0.167)
+      case .ellis:
+        (width,front,waist,shoulder,arm) = (0.942,0.128,0.929,0.135,0.025)
+      case .tomas:
+        (width,front,waist,shoulder,arm) = (0.928,0.122,0.992,0.136,0.045)
+      case .nico:
         (width,front,waist,shoulder,arm) = (0.907,0.126,0.963,0.13,0.035)
-      case .remy,.finn:
-        (width,front,waist,shoulder,arm) = (0.917,0.117,0.978,0.20,0.075)
+      case .remy:
+        (width,front,waist,shoulder,arm) = (0.863,0.11,0.913,0.175,0.112)
+      case .finn:
+        (width,front,waist,shoulder,arm) = (0.896,0.117,0.951,0.185,0.082)
       default:
         (width,front,waist,shoulder,arm) = (0.886,0.116,0.957,0.11,0.065)
       }
@@ -53,8 +61,8 @@ enum CourtGarmentFit {
     let radial = delta-axis*t
     let radius = (radial*radial).sum().squareRoot()
     let envelope = ramp(abs(p.x),0.134,0.203)*ramp(radius,0.155,0.093)
-    let cap = ramp(t,-0.34,0.02)*ramp(t,0.51,0.10)
-    let arm = ramp(t,0.08,0.41)*ramp(t,1.02,0.78)
+    let cap = ramp(t,-0.44,0.01)*ramp(t,0.65,0.075)
+    let arm = ramp(t,0.11,0.55)*ramp(t,1.02,0.78)
     return p-radial*(envelope*(cut.shoulder*cap+cut.arm*arm))
   }
 
@@ -69,11 +77,13 @@ enum CourtGarmentFit {
                 center:-0.026,blend:ramp(h,-0.064,0.045))
   }
 
-  static func theoLeg(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+  static func leanLeg(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
     let h = p.y-hip
+    guard athlete == .man || athlete == .luca else { return p }
+    let reduction: Float = athlete == .luca ? 0.175 : 0.135
     let leg = ramp(h,0.045,-0.096)*ramp(p.y,0.238,0.37)*ramp(abs(p.x),0.27,0.215)
     let axis = min(0.113,max(-0.113,2*p.x))
-    return p-CourtPoint3D(p.x-axis,0,p.z+0.03)*(0.135*leg)
+    return p-CourtPoint3D(p.x-axis,0,p.z+0.03)*(reduction*leg)
   }
 
   static func tourTop(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
@@ -132,10 +142,10 @@ enum CourtGarmentFit {
     let band = ramp(h,-0.10,0.103)
     let inset = (1-MensCut(athlete).waist)*band
     var fitted = shorts-CourtPoint3D(shorts.x,0,shorts.z+0.018)*inset
-    if athlete == .man {
+    if athlete == .man || athlete == .luca {
       let taper = ramp(h,0.10,-0.055)*ramp(h,-0.236,-0.108)
       fitted.x *= 1-0.068*taper
-      fitted = theoLeg(fitted,hip:hip)
+      fitted = leanLeg(fitted,hip:hip,athlete:athlete)
     }
     // Keep enough cloth around a rotating thigh for the folded lip.
     let clearance = ramp(h,-0.157,-0.227)
