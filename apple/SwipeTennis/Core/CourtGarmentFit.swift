@@ -18,7 +18,66 @@ enum CourtGarmentFit {
     return [p.x*scale,p.y,(p.z-center)*scale+center]
   }
 
-  static func tourTop(_ p: CourtPoint3D, hip: Float, women: Bool) -> CourtPoint3D {
+  // The roster shares a rig, but the compression jerseys, straight tees
+  // and Theo's long, narrow polo have different chest and waist profiles.
+  struct MensCut {
+    let width: Float
+    let front: Float
+    let waist: Float
+    let shoulder: Float
+    let arm: Float
+
+    init(_ athlete: AthleteModel) {
+      switch athlete {
+      case .man:
+        (width,front,waist,shoulder,arm) = (0.837,0.108,0.846,0.18,0.14)
+      case .nico,.luca,.ellis:
+        (width,front,waist,shoulder,arm) = (0.907,0.126,0.963,0.13,0.035)
+      case .remy,.finn:
+        (width,front,waist,shoulder,arm) = (0.917,0.117,0.978,0.20,0.075)
+      default:
+        (width,front,waist,shoulder,arm) = (0.886,0.116,0.957,0.11,0.065)
+      }
+    }
+  }
+
+  // Work about the actual upper-arm axis. The same mapping is applied to
+  // skin, armhole binding and sleeve so they stay together in a stroke.
+  static func upperArm(_ p: CourtPoint3D, socket: CourtPoint3D, elbow: CourtPoint3D,
+                       cut: MensCut) -> CourtPoint3D {
+    let axis = elbow-socket
+    let delta = p-socket
+    let length2 = (axis*axis).sum()
+    guard length2 > 0.01 else { return p }
+    let t = (delta*axis).sum()/length2
+    let radial = delta-axis*t
+    let radius = (radial*radial).sum().squareRoot()
+    let envelope = ramp(abs(p.x),0.134,0.203)*ramp(radius,0.155,0.093)
+    let cap = ramp(t,-0.34,0.02)*ramp(t,0.51,0.10)
+    let arm = ramp(t,0.08,0.41)*ramp(t,1.02,0.78)
+    return p-radial*(envelope*(cut.shoulder*cap+cut.arm*arm))
+  }
+
+  // Tessa's split-hem pattern already includes ease over the thighs.
+  // Give the waistband a gradual rise to a straight outside seam.
+  static func tessaShorts(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let h = p.y-hip
+    let rise = ramp(h,0.119,-0.058)
+    let side = ramp(abs(p.x),0.080,0.204)
+    let leg = CourtPoint3D(p.x*(1-0.075*side),p.y,(p.z+0.031)*0.93-0.031)
+    return belt(leg,width:0.149+0.055*rise,depth:0.098+0.023*rise,
+                center:-0.026,blend:ramp(h,-0.064,0.045))
+  }
+
+  static func theoLeg(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let h = p.y-hip
+    let leg = ramp(h,0.045,-0.096)*ramp(p.y,0.238,0.37)*ramp(abs(p.x),0.27,0.215)
+    let axis = min(0.113,max(-0.113,2*p.x))
+    return p-CourtPoint3D(p.x-axis,0,p.z+0.03)*(0.135*leg)
+  }
+
+  static func tourTop(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
+    let women = athlete.isWoman
     let h = p.y-hip
     let seam: Float = women ? 0.119 : 0.112
     let tuck = ramp(h,seam+0.012,seam-0.026)
@@ -30,19 +89,31 @@ enum CourtGarmentFit {
     guard !women else { return lower }
     // A continuous, gently curved front replaces the paired protrusions
     // of the original rig. Fade to the neckline and armholes.
-    let chest = chestBlend(p)
-    let front: Float = -0.135 + 0.94*p.x*p.x + 0.24*(p.y-1.355)*(p.y-1.355)
-    let flank = ramp(p.y,1.19,1.307)*ramp(p.y,1.46,1.355)*ramp(abs(p.x),0.315,0.235)
-    let widthScale = 1-0.073*flank
-    return [lower.x*widthScale,lower.y,lower.z+(front-lower.z)*chest*0.88]
+    let cut = MensCut(athlete)
+    let flank = ramp(p.y,1.17,1.285)*ramp(p.y,1.485,1.37)*ramp(abs(p.x),0.305,0.195)
+    let body = ramp(h,0.329,0.171)*ramp(abs(p.x),0.268,0.210)
+    let widthScale = 1-(1-cut.width)*flank-(1-cut.waist)*body*(1-flank)
+    let x = lower.x*widthScale
+    let front = -cut.front + 1.22*x*x + 0.45*(p.y-1.373)*(p.y-1.373)
+    let surfaceZ = lower.z-(lower.z+0.018)*((1-cut.waist)*body+0.09*flank*(1-body)*ramp(-p.z,0.0,0.08))
+    let panel = CourtPoint3D(x,p.y,surfaceZ+(front-surfaceZ)*chestBlend(p)*0.94)
+    // Blend the wide side inserts into a single ribcage profile.
+    let ribs = ramp(h,0.113,0.177)*ramp(p.y,1.387,1.286)
+    let side = ramp(abs(p.x),0.073,0.153)*ramp(abs(p.x),0.264,0.214)
+    let opening = ramp(p.y,hip+0.165,1.366)
+    let span = 0.172*cut.waist + (0.211*cut.width-0.172*cut.waist)*opening
+    let ribDepth = 0.113*cut.waist + 0.004*opening
+    return belt(panel,width:span,depth:ribDepth,center:-0.014,blend:0.87*ribs*side)
   }
 
   static func chestBlend(_ p: CourtPoint3D) -> Float {
-    ramp(p.y,1.195,1.304)*ramp(p.y,1.493,1.389)*ramp(abs(p.x),0.234,0.155)*ramp(-p.z,0.036,0.105)
+    ramp(p.y,1.155,1.263)*ramp(p.y,1.483,1.397)*ramp(abs(p.x),0.226,0.161)*ramp(-p.z,0.026,0.099)
   }
 
-  static func tourShorts(_ p: CourtPoint3D, hip: Float, women: Bool) -> CourtPoint3D {
+  static func tourShorts(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
+    let women = athlete.isWoman
     let h = p.y-hip
+    if athlete == .tessa { return tessaShorts(p,hip:hip) }
     if women {
       let rise = ramp(h,0.119,0)
       let band = belt(p,width:0.149+0.036*rise,depth:0.098+0.017*rise,
@@ -56,8 +127,20 @@ enum CourtGarmentFit {
     let leg = CourtPoint3D(p.x*(1-(0.094-0.029*cuff)*outside),p.y+0.022*cuff,
                            (p.z+0.030)*(0.866+0.055*cuff)-0.030)
     let rise = ramp(h,0.112,-0.062)
-    return belt(leg,width:0.183+0.029*rise,depth:0.125+0.008*rise,
+    let shorts = belt(leg,width:0.183+0.029*rise,depth:0.125+0.008*rise,
                 center:-0.018,blend:ramp(h,-0.056,0.062))
+    let band = ramp(h,-0.10,0.103)
+    let inset = (1-MensCut(athlete).waist)*band
+    var fitted = shorts-CourtPoint3D(shorts.x,0,shorts.z+0.018)*inset
+    if athlete == .man {
+      let taper = ramp(h,0.10,-0.055)*ramp(h,-0.236,-0.108)
+      fitted.x *= 1-0.068*taper
+      fitted = theoLeg(fitted,hip:hip)
+    }
+    // Keep enough cloth around a rotating thigh for the folded lip.
+    let clearance = ramp(h,-0.157,-0.227)
+    fitted.z += (fitted.z+0.032)*0.055*clearance
+    return fitted
   }
 
   // Scale transverse width about the centerline, after the existing

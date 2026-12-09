@@ -2,17 +2,66 @@ import XCTest
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
+  func testTessaHasStraightShortsWithoutChangingOtherWomensCuts() {
+    let hip: Float = 0.940
+    let seat = CourtPoint3D(0.220,hip-0.051,-0.031)
+    let cuff = CourtPoint3D(0.230,hip-0.239,-0.031)
+    let fitted = CourtGarmentFit.tourShorts(seat,hip:hip,athlete:.tessa)
+    let hem = CourtGarmentFit.tourShorts(cuff,hip:hip,athlete:.tessa)
+    XCTAssertTrue((0.201...0.208).contains(fitted.x))
+    XCTAssertLessThan(abs(hem.x-fitted.x),0.012)
+    XCTAssertGreaterThan(hem.x,0.202)
+    for athlete in AthleteModel.allCases where athlete.isWoman && athlete != .tessa {
+      XCTAssertEqual(CourtGarmentFit.tourShorts(seat,hip:hip,athlete:athlete),
+                     CourtGarmentFit.tourShorts(seat,hip:hip,athlete:.woman))
+    }
+  }
+
+  func testMensProfilesTaperTowardTheSameWaistband() {
+    XCTAssertEqual(AthleteModel.man.heightCM,196)
+    let hip: Float = 0.97
+    for athlete in AthleteModel.allCases where !athlete.isWoman && athlete != .raul {
+      let top = CourtGarmentFit.tourTop([0.184,hip+0.112,-0.018],hip:hip,athlete:athlete)
+      let waist = CourtGarmentFit.tourShorts([0.210,hip+0.112,-0.018],hip:hip,athlete:athlete)
+      XCTAssertTrue((0.003...0.014).contains(waist.x-top.x),athlete.rawValue)
+      let front = CourtGarmentFit.tourTop([0,1.34,-0.154],hip:hip,athlete:athlete)
+      let flank = CourtGarmentFit.tourTop([0.13,1.34,-0.158],hip:hip,athlete:athlete)
+      XCTAssertGreaterThan(flank.z-front.z,0.01,athlete.rawValue)
+      XCTAssertLessThan(-front.z,0.132)
+    }
+    let theo = CourtGarmentFit.tourTop([0.19,1.34,-0.102],hip:hip,athlete:.man)
+    let nico = CourtGarmentFit.tourTop([0.19,1.34,-0.102],hip:hip,athlete:.nico)
+    XCTAssertLessThan(theo.x,nico.x-0.01)
+  }
+
+  func testShoulderCapTapersWithoutMovingTheElbowOrArmAxis() {
+    for player in [AthleteModel.ellis,.finn,.remy,.man,.luca,.tomas] {
+      let cut = CourtGarmentFit.MensCut(player)
+      for sign: Float in [-1,1] {
+        let socket = CourtPoint3D(sign*0.19,1.42,-0.02)
+        let elbow = CourtPoint3D(sign*0.36,1.19,-0.02)
+        let p = socket+(elbow-socket)*0.11
+        let edge = p+CourtPoint3D(0,0,-0.08)
+        let q = CourtGarmentFit.upperArm(edge,socket:socket,elbow:elbow,cut:cut)
+        XCTAssertGreaterThan(q.z-edge.z,0.007)
+        XCTAssertLessThan(q.z-edge.z,0.018)
+        XCTAssertEqual(CourtGarmentFit.upperArm(elbow,socket:socket,elbow:elbow,cut:cut),elbow)
+        XCTAssertEqual(CourtGarmentFit.upperArm(socket,socket:socket,elbow:elbow,cut:cut),socket)
+      }
+    }
+  }
+
   func testMensChestHasOneContinuousFrontAcrossShirtCuts() {
     for hip: Float in [0.94,0.96,0.997] {
       for y: Float in [1.335,1.37] {
-        let center = CourtGarmentFit.tourTop([0,y,-0.149],hip:hip,women:false)
+        let center = CourtGarmentFit.tourTop([0,y,-0.149],hip:hip,athlete:.finn)
         for sign: Float in [-1,1] {
-          let panel = CourtGarmentFit.tourTop([sign*0.10,y,-0.155],hip:hip,women:false)
+          let panel = CourtGarmentFit.tourTop([sign*0.10,y,-0.155],hip:hip,athlete:.finn)
           XCTAssertGreaterThan(panel.z,center.z)
           XCTAssertLessThan(abs(panel.x),0.10)
         }
         for p in [CourtPoint3D(0,y,0.105),[0.32,y,-0.10],[0,1.50,-0.11]] {
-          XCTAssertEqual(CourtGarmentFit.tourTop(p,hip:hip,women:false),p)
+          XCTAssertEqual(CourtGarmentFit.tourTop(p,hip:hip,athlete:.finn),p)
         }
       }
     }
@@ -20,15 +69,15 @@ final class CourtGarmentFitTests: XCTestCase {
 
   func testFinnDefaultTankAndShortsHaveOneWaistAndRoomAtTheCuff() {
     let hip: Float = 0.997
-    let top = CourtGarmentFit.tourTop([0.184,hip+0.112,-0.018],hip:hip,women:false)
-    let waist = CourtGarmentFit.tourShorts([0.209,hip+0.112,-0.018],hip:hip,women:false)
+    let top = CourtGarmentFit.tourTop([0.184,hip+0.112,-0.018],hip:hip,athlete:.finn)
+    let waist = CourtGarmentFit.tourShorts([0.209,hip+0.112,-0.018],hip:hip,athlete:.finn)
     XCTAssertGreaterThan(waist.x,top.x)
     XCTAssertLessThan(waist.x-top.x,0.014)
     for sign: Float in [-1,1] {
-      let cuff = CourtGarmentFit.tourShorts([sign*0.232,hip-0.268,-0.030],hip:hip,women:false)
+      let cuff = CourtGarmentFit.tourShorts([sign*0.232,hip-0.268,-0.030],hip:hip,athlete:.finn)
       XCTAssertTrue((0.213...0.220).contains(abs(cuff.x)))
       XCTAssertEqual(cuff.y,hip-0.246,accuracy:0.0001)
-      let inside = CourtGarmentFit.tourShorts([sign*0.017,hip-0.268,-0.030],hip:hip,women:false)
+      let inside = CourtGarmentFit.tourShorts([sign*0.017,hip-0.268,-0.030],hip:hip,athlete:.finn)
       XCTAssertEqual(inside.x,sign*0.017)
     }
   }
@@ -40,14 +89,14 @@ final class CourtGarmentFitTests: XCTestCase {
       let hip: Float = 0.93
       let band = CourtGarmentFit.skortWaist([0.127,hip+edge/1000,-0.026],hip:hip,athlete:athlete)
       let hem = CourtGarmentFit.tourTop([0.17,hip+(athlete == .tessa ? 0.093 : 0.081),-0.026],
-                                       hip:hip,women:true)
+                                       hip:hip,athlete:athlete)
       XCTAssertGreaterThan(band.y-hem.y,0.025,athlete.rawValue)
       XCTAssertGreaterThan(band.x-hem.x,0.01,athlete.rawValue)
       XCTAssertEqual(band.y,hip+0.119,accuracy:0.0001)
       // The back of the narrowest skorts originally sat only 26 mm
       // behind the origin, even before the legacy rear taper.
       let back = CourtGarmentFit.skortWaist([0,hip+edge/1000,0.015],hip:hip,athlete:athlete)
-      let tail = CourtGarmentFit.tourTop([0,hip+0.081,0.029],hip:hip,women:true)
+      let tail = CourtGarmentFit.tourTop([0,hip+0.081,0.029],hip:hip,athlete:athlete)
       XCTAssertGreaterThan(back.z-tail.z,0.012,athlete.rawValue)
     }
   }

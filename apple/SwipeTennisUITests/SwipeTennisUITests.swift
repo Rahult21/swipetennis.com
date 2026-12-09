@@ -1949,6 +1949,28 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testLobbyTourTailoring() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    for player in ["Tessa","Man","Ellis","Finn","Luca","Remy","Tomas"] {
+      app.launchArguments = ["-athleteModel",player,"-sound","NO"]
+      app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
+      for (phase,time) in [("Signing","1.6"),("Standing","6.1")] {
+        app.launchEnvironment["SWIPETENNIS_TEST_AUTOGRAPH_TIME"] = time
+        launchReady(app)
+        let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout:15),player)
+        waitForHitTarget(app.buttons["soloCareer"])
+        XCTAssertEqual(hero.label,"Player signing a tennis ball")
+        let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        image.name = "Lobby " + player + " " + phase
+        image.lifetime = .keepAlways
+        add(image)
+        app.terminate()
+      }
+    }
+  }
+
   func testSaraLobbyGestures() {
     let app = XCUIApplication()
     for (move,label) in [("autograph","Player signing a tennis ball"),

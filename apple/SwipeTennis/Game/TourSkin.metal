@@ -421,6 +421,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const uint piece = layout & 15;
     const uint pattern = (layout >> 4) & 7;
     const uint mark = (layout >> 7) & 7;
+    const bool backMark = (layout & 2048) != 0;
     const bool pique = (layout & 1024) != 0;
     const auto textures = parameters.textures();
     const float2 original = parameters.geometry().uv0();
@@ -430,12 +431,13 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const float side = min(min(u, 1.0f-u), abs(u-.5f));
     const half3 tint = half3(parameters.material_constants().base_color_tint());
     const half3 accent = half3(pow(style.rgb, float3(2.2f)));
-    const half tintLight = dot(tint, half3(.2126h,.7152h,.0722h));
     half3 color = tint;
     float stitch = 0.0f;
     float facing = 0.0f;
-    float textureStrength = pique ? .38f : .20f;
-    float roughness = .76f;
+    float textureStrength = pique ? .51f : .34f;
+    float roughness = pique ? .68f : .64f;
+    float2 slope = float2(0);
+    float embroidery = 0.0f;
     if (piece == 0 || piece == 1 || piece == 2) {
         // Sleeve and torso prints use separate mappings. Bold panel edges
         // survive the match camera, while the adjacent seam filters away.
@@ -464,9 +466,25 @@ void tourApparel(realitykit::surface_parameters parameters) {
             const float gather = (1.0f-smoothstep(.09f,.38f,v)) * smoothstep(.04f,.11f,v);
             const float phase = 6.2831853f*(12.0f*u + .43f*sin(18.84956f*u) + .87f*v);
             const float crease = sin(phase) + .36f*sin(2.0f*phase+.72f);
-            color *= half(1.0f + .064f*gather*crease);
+            color *= half(1.0f + .048f*gather*crease);
+            slope.x += gather * .105f * (cos(phase) + .54f*cos(2.0f*phase+.72f));
+            // A diagonal pull from each armhole tapers toward the ribs.
+            const float bias = v - .44f - 1.12f*side;
+            const float tension = (1.0f-smoothstep(.045f,.21f,side))
+                                * (1.0f-smoothstep(.045f,.22f,abs(bias)));
+            slope.y += .092f*tension*cos(45.0f*bias+1.6f*sin(13.0f*u));
+            const float inset = 1.0f-smoothstep(.042f,.055f,side);
+            roughness += .075f*inset;
+            stitch = max(stitch,apparelLine(side-.052f,.0018f)*.78f);
         }
-        if (piece == 1) stitch = max(stitch, apparelLine(v - .11f,.004f));
+        if (piece == 1) {
+            stitch = max(stitch,max(apparelLine(v-.10f,.0045f),apparelLine(v-.136f,.0030f)));
+            color *= half(.89f+.11f*smoothstep(.08f,.105f,v));
+            if (pique) {
+                facing = max(facing,apparelLine(v-.066f,.012f)*.84f);
+                facing = max(facing,apparelLine(v-.099f,.005f)*.66f);
+            }
+        }
     } else if (piece == 4 || piece == 6) {
         // The narrow tipped bands are printed across the existing raised
         // collar/cuff pieces. Longitudinal ribbing follows their knit.
@@ -491,8 +509,16 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float fold = sin(42.0f*crease) + .38f*sin(65.0f*crease+.53f);
         const float pull = smoothstep(.32f,.60f,v)*(1.0f-smoothstep(.66f,.87f,v));
         color *= half(1.0f + .048f*fold*(1.0f-smoothstep(.04f,.15f,side))*pull);
-        textureStrength = .22f;
-        roughness = .82f;
+        slope.y += .096f*pull*cos(42.0f*crease)*(1.0f-smoothstep(.035f,.155f,side));
+        // Twin topstitching at the short leg and a low-contrast fly.
+        const float fly = abs(cloth.x-.25f);
+        const float flyLength = smoothstep(.49f,.57f,v)*(1.0f-smoothstep(.84f,.89f,v));
+        color *= half(1.0f-.12f*flyLength*apparelLine(fly,.0032f));
+        const float dart = outerSeam - (.104f+.043f*v);
+        slope.x += .055f*sin(65.0f*dart)*smoothstep(.04f,.23f,v)*(1.0f-smoothstep(.40f,.72f,v));
+        stitch = max(stitch,apparelLine(hem-.017f,.0028f));
+        textureStrength = .35f;
+        roughness = .72f;
     } else if (piece == 8) {
         const float pressed = fract(u * 16.0f);
         // A narrow return shadow and a broad lit face read as knife
@@ -505,8 +531,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
         stitch = apparelLine(v-.052f,.0031f);
         facing = heritage ? apparelLine(v-.70f,.016f) : apparelLine(v-.070f,.008f) * .63f;
         if (!heritage && pattern == 2) facing = max(facing, apparelLine(side-.013f,.008f)*.72f);
-        roughness = .81f;
-        textureStrength = .30f;
+        slope.x += release*(heritage ? .17f : .083f)*(pleat-.42f);
+        roughness = .70f;
+        textureStrength = .39f;
     } else if (piece == 10) {
         const half3 baked = textures.base_color().sample(atlas,float2(original.x,1.0f-original.y)).rgb;
         const float dressBand = smoothstep(-.94f,-.86f,v);
@@ -514,6 +541,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float panel = abs(u-.25f) - (.078f + .038f*pow(v-.55f,2.0f));
         stitch = apparelLine(panel,.0020f) * smoothstep(.015f,.065f,v) * (1.0f-smoothstep(.87f,.99f,v));
         const float pleats = cos(u*100.531f);
+        slope.x += .10f*sin(u*100.531f)*dressBand*(1.0f-smoothstep(-.35f,-.04f,v));
         color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
     }
     if (piece == 7 || piece == 8) {
@@ -530,38 +558,52 @@ void tourApparel(realitykit::surface_parameters parameters) {
     color = mix(color, accent, half(facing));
     color = mix(color, seam, half(stitch*.56f));
     if (mark != 0) {
-        float2 center = float2(.338f,.75f);
-        float2 size = float2(.128f,.064f);
-        if (mark == 2) { center = float2(.155f,.35f); size = float2(.104f,.126f); }
-        if (mark == 3) { center = float2(.75f,.78f); size = float2(.162f,.084f); }
+        const bool rear = backMark && u > .5f;
+        const bool badge = mark == 5 && !rear;
+        float2 center = float2(.33f,pattern == 1 ? .654f : .731f);
+        float2 size = float2(.151f,.074f);
+        if (badge) size = float2(.046f,.083f);
+        if (rear) { center = float2(.75f,.745f); size = float2(.184f,.114f); }
         if (mark == 4 && piece == 7) {
-            center = float2(.376f,.26f); size = float2(.127f,.077f);
+            center = float2(.364f,.277f); size = float2(.168f,.088f);
         } else if (mark == 4) {
-            center = float2(.418f,.25f); size = float2(.115f,.102f);
+            center = float2(.399f,.257f); size = float2(.144f,.127f);
         }
         const float labelU = piece == 7 ? cloth.x : u;
-        const float2 p = float2((labelU-center.x)/size.x,-(v-center.y)/size.y) + .5f;
+        float2 p = float2((labelU-center.x)/size.x,-(v-center.y)/size.y) + .5f;
+        const bool within = all(p > 0.0f) && all(p < 1.0f);
+        if (badge) p.x *= .20f;
         const gradient2d filter(dfdx(p), dfdy(p));
-        if (all(p > 0.0f) && all(p < 1.0f)) {
-            const half logo = piece == 10 ? textures.normal().sample(atlas,p,filter).r
+        if (within) {
+            const half mask = piece == 10 ? textures.normal().sample(atlas,p,filter).r
                                          : textures.base_color().sample(atlas,p,filter).r;
             const half accentLight = dot(accent,half3(.2126h,.7152h,.0722h));
-            const half3 ink = tintLight > .42h
-                ? (accentLight < .30h ? accent : half3(.045h,.064h,.092h))
-                : half3(.94h,.925h,.87h);
-            color = mix(color, ink, logo);
-            textureStrength *= 1.0f - float(logo) * (pique ? .34f : .78f);
+            const half dye = dot(color,half3(.2126h,.7152h,.0722h));
+            const half3 ink = dye > .34h
+                ? (accentLight < .18h ? accent : half3(.018h,.037h,.058h))
+                : half3(.98h,.965h,.91h);
+            embroidery = smoothstep(.095f,.77f,float(mask));
+            color = mix(color, ink, half(embroidery));
+            roughness = mix(roughness,.49f,embroidery);
+            textureStrength *= 1.0f-.78f*embroidery;
         }
     }
-    const float2 grain = cloth * (pique ? float2(240.0f,120.0f) : float2(215.0f,100.0f));
-    const float2 filtered = 1.0f - smoothstep(float2(.21f),float2(.49f),fwidth(grain));
-    const float2 stitches = sin(6.2831853f*grain) * filtered;
-    color *= half(1.0f+.032f*stitches.x*stitches.y);
-    const float3 threads = float3(stitches * .27f, 1.0f);
+    // Staggered piqué cells on polos and diagonal micro-twill on shorts.
+    // Filter both yarn directions together to avoid horizontal banding.
+    const float2 yarn = piece == 7 ? float2(cloth.x+.18f*v,v-.28f*cloth.x) : cloth;
+    const float2 grain = yarn * (pique && piece != 7 ? float2(201,103) : float2(225,119));
+    const float2 footprint = fwidth(grain);
+    const float visible = 1.0f - smoothstep(.28f,.61f,max(footprint.x,footprint.y));
+    const float2 phase = 6.2831853f*grain;
+    const float2 knit = float2(sin(phase.x+.72f*sin(phase.y)),cos(phase.y+.82f*sin(phase.x)));
+    const float relief = knit.x*knit.y*visible;
+    color *= half(1.0f+(pique ? .047f : .030f)*relief*(1.0f-embroidery));
+    slope += knit*.105f*visible*textureStrength;
+    slope *= 1.0f-.55f*embroidery;
     auto surface = parameters.surface();
     surface.set_base_color(color);
-    surface.set_normal(normalize(mix(float3(0,0,1),threads,textureStrength)));
-    surface.set_roughness(half(roughness + .10f * length(threads.xy)));
+    surface.set_normal(normalize(float3(slope,1.0f)));
+    surface.set_roughness(half(roughness + .045f*relief));
     surface.set_specular(.22h);
     surface.set_metallic(0.0h);
 }

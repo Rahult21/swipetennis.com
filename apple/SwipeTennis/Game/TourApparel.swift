@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 enum TourApparel {
   private enum Pattern: Int { case clean, shoulder, flank, pinstripe, binding }
-  private enum Placement: Int { case chest = 1, sleeve, back, hem }
+  private enum Placement: Int { case chest = 1, sleeve, back, hem, emblem }
 
   private enum Sponsor: String {
     case str = "STR", swipeTennis = "SwipeTennis", playJudgement = "PlayJudgement"
@@ -147,12 +147,20 @@ enum TourApparel {
     fabric.baseColor.tint = color(baseColor)
     fabric.roughness = .init(floatLiteral: piece.isBottom ? 0.82 : 0.76)
     fabric.specular = .init(floatLiteral: 0.22)
-    let placement: Placement = design.placement == .sleeve && kit.shirt == .sleeveless
-      ? .back : design.placement
+    // A sleeve turns sharply during the autograph. Place the full
+    // signature on the flatter chest panel for those designs.
+    let placement: Placement
+    if piece == .jersey, design.placement == .sleeve, kit.shirt != .sleeveless {
+      placement = .chest
+    } else if piece == .jersey, design.placement != .chest {
+      placement = .emblem
+    } else {
+      placement = design.placement
+    }
     let wearsMark = switch placement {
     case .chest: piece == .jersey || piece == .dress
-    case .sleeve: piece == .sleeve
-    case .back: piece == .jersey
+    case .sleeve: false
+    case .back, .emblem: piece == .jersey
     case .hem: piece == .skort || piece == .shorts
     }
     let texture = wearsMark ? wordmark(design.sponsor) : nil
@@ -170,7 +178,9 @@ enum TourApparel {
       return piece == .dress ? base : fabric
     }
     let pique = kit.shirt == .polo || piece == .dress
-    let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10)
+    let backMark = piece == .jersey && (design.placement == .back ||
+      (design.placement == .sleeve && kit.shirt == .sleeveless))
+    let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10) | ((backMark ? 1 : 0) << 11)
     let accent = components(trim)
     garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout))
     return garment
@@ -200,23 +210,74 @@ enum TourApparel {
     return UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
   }
 
+  private static func embroidery(_ sponsor: Sponsor, in c: CGContext) {
+    c.saveGState()
+    defer { c.restoreGState() }
+    c.setFillColor(UIColor.white.cgColor)
+    c.setStrokeColor(UIColor.white.cgColor)
+    c.setLineCap(.round)
+    c.setLineJoin(.round)
+    c.setLineWidth(14)
+    func line(_ points: [CGPoint]) {
+      c.addLines(between:points)
+      c.strokePath()
+    }
+    switch sponsor {
+    case .swipeTennis:
+      c.fillEllipse(in:CGRect(x:22,y:22,width:116,height:116))
+      c.setStrokeColor(UIColor.black.cgColor)
+      c.setLineWidth(10)
+      c.move(to:CGPoint(x:12,y:92))
+      c.addCurve(to:CGPoint(x:91,y:12),control1:CGPoint(x:69,y:95),control2:CGPoint(x:92,y:64))
+      c.move(to:CGPoint(x:69,y:148))
+      c.addCurve(to:CGPoint(x:148,y:68),control1:CGPoint(x:68,y:96),control2:CGPoint(x:91,y:65))
+      c.strokePath()
+    case .str:
+      for i in 0..<3 {
+        let x = CGFloat(i)*34
+        line([CGPoint(x:x+21,y:119),CGPoint(x:x+64,y:41)])
+      }
+    case .playJudgement:
+      line([CGPoint(x:40,y:24),CGPoint(x:132,y:80),CGPoint(x:40,y:136),CGPoint(x:40,y:24)])
+    case .santaAgents:
+      for i in 0..<4 {
+        let angle = CGFloat(i)*CGFloat.pi/4
+        let d: CGFloat = i.isMultiple(of:2) ? 56 : 36
+        let x = cos(angle)*d, y = sin(angle)*d
+        line([CGPoint(x:80-x,y:80-y),CGPoint(x:80+x,y:80+y)])
+      }
+    case .rpsxo:
+      c.strokeEllipse(in:CGRect(x:24,y:24,width:112,height:112))
+      line([CGPoint(x:57,y:57),CGPoint(x:103,y:103)])
+      line([CGPoint(x:103,y:57),CGPoint(x:57,y:103)])
+    case .driveHabits:
+      for x: CGFloat in [27,78] {
+        line([CGPoint(x:x,y:34),CGPoint(x:x+49,y:80),CGPoint(x:x,y:126)])
+      }
+    }
+  }
+
   private static func wordmark(_ sponsor: Sponsor) -> TextureResource? {
     if let cached = marks[sponsor] { return cached }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
-    let size = CGSize(width: 512, height: 160)
+    // The left fifth is a separate square embroidery tile, also used
+    // at the chest when the full signature appears on the back or hem.
+    let size = CGSize(width: 800, height: 160)
     let name = sponsor.rawValue as NSString
-    let font = UIFont(name: sponsor.fontName, size: 96) ?? .boldSystemFont(ofSize: 96)
+    let font = UIFont(name: sponsor.fontName, size: 112) ?? .boldSystemFont(ofSize: 112)
     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
     let bounds = name.size(withAttributes: attributes)
-    let scale = min(484 / bounds.width, 144 / bounds.height)
+    let scale = min(618 / bounds.width, 148 / bounds.height)
+    let width = max(bounds.width*scale, sponsor == .str ? 440 : 565)
     let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
       UIColor.black.setFill()
       context.fill(CGRect(origin: .zero, size: size))
-      context.cgContext.translateBy(x: (size.width - bounds.width * scale) / 2,
+      embroidery(sponsor, in:context.cgContext)
+      context.cgContext.translateBy(x: 164 + (626 - width) * 0.18,
                                    y: (size.height - bounds.height * scale) / 2)
-      context.cgContext.scaleBy(x: scale, y: scale)
+      context.cgContext.scaleBy(x: width / bounds.width, y: scale)
       name.draw(at: .zero, withAttributes: attributes)
     }
     guard let cgImage = image.cgImage,

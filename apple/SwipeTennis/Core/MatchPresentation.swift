@@ -310,7 +310,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .sylvie: 168
     case .tessa: 173
     case .faye: 174
-    case .man: 190
+    case .man: 196
     case .ilan, .midnightBlue, .raul: 188
     case .nico: 187
     case .emil: 185

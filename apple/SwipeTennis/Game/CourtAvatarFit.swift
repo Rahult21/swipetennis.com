@@ -14,6 +14,15 @@ extension AthleteModel {
     guard !contents.skeletons.isEmpty else { return }
     let thigh = model.jointNames.firstIndex { $0.split(separator:"/").last == "thighR" }
     let hipHeight = thigh.map { model.jointTransforms[$0].translation.y } ?? 0.9145
+    func bind(_ name: String) -> CourtPoint3D? {
+      guard let i = model.jointNames.firstIndex(where:{ $0.split(separator:"/").last == Substring(name) }) else { return nil }
+      return model.jointTransforms[i].translation
+    }
+    let arms = ["L","R"].compactMap { suffix -> (CourtPoint3D,CourtPoint3D)? in
+      guard let shoulder = bind("upperArm"+suffix), let elbow = bind("forearm"+suffix) else { return nil }
+      return (shoulder,elbow)
+    }
+    let cut = CourtGarmentFit.MensCut(athlete)
     var changed = false
     contents.models = .init(contents.models.map { mesh in
       MeshResource.Model(id:mesh.id,parts:mesh.parts.map { original in
@@ -50,14 +59,25 @@ extension AthleteModel {
         if athlete == .sara, material == "Skin" || material == "SaraSkin" || material.hasSuffix("Lips") {
           refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
         }
-        if reshape(&part, using:fit) { changed = true }
+        let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
+          ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
+        if reshape(&part, using:{ p in
+          guard armPanel, abs(p.x) > 0.134, p.y > 1.06 else { return fit(p) }
+          let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
+          return fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
+        }) { changed = true }
+        if armPanel, ["Tank","TankBinding","TankSkin"].contains(material),
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
+           let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }) {
+          steadyArmhole(&part,chest:chest)
+        }
         if !athlete.isWoman, ["Shirt","Tank","SidePanel"].contains(material),
            let source = part.normals, source.count == part.positions.count {
           // Original normals retain two round highlights even where the
           // mesh is flat. Shade the jersey along the fitted chest arc.
           part.normals = .init(zip(part.positions,source).map { p,n in
-            let mix = CourtGarmentFit.chestBlend(p)*0.88
-            let arc = simd_normalize(CourtPoint3D(1.88*p.x,0.48*(p.y-1.355),-1))
+            let mix = CourtGarmentFit.chestBlend(p)*0.94
+            let arc = simd_normalize(CourtPoint3D(2.44*p.x,0.90*(p.y-1.373),-1))
             return simd_normalize(n*(1-mix)+arc*mix)
           })
         }
@@ -140,6 +160,29 @@ extension AthleteModel {
     }
     part.positions = .init(points)
     part.normals = .init(normals)
+  }
+
+  // The lower armhole was almost entirely bound to the swinging arm.
+  // Transfer a small share to the ribcage across all three sewn surfaces.
+  @available(iOS 18, *)
+  private static func steadyArmhole(_ part: inout MeshResource.Part, chest: Int) {
+    guard let skin = part.jointInfluences, part.positions.count > 0 else { return }
+    var weights = Array(skin.influences)
+    guard !weights.isEmpty, weights.count.isMultiple(of:part.positions.count) else { return }
+    let stride = weights.count/part.positions.count
+    for (i,p) in part.positions.enumerated() {
+      let blend = 0.36*falloff(p.y,at:1.322,radius:0.095)*falloff(abs(p.x),at:0.188,radius:0.069)
+      guard blend > 0.001 else { continue }
+      let row = (i*stride)..<((i+1)*stride)
+      let existing = row.first { weights[$0].jointIndex == chest }
+      guard let anchor = existing ?? row.min(by:{ weights[$0].weight < weights[$1].weight }) else { continue }
+      let share = weights[anchor].weight
+      guard existing != nil || share < 0.012 else { continue }
+      for slot in row { weights[slot].weight *= 1-blend }
+      weights[anchor].jointIndex = chest
+      weights[anchor].weight = share*(1-blend)+blend
+    }
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
   }
 
   // The tucked jersey is pelvis-bound. Match that motion along the
@@ -324,12 +367,22 @@ extension AthleteModel {
     }
     if athlete != .raul {
       switch material {
+      case "Skin" where athlete == .tessa, "Liner" where athlete == .tessa:
+        return { thighFit($0,hipHeight:hipHeight) }
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
         return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
+      case "Skin":
+        return { athlete == .man ? CourtGarmentFit.theoLeg($0,hip:hipHeight) : $0 }
+      case "CrewSkin" where !athlete.isWoman, "TankSkin" where !athlete.isWoman:
+        return { p in
+          let fit = CourtGarmentFit.tourTop(p,hip:hipHeight,athlete:athlete)
+          let blend = min(1,max(0,(p.y-1.19)/0.10))
+          return p+(fit-p)*blend
+        }
       case "Tank", "Shirt", "SidePanel", "TankBinding", "Placket", "Sleeves", "SleeveEdge", "TankSkin":
-        return { CourtGarmentFit.tourTop($0,hip:hipHeight,women:athlete.isWoman) }
+        return { CourtGarmentFit.tourTop($0,hip:hipHeight,athlete:athlete) }
       case "Shorts":
-        return { CourtGarmentFit.tourShorts($0,hip:hipHeight,women:athlete.isWoman) }
+        return { CourtGarmentFit.tourShorts($0,hip:hipHeight,athlete:athlete) }
       case "Skort" where athlete.isWoman:
         return { straightSkort($0,hipHeight:hipHeight,athlete:athlete) }
       case "Skort": return snugSkort
