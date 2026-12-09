@@ -1,9 +1,12 @@
 """Check court USDZ geometry, skin bindings and supporting textures with usd-core and NumPy."""
+from collections import Counter
 from pathlib import Path
 from zipfile import ZipFile
 
 import numpy as np
 from pxr import Usd, UsdGeom, UsdSkel
+
+from fit_mens_roster import SOURCES, arm_seam_pairs
 
 
 def verify_raul_legs(mesh, points):
@@ -164,7 +167,7 @@ def verify_raul_socks(points, indices, weights):
         assert np.allclose(weights[cuff,1],1), "Ankle rotation pulls on the cuff"
 
 
-def verify_remy_arm_seams(stage):
+def verify_mens_arm_seams(stage):
     # Every exposed biceps edge must meet an edge on the lower arm.
     # Include skinning data so the weld holds after posing, even at UV splits.
     def arm_edges(part):
@@ -178,14 +181,19 @@ def verify_remy_arm_seams(stage):
         x,y,_ = points.T
         arm = (abs(x) > .31) & (abs(x) < .38) & (y > 1.16) & (y < 1.36)
         keys = np.column_stack([points,indices,weights.round(5)])
-        from collections import Counter
         counts = Counter(tuple(sorted((tuple(keys[i]),tuple(keys[j]))))
                          for i,j in edges[arm[edges].all(axis=1)])
         return {edge for edge,count in counts.items() if count == 1}
 
-    upper = arm_edges('TankSkin')
+    skin = UsdGeom.Mesh.Get(stage, '/Athlete/Skin')
     lower = arm_edges('Skin')
-    assert len(upper) == 68 and upper == lower, (len(upper),len(lower),len(upper-lower))
+    assert len(lower) >= 68, len(lower)
+    for part in ('TankSkin','CrewSkin'):
+        upper_arm = UsdGeom.Mesh.Get(stage, '/Athlete/'+part)
+        upper, body = arm_seam_pairs(skin, upper_arm)
+        assert np.array_equal(np.array(upper_arm.GetPointsAttr().Get())[upper],
+                              np.array(skin.GetPointsAttr().Get())[body]), part
+        assert lower <= arm_edges(part), (part, len(lower-arm_edges(part)))
 
 
 def verify(path):
@@ -195,8 +203,8 @@ def verify(path):
             name = "FaceAtlas.png" if path.stem == "CourtRaul" else "SaraAtlas.png"
             assert [Path(item).name for item in archive.namelist()].count(name) == 1, path
     stage = Usd.Stage.Open(str(path))
-    if path.stem == 'CourtRemy':
-        verify_remy_arm_seams(stage)
+    if path.stem.removeprefix('Court') in SOURCES:
+        verify_mens_arm_seams(stage)
     skeleton, = [UsdSkel.Skeleton(p) for p in stage.Traverse() if p.IsA(UsdSkel.Skeleton)]
     joints = list(skeleton.GetJointsAttr().Get())
     assert len(joints) == len(set(joints)), path

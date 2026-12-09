@@ -265,9 +265,8 @@ extension AthleteModel {
         }
       case "Shorts" where athlete.isWoman:
         return { CourtGarmentFit.womensHip(snugShorts(thighFit($0,hipHeight:hipHeight)),hip:hipHeight) }
-      case "Shorts" where mensTank:
-        return { CourtGarmentFit.tankWaistband(snugShorts($0),hip:hipHeight,athlete:athlete) }
-      case "Shorts": return snugShorts
+      case "Shorts":
+        return { CourtGarmentFit.mensShortsWaistband(snugShorts($0),hip:hipHeight,athlete:athlete,tank:mensTank) }
       default: return nil
       }
     }

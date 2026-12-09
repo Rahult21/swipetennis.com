@@ -1681,7 +1681,9 @@ struct AthleteMotion {
     let recoveryRun = returningFromShot && abs(player.velocity.x) > 0.9
     let captured = capture.step(speed:speed,remaining:player.pos.distance(to:player.destination),recovering:recoveryRun,dt:Float(dt))
     var pose = AthletePose()
-    pose.fittedMatch = fitted
+    // The rendered rig can use its native limb lengths for every athlete.
+    // The fitted capture timing and replay corrections are selected separately.
+    pose.fittedMatch = fullMotion
     pose.saraForehand = saraDrive
     pose.saraGroundstroke = saraGroundstroke
     pose.saraLob = fitted && model.isWoman && swing.style == .lob && effort?.stroke != .dive

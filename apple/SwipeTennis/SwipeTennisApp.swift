@@ -124,11 +124,58 @@ import SwiftUI
     #endif
     return PracticeMatchSlot()
   }
+  #if DEBUG
+  @State private var avatarRally = makeAvatarRally()
+  @State private var startsAvatarRally = false
+
+  private static func makeAvatarRally() -> SavedPracticeMatch? {
+    guard let name = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_AVATAR_RALLY"],
+          let player = AthleteModel(rawValue:name), !player.isWoman else { return nil }
+    let opponent: AthleteModel = player == .ellis ? .anton : .ellis
+    var game = PracticeEngine(settings:.init(difficulty:.easy,surface:.clay,scoring:.tiebreak,
+                                             playerName:player.displayName,opponentName:opponent.displayName))
+    game.playerModels = [player,opponent]
+    var wardrobe = AvatarWardrobe.tour(player)
+    wardrobe.outfit = nil
+    wardrobe.shirt = .sleeveless
+    wardrobe.color = .tide
+    wardrobe.bottoms = .white
+    game.avatarAppearance = .init(model:player,wardrobe:wardrobe)
+    game.phase = .live
+    game.rally = 8
+    game.players[1].pos = Vec(x:5.7,y:1.8)
+    game.players[1].destination = game.players[1].pos
+    game.launch(1,aim:Vec(x:2.3,y:22.7),kind:.cross)
+    if let ball = game.flight {
+      game.players[0].pos = ball.contact
+      game.players[0].destination = ball.contact
+    }
+    return SavedPracticeMatch(owner:"avatar-rally-ui-test",engine:game)
+  }
+  #endif
+
+  @ViewBuilder private var courtHome: some View {
+    #if DEBUG
+    if let avatarRally {
+      if startsAvatarRally {
+        PracticeGameView(match:avatarRally)
+      } else {
+        Button("Start avatar rally") { startsAvatarRally = true }
+          .accessibilityIdentifier("startAvatarRally")
+      }
+    } else {
+      RootView(lobbyMove:lobbyMove)
+    }
+    #else
+    RootView(lobbyMove:lobbyMove)
+    #endif
+  }
+
   var body: some Scene {
     WindowGroup {
       Group {
         if isLaunching { Color.black.ignoresSafeArea() }
-        else if completedQuickStart { RootView(lobbyMove: lobbyMove) }
+        else if completedQuickStart { courtHome }
         else { MatchdayWarmup(required: true) { completedQuickStart = true } }
       }
         .accessibilityHidden(isLaunching)

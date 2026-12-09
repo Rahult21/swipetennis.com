@@ -45,7 +45,7 @@ import UIKit
   private typealias GripFrame = (time: Double, rotation: simd_quatf, palm: SIMD3<Float>)
   private var lastGripFrame = [GripFrame?](repeating:nil,count:2)
   private var elbowBends = [LimbBend(),LimbBend()]
-  private var divingKnees = [LimbBend(),LimbBend()]
+  private var kneeBends = [LimbBend(),LimbBend()]
   private let fingers: [Finger]
   private let leftPalmNormal: SIMD3<Float>
   private let arms, legs: [LimbGeometry]
@@ -1135,9 +1135,9 @@ import UIKit
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
-    // Raul has his own measured arm and leg lengths. A marker from the
-    // longer capture can cross his hinge axis as he rotates through a shot.
-    let fittedStroke = fittedMatch && (woman || usesMeasuredFit)
+    // A captured bend can cross the hinge axis on a differently sized rig.
+    // Use the rendered athlete's lengths and anatomical bend guides.
+    let standardMen = !woman && !usesMeasuredFit
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -1221,7 +1221,7 @@ import UIKit
     // the reference hip is already within reach. Preserve the low airborne
     // and walking poses that have their own landing mechanics.
     let standing = max(0,min(1,(hip.y-0.53)/0.27))*(1-p.walkWeight)
-    let athletic: Float = fittedStroke ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
+    let athletic: Float = fittedMatch ? (1-p.serviceArmWeight)*(1-p.diveWeight)*(1-p.airborneReach) : 0
     // A jumping save already transfers the whole body toward the racket.
     // Fade the running adjustment as that separate reach takes over.
     let lift = min(1,p.airborneReach*100)
@@ -1372,7 +1372,7 @@ import UIKit
       * simd_quatf(angle:headPitch,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
     var middle = simd_slerp(hips,chest,0.52)
-    if usesMeasuredFit && fittedMatch {
+    if !woman && fittedMatch {
       // The jersey is weighted directly to the pelvis, spine and chest.
       // Keep its centre on the spine while the two ends turn independently.
       let spine = middle.act([0,1,0])
@@ -1588,7 +1588,7 @@ import UIKit
       let spineHeight = max(0.24,simd_dot(shoulder-hip,up))
       let level = simd_dot(shoulder-target,up)/spineHeight
       let fade = min(1,max(0,(level+0.12)*9))*min(1,max(0,(1.48-level)*6))
-      let guideGrip = fittedStroke && racket && p.serviceArmWeight < 0.65
+      let guideGrip = fittedMatch && racket && p.serviceArmWeight < 0.65
         && p.diveWeight < 0.35 && p.floorBrace < 0.35
       guard fade > 0 || guideGrip else { return target }
       let center = shoulder+(hip-shoulder)*level
@@ -1754,17 +1754,20 @@ import UIKit
       var s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
       // Follow the handle throughout a two-handed stroke. Waiting for
       // impact would retract the support shoulder during the follow-through.
-      let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch || (usesMeasuredFit && fittedMatch))
+      let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch || (!woman && fittedMatch))
       let supportLoad = twoHandedStroke ? 0.75 : p.contactWeight
       let shoulderLoad = hitting ? p.contactWeight : supportLoad*p.supportGrip
-      if fittedStroke && shoulderLoad > 0 && p.serviceArmWeight == 0
+      if fittedMatch && shoulderLoad > 0 && p.serviceArmWeight == 0
           && p.diveWeight == 0 && p.floorBrace == 0 {
         // Allow the shoulder blade to glide over the ribs for the last
         // few centimetres of a stretched return. Keep the feet fixed,
         // and let the supporting shoulder follow only a held grip.
         let reach = targetHand-s
         let span = simd_length(reach)
-        let load = min(1,max(0,(span-0.542)/0.056))
+        let reachLimit = standardMen
+          ? arms[index].upper+arms[index].lower+simd_distance(anchor(hand),anchor(palmJoint))
+          : 0.598
+        let load = min(1,max(0,(span-reachLimit+0.056)/0.056))
         s += reach*(0.024*load*load*(3-2*load)*shoulderLoad/max(0.001,span))
       }
       if fittedMatch && woman && p.approachCarry > 0 {
@@ -1801,7 +1804,7 @@ import UIKit
       // Switching bend planes on the first nonzero dive sample pops the elbow.
       let divePhase = min(1,p.diveWeight/0.30)
       let upright = 1-divePhase*divePhase*(3-2*divePhase)
-      let fittedFreeArm = fittedStroke && !hitting
+      let fittedFreeArm = fittedMatch && !hitting
         && p.serviceArmWeight < 1 && upright > 0 && (p.floorBrace == 0 || p.diveWeight > 0)
         && relaxedArm == 0 && fistAccent == 0
       if fittedFreeArm {
@@ -1834,7 +1837,7 @@ import UIKit
         elbowGuide += (s+pole*arms[index].upper-elbowGuide)*weight
       }
       // Fade the racket-arm guide on the same clock as the free arm.
-      let fittedRacketArm = fittedStroke && hitting && upright > 0
+      let fittedRacketArm = fittedMatch && hitting && upright > 0
         && relaxedArm == 0
       if fittedRacketArm {
         // Give the elbow a consistent path in chest space when a
@@ -1997,7 +2000,7 @@ import UIKit
           wristPoint = palm+handRotation.act(offset)
         }
         let carryGrip = hitting ? !fittedRacketArm || p.serviceArmWeight > 0 : fittedMatch && !fittedFreeArm
-        if (hairStyle == .sara || (woman && (fittedMatch || handshake))) && carryGrip {
+        if (hairStyle == .sara || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
           // before solving the wrist and elbow around the fixed palm.
@@ -2021,6 +2024,8 @@ import UIKit
             }
           }
           lastGripFrame[index] = p.sampleTime.map { ($0,handRotation,palm) }
+        } else if standardMen {
+          lastGripFrame[index] = nil
         }
         if fittedRacketArm && p.contactWeight > 0 && p.serviceArmWeight == 0 {
           // At full reach the wrist can still be bent a few degrees
@@ -2227,10 +2232,15 @@ import UIKit
         // carries the trunk. Restore the running speed as it lifts.
         let rise = min(1,max(0,(0.90-p.diveWeight)/0.15))
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
-        k = divingKnees[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
+        k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed)
+      } else if standardMen && fittedMatch {
+        // Follow the previous bend plane through a near-straight plant.
+        // The knee moves on its hinge circle, leaving the planted shoe fixed.
+        k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
+                                    floor:0.106*modelScale,outward:forwardKnee,speed:18)
       } else {
-        divingKnees[index] = LimbBend()
+        kneeBends[index] = LimbBend()
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)
       }
       let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))

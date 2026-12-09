@@ -29,18 +29,23 @@ enum CourtGarmentFit {
     return fitted
   }
 
-  static func tankWaistband(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
-    // Only the tanks lack the additional width of the crew/polo side
-    // panels. The three box-cut tanks also have a wider opening.
-    let inset: Float
-    switch athlete {
-    case .ellis, .remy: inset = 0.048
-    case .finn: inset = 0.102
-    default: inset = 0.147
+  static func mensShortsWaistband(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel, tank: Bool) -> CourtPoint3D {
+    let height = p.y-hip
+    // Keep the exposed shorts and leg openings on their original fit.
+    // The underlap begins where the lower part of each shirt covers the belt.
+    let underlap = ramp(height,-0.025,0.055)*(tank ? 0.18 : 0.075)
+    var inset = underlap
+    if tank {
+      let cut: Float
+      switch athlete {
+      case .ellis, .remy: cut = 0.048
+      case .finn: cut = 0.102
+      default: cut = 0.147
+      }
+      inset += cut*ramp(height,-0.095,0.035)
     }
-    let band = ramp(p.y-hip,-0.095,0.035)
-    guard band > 0 else { return p }
-    return [p.x*(1-inset*band),p.y,(p.z+0.024)*(1-inset*band)-0.024]
+    guard inset > 0 else { return p }
+    return [p.x*(1-inset),p.y,(p.z+0.024)*(1-inset)-0.024]
   }
 
   static func womensTop(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel, tank: Bool) -> CourtPoint3D {

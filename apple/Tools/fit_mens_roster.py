@@ -156,28 +156,35 @@ def fit_for(stage):
     return fit
 
 
-def close_remy_arm_seams(stage):
-    """Keep the sleeveless arm joined to Skin through every elbow rotation."""
-    skin, tank = [UsdGeom.Mesh.Get(stage, '/Athlete/'+part) for part in ('Skin','TankSkin')]
+def arm_seam_pairs(skin, upper_arm):
+    """Pair the original cut by UV and bone influences, including UV splits."""
     def keys(mesh):
-        # Recover the original cut by texture coordinate and bone influences.
-        # Nearest-position pairing crosses rows on the back of the biceps.
-        attrs = [np.array(mesh.GetPrim().GetAttribute('primvars:'+name).Get()).reshape(-1,width)
-                 for name,width in [('st',2),('skel:jointIndices',4),('skel:jointWeights',4)]]
+        points = np.array(mesh.GetPointsAttr().Get())
+        attrs = [np.array(mesh.GetPrim().GetAttribute('primvars:'+name).Get()).reshape(len(points), -1)
+                 for name in ('st', 'skel:jointIndices', 'skel:jointWeights')]
         return list(map(tuple, np.column_stack(attrs)))
 
     body = np.array(skin.GetPointsAttr().Get())
-    points = np.array(tank.GetPointsAttr().Get())
-    lookup = {key:i for i,key in enumerate(keys(skin))}
-    pairs = [(i,lookup[key]) for i,key in enumerate(keys(tank))
-             if abs(points[i,0]) > .28 and key in lookup]
-    assert len(pairs) == 66
-    upper, lower = np.array(pairs).T
+    lookup = {key:i for i,key in enumerate(keys(skin))
+              if abs(body[i,0]) > .31 and 1.16 < body[i,1] < 1.36}
+    pairs = [(i,lookup[key]) for i,key in enumerate(keys(upper_arm)) if key in lookup]
+    assert len(pairs) >= 66, (upper_arm.GetPath(), len(pairs))
+    return np.array(pairs).T
+
+
+def close_arm_seam(stage, part):
+    """Keep the selected upper arm joined to Skin through every elbow rotation."""
+    skin, upper_arm = [UsdGeom.Mesh.Get(stage, '/Athlete/'+name) for name in ('Skin',part)]
+    upper, lower = arm_seam_pairs(skin, upper_arm)
+    body = np.array(skin.GetPointsAttr().Get())
+    points = np.array(upper_arm.GetPointsAttr().Get())
+    if np.array_equal(points[upper], body[lower]):
+        return
 
     # Diffuse the seam displacement through adjacent rings, keeping the
     # tank opening, neck and shoulder fixed. Weld UV splits for this solve.
     verts, inverse = np.unique(points,axis=0,return_inverse=True)
-    faces = np.array(tank.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+    faces = np.array(upper_arm.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
     triangles = inverse[faces]
     edges = np.concatenate([triangles[:,cols] for cols in ([0,1],[1,2],[2,0])])
     edges, counts = np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
@@ -201,8 +208,8 @@ def close_remy_arm_seams(stage):
         return np.cross(b-a,c-a)
 
     before, after = area_normals(points), area_normals(fitted)
-    assert np.all((before*after).sum(axis=1) >= 0), 'Folded arm triangle'
-    normals = np.array(tank.GetNormalsAttr().Get())
+    assert np.all((before*after).sum(axis=1) >= 0), (upper_arm.GetPath(), 'Folded arm triangle')
+    normals = np.array(upper_arm.GetNormalsAttr().Get())
     # Rotate the original smooth normals with the local surface.
     def smooth(values):
         sums = np.zeros_like(verts)
@@ -216,9 +223,9 @@ def close_remy_arm_seams(stage):
     normals += turn + np.cross(axis,turn)/(1+(a*b).sum(axis=1,keepdims=True))
     normals[upper] = np.array(skin.GetNormalsAttr().Get())[lower]
     data = Vt.Vec3fArray.FromNumpy(fitted)
-    tank.GetPointsAttr().Set(data)
-    tank.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
-    tank.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(data))
+    upper_arm.GetPointsAttr().Set(data)
+    upper_arm.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
+    upper_arm.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(data))
 
 
 def bake(source, target):
@@ -256,8 +263,8 @@ def bake(source, target):
                 mesh.GetPointsAttr().Set(vertices)
                 mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
                 mesh.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(vertices))
-            if name == 'Remy':
-                close_remy_arm_seams(stage)
+            for part in ('TankSkin','CrewSkin'):
+                close_arm_seam(stage, part)
             # Export a fresh crate so the package carries no superseded arrays.
             fresh = Path(folder)/'fitted.usdc'
             stage.GetRootLayer().Export(str(fresh))

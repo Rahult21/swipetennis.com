@@ -13,6 +13,8 @@ def configs(key, settings):
         values=dict(settings)
         values['ONLY_ACTIVE_ARCH']='YES' if name=='Debug' else 'NO'
         values['SWIFT_OPTIMIZATION_LEVEL']='"-Onone"' if name=='Debug' else '"-O"'
+        if name=='Debug' and key=='app':
+            values['SWIFT_ACTIVE_COMPILATION_CONDITIONS']='DEBUG'
         ids.append(add(key+name,'{isa = XCBuildConfiguration; name = '+name+'; buildSettings = {'+' '.join(k+' = '+v+';' for k,v in values.items())+'};}'))
     return add(key+'configs','{isa = XCConfigurationList; buildConfigurations = '+items(ids)+'; defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;}')
 app=uid('app'); test=uid('uitest')

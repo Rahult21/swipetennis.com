@@ -1319,6 +1319,42 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testMensAvatarLiveAndReplay() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO","-showPointResults","YES"]
+    app.launchEnvironment["SWIPETENNIS_TEST_AVATAR_RALLY"] = "Finn"
+    launchReady(app)
+
+    func capture(_ name: String) {
+      let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+      image.name = name; image.lifetime = .keepAlways; add(image)
+    }
+
+    let start = app.buttons["startAvatarRally"]
+    XCTAssertTrue(start.waitForExistence(timeout:15))
+    start.tap()
+    let court = app.descendants(matching:.any)["livePracticeCourt"].firstMatch
+    XCTAssertTrue(court.waitForExistence(timeout:15))
+    capture("Finn and Ellis in live play")
+    playUntilHighlight(app, timeout:35)
+    let skip = app.buttons["Skip"]
+    if skip.isHittable { skip.tap() }
+    let replay = app.buttons["replayPracticePoint"]
+    XCTAssertTrue(replay.waitForExistence(timeout:35))
+    replay.tap()
+    let freeze = app.buttons["freezeContact"]
+    XCTAssertTrue(freeze.waitForExistence(timeout:15))
+    freeze.tap()
+    XCTAssertTrue(app.buttons["Play replay"].exists)
+    capture("Men's swing at replay contact")
+    let loop = app.buttons["loopContact"]
+    loop.tap()
+    XCTAssertTrue(loop.isSelected)
+    XCTAssertTrue(app.buttons["Pause replay"].exists)
+    capture("Men's swing during contact loop")
+  }
+
   func testMensShortsThroughRunAndPlant() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

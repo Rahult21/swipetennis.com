@@ -47,13 +47,20 @@ final class CourtGarmentFitTests: XCTestCase {
     }
   }
 
-  func testTankShortsFollowCutWithoutNarrowingLegs() {
-    let hip: Float = 0.96
-    for (model,inset) in [(AthleteModel.ellis,Float(0.048)),(.remy,0.048),(.finn,0.102),(.nico,0.147)] {
-      let belt = CourtGarmentFit.tankWaistband([0.19,hip+0.05,0],hip:hip,athlete:model)
-      XCTAssertEqual(belt.x,0.19*(1-inset),accuracy:0.00001)
-      let leg = CourtPoint3D(-0.22,hip-0.16,-0.05)
-      XCTAssertEqual(CourtGarmentFit.tankWaistband(leg,hip:hip,athlete:model),leg)
+  func testMensWaistbandUnderlapAcrossShirtCuts() {
+    for athlete in AthleteModel.allCases where !athlete.isWoman && athlete != .raul {
+      let hip: Float = 0.96
+      let top = CourtPoint3D(0.19,hip+0.055,-0.15)
+      let crew = CourtGarmentFit.mensShortsWaistband(top,hip:hip,athlete:athlete,tank:false)
+      let tank = CourtGarmentFit.mensShortsWaistband(top,hip:hip,athlete:athlete,tank:true)
+      XCTAssertEqual(crew.x,0.19*0.925,accuracy:0.00001,athlete.rawValue)
+      XCTAssertLessThan(tank.x,crew.x,athlete.rawValue)
+      XCTAssertGreaterThan(tank.z,crew.z,athlete.rawValue)
+      XCTAssertEqual(tank.y,top.y)
+      for cut in [false,true] {
+        let cuff = CourtPoint3D(-0.22,hip-0.16,-0.05)
+        XCTAssertEqual(CourtGarmentFit.mensShortsWaistband(cuff,hip:hip,athlete:athlete,tank:cut),cuff)
+      }
     }
   }
 }
