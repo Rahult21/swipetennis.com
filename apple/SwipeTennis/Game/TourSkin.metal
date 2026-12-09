@@ -406,67 +406,139 @@ void saraEye(realitykit::surface_parameters parameters) {
     surface.set_metallic(0.0h);
 }
 
-// Keep the original kit color and folds on their atlas. Tile only the
-// lighting detail, so close-up knit stays fine and filters out at court distance.
-[[visible]]
-void courtFabric(realitykit::surface_parameters parameters) {
-    constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
-                            filter::linear, mip_filter::linear);
-    constexpr sampler fabric(coord::normalized, address::repeat,
-                             filter::linear, mip_filter::linear);
-    const float2 st = parameters.geometry().uv0();
-    const float2 uv(st.x, 1.0f - st.y);
-    const float4 weave = parameters.uniforms().custom_parameter();
-    const auto textures = parameters.textures();
-    const half3 pigment = textures.base_color().sample(atlas, uv).rgb;
-    const float3 threads = float3(realitykit::unpack_normal(textures.normal().sample(fabric, uv * weave.x).rgb));
-    auto surface = parameters.surface();
-    half3 color = pigment * half3(parameters.material_constants().base_color_tint());
-    if (weave.w > 0.5f) {
-        const float y = (st.y - 0.010f) / 0.15f;
-        const float x = abs(st.x - 0.125f) / 0.20f;
-        // Only the dress takes the selected dye. Keep the socks and
-        // shoes neutral. Antialias the seams at the broadcast distance.
-        if (y < 0.55f) color = pigment;
-        const float aa = max(0.0005f, fwidth(y));
-        const float piping = min(abs(y - 0.735f), abs(y - 1.013f));
-        const float edge = 1.0f - smoothstep(0.0015f, 0.0035f+aa, piping);
-        const float facing = smoothstep(0.105f, 0.138f, x+0.016f*cos((y-1.15f)*10.0f));
-        const float panel = smoothstep(1.025f,1.11f,y) * (1.0f-smoothstep(1.33f,1.435f,y));
-        const half3 trim = mix(half3(0.025h,0.145h,0.165h), half3(0.83h,0.91h,0.90h),
-                               1.0h-smoothstep(0.13h,0.52h,color.g));
-        color = mix(color,trim,half(0.13f*facing*panel));
-        color = mix(color,trim,half(edge*0.79f*min(1.0f,0.0035f/aa)));
-    }
-    surface.set_base_color(color);
-    surface.set_normal(normalize(mix(float3(0, 0, 1), threads, weave.y)));
-    surface.set_roughness(half(weave.z + 0.16f * length(threads.xy)));
-    surface.set_specular(0.22h);
-    surface.set_metallic(0.0h);
+static inline float apparelLine(float distance, float width) {
+    const float pixel = max(fwidth(distance), 0.0006f);
+    return (1.0f - smoothstep(width, width + pixel, abs(distance))) * min(1.0f, width / pixel);
 }
 
-// The tour skort's V coordinates run from 0 at the waist to .297 at the
-// folded edge. Keep the piping attached to the same course as it swings.
+// UV0 remains the original garment atlas. UV1 is in bind space, so the
+// tailoring and sponsor artwork follow the same vertices through animation.
 [[visible]]
-void tourSkort(realitykit::surface_parameters parameters) {
-    constexpr sampler knit(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
-    const float2 st = parameters.geometry().uv0();
-    const float2 uv(st.x, 1.0f - st.y);
+void tourApparel(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    const float4 style = parameters.uniforms().custom_parameter();
+    const uint layout = uint(style.w + 0.5f);
+    const uint piece = layout & 15;
+    const uint pattern = (layout >> 4) & 7;
+    const uint mark = (layout >> 7) & 7;
+    const bool pique = (layout & 1024) != 0;
     const auto textures = parameters.textures();
+    const float2 original = parameters.geometry().uv0();
+    const float2 cloth = parameters.geometry().uv1();
+    const float u = fract(cloth.x);
+    const float v = cloth.y;
+    const float side = min(min(u, 1.0f-u), abs(u-.5f));
     const half3 tint = half3(parameters.material_constants().base_color_tint());
-    const half3 fabric = textures.base_color().sample(knit, uv).rgb * tint;
-    const float course = min(st.y, 1.0f - st.y);
-    const float edge = min(abs(course - 0.277f), abs(course - 0.289f));
-    const float pixel = max(fwidth(course), 0.0004f);
-    const half piping = half(1.0f - smoothstep(0.0008f, 0.0016f + pixel, edge))
-                        * half(min(1.0f, 0.003f / pixel));
-    const half3 trim = mix(half3(0.74h,0.84h,0.91h), half3(0.13h,0.21h,0.30h),
-                           smoothstep(0.4h,0.85h,tint.g));
-    const half dart = half(smoothstep(0.095f,0.29f,course) * cos(uv.x*75.3982f));
+    const half3 accent = half3(pow(style.rgb, float3(2.2f)));
+    const half tintLight = dot(tint, half3(.2126h,.7152h,.0722h));
+    half3 color = tint;
+    float stitch = 0.0f;
+    float facing = 0.0f;
+    float textureStrength = pique ? .38f : .20f;
+    float roughness = .76f;
+    if (piece == 0 || piece == 1 || piece == 2) {
+        // Sleeve and torso prints use separate mappings. Bold panel edges
+        // survive the match camera, while the adjacent seam filters away.
+        const float upper = v - (piece == 1 ? .54f : .78f + .045f*cos(6.2831853f*u));
+        const float flank = side - .055f;
+        if (pattern == 1) {
+            facing = smoothstep(-.012f,.012f,upper) * .92f;
+            stitch = apparelLine(upper + .009f, .0022f);
+        } else if (pattern == 2) {
+            facing = (1.0f-smoothstep(-.009f,.009f,flank)) * .82f;
+            stitch = apparelLine(flank - .004f,.0018f);
+        } else if (piece == 2 && pattern == 0) {
+            // Heritage polos reserve the contrast dye for their trim.
+            color *= .91h;
+            stitch = apparelLine(flank - .004f,.0018f);
+        } else if (pattern == 3) {
+            facing = apparelLine(fract(u * 28.0f) - .5f,.045f) * .43f;
+        } else if (pattern == 4) {
+            const float panel = side - (.086f + .028f * (v-.40f) * (v-.40f));
+            stitch = apparelLine(panel,.0019f);
+            color *= half(1.0f - .12f*(1.0f-smoothstep(-.012f,.015f,panel)));
+        }
+        if (piece == 0) stitch = max(stitch, apparelLine(v - .047f,.0025f));
+        if (piece == 1) stitch = max(stitch, apparelLine(v - .11f,.004f));
+    } else if (piece == 4 || piece == 6) {
+        // The narrow tipped bands are printed across the existing raised
+        // collar/cuff pieces. Longitudinal ribbing follows their knit.
+        facing = max(apparelLine(v-.18f,.054f),apparelLine(v-.32f,.040f));
+        textureStrength = .56f;
+    } else if (piece == 7) {
+        const float outerSeam = min(abs(cloth.x-.5f),abs(cloth.x));
+        const float hem = v - (.043f + .039f*(1.0f-smoothstep(.01f,.054f,outerSeam)));
+        const float pocket = outerSeam - (.064f + .25f*(v-.63f));
+        const float pocketEnds = smoothstep(.45f,.49f,v) * (1.0f-smoothstep(.74f,.80f,v));
+        const float opening = pocketEnds * apparelLine(pocket,.004f);
+        color *= half(1.0f-.24f*opening);
+        stitch = max(apparelLine(hem,.0034f), pocketEnds * apparelLine(pocket-.009f,.0029f));
+        stitch = max(stitch, apparelLine(v-.883f,.005f) * .81f);
+        facing = (1.0f-smoothstep(.008f,.015f,outerSeam)) * .82f;
+        if (pattern == 4) {
+            facing = max(facing, (1.0f-smoothstep(.016f,.028f,outerSeam)) * (1.0f-smoothstep(.15f,.26f,v)));
+        }
+        const float fold = sin(116.0f*v + 8.0f*cos(u*25.1327f));
+        color *= half(1.0f + .074f*fold*(1.0f-smoothstep(.06f,.18f,side))*smoothstep(.19f,.48f,v));
+        textureStrength = .22f;
+        roughness = .82f;
+    } else if (piece == 8) {
+        const float pressed = fract(u * 16.0f);
+        const float pleat = smoothstep(.03f,.17f,pressed) * (1.0f-smoothstep(.46f,.58f,pressed));
+        const float release = 1.0f-smoothstep(.57f,.96f,v);
+        const bool heritage = pique || pattern == 3;
+        const float rear = smoothstep(.17f,.35f,abs(u-.25f)) * (1.0f-smoothstep(.65f,.73f,abs(u-.25f)));
+        color *= half(1.0f + (pleat-.48f) * release * (heritage ? .23f : .12f*rear));
+        stitch = apparelLine(v-.052f,.0031f);
+        facing = heritage ? apparelLine(v-.70f,.016f) : apparelLine(v-.070f,.008f) * .63f;
+        if (!heritage && pattern == 2) facing = max(facing, apparelLine(side-.013f,.008f)*.72f);
+        roughness = .81f;
+        textureStrength = .30f;
+    } else if (piece == 10) {
+        const half3 baked = textures.base_color().sample(atlas,float2(original.x,1.0f-original.y)).rgb;
+        const float dressBand = smoothstep(-.94f,-.86f,v);
+        color = mix(baked, tint * (0.53h + baked * 0.47h), half(dressBand));
+        const float panel = abs(u-.25f) - (.078f + .038f*pow(v-.55f,2.0f));
+        stitch = apparelLine(panel,.0020f) * smoothstep(.015f,.065f,v) * (1.0f-smoothstep(.87f,.99f,v));
+        const float pleats = cos(u*100.531f);
+        color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
+    }
+    const half3 seam = mix(color * .70h, color * 1.16h, half(smoothstep(.1f,.3f,side)));
+    color = mix(color, accent, half(facing));
+    color = mix(color, seam, half(stitch*.56f));
+    if (mark != 0) {
+        float2 center = float2(.338f,.75f);
+        float2 size = float2(.128f,.064f);
+        if (mark == 2) { center = float2(.155f,.35f); size = float2(.104f,.126f); }
+        if (mark == 3) { center = float2(.75f,.78f); size = float2(.162f,.084f); }
+        if (mark == 4 && piece == 7) {
+            center = float2(.376f,.26f); size = float2(.127f,.077f);
+        } else if (mark == 4) {
+            center = float2(.418f,.25f); size = float2(.115f,.102f);
+        }
+        const float labelU = piece == 7 ? cloth.x : u;
+        const float2 p = float2((labelU-center.x)/size.x,-(v-center.y)/size.y) + .5f;
+        const gradient2d filter(dfdx(p), dfdy(p));
+        if (all(p > 0.0f) && all(p < 1.0f)) {
+            const half logo = piece == 10 ? textures.normal().sample(atlas,p,filter).r
+                                         : textures.base_color().sample(atlas,p,filter).r;
+            const half accentLight = dot(accent,half3(.2126h,.7152h,.0722h));
+            const half3 ink = tintLight > .42h
+                ? (accentLight < .30h ? accent : half3(.045h,.064h,.092h))
+                : half3(.94h,.925h,.87h);
+            color = mix(color, ink, logo);
+            textureStrength *= 1.0f - float(logo) * (pique ? .34f : .78f);
+        }
+    }
+    const float2 grain = cloth * (pique ? float2(240.0f,120.0f) : float2(215.0f,100.0f));
+    const float2 filtered = 1.0f - smoothstep(float2(.21f),float2(.49f),fwidth(grain));
+    const float2 stitches = sin(6.2831853f*grain) * filtered;
+    color *= half(1.0f+.032f*stitches.x*stitches.y);
+    const float3 threads = float3(stitches * .27f, 1.0f);
     auto surface = parameters.surface();
-    surface.set_base_color(mix(fabric*(1.0h+0.088h*dart),trim,0.74h*piping));
-    surface.set_normal(float3(realitykit::unpack_normal(textures.normal().sample(knit,uv).rgb)));
-    surface.set_specular(0.24h+0.10h*piping);
-    surface.set_roughness(0.75h-0.18h*piping);
+    surface.set_base_color(color);
+    surface.set_normal(normalize(mix(float3(0,0,1),threads,textureStrength)));
+    surface.set_roughness(half(roughness + .10f * length(threads.xy)));
+    surface.set_specular(.22h);
     surface.set_metallic(0.0h);
 }

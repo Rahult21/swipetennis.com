@@ -922,6 +922,35 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for:[fitted],timeout:35),.completed)
   }
 
+  func testTourApparelOnTheFourApprovedAvatars() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    for (model, name, bottom) in [("Icon player","Icon player","skort"), ("Tessa","Tessa","shorts"),
+                                  ("Man","Theo","shorts"), ("Sara","Sara","skort")] {
+      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
+      launchReady(app)
+      let wardrobe = app.buttons["playerOutfits"]
+      waitForHitTarget(wardrobe)
+      wardrobe.tap()
+      let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+      let ready = XCTNSPredicateExpectation(predicate:NSPredicate(
+        format:"label BEGINSWITH %@ AND label CONTAINS %@ AND value == %@",name,bottom,"Front view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:30),.completed,name)
+      let screenshot = XCTAttachment(screenshot:preview.screenshot())
+      screenshot.name = "Tour apparel " + name
+      screenshot.lifetime = .keepAlways
+      add(screenshot)
+      app.buttons["Kit"].tap()
+      let detail = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Kit view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[detail],timeout:30),.completed,name)
+      let closeUp = XCTAttachment(screenshot:preview.screenshot())
+      closeUp.name = "Kit detail " + name
+      closeUp.lifetime = .keepAlways
+      add(closeUp)
+      app.terminate()
+    }
+  }
+
   func testPaesInTheMensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
@@ -1206,8 +1235,9 @@ final class SwipeTennisUITests: XCTestCase {
     let avatar = app.buttons["playerOutfits"]
     waitForHitTarget(avatar)
     avatar.tap()
-    waitForHitTarget(app.buttons["Nico"])
-    XCTAssertTrue(app.buttons["Nico"].isSelected)
+    let savedKit = app.buttons["savedManAvatar"]
+    waitForHitTarget(savedKit)
+    XCTAssertTrue(savedKit.isSelected)
     for (_,names) in choices { XCTAssertTrue(preview.label.contains(names.last!)) }
   }
 

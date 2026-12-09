@@ -49,6 +49,7 @@ struct KitPreview: UIViewRepresentable {
   let closeUp: Bool
   let windTime: TimeInterval?
   var frontWarmup = false
+  var garmentDetail = false
   var previewKit: AthleteKit?
   let ready: (UIImage) -> Void
 
@@ -82,7 +83,7 @@ struct KitPreview: UIViewRepresentable {
       context.coordinator.base = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
       updatePose(view, in: context.coordinator)
     }
-    view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
+    view.portraitCamera(azimuth: azimuth, closeUp: closeUp, garmentDetail: garmentDetail)
     let holder = context.coordinator
     holder.capturedAngle = azimuth
     view.whenFrameIsReady { [weak holder] image in
@@ -98,7 +99,7 @@ struct KitPreview: UIViewRepresentable {
     if moved { updatePose(view, in: holder) }
     // Posing the studio resets the replay camera. Frame the close-up
     // after updating the rig so each captured wind phase uses the same view.
-    view.portraitCamera(azimuth: azimuth, closeUp: closeUp)
+    view.portraitCamera(azimuth: azimuth, closeUp: closeUp, garmentDetail: garmentDetail)
     guard moved || holder.capturedAngle != azimuth, holder.rendered, !holder.takingSnapshot else { return }
     holder.capturedAngle = azimuth
     holder.takingSnapshot = true

@@ -97,12 +97,6 @@ import UIKit
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
-  private static let skirtShader = MTLCreateSystemDefaultDevice()
-    .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
-    .map { CustomMaterial.SurfaceShader(named:"tourSkort",in:$0) }
-  private static let fabricShader = MTLCreateSystemDefaultDevice()
-    .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
-    .map { CustomMaterial.SurfaceShader(named:"courtFabric",in:$0) }
   private static let skinShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
@@ -123,14 +117,11 @@ import UIKit
     hairStyle = kit.model
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
-    // A tank needs a different shorts overlap. Cache each cut separately
-    // so changing outfits never reuses the other cut’s waistband.
-    let mensTank = !kit.model.isWoman && kit.model != .raul && kit.shirt == .sleeveless
-    let cacheKey = (mensTank ? name + "-tank" : name) as NSString
+    let cacheKey = name as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,mensTank:mensTank)
+      CourtAvatarFit.refine(model,athlete:kit.model)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -374,12 +365,8 @@ import UIKit
                let hair = try? CustomMaterial(from:pbr,surfaceShader:shader) { return hair }
             pbr.roughness = .init(floatLiteral:0.73)
             pbr.specular = .init(floatLiteral:0.16)
-          case "Fabric", "SaraFabric":
-            if kit.color != .white { pbr.baseColor.tint = kit.color.tint }
-            if #available(iOS 18, *) {
-              return Self.wovenCourtFabric(pbr,tiling:8.3,relief:0.36,roughness:0.74,sara:true)
-            }
-            return Self.wovenCourtFabric(pbr,tiling:3.2,relief:0.34,roughness:0.82)
+          case "Fabric", "SaraFabric", "Piping", "SaraPiping":
+            return Self.apparelMaterial(name,kit:kit,base:pbr) ?? pbr
           case "Skin", "SaraSkin":
             if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
             if pbr.baseColor.texture != nil, let shaders = Self.saraSkinShaders,
@@ -395,9 +382,7 @@ import UIKit
           return pbr
         }
         let base = Self.material(name,kit:kit)
-        if name == "Skort", kit.skort, let shader = Self.skirtShader,
-           base.baseColor.texture != nil, base.normal.texture != nil,
-           let skirt = try? CustomMaterial(from:base,surfaceShader:shader) { return skirt }
+        if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
         guard kit.model.isWoman, exposedSkin,
@@ -455,17 +440,18 @@ import UIKit
     return .init(map)
   }
 
-  static func wovenCourtFabric(_ source: PhysicallyBasedMaterial, tiling: Float,
-                               relief: Float, roughness: Float, sara: Bool = false) -> any Material {
-    var fabric = source
-    fabric.roughness = .init(floatLiteral:roughness)
-    fabric.specular = .init(floatLiteral:0.22)
-    guard let weave = texture("TourWeaveNormal.png") else { return fabric }
-    fabric.normal = .init(texture:weave)
-    guard fabric.baseColor.texture != nil, let shader = fabricShader,
-          var woven = try? CustomMaterial(from:fabric,surfaceShader:shader) else { return fabric }
-    woven.custom.value = [tiling,relief,roughness,sara ? 1 : 0]
-    return woven
+  static func apparelMaterial(_ name: String, kit: AthleteKit,
+                              base: PhysicallyBasedMaterial) -> (any Material)? {
+    let visible = switch name {
+    case "Shorts": !kit.skort
+    case "Skort", "Liner": kit.skort
+    case "Tank", "TankBinding": kit.shirt == .sleeveless
+    case "Shirt", "Sleeves", "SidePanel": kit.shirt != .sleeveless
+    case "Collar", "CollarEdge", "Placket", "SleeveEdge": kit.shirt == .polo
+    default: true
+    }
+    guard visible else { return nil }
+    return TourApparel.material(name,kit:kit,base:base)
   }
 
   private static func customTexture(_ asset: CustomFaceAsset) -> MaterialParameters.Texture? {

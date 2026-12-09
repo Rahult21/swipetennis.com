@@ -892,7 +892,7 @@ enum ReplayAngle: String, CaseIterable {
     return felt
   }
 
-  func portraitCamera(azimuth: Float, closeUp: Bool = false) {
+  func portraitCamera(azimuth: Float, closeUp: Bool = false, garmentDetail: Bool = false) {
     // Keep the outdoor plate behind the athlete as the camera orbits.
     if portraitBackdrop == nil {
       if Self.portraitCourtMap == nil, let image = UIImage(named:"PortraitCourt")?.cgImage {
@@ -917,8 +917,9 @@ enum ReplayAngle: String, CaseIterable {
       return
     }
     camera.camera.fieldOfViewInDegrees = 35
-    let target = CourtPoint3D(4.115, 0.965, 24.6)
-    let eye = target + CourtPoint3D(3.38 * sin(azimuth), -0.09, -3.38 * cos(azimuth))
+    let distance: Float = garmentDetail ? 1.82 : 3.38
+    let target = CourtPoint3D(4.115, garmentDetail ? 1.13 : 0.965, 24.6)
+    let eye = target + CourtPoint3D(distance * sin(azimuth), -0.09, -distance * cos(azimuth))
     camera.look(at:target,from:eye,relativeTo:nil)
   }
 

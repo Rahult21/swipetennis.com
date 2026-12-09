@@ -73,13 +73,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue
             }
-            if kit.color != .navy, ["Jersey","Crew","Sleeves","ShoulderPiping","FlankPiping","Hem","Cuffs"].contains(part) {
-              component.materials[slot] = AnatomicalAthlete.material("Shirt",kit:kit)
-              continue
-            }
-            if part == "Jersey" || part == "Sleeves" {
-              // The original sculpt relies on the sleeves for shoulder coverage.
-              component.materials[slot] = AnatomicalAthlete.wovenCourtFabric(base,tiling:7.5,relief:0.52,roughness:0.76)
+            if let apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
+              component.materials[slot] = apparel
               continue
             }
             if kit.skinTone != .honey, ["Head","Neck","Ears","EarInset","Helix","Arms","Palms","Fingers","Thumbs","Legs"].contains(part) {

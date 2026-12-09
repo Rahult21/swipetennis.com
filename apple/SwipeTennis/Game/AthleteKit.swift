@@ -36,9 +36,9 @@ extension SkinTone {
 }
 
 enum LockerAngle: String, CaseIterable {
-  case front = "Front", side = "Side", back = "Back", face = "Face"
+  case front = "Front", detail = "Kit", side = "Side", back = "Back", face = "Face"
   var radians: Float {
-    switch self { case .front, .face: return 0; case .side: return .pi / 2; case .back: return .pi }
+    switch self { case .front, .face: return 0; case .detail: return 0.12; case .side: return .pi / 2; case .back: return .pi }
   }
 }
 
@@ -174,7 +174,7 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let cameraAngle: Float = face ? 0.18 : angle.radians + orbit + Float(drag) * 0.012
-      LockerPortrait(face:face,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
+      LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }
 
@@ -393,6 +393,7 @@ struct LockerRoom: View {
 // should only be notified when a newly selected kit is ready to display.
 private struct LockerPortrait: View {
   let face: Bool
+  let detail: Bool
   let front: Bool
   let cameraAngle: Float
   let kit: AthleteKit
@@ -404,10 +405,10 @@ private struct LockerPortrait: View {
   @State private var inView = true
 
   var body: some View {
-    let moving = !reduceMotion && phase == .active && inView
+    let moving = !detail && !reduceMotion && phase == .active && inView
     TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
       let windTime = moving ? context.date.timeIntervalSince(previewStart) : nil
-      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,frontWarmup:front,previewKit:kit) { image in
+      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,frontWarmup:front,garmentDetail:detail,previewKit:kit) { image in
         if portrait == nil { ready() }
         portrait = image
       }
