@@ -156,6 +156,71 @@ def fit_for(stage):
     return fit
 
 
+def close_remy_arm_seams(stage):
+    """Keep the sleeveless arm joined to Skin through every elbow rotation."""
+    skin, tank = [UsdGeom.Mesh.Get(stage, '/Athlete/'+part) for part in ('Skin','TankSkin')]
+    def keys(mesh):
+        # Recover the original cut by texture coordinate and bone influences.
+        # Nearest-position pairing crosses rows on the back of the biceps.
+        attrs = [np.array(mesh.GetPrim().GetAttribute('primvars:'+name).Get()).reshape(-1,width)
+                 for name,width in [('st',2),('skel:jointIndices',4),('skel:jointWeights',4)]]
+        return list(map(tuple, np.column_stack(attrs)))
+
+    body = np.array(skin.GetPointsAttr().Get())
+    points = np.array(tank.GetPointsAttr().Get())
+    lookup = {key:i for i,key in enumerate(keys(skin))}
+    pairs = [(i,lookup[key]) for i,key in enumerate(keys(tank))
+             if abs(points[i,0]) > .28 and key in lookup]
+    assert len(pairs) == 66
+    upper, lower = np.array(pairs).T
+
+    # Diffuse the seam displacement through adjacent rings, keeping the
+    # tank opening, neck and shoulder fixed. Weld UV splits for this solve.
+    verts, inverse = np.unique(points,axis=0,return_inverse=True)
+    faces = np.array(tank.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+    triangles = inverse[faces]
+    edges = np.concatenate([triangles[:,cols] for cols in ([0,1],[1,2],[2,0])])
+    edges, counts = np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
+    free = (abs(verts[:,0]) > .25) & (verts[:,1] < 1.41)
+    free[edges[counts == 1]] = False
+    free[inverse[upper]] = False
+    delta = np.zeros_like(verts)
+    delta[inverse[upper]] = body[lower]-points[upper]
+    i,j = np.concatenate([edges,edges[:,::-1]]).T
+    i,j = i[free[i]],j[free[i]]
+    degree = np.bincount(i,minlength=len(verts))
+    for _ in range(80):
+        total = np.zeros_like(delta)
+        np.add.at(total,i,delta[j])
+        delta[free] = total[free]/degree[free,None]
+    fitted = points+delta[inverse]
+    fitted[upper] = body[lower]
+
+    def area_normals(p):
+        a,b,c = p[faces].transpose(1,0,2)
+        return np.cross(b-a,c-a)
+
+    before, after = area_normals(points), area_normals(fitted)
+    assert np.all((before*after).sum(axis=1) >= 0), 'Folded arm triangle'
+    normals = np.array(tank.GetNormalsAttr().Get())
+    # Rotate the original smooth normals with the local surface.
+    def smooth(values):
+        sums = np.zeros_like(verts)
+        for col in triangles.T:
+            np.add.at(sums,col,values)
+        return (sums/np.maximum(np.linalg.norm(sums,axis=1,keepdims=True),1e-12))[inverse]
+
+    a,b = smooth(before),smooth(after)
+    axis = np.cross(a,b)
+    turn = np.cross(axis,normals)
+    normals += turn + np.cross(axis,turn)/(1+(a*b).sum(axis=1,keepdims=True))
+    normals[upper] = np.array(skin.GetNormalsAttr().Get())[lower]
+    data = Vt.Vec3fArray.FromNumpy(fitted)
+    tank.GetPointsAttr().Set(data)
+    tank.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
+    tank.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(data))
+
+
 def bake(source, target):
     if source.resolve() == target.resolve():
         raise ValueError("Choose a separate output directory")
@@ -191,6 +256,8 @@ def bake(source, target):
                 mesh.GetPointsAttr().Set(vertices)
                 mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normals))
                 mesh.GetExtentAttr().Set(UsdGeom.PointBased.ComputeExtent(vertices))
+            if name == 'Remy':
+                close_remy_arm_seams(stage)
             # Export a fresh crate so the package carries no superseded arrays.
             fresh = Path(folder)/'fitted.usdc'
             stage.GetRootLayer().Export(str(fresh))

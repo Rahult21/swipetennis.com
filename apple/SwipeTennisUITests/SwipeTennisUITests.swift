@@ -68,6 +68,22 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(lobby.value as? String, previous)
   }
 
+  func testRemySleevelessArmAtCoinToss() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO","-athleteModel","Remy","-kitShirt","Sleeveless",
+                           "-kitColor","Midnight","-kitBottomColor","White"]
+    launchReady(app)
+    startConfiguredMatch(app)
+    let tails = app.buttons["coinTails"]
+    XCTAssertTrue(tails.waitForExistence(timeout:45))
+    waitForHitTarget(tails)
+    let view = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+    view.name = "Remy sleeveless arm at the net"
+    view.lifetime = .keepAlways
+    add(view)
+  }
+
   func testCallCoinAndChooseToServeOnTheMatchCourt() {
     let app = XCUIApplication()
     app.launchArguments = ["-sound","NO"]

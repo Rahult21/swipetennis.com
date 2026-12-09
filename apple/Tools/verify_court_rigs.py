@@ -164,6 +164,30 @@ def verify_raul_socks(points, indices, weights):
         assert np.allclose(weights[cuff,1],1), "Ankle rotation pulls on the cuff"
 
 
+def verify_remy_arm_seams(stage):
+    # Every exposed biceps edge must meet an edge on the lower arm.
+    # Include skinning data so the weld holds after posing, even at UV splits.
+    def arm_edges(part):
+        mesh = UsdGeom.Mesh.Get(stage, '/Athlete/'+part)
+        points = np.array(mesh.GetPointsAttr().Get())
+        binding = UsdSkel.BindingAPI(mesh.GetPrim())
+        indices = np.array(binding.GetJointIndicesPrimvar().Get()).reshape(len(points),-1)
+        weights = np.array(binding.GetJointWeightsPrimvar().Get()).reshape(len(points),-1)
+        faces = np.array(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1,3)
+        edges = np.concatenate([faces[:,cols] for cols in ([0,1],[1,2],[2,0])])
+        x,y,_ = points.T
+        arm = (abs(x) > .31) & (abs(x) < .38) & (y > 1.16) & (y < 1.36)
+        keys = np.column_stack([points,indices,weights.round(5)])
+        from collections import Counter
+        counts = Counter(tuple(sorted((tuple(keys[i]),tuple(keys[j]))))
+                         for i,j in edges[arm[edges].all(axis=1)])
+        return {edge for edge,count in counts.items() if count == 1}
+
+    upper = arm_edges('TankSkin')
+    lower = arm_edges('Skin')
+    assert len(upper) == 68 and upper == lower, (len(upper),len(lower),len(upper-lower))
+
+
 def verify(path):
     with ZipFile(path) as archive:
         assert archive.testzip() is None, path
@@ -171,6 +195,8 @@ def verify(path):
             name = "FaceAtlas.png" if path.stem == "CourtRaul" else "SaraAtlas.png"
             assert [Path(item).name for item in archive.namelist()].count(name) == 1, path
     stage = Usd.Stage.Open(str(path))
+    if path.stem == 'CourtRemy':
+        verify_remy_arm_seams(stage)
     skeleton, = [UsdSkel.Skeleton(p) for p in stage.Traverse() if p.IsA(UsdSkel.Skeleton)]
     joints = list(skeleton.GetJointsAttr().Get())
     assert len(joints) == len(set(joints)), path
