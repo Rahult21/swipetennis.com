@@ -2,6 +2,22 @@ import Foundation
 
 enum MatchFlyover {
   static let duration = 15.0
+  static func showsHeadToHead(at seconds: Double) -> Bool { seconds >= duration - 6 }
+
+  struct Record {
+    let wins, losses: Int
+    let scope: String
+
+    init(wins: Int, matches: Int, scope: String) {
+      self.wins = wins
+      losses = max(0, matches - wins)
+      self.scope = scope
+    }
+
+    static func ranked(_ rating: STRating) -> Self {
+      Self(wins: rating.wins, matches: rating.humanMatches, scope: "Ranked")
+    }
+  }
 
   static let soundtrack = "arenaLaunch"
   static let musicKey = "matchLaunchMusic"

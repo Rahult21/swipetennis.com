@@ -338,6 +338,8 @@ struct CupMatchView: View {
   @EnvironmentObject private var account: CoachAccountStore
   @State private var rankedWins: [Int]?
   private let drawWins: [Int]
+  private let introCup: QuickCup
+  private let introIDs: [String]
   private let opponentID: String?
   @AppStorage("showPointResults") private var showPointResults = true
   @StateObject private var session: CupMatchSession
@@ -366,6 +368,8 @@ struct CupMatchView: View {
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, onCup: @escaping (QuickCup) -> Void,
        onRematch: (() async -> String?)? = nil) {
     let ids = match.playerIDs
+    introCup = cup
+    introIDs = ids
     opponentID = ids.first { $0 != identity.userID && cup.player($0)?.isBot == false }
     drawWins = cup.matches.reduce(into:[0,0]) { wins, past in
       guard past.complete, past.id != match.id, Set(past.playerIDs) == Set(ids),
@@ -478,7 +482,8 @@ struct CupMatchView: View {
           }
         } else if let toss = game.openingToss {
           MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,wins:rankedWins ?? drawWins,
-                         recordTitle:rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",viewer:session.side,announce:session.scene.announceToss) { face in
+                         recordTitle:rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",
+                         introCup: introCup, introIDs: introIDs, viewer:session.side,announce:session.scene.announceToss) { face in
             session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))

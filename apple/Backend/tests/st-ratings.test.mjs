@@ -37,12 +37,12 @@ function fixture() {
 test('new players start at 4t, human results update both and retries are exactly once', async () => {
   const {sql, db, cup, game} = fixture();
   try {
-    assert.deepEqual(await ratingFor(db, 'a'), {points: 4, humanMatches: 0, wins: 0, tentative: true, verifiedOpponents:0, beatHardBot:false});
+    assert.deepEqual(await ratingFor(db, 'a'), {points: 4, humanMatches: 0, wins: 0, tentative: true, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
     const changes = await settleSTMatch(db, cup, game);
     assert.deepEqual(changes.map(c => c.after), [4.07, 3.93]);
     await settleSTMatch(db, cup, game);
-    assert.deepEqual(await ratingFor(db, 'a'), {points: 4.07, humanMatches: 1, wins: 1, tentative: true, verifiedOpponents:0, beatHardBot:false});
-    assert.deepEqual(await ratingFor(db, 'b'), {points: 3.93, humanMatches: 1, wins: 0, tentative: true, verifiedOpponents:0, beatHardBot:false});
+    assert.deepEqual(await ratingFor(db, 'a'), {points: 4.07, humanMatches: 1, wins: 1, tentative: true, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
+    assert.deepEqual(await ratingFor(db, 'b'), {points: 3.93, humanMatches: 1, wins: 0, tentative: true, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
   } finally { sql.close(); }
 });
 test('bots, forfeits, disconnects, unfinished games, old cups and unready humans never change ST', async () => {
@@ -119,7 +119,7 @@ test('existing version-1 receipts retain their changes and labels when retried u
     const changes = await settleSTMatch(db,cup,game);
     assert.deepEqual(changes.map(c=>c.after),[4.4,3.6]);
     assert(changes.every(c=>c.beforeTentative && c.tentative && c.algorithmVersion === 1));
-    assert.deepEqual(await ratingFor(db,'a'),{points:4.4,humanMatches:4,wins:1,tentative:true,verifiedOpponents:1,beatHardBot:false});
+    assert.deepEqual(await ratingFor(db,'a'),{points:4.4,humanMatches:4,wins:1,tentative:true,verifiedOpponents:1,beatHardBot:false,clubTitles:0});
   } finally { sql.close(); }
 });
 test('simultaneous cups use latest ratings without lost updates and old receipt retries cannot rewind them', async () => {
@@ -322,5 +322,16 @@ test('named bots calibrate from the last thirty eligible Cup matches, once per p
     assert(next.rating < tuned.rating);
     assert.deepEqual(next.capabilities,tuned.capabilities);
     assert.equal(sql.prepare("SELECT revision FROM bot_profiles WHERE level='hard' AND style='volley'").get().revision,1);
+  } finally { sql.close(); }
+});
+
+test('club titles count only the player’s club tournaments, excluding open cups', async () => {
+  const {sql, db} = fixture();
+  try {
+    sql.exec(`INSERT INTO clubs VALUES('club','A','','','','public','a',0,'a');
+      INSERT INTO club_draws VALUES('CLUB1234','club','a',NULL,'tournament','Final','complete',0,1);
+      INSERT INTO tour_trophies VALUES('CLUB1234','a','Final','Open',4,1),('OPEN1234','a','Other','Open',4,1);`);
+    assert.equal((await ratingFor(db,'a')).clubTitles,1);
+    assert.equal((await ratingFor(db,'b')).clubTitles,0);
   } finally { sql.close(); }
 });

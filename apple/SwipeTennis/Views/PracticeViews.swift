@@ -931,6 +931,8 @@ struct MatchTossPanel: View {
   @ObservedObject var intro: EntranceClock
   let wins: [Int]
   var recordTitle = "HEAD TO HEAD"
+  var introCup: QuickCup? = nil
+  var introIDs: [String] = []
   /// A nil viewer shares the device with both players.
   let viewer: Int?
   let announce: (CoinFace?) -> Void
@@ -943,7 +945,7 @@ struct MatchTossPanel: View {
 
   var body: some View {
     if intro.pending(game) {
-      MatchIntroduction(game:game,clock:intro,wins:wins,recordTitle:recordTitle)
+      MatchIntroduction(game:game,clock:intro,wins:wins,recordTitle:recordTitle, cup:introCup, ids:introIDs)
         .id(game.coach.sessionID)
     } else {
       tossContent

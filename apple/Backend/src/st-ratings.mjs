@@ -7,13 +7,15 @@ export const ratingAlgorithm = 'weighted-score-share-v3';
 export function publicRating(row) {
   const humanMatches = row?.human_matches ?? 0, verifiedOpponents = row?.verified_opponents ?? 0;
   return {points: row?.display_points ?? row?.points ?? 4, humanMatches,
-    wins: row?.wins ?? 0, tentative: humanMatches < tentativeMatches || verifiedOpponents < minimumOpponents,
+    wins: row?.wins ?? 0, clubTitles: row?.club_titles ?? 0, tentative: humanMatches < tentativeMatches || verifiedOpponents < minimumOpponents,
     verifiedOpponents, beatHardBot: !!row?.beat_hard_bot};
 }
 export async function ratingFor(db, userID) {
   await db.prepare('INSERT OR IGNORE INTO st_ratings(user_id) SELECT id FROM users WHERE id=?').bind(userID).run();
   return publicRating(await db.prepare(`SELECT r.*, ${shown('r.points','r.practice_offset')} AS display_points,
     ${opponents('r.user_id')} AS verified_opponents,
+    (SELECT COUNT(*) FROM tour_trophies t JOIN club_draws d ON d.code=t.code
+      WHERE t.owner=r.user_id AND d.kind='tournament') AS club_titles,
     EXISTS(SELECT 1 FROM st_bot_results WHERE user_id=r.user_id AND level='hard' AND score_human>score_bot AND applied=1) AS beat_hard_bot FROM st_ratings r WHERE r.user_id=?`).bind(userID).first());
 }
 export function eligibleSTMatch(cup, game) {

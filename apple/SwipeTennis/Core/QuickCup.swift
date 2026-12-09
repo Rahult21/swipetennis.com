@@ -6,6 +6,7 @@ struct STRating: Codable, Equatable {
   var points: Double = 4
   var humanMatches: Int = 0
   var wins: Int = 0
+  var clubTitles: Int?
   var verifiedOpponents: Int?
   var beatHardBot: Bool?
   var tentative: Bool {

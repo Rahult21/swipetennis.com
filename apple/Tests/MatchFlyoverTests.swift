@@ -4,6 +4,16 @@ import simd
 @testable import TennisCore
 
 final class MatchFlyoverTests: XCTestCase {
+  func testIntroTimingAndIndividualRecord() {
+    XCTAssertFalse(MatchFlyover.showsHeadToHead(at: 0))
+    XCTAssertFalse(MatchFlyover.showsHeadToHead(at: 8.99))
+    XCTAssertTrue(MatchFlyover.showsHeadToHead(at: 9))
+    XCTAssertTrue(MatchFlyover.showsHeadToHead(at: 14.99))
+    let row = MatchFlyover.Record.ranked(STRating(humanMatches: 13, wins: 8))
+    XCTAssertEqual(row.wins, 8)
+    XCTAssertEqual(row.losses, 5)
+  }
+
   func testGroundsAndCamera() {
     XCTAssertEqual(MatchFlyover.courts.count,20)
     for a in MatchFlyover.courts {

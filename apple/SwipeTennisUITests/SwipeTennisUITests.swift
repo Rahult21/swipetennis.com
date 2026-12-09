@@ -55,6 +55,19 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testMatchMusicSwitchIsIndependent() {
+    let app = XCUIApplication()
+    launchReady(app)
+    let audio = app.buttons["lobbyAudio"]
+    waitForHitTarget(audio)
+    audio.tap()
+    let lobby = app.switches["lobbyBeat"].firstMatch
+    XCTAssertTrue(lobby.waitForExistence(timeout: 8))
+    let previous = lobby.value as? String
+    checkSwitch(app.switches["matchLaunchMusic"].firstMatch)
+    XCTAssertEqual(lobby.value as? String, previous)
+  }
+
   func testCallCoinAndChooseToServeOnTheMatchCourt() {
     let app = XCUIApplication()
     app.launchArguments = ["-sound","NO"]
@@ -63,9 +76,15 @@ final class SwipeTennisUITests: XCTestCase {
     startConfiguredMatch(app)
     let tails = app.buttons["coinTails"]
     let matchup = app.descendants(matching:.any)["introWins"].firstMatch
-    XCTAssertTrue(matchup.waitForExistence(timeout:12))
+    let stats = app.descendants(matching:.any)["introStats"].firstMatch
+    XCTAssertTrue(stats.waitForExistence(timeout:12))
+    XCTAssertFalse(matchup.exists)
     XCTAssertFalse(tails.exists)
     for scene in ["Tournament grounds","Stadium approach","Centre court"] {
+      if scene == "Centre court" {
+        XCTAssertTrue(matchup.waitForExistence(timeout:4))
+        XCTAssertFalse(stats.exists)
+      }
       let aerial = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
       aerial.name = scene; aerial.lifetime = .keepAlways; add(aerial)
       if scene != "Centre court" { Thread.sleep(forTimeInterval:4.5) }
