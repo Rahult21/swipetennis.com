@@ -6,7 +6,7 @@ The two original young-adult athletes use separate face and body recipes. The wo
 
 Sara uses an original sculpt and texture atlas inspired by the SwipeTennis app icon. Her court model uses the women’s skeleton, grip, wristbands and skort liner. She plays in a white polo and pleated skort with a selectable racquet.
 
-The roster groom follows each fitted scalp. Tapered strands, curls and flyaways bend with the crown and ponytail joints. Asha has a long tied style, Mara a shorter curled ponytail, and the Icon player a swept-back ponytail. The men wear individual short cuts ranging from Luca’s buzz to Finn’s copper curls.
+The roster groom follows each fitted scalp. Tapered strands, curls and flyaways bend with the crown and ponytail joints. Asha has a long tied style, Mara a shorter curled ponytail, and Ria a swept-back ponytail. The men wear individual short cuts ranging from Luca’s buzz to Finn’s copper curls.
 
 The playable heads use the fitted skin UVs and original generated complexion studies in `Tools/References/AthleteComplexions.jpg`. The bake transfers local pigment and pore contrast while preserving each player’s skin tone. The defocused outdoor court in the locker portrait is an original generated background.
 
@@ -20,7 +20,7 @@ The tour avatars have original names and body meshes. Heights are game design va
 | --- | ---: | --- |
 | Asha | 169 | Compact frame, narrow shoulders and tied hair |
 | Mara | 176 | Strong shoulders and thighs, compact curly ponytail |
-| Icon player | 175 | Long legs, tapered face and a dark swept ponytail |
+| Ria | 175 | Long legs, tapered face and a dark swept ponytail |
 | Etta | 171 | Light shoulders, long legs and a short curly ponytail |
 | Zuri | 183 | Long limbs and a trailing braided ponytail |
 | Lina | 177 | Strong rib cage and a compact tied silhouette |

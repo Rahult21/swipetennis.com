@@ -255,6 +255,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     switch self {
     case .midnightBlue: "Paes"
     case .woman: "Asha"
+    case .iconPlayer: "Ria"
     case .man: "Theo"
     default: rawValue
     }
