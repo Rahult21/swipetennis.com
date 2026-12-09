@@ -52,6 +52,7 @@ struct SavedPracticeMatch: Codable, Identifiable {
                                     surface: preferences.surface, allCourtTraining: false, scoring: .tiebreak,
                                     playerName: name, opponentName: opponent?.displayName ?? "")
     settings.opponentSpecialty = opponent?.playStyle
+    settings.avatarBot = opponent
     profile?.apply(to: &settings)
     settings.venue = preferences.matchVenue
     var engine = PracticeEngine(settings: settings)

@@ -6,6 +6,7 @@ import {validCode, matchSocket} from './cup-rules.mjs';
 import {botProfiles} from './bot-profiles.mjs';
 import {avatarBotProfiles} from './avatar-bots.mjs';
 import {ratingFor, tentativeMatches, minimumOpponents, ratingAlgorithm} from './st-ratings.mjs';
+import {opponents, shown, tentativeSQL} from './st-rating-policy.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
 async function body(request) {
@@ -236,6 +237,51 @@ export default {
         }
         if (statements.length) await env.DB.batch(statements);
         return json({accepted: points.map(p => p.id)});
+      }
+      if (path === '/stats' && request.method === 'GET') {
+        const scope = url.searchParams.get('scope') ?? 'world';
+        const metric = url.searchParams.get('metric') ?? 'rating';
+        if (!['world','city','club'].includes(scope) || !['rating','cp','wins'].includes(metric)) {
+          throw fail(400, 'Unknown standings filter');
+        }
+        const account = scope !== 'world' || request.headers.has('Authorization') ? await user(request, env) : null;
+        const bindings = [account?.id ?? ''];
+        let filter = '';
+        if (scope === 'city') {
+          if (!account.city) throw fail(422, 'Add your city in Player Profile to see local standings.');
+          filter = 'WHERE lower(p.city)=lower(?) AND lower(p.state)=lower(?) AND lower(p.country)=lower(?)';
+          bindings.push(account.city, account.state, account.country);
+        } else if (scope === 'club') {
+          const club = url.searchParams.get('club') ?? '';
+          const membership = await env.DB.prepare('SELECT 1 FROM club_members WHERE club_id=? AND user_id=?')
+            .bind(club, account.id).first();
+          if (!membership) throw fail(404, 'Club membership required.');
+          filter = 'WHERE EXISTS (SELECT 1 FROM club_members m WHERE m.club_id=? AND m.user_id=u.id)';
+          bindings.push(club);
+        }
+        const stat = metric === 'cp'
+          ? 'SELECT c.user_id,SUM(c.cp) AS score FROM coach_points c JOIN eligible e ON e.id=c.user_id GROUP BY c.user_id'
+          : `SELECT r.user_id,${metric === 'rating' ? shown('r.points','r.practice_offset') : 'r.wins'} AS score,
+             r.human_matches AS matches,r.wins,
+             ${metric === 'rating' ? tentativeSQL('r.human_matches', opponents('r.user_id')) : 'NULL'} AS tentative
+             FROM st_ratings r JOIN eligible e ON e.id=r.user_id WHERE r.human_matches>0`;
+        const {results} = await env.DB.prepare(`
+          WITH viewer(id) AS (VALUES (?)), eligible AS (
+            SELECT u.id,COALESCE(p.display_name,'Player') AS name
+            FROM users u LEFT JOIN player_profiles p ON p.user_id=u.id ${filter}
+          ), standings AS (
+            SELECT e.id,e.name,s.score,RANK() OVER (ORDER BY s.score DESC) AS rank,
+              ROW_NUMBER() OVER (ORDER BY s.score DESC,e.id) AS position
+              ${metric === 'cp' ? '' : ',s.matches,s.wins,s.tentative'}
+            FROM (${stat}) s JOIN eligible e ON e.id=s.user_id
+          )
+          SELECT standings.*,standings.id=viewer.id AS own
+          FROM standings CROSS JOIN viewer
+          WHERE position<=10 OR standings.id=viewer.id ORDER BY position`).bind(...bindings).all();
+        const entries = results.map(({own,tentative,...entry}) => ({
+          ...entry, own:!!own, ...(tentative == null ? {} : {tentative:!!tentative})
+        }));
+        return json({entries:entries.slice(0,10), player:entries.find(entry => entry.own) ?? null});
       }
       if (path === '/leaderboard' && request.method === 'GET') {
         const metric = url.searchParams.get('metric') ?? 'point';

@@ -207,7 +207,8 @@ extension PracticeEngine {
     guard let incoming = flight, incoming.hitter == 0, incoming.fault == nil,
       incoming.kind != .drop, playerIsApproaching else { return false }
     guard incoming.approachReply == nil else { return true }
-    let reply = settings.difficulty.approachReply(errorScale: settings.botErrorScale, random: random)
+    let selection = settings.difficulty.approachReply(errorScale: settings.botErrorScale, random: random)
+    let reply = settings.avatarBot != nil && selection == .miss ? .volley : selection
     flight!.approachReply = reply
     flight!.opponentReplyPrepared = true
     flight!.opponentError = nil

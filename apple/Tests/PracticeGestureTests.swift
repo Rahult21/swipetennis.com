@@ -49,7 +49,7 @@ final class PracticeGestureTests: XCTestCase {
       game.players[1-side].pos = spot(0,4)
       game.updateFootwork(1/120)
       XCTAssertEqual(game.players[side].destination,white)
-      XCTAssertNotEqual(game.recoveryGuide(side),white)
+      XCTAssertEqual(game.recoveryGuide(side),white)
       let away = spot(0,18)
       let swipe = try gesture(in:game,feet,away,drag:true)
       swipe.apply(to:&game,side:side)

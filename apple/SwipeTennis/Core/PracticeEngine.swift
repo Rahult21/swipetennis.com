@@ -124,6 +124,9 @@ struct PracticeSettings: Codable {
   var isCareer: Bool { clubEncounter != nil || slamRound != nil }
   var pressureDay: Int?
   var botSpeed: Double {
+    if avatarBot != nil {
+      return difficulty == .easy ? 1.01 : difficulty == .medium ? 1.10 : 1.18
+    }
     if botCapabilities != nil { return difficulty.speed }
     return botST.map { 0.85 + clamp($0,1,10)*0.026 } ?? difficulty.speed
   }
@@ -138,6 +141,10 @@ struct PracticeSettings: Codable {
   var botPaceScale: Double { clamp(botCapabilities?.pace ?? 1, 0.85, 1.15) }
   var botPace: Double { style.pace * botSpeed * botPaceScale }
   var botReaction: Double {
+    if avatarBot != nil {
+      let base = difficulty == .easy ? 0.29 : difficulty == .medium ? 0.20 : 0.14
+      return clamp(base * (botCapabilities?.reaction ?? 1), 0.10, 0.35)
+    }
     if let capabilities = botCapabilities {
       return clamp(difficulty.reaction * clamp(capabilities.reaction, 0.75, 1.25), 0.14, 0.65)
     }
@@ -161,23 +168,21 @@ struct PracticeSettings: Codable {
   }
   func botNetMissChance(specialistAtNet: Bool) -> Double {
     let base = specialistAtNet ? difficulty.serveAndVolleyNetMissChance : NetExchange.missChance
-    guard avatarBot != nil else { return clamp(base * botErrorScale, 0, 1) }
-    let cap: Double
-    switch difficulty {
-    case .easy: cap = specialistAtNet ? 0.18 : base
-    case .medium: cap = specialistAtNet ? 0.14 : base
-    case .tough: cap = specialistAtNet ? 0.055 : 0.095
-    }
-    return clamp(min(base, cap) * botErrorScale, 0, 1)
+    return clamp(base * botErrorScale, 0, 1)
   }
 
   var botErrorInterval: ClosedRange<Int> {
     guard avatarBot != nil else { return difficulty.errorInterval }
     switch difficulty {
-    case .easy: return 4...8
-    case .medium: return 8...12
-    case .tough: return 14...18
+    case .easy: return 8...9
+    case .medium: return 11...15
+    case .tough: return 16...22
     }
+  }
+  func avatarDriveTime(_ contact: RallyContact) -> Double {
+    let baseline: Double = difficulty == .easy ? 1.4 : difficulty == .medium ? 1.3 : 1.2
+    let timing = difficulty == .easy ? 0 : contact == .planted ? 0 : contact == .neutral ? 0.05 : 0.17
+    return baseline + timing - 0.18 * (botPaceScale - 1)
   }
   var botDropReturnGroup: Int? {
     guard avatarBot != nil else { return nil }
@@ -192,12 +197,9 @@ struct PracticeSettings: Codable {
     return weakness * (pressured ? 1 : 0.35)
   }
 
-  func placementChance(_ baseline: Double, bot: Bool, extraError: Double = 0) -> Double {
-    guard bot, slamRound != nil || avatarBot != nil else { return baseline }
-    // Higher-level opponents redirect more balls into tighter targets.
-    // Scale their normal placement error too, preserving the relative
-    // risk of the line, angle and crosscourt choices from CourtTactics.
-    return clamp(1 - ((1-baseline) + extraError)*botErrorScale*botErrorScale,0,1)
+  func placementChance(_ baseline: Double, bot: Bool) -> Double {
+    guard bot, slamRound != nil else { return baseline }
+    return clamp(1 - (1-baseline)*botErrorScale*botErrorScale,0,1)
   }
   var difficulty: Difficulty = .easy
   var style: BotStyle = .baseline
@@ -273,6 +275,7 @@ struct CourtPlayer: Codable {
   var swipeDepth: Double?
   var receiveFlight: Int?
   var recoveryFlight: Int?
+  var recoveryMark: Vec?
   var positioningAssistFlight: Int?
   var diveDecision: Int?
 }
@@ -545,20 +548,39 @@ struct PracticeEngine: Codable {
     Vec(x: landing.x, y: landing.y + (receiver == 0 ? bounceSpacing : -bounceSpacing))
   }
 
-  static func recovery(_ side: Int, _ opponent: Vec) -> Vec {
+  private static func coverAcross(from x: Double) -> Double {
     let center = width / 2
+    return center + clamp(center - x, -recoveryOffsetLimit, recoveryOffsetLimit)
+  }
+
+  static func recovery(_ side: Int, _ opponent: Vec) -> Vec {
     let baseline = side == 0 ? length : 0
     let end = side == 0 ? 1.0 : -1.0
-    let x = center + clamp(center - opponent.x, -recoveryOffsetLimit, recoveryOffsetLimit)
-    let distance = length + 6 * 0.3048
-    let lateral = min(distance, abs(x - opponent.x))
-    let depth = opponent.y + end * sqrt(distance * distance - lateral * lateral)
-    return Vec(x: x, y: clamp(depth, baseline - recoveryOffsetLimit, baseline + recoveryOffsetLimit))
+    let x = coverAcross(from:opponent.x)
+    let distance = length + 4 * 0.3048
+    let lateral = abs(x - opponent.x)
+    let separation = sqrt(max(0, distance * distance - lateral * lateral))
+    let opponentDepth = side == 0 ? opponent.y : length - opponent.y
+    let fromBaseline = opponentDepth + separation - length
+    // Keep the ring on the requested side of the baseline when the depth
+    // constraint and the desired separation cannot both be met.
+    let offset = opponentDepth < 0
+      ? clamp(fromBaseline, ServeGeometry.serviceLine - net, -0.08)
+      : max(0.08, fromBaseline)
+    return own(side, Vec(x: x, y: baseline + end * offset))
   }
 
   func recoveryTarget(_ side: Int) -> Vec {
     let opponent = players[1-side]
-    return Self.recovery(side, opponent.lastHittingPosition ?? opponent.pos)
+    var position = opponent.lastHittingPosition ?? opponent.pos
+    if let shot = flight, shot.hitter == side, shot.fault == nil {
+      // This is where the opponent can meet the ball currently in flight.
+      // The previous contact may be on the other side after a redirection.
+      if (position.x - Self.width / 2) * (shot.landing.x - Self.width / 2) <= 0 {
+        position.x = shot.landing.x
+      }
+    }
+    return Self.recovery(side, position)
   }
 
   private static let lobTargets = [
@@ -638,6 +660,7 @@ struct PracticeEngine: Codable {
   mutating func resetPosition(_ side: Int, to point: Vec, pace: Double = 1) {
     guard canReset(side) else { return }
     let target = Self.own(side,point)
+    let white = recoveryGuide(side)
     if side == 0, demo?.stage == .rallyRecovery, players[side].recoveryFlight != contactSerial {
       let white = recoveryTarget(side)
       demo?.recoveryTarget = white
@@ -652,6 +675,7 @@ struct PracticeEngine: Codable {
     }
     players[side].receiveFlight = nil
     players[side].recoveryFlight = contactSerial
+    players[side].recoveryMark = target == white ? target : nil
     players[side].runPace = pace == MovementGuide.automaticPace ? pace : clamp(pace,0.75,1.25)
     players[side].destination = target
     if flight?.bounceDestinations != nil { flight?.bounceDestinations?[side] = target }
@@ -676,6 +700,7 @@ struct PracticeEngine: Codable {
     approachAvailable[side] = false
     players[side].receiveFlight = nil
     players[side].recoveryFlight = contactSerial
+    players[side].recoveryMark = nil
     players[side].destination = recoveryTarget(side)
   }
   mutating func move(_ side: Int, to point: Vec) {
@@ -721,6 +746,7 @@ struct PracticeEngine: Codable {
       players[i].netEffort = nil
       players[i].receiveFlight = nil
       players[i].recoveryFlight = nil
+      players[i].recoveryMark = nil
       players[i].positioningAssistFlight = nil
       players[i].runPace = nil
       players[i].swingStrength = nil
@@ -781,7 +807,8 @@ struct PracticeEngine: Codable {
     let receiver = 1 - side
     let recovery = players[receiver]
     let resetAtWhite = recovery.recoveryFlight == contactSerial && recoveryGuide(receiver).map {
-      recovery.destination.distance(to:$0) <= Self.contactRadius && recovery.pos.distance(to:$0) <= Self.contactRadius
+      recovery.pos.distance(to:$0) <= Self.contactRadius
+        && recovery.destination.distance(to:$0) <= 0.01
     } == true
     let from = players[side].pos
     if fault == nil { players[side].lastHittingPosition = from }
@@ -875,7 +902,8 @@ struct PracticeEngine: Codable {
       stroke: serve ? .serve : stroke == .groundstroke ? kind.strokeStyle : stroke,
       receiverResetAtWhite: resetAtWhite ? true : nil, trainingApproach: trainingApproach,
       trainingReply: trainingReply, rallyReturns: returns, returnedShortBall: returnedShort)
-    if settings.rallyRatings != nil && !serve && demo == nil && queuedPower == nil && !trainingApproach && !trainingReply,
+    if (settings.rallyRatings != nil || bot && settings.avatarBot != nil)
+      && !serve && demo == nil && queuedPower == nil && !trainingApproach && !trainingReply,
        stroke == .groundstroke || stroke == .slice, kind != .lob && kind != .drop {
       flight?.rallyReboundSurface = settings.surface
     }
@@ -908,10 +936,13 @@ struct PracticeEngine: Codable {
       } else {
         approach = settings.style == .volley || (settings.style == .allcourt && from.y > 3)
       }
-      let white = recoveryTarget(1)
+      let opponent = players[0].lastHittingPosition ?? players[0].pos
+      let x = Self.coverAcross(from:opponent.x)
       // A baseline bot holds its court after sending the opponent forward.
       // Otherwise it backpedals away from the overhead on the next reply.
-      let hold = Vec(x: white.x, y: settings.style == .retriever ? -1.7 : max(0,white.y))
+      let spacing = Self.length + 6 * 0.3048
+      let offset = sqrt(max(0, spacing * spacing - pow(x - opponent.x, 2)))
+      let hold = Vec(x: x, y: settings.style == .retriever ? -1.7 : clamp(opponent.y - offset,0,Self.recoveryOffsetLimit))
       players[1].destination = approach ? Vec(x: clamp(aim.x, 2, 6.23), y: settings.opponentSpecialty == nil ? 8 : Self.net - 2.4) : hold
     }
     let chasesOut = flight?.isOutFlight == true
@@ -1169,9 +1200,10 @@ struct PracticeEngine: Codable {
 
     let bounceTime = incoming.time(at:0.8)
     let incomingPace = incoming.launchPosition.distance(to:incoming.landing)/max(0.01,bounceTime)
+    let recoveredCross = incoming.receiverResetAtWhite == true && incoming.kind == .cross
     guard incoming.stroke != .volley, incoming.stroke != .overhead, !attacking[incoming.hitter],
-          incoming.elapsed + arrival >= 0.90, incomingPace <= 19.5 else { return .backhand }
-    let outsideRoom = incoming.receiverResetAtWhite == true ? 0.195 : 0.08
+          incoming.elapsed + arrival >= 0.90, incomingPace <= (recoveredCross ? 24 : 19.5) else { return .backhand }
+    let outsideRoom = incoming.receiverResetAtWhite == true ? 0.16 : 0.08
     return reach >= outsideRoom ? .forehand : .backhand
   }
 
@@ -1337,7 +1369,7 @@ struct PracticeEngine: Codable {
         ? 1 : CourtTactics.landingChance(kind: kind, redirects: redirect),
       swipeTiming: timing, netAttack: netAttack ? true : nil)
     if !bot { players[side].lastReturn = decision }
-    let placementChance = settings.placementChance(decision.accuracy, bot: bot, extraError: controlledFeed ? 0 : backhandError)
+    let placementChance = settings.placementChance(decision.accuracy, bot: bot)
     let forcedMiss = bot && f.opponentError != nil && queuedPower != .overhead
     let missedContact = !jumpLob && contactChance < 1 && random() >= contactChance
     if !jumpLob && swipeLanding != nil && missedContact {
@@ -1351,6 +1383,10 @@ struct PracticeEngine: Codable {
     let miss: Bool
     if defense {
       miss = false
+    } else if bot && settings.avatarBot != nil {
+      // Use one error schedule for named opponents so placement and
+      // net attack rolls cannot stack extra unforced errors.
+      miss = !jumpLob && forcedMiss
     } else if netAttack {
       let specialistAtNet = specialty == .serveAndVolley && p.pos.y >= ServeGeometry.serviceLine
       let chance = bot ? settings.botNetMissChance(specialistAtNet: specialistAtNet) : NetExchange.missChance
@@ -1387,6 +1423,7 @@ struct PracticeEngine: Codable {
     if miss {
       if bot, let planned = f.opponentError { fault = planned.rawValue }
       else { fault = ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] }
+      if bot && settings.avatarBot != nil && f.serve { opponentErrors.recordServeReturnMiss() }
     }
     var exchange = f.netExchange
     if !settings.local && !bot && netAttack && !miss {
@@ -1434,7 +1471,7 @@ struct PracticeEngine: Codable {
     if p.tappedLanding != nil { flight?.tappedShot = true }
     if var outgoing = flight, outgoing.stroke == .groundstroke {
       outgoing.rallyDriveStance = driveStance
-      if driveStance == .forehand, !f.serve, kind == .cross || kind == .angle, p.tappedLanding == nil,
+      if driveStance == .forehand, !f.serve, kind == .cross || kind == .angle, p.tappedLanding == nil, !miss,
          quality != .stretched, quality != .diving,
          isInsideOutForehand(side:side,player:p.pos,contact:outgoing.launchPosition,aim:aim) {
         outgoing.insideOutForehand = true
@@ -1504,7 +1541,9 @@ struct PracticeEngine: Codable {
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
       let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
       let speed = calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
-      let scale = queuedPower == nil && !smash ? settings.rallySpeedScale(for: side) : 1
+      let earnedInsideOut = flight?.insideOutForehand == true && f.receiverResetAtWhite == true && f.kind == .cross
+      let insideOutBoost = earnedInsideOut ? 1.2 : 1
+      let scale = (queuedPower == nil && !smash ? settings.rallySpeedScale(for: side) : 1) * insideOutBoost
       if var drive = flight, drive.stroke == .groundstroke, [.cross,.line,.angle].contains(kind),
          !bot, !controlledFeed, queuedPower == nil, !drive.trainingApproach, !drive.trainingReply,
          drive.fault == nil, p.swingStrength != nil {
@@ -1512,9 +1551,18 @@ struct PracticeEngine: Codable {
         let height = 1.04 + (onTime ? 0.09 : 0) - (timing == .slightlyLate ? 0.11 : 0)
           - (quality == .stretched ? 0.08 : 0) - 0.06*firm
         if drive.shapeDrive(overNetAt:height,speed:speed,scale:scale) {
+          drive.insideOutForehand = nil
           feedback = Coaching(title:"Caught the net tape.", reason:drive.explanation,
             tip:"Aim crosscourt for more net clearance, or take the line with cleaner contact.")
         }
+        flight = drive
+      } else if var drive = flight, bot, settings.avatarBot != nil, !volley, !smash,
+                drive.stroke == .groundstroke, drive.fault == nil, queuedPower == nil,
+                !drive.trainingReply, drive.launchPosition.distance(to:drive.landing) >= 17 {
+        drive.setRallySpeed(mph:speed, scale:scale)
+        let arrival = BallContactWindow.groundstroke(flight:drive, player:drive.contact)?.entry ?? 1
+        let target = settings.avatarDriveTime(quality) / settings.surface.pace
+        drive.setRallySpeed(mph:speed, scale:scale * clamp(drive.time(at:arrival)/target, 0.70, 1.50))
         flight = drive
       } else { flight?.setRallySpeed(mph:speed,scale:scale) }
     }
@@ -1710,7 +1758,8 @@ struct PracticeEngine: Codable {
       if swingReady { attemptRunningDive(receiver, incoming: current) }
     }
     if current.power == nil && !settings.local && receiver == 1 &&
-      (current.defendedAttack || interactiveRally || (current.bounceDestinations == nil && time >= reactAt)) {
+      (current.defendedAttack || (interactiveRally && settings.avatarBot == nil)
+        || ((interactiveRally || current.bounceDestinations == nil) && time >= reactAt)) {
       if botChasesOut, time >= reactAt {
         players[1].recoveryFlight = nil
         players[1].destination = contactWindow(1) == nil ? Self.own(1, current.contact) : players[1].pos

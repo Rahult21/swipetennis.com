@@ -30,11 +30,8 @@ final class PracticeDifficultyTests: XCTestCase {
     XCTAssertGreaterThan(emil.opponentRunSpeed(), paes.opponentRunSpeed())
     XCTAssertLessThan(raul.botReaction, emil.botReaction)
     XCTAssertLessThan(emil.botReaction, paes.botReaction)
-    let hardForehand = raul.placementChance(0.8, bot: true)
-    let hardBackhand = raul.placementChance(0.8, bot: true, extraError: raul.backhandError(pressured: true))
-    XCTAssertGreaterThan(hardForehand, hardBackhand)
-    XCTAssertGreaterThan(hardBackhand, emil.placementChance(0.8, bot: true))
-    XCTAssertGreaterThan(emil.placementChance(0.8, bot: true), paes.placementChance(0.8, bot: true))
+    XCTAssertLessThan(raul.backhandError(pressured: true), emil.backhandError(pressured: true))
+    XCTAssertLessThan(emil.backhandError(pressured: true), paes.backhandError(pressured: true))
     XCTAssertGreaterThan(raul.botErrorInterval.lowerBound, emil.botErrorInterval.upperBound)
     XCTAssertGreaterThan(raul.botDropReturnGroup ?? 0, emil.botDropReturnGroup ?? 0)
     let asha = try settings(for: .woman)
@@ -44,8 +41,6 @@ final class PracticeDifficultyTests: XCTestCase {
     XCTAssertEqual(etta.opponentSpecialty, .serveAndVolley)
     XCTAssertLessThan(etta.botReaction, asha.botReaction)
     XCTAssertLessThan(etta.botErrorScale, asha.botErrorScale)
-    let lina = try settings(for: .lina)
-    XCTAssertLessThan(etta.botNetMissChance(specialistAtNet: true), lina.botNetMissChance(specialistAtNet: false))
   }
 
   private func incomingBall(
@@ -64,17 +59,21 @@ final class PracticeDifficultyTests: XCTestCase {
       duration: 2, hitter: 1 - receiver, fault: nil, explanation: "", loft: 1)
   }
 
-  func testRecoveryStaysWithinThreeFeetOfBaselineAndCenter() {
+  func testRecoveryMirrorsTheOpponentAndKeepsBaselineSeparation() {
     let center = PracticeEngine.width / 2
     for side in 0...1 {
       for x in [-0.5, 0, 2, center, 6, PracticeEngine.width, 9] {
-        let opponent = Vec(x: x, y: side == 0 ? 1 : 23)
-        let destination = PracticeEngine.recovery(side, opponent)
-        XCTAssertEqual(destination.y, side == 0 ? PracticeEngine.length + 0.9144 : -0.9144, accuracy: 0.000001)
-        XCTAssertLessThanOrEqual(abs(destination.x-center), 0.9144 + 0.000001)
-        if x < center { XCTAssertGreaterThan(destination.x, center) }
-        if x > center { XCTAssertLessThan(destination.x, center) }
-        if x == center { XCTAssertEqual(destination.x, center) }
+        for depth in [-2.5, 0.0, 1.0] {
+          let opponent = Vec(x: x, y: side == 0 ? depth : PracticeEngine.length-depth)
+          let destination = PracticeEngine.recovery(side, opponent)
+          let outside = side == 0 ? destination.y > PracticeEngine.length : destination.y < 0
+          XCTAssertEqual(outside, depth >= 0)
+          XCTAssertLessThanOrEqual(abs(destination.x-center), 0.9144 + 0.000001)
+          XCTAssertEqual(destination.distance(to:opponent), PracticeEngine.length + 4*0.3048, accuracy:0.000001)
+          if x < center { XCTAssertGreaterThan(destination.x, center) }
+          if x > center { XCTAssertLessThan(destination.x, center) }
+          if x == center { XCTAssertEqual(destination.x, center) }
+        }
       }
       let nearby = PracticeEngine.recovery(side, Vec(x: center + 0.3, y: 12))
       XCTAssertEqual(nearby.x, center - 0.3, accuracy: 0.000001)
@@ -92,7 +91,7 @@ final class PracticeDifficultyTests: XCTestCase {
       engine.players[0].destination.x, PracticeEngine.width / 2 - 0.9144, accuracy: 0.000001)
   }
 
-  func testWhiteTracksOpponentWhileTheChosenResetStaysFixed() throws {
+  func testWhiteTracksOpponentUntilThePlayerCommitsToRecovery() throws {
     for side in 0...1 {
       var game = PracticeEngine(settings: .init(local: true))
       game.phase = .live
@@ -102,15 +101,12 @@ final class PracticeDifficultyTests: XCTestCase {
       }
       game.players[1-side].pos = atDepth(0)
       game.launch(side, aim: atDepth(2), kind: .cross)
-      game.recover(side)
-      let chosen = try XCTUnwrap(game.recoveryGuide(side))
       for depth in [-3.5, -0.75, 0, 0.5, 2.77] {
         game.players[1-side].pos = atDepth(depth)
         game.players[1-side].destination = atDepth(depth)
         game.updateFootwork(1/120)
         let white = try XCTUnwrap(game.recoveryGuide(side))
-        XCTAssertEqual(chosen, game.players[side].destination)
-        let expectedDepth = PracticeEngine.length + min(0.9144, max(-0.9144, depth + 6 * 0.3048))
+        let expectedDepth = PracticeEngine.length + (depth < 0 ? min(-0.08, depth + 4*0.3048) : depth + 4*0.3048)
         XCTAssertEqual(white.y, atDepth(expectedDepth).y, accuracy: 0.000001)
         if side == 0 {
           game.updateCoachRecovery()
@@ -123,21 +119,20 @@ final class PracticeDifficultyTests: XCTestCase {
       XCTAssertEqual(game.players[side].destination, manual)
 
       game.recover(side)
-      // An opponent approaching the net cannot push the marker farther back.
+      let fixedDestination = game.players[side].destination
       for depth in [2.77, 4, 10, PracticeEngine.net, 2] {
         let opponent = atDepth(depth)
         game.players[1-side].pos = opponent
         game.players[1-side].destination = opponent
         game.updateFootwork(1/120)
         let white = try XCTUnwrap(game.recoveryGuide(side))
-        let expected = atDepth(PracticeEngine.length + 0.9144)
-        XCTAssertEqual(white.y, expected.y, accuracy: 0.000001)
-        XCTAssertEqual(game.players[side].destination, white)
+        XCTAssertEqual(white, fixedDestination)
+        XCTAssertEqual(game.players[side].destination, fixedDestination)
       }
       let wideAtNet = Vec(x: 0, y: PracticeEngine.net)
       let wideRecovery = PracticeEngine.recovery(side, wideAtNet)
       XCTAssertEqual(wideRecovery.x, center + 0.9144, accuracy: 0.000001)
-      XCTAssertEqual(wideRecovery.y, atDepth(PracticeEngine.length + 0.9144).y, accuracy: 0.000001)
+      XCTAssertEqual(wideRecovery.y, PracticeEngine.own(side,atDepth(2*PracticeEngine.net+10)).y, accuracy: 0.000001)
     }
   }
 
@@ -147,19 +142,18 @@ final class PracticeDifficultyTests: XCTestCase {
       game.phase = .live
       let baseline = side == 0 ? PracticeEngine.length : 0
       let sign = side == 0 ? 1.0 : -1.0
-      game.launch(side, aim: Vec(x: 4, y: PracticeEngine.net - sign * 3), kind: .cross)
+      game.launch(side, aim: Vec(x: 2, y: PracticeEngine.net - sign * 3), kind: .cross)
       for depth in [-4.0, -1.6, 0.0, 2.0] {
         game.players[1-side].pos = Vec(x: 2, y: side == 0 ? depth : PracticeEngine.length - depth)
         game.players[1-side].velocity = Vec(x: 5, y: 0)
         let target = try XCTUnwrap(game.recoveryGuide(side))
         XCTAssertEqual(target.x, PracticeEngine.width / 2 + 0.9144, accuracy: 0.000001)
-        XCTAssertLessThanOrEqual(abs(target.y-baseline),0.9144 + 0.000001)
         let separation = target.distance(to: game.players[1-side].pos)
-        if depth == -1.6 { XCTAssertEqual(separation, PracticeEngine.length + 6*0.3048, accuracy: 0.000001) }
-        if depth < -2 { XCTAssertEqual(target.y, baseline - sign * 0.9144, accuracy: 0.000001) }
-        if depth >= 0 { XCTAssertEqual(target.y, baseline + sign * 0.9144, accuracy: 0.000001) }
+        XCTAssertEqual(separation, PracticeEngine.length + 4*0.3048, accuracy: 0.000001)
+        XCTAssertEqual((target.y-baseline)*sign > 0, depth >= 0)
         game.recover(side)
         XCTAssertEqual(game.players[side].destination, target)
+        game.move(side,to:game.players[side].pos)
       }
     }
   }
@@ -174,6 +168,52 @@ final class PracticeDifficultyTests: XCTestCase {
       game.players[1-side].pos.x = 7
       game.launch(side, aim: strike, kind: .cross)
       XCTAssertEqual(try XCTUnwrap(game.recoveryGuide(side)), PracticeEngine.recovery(side, strike))
+      let redirected = Vec(x: 7, y: side == 0 ? 1.8 : PracticeEngine.length - 1.8)
+      game.launch(side, aim: redirected, kind: .line)
+      let white = try XCTUnwrap(game.recoveryGuide(side))
+      XCTAssertLessThan(white.x, PracticeEngine.width/2)
+      XCTAssertLessThan((white.y - (side == 0 ? PracticeEngine.length : 0)) * (side == 0 ? 1 : -1), 0)
+    }
+  }
+
+  func testEasyAvatarSchedulesAtMostOneServeReturnErrorAndOneLapsePerEightRallyShots() throws {
+    let profile = try XCTUnwrap(AvatarBotProfile.roster.first { $0.avatar == .remy })
+    var settings = PracticeSettings(scoring: .tiebreak)
+    profile.apply(to: &settings)
+    var game = PracticeEngine(settings: settings)
+    var errors: [Int] = []
+    for shot in 1...32 {
+      incomingBall(&game)
+      game.returnBall(1, volley: false, random: { 0 })
+      if game.flight?.fault != nil { errors.append(shot) }
+    }
+    XCTAssertEqual(errors, [8,16,24,32])
+    var serveMisses = 0
+    for _ in 1...14 {
+      incomingBall(&game)
+      game.flight?.serve = true
+      game.returnBall(1, volley: false, random: { 0 })
+      if game.flight?.fault != nil { serveMisses += 1 }
+    }
+    XCTAssertEqual(serveMisses, 1)
+  }
+
+  func testWellTimedAvatarDrivesReachTheOppositeEndAtEachDifficultyPace() throws {
+    for (difficulty, seconds) in [(Difficulty.easy,1.4), (.medium,1.3), (.tough,1.2)] {
+      var settings = PracticeSettings(difficulty: difficulty, surface: .hard)
+      settings.avatarBot = .ellis
+      var game = PracticeEngine(settings: settings)
+      game.phase = .live
+      game.launch(0, aim:Vec(x:4, y:2), kind:.cross)
+      let incoming = try XCTUnwrap(game.flight)
+      game.flight?.elapsed = incoming.time(at:1)
+      game.ball = incoming.worldBall(at:1).courtPosition
+      game.players[1].pos = incoming.contact
+      game.players[1].settled = 0.25
+      game.returnBall(1, volley:false, random:{ 0.99 })
+      let drive = try XCTUnwrap(game.flight)
+      let window = try XCTUnwrap(BallContactWindow.groundstroke(flight:drive,player:drive.contact))
+      XCTAssertEqual(drive.time(at:window.entry), seconds, accuracy:0.055, difficulty.title)
     }
   }
 

@@ -198,8 +198,8 @@ struct HomeView: View {
         .accessibilityLabel("Audio").accessibilityIdentifier("lobbyAudio")
       NavigationLink { TourCareerView(trophiesOnly: true) } label: { icon("trophy") }
         .accessibilityLabel("Trophies won").accessibilityIdentifier("lobbyTrophies")
-      NavigationLink { MatchHub() } label: { icon("list.number") }
-        .accessibilityLabel("Score").accessibilityIdentifier("lobbyScore")
+      NavigationLink { PlayerStatsView() } label: { icon("chart.bar.xaxis") }
+        .accessibilityLabel("Stats").accessibilityIdentifier("lobbyStats")
       NavigationLink { SettingsView() } label: { icon("person.crop.circle") }
         .accessibilityLabel("Profile").accessibilityIdentifier("lobbyProfile")
     }

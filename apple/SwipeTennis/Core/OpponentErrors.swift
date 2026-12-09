@@ -25,6 +25,8 @@ extension Difficulty {
 /// Counts ordinary opponent return opportunities across points; controlled lob feeds are excluded.
 struct OpponentErrors: Codable {
   private(set) var remaining: Int?
+  private var serveReturns: Int?
+  private var serveReturnMissed: Bool?
 
   mutating func next(
     difficulty: Difficulty, canMissByFootwork: Bool, errorScale: Double = 1,
@@ -43,6 +45,17 @@ struct OpponentErrors: Codable {
   }
 
   mutating func resetAfterMiss() { remaining = nil }
+
+  mutating func prepareServeReturn(difficulty: Difficulty, random: () -> Double) -> OpponentError? {
+    guard serveReturnMissed != true else { return nil }
+    let attempts = (serveReturns ?? 0) + 1
+    serveReturns = attempts
+    let earliest = difficulty == .easy ? 4 : difficulty == .medium ? 6 : 8
+    guard attempts >= earliest, attempts >= earliest + 3 || random() < 0.25 else { return nil }
+    return .wide
+  }
+
+  mutating func recordServeReturnMiss() { serveReturnMissed = true }
 }
 
 extension PracticeEngine {
@@ -53,6 +66,10 @@ extension PracticeEngine {
     guard !settings.local, let incoming = flight, incoming.hitter == 0,
       incoming.fault == nil, !incoming.opponentReplyPrepared else { return }
     flight!.opponentReplyPrepared = true
+    if settings.avatarBot != nil, incoming.serve {
+      flight!.opponentError = opponentErrors.prepareServeReturn(difficulty: settings.difficulty, random: random)
+      return
+    }
     if incoming.kind == .drop || incoming.kind == .slice {
       let isDrop = incoming.kind == .drop
       let speed = settings.opponentRunSpeed(chasingDrop: isDrop)
@@ -72,8 +89,9 @@ extension PracticeEngine {
     guard !incoming.trainingApproach, !(incoming.kind == .lob && contestEveryBall) else { return }
     let error = opponentErrors.next(
       difficulty: settings.difficulty,
-      canMissByFootwork: !contestEveryBall && players[1].pos.distance(to: incoming.contact) > 2.2,
-      errorScale: settings.botErrorScale, interval: settings.botErrorInterval, random: random)
+      canMissByFootwork: settings.avatarBot == nil && !contestEveryBall && players[1].pos.distance(to: incoming.contact) > 2.2,
+      errorScale: settings.avatarBot == nil ? settings.botErrorScale : min(1, settings.botErrorScale),
+      interval: settings.botErrorInterval, random: random)
     flight!.opponentError = error
     if error == .unreachable {
       // A late chase stops short of contact. Keep a real, visible gap instead of faking a hit.

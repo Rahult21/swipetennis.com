@@ -94,6 +94,44 @@ final class PointReplayTests: XCTestCase {
     }
   }
 
+  func testRecoveredCrosscourtBallOffersRunaroundAndAddsTwentyPercentPace() throws {
+    var game = PracticeEngine(settings: .init(local:true, surface:.hard, allCourtTraining:false))
+    game.playerModels = [.raul,.raul]
+    game.phase = .live
+    game.players[1].pos = Vec(x:7,y:0)
+    game.launch(0,aim:Vec(x:7,y:2),kind:.cross)
+    let white = try XCTUnwrap(game.recoveryGuide(0))
+    game.recoverFromRing(0)
+    game.players[0].pos = white
+    let outgoing = try XCTUnwrap(game.flight)
+    game.flight?.elapsed = outgoing.time(at:1)
+    game.launch(1,aim:Vec(x:2.65,y:22.15),kind:.cross)
+    let incoming = try XCTUnwrap(game.flight)
+    XCTAssertEqual(incoming.receiverResetAtWhite,true)
+    let mark = game.intercept(0)
+    let stance = game.forehandFootworkTarget(0,incoming:incoming,toward:mark)
+    XCTAssertLessThan(stance.x,mark.x-0.15)
+    let window = try XCTUnwrap(BallContactWindow.groundstroke(flight:incoming,player:stance))
+    game.players[0].pos = stance
+    game.players[0].destination = stance
+    game.players[0].velocity = .zero
+    game.players[0].settled = 0.25
+    let impact = (window.entry+window.exit)/2
+    game.flight?.elapsed = incoming.time(at:impact)
+    game.ball = incoming.worldBall(at:impact).courtPosition
+    game.choose(0,.cross)
+    var withoutRecovery = game
+    withoutRecovery.flight?.receiverResetAtWhite = nil
+    game.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
+    withoutRecovery.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
+    let boosted = try XCTUnwrap(game.flight)
+    let normal = try XCTUnwrap(withoutRecovery.flight)
+    XCTAssertNil(boosted.fault)
+    XCTAssertEqual(boosted.rallyDriveStance,.forehand)
+    XCTAssertEqual(boosted.insideOutForehand,true)
+    XCTAssertEqual(normal.time(at:0.8)/boosted.time(at:0.8),1.2,accuracy:0.000001)
+  }
+
   func testInsideOutSwipeAddsHipRotationAndKeepsStringContact() throws {
     func recording(swipeX: Double) -> PointReplay {
       var game = PracticeEngine(settings: .init(local: true, surface: .hard, allCourtTraining: false))
@@ -623,6 +661,19 @@ extension PointReplayTests {
   // consecutive lobs over the receiver's shoulder in two match replays.
   private enum RallyPlan { case balanced, approach, shortAngles, alternating }
 
+  /// Hold the scripted step locations steady while the live recovery guide evolves.
+  private func recoverForPoseFixture(_ game: inout PracticeEngine) {
+    guard game.canReset(0), game.flight?.fault == nil else { return }
+    let opponent = game.players[1].lastHittingPosition ?? game.players[1].pos
+    let middle = PracticeEngine.width/2
+    let limit = PracticeEngine.recoveryOffsetLimit
+    let x = middle+clamp(middle-opponent.x,-limit,limit)
+    let spacing = PracticeEngine.length+6*0.3048
+    let depth = opponent.y+sqrt(spacing*spacing-(x-opponent.x)*(x-opponent.x))
+    let y = clamp(depth,PracticeEngine.length-limit,PracticeEngine.length+limit)
+    game.resetPosition(0,to:Vec(x:x,y:y),pace:MovementGuide.boostedPace)
+  }
+
   private func fittedReplay(_ models: [AthleteModel], surface: CourtSurface,
                               seed: Int, through last: Int, interactive: Bool = true,
                               plan: RallyPlan = .balanced) -> PointReplay {
@@ -655,7 +706,11 @@ extension PointReplayTests {
             case .approach: approach = choice%7 != 0
             case .shortAngles: approach = choice%4 != 0
             }
-            game.apply(.guidedMove(approach ? .approach : .recover),side:0)
+            if approach {
+              game.apply(.guidedMove(.approach),side:0)
+            } else {
+              recoverForPoseFixture(&game)
+            }
           } else {
             game.apply(.guidedMove(.receive),side:0)
             if game.canTapNetShot(0) {
@@ -1830,7 +1885,7 @@ extension PointReplayTests {
               let x = targets[(point+last)%targets.count]
               game.selectShotSwipe(Vec(x:0,y:-108),side:0,displayedLanding:Vec(x:x,y:1.7))
             } else {
-              game.apply(.guidedMove(.recover),side:0)
+              recoverForPoseFixture(&game)
             }
           }
           game.step(tick,interactiveRally:true,random:random)

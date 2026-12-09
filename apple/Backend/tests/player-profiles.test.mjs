@@ -43,6 +43,28 @@ test('confirmed names follow account IDs through renames, duplicate names and ex
     assert.equal((await api('/me/profile',tokens[0],{firstName:'   ',lastName:'Smith'})).status,400);
     const rename = {city:'Queens',state:'NY',country:'United States',firstName:'River',lastName:'O’Neill'};
     await api('/me/profile',tokens[0],rename);
+    const stats = async (path, token, status = 200) => {
+      const result = await api('/stats?' + path, token);
+      assert.equal(result.status, status);
+      return result.json();
+    };
+    const rate = sql.prepare(`INSERT INTO st_ratings(user_id,points,human_matches,wins) VALUES(?,?,8,?)
+      ON CONFLICT(user_id) DO UPDATE SET points=excluded.points,human_matches=8,wins=excluded.wins`);
+    rate.run('a',6,2);
+    rate.run('b',5,5);
+    sql.exec("INSERT INTO clubs VALUES('private-club','Queens Tennis','Queens','NY','United States','private','a',1,'queens tennis')");
+    const world = await stats('scope=world&metric=rating', tokens[1]);
+    assert.deepEqual(world.entries.map(p => [p.name,p.rank,p.score,p.tentative]),
+      [['River O’Neill',1,6,true],['Zoë-Marie de la Cruz',2,5,true]]);
+    assert.equal(world.player.id, 'b');
+    assert.equal((await stats('scope=world&metric=wins')).entries[0].id, 'b');
+    assert.deepEqual((await stats('scope=city&metric=cp', tokens[0])).entries.map(p => [p.id,p.score]), [['a',4]]);
+    assert.equal((await stats('scope=city&metric=cp', tokens[1], 422)).error.includes('Add your city'), true);
+    assert.equal((await stats('scope=city', null, 401)).error.includes('Sign in'), true);
+    assert.deepEqual((await stats('scope=club&club=private-club&metric=cp', tokens[0])).entries.map(p => p.id), ['a']);
+    assert.equal((await stats('scope=club&club=private-club', tokens[1], 404)).error, 'Club membership required.');
+    assert.equal((await stats('scope=world&metric=invalid', null, 400)).error, 'Unknown standings filter');
+    sql.exec("DELETE FROM clubs WHERE id='private-club'");
     const me = await (await api('/me',tokens[0])).json();
     assert.equal(me.userID,'a'); assert.deepEqual(me.profile,rename);
     assert.equal((await board())[0].score,4);

@@ -77,7 +77,7 @@ final class AllCourtTests: XCTestCase {
     XCTAssertEqual(engine.players[0].destination, target)
     engine.recover(0)
     XCTAssertFalse(engine.attacking[0])
-    XCTAssertEqual(engine.players[0].destination, PracticeEngine.recovery(0, engine.players[1].pos))
+    XCTAssertEqual(engine.players[0].destination, engine.recoveryGuide(0))
     XCTAssertLessThanOrEqual(
       abs(engine.players[0].destination.x - PracticeEngine.width / 2), 0.914401)
   }

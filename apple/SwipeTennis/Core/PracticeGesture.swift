@@ -503,7 +503,11 @@ extension PracticeEngine {
   mutating func receiveAtGuide(_ side: Int) {
     guard let yellow = contactGuide(side) else { return }
     guard players[side].netEffort?.serial != contactSerial else { return }
-    let target = Self.own(side, yellow)
+    let mark = Self.own(side, yellow)
+    let target = flight.flatMap { incoming in
+      incoming.receiverResetAtWhite == true && incoming.kind == .cross
+        ? forehandFootworkTarget(side,incoming:incoming,toward:mark) : nil
+    } ?? mark
     followingApproach[side] = false
     players[side].recoveryFlight = nil
     players[side].receiveFlight = contactSerial
@@ -531,12 +535,19 @@ extension PracticeEngine {
   mutating func swipeCourt(_ side: Int, delta: Vec, pace: Double = 1) {
     if canReset(side), delta.length >= 0.2 {
       let feet = players[side].pos, point = Vec(x:feet.x+delta.x,y:feet.y+delta.y)
+      let forward = delta.y*(side == 0 ? -1 : 1)
+      let straightAhead = forward >= 0.55 && abs(delta.x) <= abs(delta.y)*0.75
+      let pastRecovery = recoveryGuide(side).map { (point.y-$0.y)*(side == 0 ? -1 : 1) > Self.contactRadius } == true
+      if straightAhead && pastRecovery {
+        if offersSwipeApproach(side) { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
+        else { resetPosition(side,to:point,pace:pace) }
+        return
+      }
       if let guide = outgoingMovementGuide(side), guide.acceptsFlick(delta,endingAt:point) {
         if guide.kind == .approach { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
         else { recoverFromRing(side) }
       }
-      else if offersSwipeApproach(side), delta.y*(side == 0 ? -1 : 1) >= 0.55,
-              abs(delta.x) <= abs(delta.y)*0.75 { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
+      else if straightAhead && offersSwipeApproach(side) { followShot(side,pace:demo == nil ? MovementGuide.boostedPace : 1) }
       else { resetPosition(side,to:point,pace:pace) }
       return
     }
@@ -548,6 +559,8 @@ extension PracticeEngine {
     guard phase == .live, let flight, flight.hitter == side, flight.fault == nil else { return nil }
     if side == 0, demo?.stage == .rallyRecovery, players[side].recoveryFlight == contactSerial,
        let target = demo?.recoveryTarget { return target }
+    let player = players[side]
+    if player.recoveryFlight == contactSerial, let mark = player.recoveryMark { return mark }
     return recoveryTarget(side)
   }
 }

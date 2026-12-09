@@ -1,6 +1,183 @@
 import AuthenticationServices
 import SwiftUI
 
+struct PlayerStatsView: View {
+  private enum Scope: String, CaseIterable {
+    case world, city, club
+  }
+  private enum Metric: String, CaseIterable {
+    case rating, cp, wins
+
+    var title: String {
+      switch self {
+      case .rating: "Top players"
+      case .cp: "CP leaders"
+      case .wins: "Most wins"
+      }
+    }
+
+    var explanation: String {
+      switch self {
+      case .rating: "Swipe Tennis Ranking after at least one ranked match against another player. A t marks a tentative rating."
+      case .cp: "Total Coachability Points across synced practice points. Earn CP by following the coach’s cues."
+      case .wins: "Wins against other players in ranked matches."
+      }
+    }
+  }
+  private struct Query: Equatable {
+    let owner: String
+    let scope: Scope
+    let metric: Metric
+    let club: String
+    let location: String
+  }
+  private struct Board: Decodable {
+    struct Entry: Decodable, Identifiable {
+      let id, name: String
+      let score: Double
+      let rank: Int
+      let own: Bool
+      let tentative: Bool?
+      let wins, matches: Int?
+    }
+    let entries: [Entry]
+    let player: Entry?
+  }
+
+  @EnvironmentObject private var account: CoachAccountStore
+  @EnvironmentObject private var clubs: ClubStore
+  @State private var scope: Scope = .world
+  @State private var metric: Metric = .rating
+  @State private var clubID = ""
+  @State private var result: (Query, Board)?
+  @State private var failure: (Query, String)?
+
+  private var location: String {
+    guard let profile = account.profile, !profile.city.isEmpty else { return "" }
+    return [profile.city, profile.state, profile.country].filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  private var query: Query {
+    Query(owner: account.owner, scope: scope, metric: metric, club: scope == .club ? clubID : "",
+      location: scope == .city ? location : "")
+  }
+
+  var body: some View {
+    let current = query
+    CourtMenu(.list) {
+      Section {
+        Picker("Standings region", selection: $scope) {
+          ForEach(Scope.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+        }.pickerStyle(.segmented).accessibilityIdentifier("statsScope")
+        if scope == .city, !location.isEmpty { Label(location, systemImage: "mappin") }
+        if scope == .club, !clubs.directory.clubs.isEmpty {
+          Picker("Club", selection: $clubID) {
+            ForEach(clubs.directory.clubs) { Text($0.name).tag($0.id) }
+          }
+        }
+        Picker("Statistic", selection: $metric) {
+          ForEach(Metric.allCases, id: \.self) { Text($0.title).tag($0) }
+        }.pickerStyle(.segmented).accessibilityIdentifier("statsMetric")
+      } footer: { Text(metric.explanation) }
+
+      if scope != .world, !account.isSignedIn {
+        Section {
+          Text("Sign in to see your city and club standings.")
+          CourtMenuLink("Apple account") { CoachAccountScreen() }
+        }
+      } else if scope == .city, location.isEmpty {
+        Section {
+          Text("Add your city to see how you rank nearby.")
+          ProfileNameLink()
+        }
+      } else if failure?.0 == current, let message = failure?.1 {
+        Section {
+          Text(message).foregroundStyle(.secondary)
+          Button("Try again") { Task { await reload(current) } }
+        }
+      } else if scope == .club, clubID.isEmpty, result?.0 == current {
+        Section {
+          Text("Join a club to see its standings.")
+          CourtMenuLink("Your clubs") { ClubsView() }
+        }
+      } else if result?.0 == current, let board = result?.1 {
+        if let player = board.player, !board.entries.contains(where: \.own) {
+          Section("Your standing") { standing(player) }
+        }
+        Section("Top 10") {
+          if board.entries.isEmpty {
+            Text("No results yet").foregroundStyle(.secondary)
+          }
+          ForEach(board.entries) { standing($0) }
+        }
+      } else {
+        Section { ProgressView("Loading standings") }
+      }
+      if metric == .cp {
+        Section {
+          CourtMenuLink("CP records by point, game and set") { CoachLeaderboardView() }
+        }
+      }
+    }
+    .navigationTitle("Stats").listStyle(.insetGrouped)
+    .task(id: current) { await reload(current) }
+    .refreshable { await reload(current) }
+  }
+
+  private func standing(_ player: Board.Entry) -> some View {
+    HStack(spacing: 12) {
+      Text("#\(player.rank)").font(.subheadline.bold()).monospacedDigit()
+        .foregroundStyle(player.rank == 1 ? Color.orange : Color.secondary)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(player.own ? "\(player.name) (You)" : player.name).fontWeight(.semibold)
+        if let wins = player.wins, let matches = player.matches {
+          Text("\(wins) wins · \(matches - wins) losses").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      Spacer()
+      Text(value(player)).font(.body.bold()).monospacedDigit()
+    }.accessibilityElement(children: .combine)
+  }
+
+  private func value(_ player: Board.Entry) -> String {
+    switch metric {
+    case .rating:
+      "STR \(player.score.formatted(.number.precision(.fractionLength(1...2))))\(player.tentative == true ? "t" : "")"
+    case .cp: "\(Int(player.score)) CP"
+    case .wins: Int(player.score).formatted()
+    }
+  }
+
+  private func reload(_ current: Query) async {
+    guard current.scope == .world || account.isSignedIn,
+          current.scope != .city || !current.location.isEmpty else { return }
+    failure = nil
+    do {
+      if current.scope == .club {
+        try await clubs.refresh(account)
+        guard current == query, !Task.isCancelled else { return }
+        if !clubs.directory.clubs.contains(where: { $0.id == current.club }) {
+          if let first = clubs.directory.clubs.first { clubID = first.id }
+          else if clubID.isEmpty { result = (current, Board(entries: [], player: nil)) }
+          else { clubID = "" }
+          return
+        }
+      }
+      var url = URLComponents()
+      url.path = "stats"
+      url.queryItems = [URLQueryItem(name: "scope", value: current.scope.rawValue),
+                        URLQueryItem(name: "metric", value: current.metric.rawValue)]
+      if current.scope == .club { url.queryItems?.append(.init(name: "club", value: current.club)) }
+      guard let path = url.string else { return }
+      let board: Board = try await account.request(path, authenticated: account.isSignedIn)
+      guard current == query, !Task.isCancelled else { return }
+      result = (current, board)
+    } catch {
+      guard current == query, !Task.isCancelled else { return }
+      failure = (current, error.localizedDescription)
+    }
+  }
+}
+
 struct CoachLeaderboardCard: View {
   @EnvironmentObject var account: CoachAccountStore
   @State private var metric: CoachMetric = .point

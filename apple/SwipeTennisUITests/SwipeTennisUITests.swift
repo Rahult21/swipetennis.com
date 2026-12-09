@@ -554,7 +554,7 @@ final class SwipeTennisUITests: XCTestCase {
     layout.name = "Court navigation"; layout.lifetime = .keepAlways; add(layout)
 
     for (id, title) in [("lobbyAudio","Audio"), ("lobbyTrophies","Trophies won"),
-                        ("lobbyScore","Score a match"), ("lobbyProfile","Settings"),
+                        ("lobbyStats","Stats"), ("lobbyProfile","Settings"),
                         ("lobbyPractice","Practice"), ("lobbyJournal","Journal")] {
       let button = app.buttons[id]
       waitForHitTarget(button)
@@ -564,6 +564,16 @@ final class SwipeTennisUITests: XCTestCase {
       XCTAssertFalse(app.tabBars.firstMatch.exists)
       if id == "lobbyAudio" {
         XCTAssertTrue(app.switches["courtSounds"].firstMatch.exists)
+      } else if id == "lobbyStats" {
+        let regions = app.segmentedControls["statsScope"]
+        let metrics = app.segmentedControls["statsMetric"]
+        for region in ["World", "City", "Club"] { XCTAssertTrue(regions.buttons[region].exists) }
+        for metric in ["Top players", "CP leaders", "Most wins"] { XCTAssertTrue(metrics.buttons[metric].exists) }
+        regions.buttons["City"].tap()
+        XCTAssertTrue(regions.buttons["City"].isSelected)
+        regions.buttons["World"].tap()
+        metrics.buttons["CP leaders"].tap()
+        XCTAssertTrue(app.buttons["CP records by point, game and set"].exists)
       } else if id == "lobbyProfile" {
         checkSwitch(app.switches["racketHaptics"].firstMatch)
       } else if id == "lobbyPractice" {
@@ -634,7 +644,7 @@ final class SwipeTennisUITests: XCTestCase {
     for (shortcut, title) in [("lobbyPractice","Practice"), ("yourClubs","Clubs"),
                               ("playerOutfits","Avatar"), ("soloCareer","Road to a Grand Slam"),
                               ("quickCup","Quick Cup"), ("lobbyJournal","Journal"), ("lobbyAudio","Audio"),
-                              ("lobbyTrophies","Trophies won"), ("lobbyScore","Score a match"), ("lobbyProfile","Settings")] {
+                              ("lobbyTrophies","Trophies won"), ("lobbyStats","Stats"), ("lobbyProfile","Settings")] {
       let entry = app.buttons[shortcut]
       waitForHitTarget(entry)
       entry.tap()
@@ -2221,9 +2231,11 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments += ["-showPointResults", "NO"]
     launchReady(app)
     XCTAssertEqual(XCTWaiter.wait(for: [containsName("River Park")], timeout: 12), .completed)
-    app.buttons["lobbyScore"].tap()
+    app.buttons["lobbyJournal"].tap()
+    app.buttons["journalScore"].tap()
     app.buttons["startMatch"].tap()
     XCTAssertTrue(app.staticTexts["River Park"].firstMatch.waitForExistence(timeout: 8))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
     app.navigationBars.buttons.element(boundBy: 0).tap()
     app.buttons["matchdayResume"].tap()
     let board = app.descendants(matching: .any)["pointScoreboard"].firstMatch
@@ -2420,7 +2432,8 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchArguments += ["-watchedQuickStartV1", "YES"]
     launchReady(app)
-    app.buttons["lobbyScore"].tap()
+    app.buttons["lobbyJournal"].tap()
+    app.buttons["journalScore"].tap()
     let one = app.textFields["playerOne"]
     if !one.waitForExistence(timeout:5) {
       let end = app.buttons["End this match"]
@@ -2444,7 +2457,8 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["15"].exists)
     app.terminate()
     launchReady(app)
-    app.buttons["lobbyScore"].tap()
+    app.buttons["lobbyJournal"].tap()
+    app.buttons["journalScore"].tap()
     XCTAssertTrue(app.staticTexts["15"].waitForExistence(timeout: 5))
     app.swipeUp()
     app.buttons["Undo"].tap()

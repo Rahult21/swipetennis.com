@@ -74,6 +74,10 @@ struct HistoryView: View {
     let stats = journal.coaching
     let bests = coachingBests
     CourtMenu(.list) {
+      Section {
+        CourtMenuLink { MatchHub() } label: { Label("Score a match", systemImage: "list.number") }
+          .accessibilityIdentifier("journalScore")
+      }
       Section("Swipe Tennis Ranking") {
         STRankingSummary(rating: account.identity?.stRating ?? STRating())
         if !account.isSignedIn { Text("Sign in from Profile to save your ranked results.").font(.caption) }

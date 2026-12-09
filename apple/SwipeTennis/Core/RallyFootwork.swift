@@ -94,22 +94,26 @@ extension PracticeEngine {
           incoming.stroke != .volley, incoming.stroke != .overhead, !incoming.defendedAttack,
           !BallContactWindow.inServiceBox(target,side:side), incoming.progress < 0.94 else { return target }
     let hand = ((side == 0) != athleteModel(side).leftHanded) ? 1.0 : -1.0
+    let runaround = (side == 0 || settings.local) && incoming.receiverResetAtWhite == true
+      && !incoming.serve && incoming.kind == .cross
+      && (target.x-Self.width/2)*hand < -0.22
     guard var window = BallContactWindow.groundstroke(flight:incoming,player:target),
           window.exit >= incoming.progress else { return target }
     var stance = target
     for _ in 0..<3 {
       let ball = incoming.worldBall(at:max(window.entry,incoming.progress))
-      guard (Double(ball.x)-Self.width/2)*hand > 0.18 else { return target }
+      let ballSide = (Double(ball.x)-Self.width/2)*hand
+      guard ballSide > 0.18 || (runaround && ballSide < -0.22) else { return target }
       let adjustment = (Double(ball.x)-target.x)*hand - 0.42
       stance = Self.own(side,Vec(x:target.x+hand*clamp(adjustment,-0.72,0.20),y:target.y))
       guard let contact = BallContactWindow.groundstroke(flight:incoming,player:stance),
             contact.exit >= incoming.progress else { return target }
       window = contact
     }
-    let time = incoming.time(at:window.entry)-incoming.elapsed
+    let time = incoming.time(at:window.entry)-incoming.elapsed - (runaround ? 0.18 : 0)
     let alreadyThere = player.pos.distance(to:stance) < 0.20
     guard alreadyThere || time > 0.18 &&
-      player.pos.distance(to:stance) <= runningReach(side,toward:stance,in:time)+Self.contactRadius else { return target }
+      player.pos.distance(to:stance) <= runningReach(side,toward:stance,in:time)+(runaround ? 0.20 : Self.contactRadius) else { return target }
     // Verify the new contact still lies on the open side after moving the stance.
     let ball = incoming.worldBall(at:max(window.entry,incoming.progress))
     guard (Double(ball.x)-stance.x)*hand > 0.16 else { return target }
