@@ -232,21 +232,24 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let shin = plantedRotation(thigh+1,end:foot,point:knee,nextPoint:ankle.point,forward:forward)
         put(thigh,leg.point,thighFrame)
         put(thigh+1,knee,shin)
-        // Follow the whole thigh swing so the leg stays inside the shorts.
-        // Soften the twist from shoe splay without pulling the hem off its axis.
-        let rest = levelShorts.act(norm3(bind[thigh+1]-bind[thigh]))
-        let swing = Q(from:rest,to:norm3(knee-leg.point))*levelShorts
-        panel = simd_slerp(swing,thighFrame,0.60)
+        // Track the thigh with the opening's centre. The cut stays level
+        // even when the thigh pitches or the rear shoe splays.
+        panel = levelShorts
       } else {
         panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
       }
       // Rotate each leg opening around the same hip pivot as its thigh.
-      put(hem,leg.point+panel.act(bind[hem]-bind[thigh]),panel)
+      let follow = plantedPortrait ? thighFrame : panel
+      put(hem,leg.point+follow.act(bind[hem]-bind[thigh]),panel)
       if plantedPortrait {
-        // Give the free opening a little room around a loaded upper thigh.
-        // The waistband is skinned to the pelvis and keeps its fitted shape.
-        posed[hem].scale = [1.06,1,1.08]
+        // Taper the visible width and keep front-to-back clearance for the thigh.
+        posed[hem].scale = [1.012,1,1.09]
       }
+    }
+    if plantedPortrait {
+      let hemHeight = (posed[22].translation.y+posed[23].translation.y)*0.5
+      posed[22].translation.y = hemHeight
+      posed[23].translation.y = hemHeight
     }
     // Fold the support hand around the second grip during a backhand,
     // then release it for the toss, handshake and open-palm lobby poses.

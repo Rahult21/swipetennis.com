@@ -271,9 +271,11 @@ extension AthleteModel {
       }
     }
     switch material.split(separator:"_").first {
-    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping", "Sleeves", "Cuffs":
+    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping":
       return { snugTop(raulFabric($0)) }
-    case "Arms": return raulTorso
+    case "Sleeves", "Cuffs":
+      return { snugTop(raulFabric($0)+nicoArmOffset($0,sleeve:true)) }
+    case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
     case "Legs": return { leg($0, forward:1, knee:0.52) }
     case "Neck": return { raulFace(raulNeckline($0)) }
     case "Head", "Ears", "EarInset", "Helix": return raulFace
@@ -564,23 +566,103 @@ extension AthleteModel {
     return p+[0,-0.017*scoop,0.003*scoop]
   }
 
+  // Outer radii at matching sections between the shoulder and elbow.
+  // Measured from CourtRaul Arms and CourtNico CrewSkin in bind space, in metres.
+  private typealias ArmSection = (t: Float, right: Float, left: Float, nico: Float)
+  private static let upperArmSections: [ArmSection] = [
+    (0.48, 0.073, 0.076, 0.043),
+    (0.55, 0.083, 0.071, 0.043),
+    (0.62, 0.078, 0.064, 0.042),
+    (0.70, 0.070, 0.056, 0.042),
+    (0.80, 0.061, 0.045, 0.041),
+    (0.90, 0.056, 0.040, 0.039)
+  ]
+  private static let sleeveSections: [ArmSection] = [
+    (0.15, 0.086, 0.092, 0.072),
+    (0.30, 0.100, 0.094, 0.073),
+    (0.40, 0.098, 0.091, 0.069),
+    (0.48, 0.098, 0.089, 0.064),
+    (0.55, 0.096, 0.085, 0.061),
+    (0.62, 0.091, 0.079, 0.058)
+  ]
+  // Forearm radii come from section planes between elbow and wrist,
+  // measured on CourtNico Skin and Raúl's Arms mesh.
+  private static let forearmSections: [ArmSection] = [
+    (0.08, 0.054, 0.046, 0.041),
+    (0.16, 0.062, 0.054, 0.044),
+    (0.26, 0.068, 0.057, 0.044),
+    (0.36, 0.067, 0.054, 0.042),
+    (0.48, 0.059, 0.048, 0.037),
+    (0.60, 0.046, 0.039, 0.031),
+    (0.72, 0.035, 0.034, 0.026)
+  ]
+
+  private static func nicoTaper(at t: Float, right: Bool, sections: [ArmSection]) -> Float {
+    let next = sections.firstIndex { $0.t >= t } ?? sections.count-1
+    let a = sections[max(0,next-1)], b = sections[next]
+    let step = max(0,min(1,(t-a.t)/max(0.001,b.t-a.t)))
+    let from = right ? a.right : a.left, to = right ? b.right : b.left
+    let source = from+(to-from)*step
+    return max(0,1-(a.nico+(b.nico-a.nico)*step)/source)
+  }
+
+  private static func nicoArmOffset(_ p: CourtPoint3D, sleeve: Bool = false) -> CourtPoint3D {
+    guard abs(p.x) > 0.156, p.y > 1.220, p.y < (sleeve ? 1.51 : 1.43) else { return .zero }
+    let side: Float = p.x < 0 ? -1 : 1
+    let shoulder = CourtPoint3D(side*0.191,1.460,0)
+    let upperArm = CourtPoint3D(side*0.0635,-0.21,0)
+    let across = simd_normalize(CourtPoint3D(side*0.21,0.0635,0))
+    let fromShoulder = p-shoulder
+    let t = simd_dot(fromShoulder,upperArm)/simd_length_squared(upperArm)
+    let radial = simd_dot(fromShoulder,across)
+    let lead = sleeve ? smoothRamp(t,0.02,0.25) : smoothRamp(t,0.33,0.55)
+    let above = sleeve ? 1-smoothRamp(p.y,1.455,1.51) : 1-smoothRamp(p.y,1.400,1.43)
+    let blend = lead*(1-smoothRamp(t,0.88,1.06))
+      * smoothRamp(abs(p.x),0.156,0.205)*smoothRamp(p.y,1.220,1.25)*above
+    guard blend > 0 else { return .zero }
+    // Preserve the inner seam and shape the sleeve separately to allow it
+    // to drape over the arm without a ridge above the cuff.
+    let outer = smoothRamp(radial,-0.016,0.037)
+    let shave = radial*nicoTaper(at:t,right:side<0,sections:sleeve ? sleeveSections : upperArmSections)*blend*outer
+    return -across*shave+[0,0,-(sleeve ? 0.06 : 0.13)*blend*(p.z-0.004)]
+  }
+
+  private static func nicoForearmOffset(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard (1.057...1.270).contains(p.y) else { return .zero }
+    let side: Float = p.x < 0 ? -1 : 1
+    let span: Float = side < 0 ? 0.0623 : 0.030
+    let elbow = CourtPoint3D(side*0.2545,1.250,0)
+    let forearm = CourtPoint3D(side*span,-0.22,0.036)
+    let across = simd_normalize(CourtPoint3D(side*0.22,span,0))
+    let fromElbow = p-elbow
+    let t = simd_dot(fromElbow,forearm)/simd_length_squared(forearm)
+    let radial = simd_dot(fromElbow,across)
+    // Close the profile smoothly into the actual elbow and wrist so a bent
+    // arm has a continuous outline, including when the wristband is visible.
+    let blend = smoothRamp(t,-0.01,0.18)*(1-smoothRamp(t,0.66,0.87))
+      * smoothRamp(p.y,1.057,1.091)*(1-smoothRamp(p.y,1.247,1.270))
+    let outer = smoothRamp(radial,-0.016,0.035)
+    let shave = radial*nicoTaper(at:t,right:side<0,sections:forearmSections)*blend*outer
+    return -across*shave+[0,0,-0.12*blend*(p.z-0.036*t)]
+  }
+
+  private static func smoothRamp(_ p: Float, _ start: Float, _ end: Float) -> Float {
+    let t = max(0,min(1,(p-start)/(end-start)))
+    return t*t*(3-2*t)
+  }
+
   private static func raulTorso(_ p: CourtPoint3D) -> CourtPoint3D {
-    // Use one continuous fit across the sleeve cap, piping and upper arm.
-    // Taper the biceps about each arm's bind axis so the sleeve and exposed
-    // arm narrow together, with the elbow and wrist left in place.
     let side = abs(p.x)
     let cap = falloff(p.y,at:1.454,radius:0.119)*falloff(side,at:0.235,radius:0.135)
     let slope = falloff(p.y,at:1.520,radius:0.123)*falloff(side,at:0.224,radius:0.163)
     let shoulder = falloff(side,at:0.283,radius:0.107)*falloff(p.y,at:1.473,radius:0.092)
-    let arm = falloff(p.y,at:1.345,radius:0.102)*(1-falloff(side,at:0,radius:0.21))
-    let armAxis = (p.x < 0 ? Float(-1) : 1)*((p.x < 0 ? 0.252 : 0.240)-0.21*(p.y-1.345))
     let waist = falloff(p.y,at:1.163,radius:0.139)
     let chest = falloff(p.y,at:1.425,radius:0.124)*falloff(p.z,at:0.132,radius:0.103)
     let drape = chest*falloff(side,at:0.048,radius:0.156)
     return raulNeckline(p)+[
-      -p.x*(0.030*cap+0.068*waist+0.027*shoulder)-0.19*arm*(p.x-armAxis),
+      -p.x*(0.030*cap+0.068*waist+0.027*shoulder),
       -0.017*slope-0.011*shoulder,
-      -0.010*drape-0.16*arm*(p.z-0.004)]
+      -0.010*drape]
   }
 
   private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {
