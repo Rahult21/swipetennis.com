@@ -701,7 +701,9 @@ enum ReplayAngle: String, CaseIterable {
 
   func updateCourtside(for game: PracticeEngine, reduceMotion: Bool) { courtside?.update(game,reduceMotion:reduceMotion) }
 
-  func showFlyover(seconds: Double, reduceMotion: Bool) {
+  private var visitors: TournamentVisitors?
+
+  func showFlyover(seconds: Double, reduceMotion: Bool, session: UUID) {
     let view = MatchFlyover.camera(seconds:seconds,aspect:Float(bounds.width/max(1,bounds.height)),reduceMotion:reduceMotion)
     hideBaselineStand(nil)
     ball.isEnabled = false
@@ -709,9 +711,23 @@ enum ReplayAngle: String, CaseIterable {
     camera.camera.far = 500
     camera.camera.fieldOfViewInDegrees = view.verticalFOV
     camera.look(at:view.target,from:view.eye,relativeTo:nil)
+    courtside?.moveFlags(at:seconds,venue:matchVenue,reduceMotion:reduceMotion)
+    let seed = UInt32(truncatingIfNeeded:session.hashValue)
+    audience?.face(camera:view.eye,view:audienceView,reduceMotion:reduceMotion,
+                   clock:seconds,gallery:.init(seed:seed))
+    if visitors == nil {
+      let people = TournamentVisitors(seed:seed)
+      court.addChild(people.root)
+      visitors = people
+    }
+    visitors?.update(seconds:seconds,reduceMotion:reduceMotion)
   }
 
   func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, reduceMotion: Bool) {
+    if let visitors {
+      visitors.root.removeFromParent()
+      self.visitors = nil
+    }
     guard let toss else {
       if standingOfficial?.isEnabled == true {
         tossCoin?.isEnabled = false

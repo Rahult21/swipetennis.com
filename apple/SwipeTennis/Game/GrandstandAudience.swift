@@ -116,6 +116,7 @@ struct TerraceCorner {
   private var hiddenEnd: Int?
   private var lastBeat = -1
   private var lastTrackingTick = -1
+  private var lastGallerySeed: UInt32?
 
   static var available: Bool { map != nil }
 
@@ -185,17 +186,20 @@ struct TerraceCorner {
   }
 
   func face(camera: CourtPoint3D, view: ViewCone? = nil, ovation: Double? = nil, reduceMotion: Bool = false, fullOvation: Bool = false,
-            netGreeting: Bool = false, longRally: Bool = false, ball: CourtPoint3D? = nil, clock: Double = 0) {
+            netGreeting: Bool = false, longRally: Bool = false, ball: CourtPoint3D? = nil, clock: Double = 0,
+            gallery: MatchFlyover.Gallery? = nil) {
     let beat = ovation.map { reduceMotion ? 0 : Int($0 * 7) } ?? -1
     let displayBeat = beat < 0 ? -1 : beat*4+(netGreeting ? 3 : fullOvation ? 2 : longRally ? 1 : 0)
     let track = !reduceMotion && ball != nil && beat < 0 && Self.lifeMap != nil
-    let tick = track ? Int(clock*4) : -1
+    let cheering = reduceMotion ? nil : gallery
+    let tick = cheering != nil ? Int(clock*7) : track ? Int(clock*4) : -1
     let sameView: Bool
     if let view, let lastView {
       sameView = simd_dot(view.forward,lastView.forward)>0.9998 && simd_distance_squared(view.slopes,lastView.slopes)<0.00002
     } else { sameView = view == nil && lastView == nil }
-    if sameView, tick == lastTrackingTick, displayBeat == lastBeat, let previous = lastEye,
+    if sameView, lastGallerySeed == cheering?.seed, tick == lastTrackingTick, displayBeat == lastBeat, let previous = lastEye,
        simd_distance_squared(camera,previous)<0.16 { return }
+    lastGallerySeed = cheering?.seed
     lastBeat = displayBeat
     lastTrackingTick = tick
     lastEye = camera
@@ -209,7 +213,20 @@ struct TerraceCorner {
       let angle = (Int((radians/(.pi/4)).rounded())+8)%8
       var pose = 0
       let delay = section.id % 4
-      if beat >= 0, Self.standingMap != nil, reduceMotion || beat >= delay {
+      // At the highest altitude a fan is only a few pixels tall. Keep the
+      // camera-facing seats but defer the animated atlas until the descent.
+      if let cheering, camera.y < 108, Self.standingMap != nil {
+        let offset = section.middle - MatchFlyover.center
+        let bearing = atan2(Double(offset.x),Double(offset.z))
+        switch cheering.response(section:section.id,bearing:bearing,seconds:clock) {
+        case .watching: break
+        case .applause(let frame): pose = 1+frame
+        case .wave(let stage):
+          // Reuse a small sequence of seated, rising and standing meshes.
+          let frames = [0,4,8,12,15,18,21,24,27,30,33]
+          pose = 33+frames[min(frames.count-1,stage/3)]
+        }
+      } else if beat >= 0, Self.standingMap != nil, reduceMotion || beat >= delay {
         let stage = reduceMotion ? 2 : min(2,max(0,(beat-delay)/3))
         if netGreeting {
           pose = 9+stage*8+(beat+section.id)%8

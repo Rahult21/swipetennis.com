@@ -24,7 +24,9 @@ import SwiftUI
     if current != id {
       current = id
       held = 0
-      if let url = Bundle.main.url(forResource: MatchFlyover.soundtrack, withExtension: "wav") {
+      music = nil
+      if Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(),
+         let url = Bundle.main.url(forResource:MatchFlyover.nextTrack(),withExtension:"m4a") {
         music = try? AVAudioPlayer(contentsOf:url)
         music?.prepareToPlay()
       }
@@ -36,7 +38,12 @@ import SwiftUI
       music.play()
     }
     do { try await Task.sleep(for:.seconds(MatchFlyover.duration-held)) } catch { return }
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, current == id else { return }
+    finish(id)
+  }
+
+  func finish(_ id: UUID) {
+    guard current == id, completed != id else { return }
     stop()
     completed = id
     music = nil
@@ -119,7 +126,7 @@ struct MatchIntroduction: View {
       TimelineView(.animation(minimumInterval:1/24)) { _ in
         let time = clock.seconds
         let head = MatchFlyover.showsHeadToHead(at: time)
-        let fade = reduceMotion ? 1.0 : min(1, max(0, time / 0.3), max(0, (15-time)/0.25))
+        let fade = MatchFlyover.matchupOpacity(at:time,reduceMotion:reduceMotion)
         ZStack {
           LinearGradient(colors:[.black.opacity(0.48),.clear,.clear,.black.opacity(0.54)],
                          startPoint:.top,endPoint:.bottom).ignoresSafeArea()
@@ -127,29 +134,31 @@ struct MatchIntroduction: View {
             Text(game.settings.matchVenue.rawValue).font(.title3.bold())
             Text(game.settings.surface.rawValue.uppercased() + " COURT").font(.caption2.bold()).tracking(2)
           }.shadow(radius:4).frame(maxHeight:.infinity,alignment:.top).padding(.top,14)
-          VStack(spacing:compact ? 4 : 12) {
-            HStack(spacing:0) {
-              portrait(0,diameter:diameter)
-              Text("VS").font(.title2.bold().italic()).shadow(radius:3)
-              portrait(1,diameter:diameter)
+          if fade > 0 {
+            VStack(spacing:compact ? 4 : 12) {
+              HStack(spacing:0) {
+                portrait(0,diameter:diameter)
+                Text("VS").font(.title2.bold().italic()).shadow(radius:3)
+                portrait(1,diameter:diameter)
+              }
+              if head {
+                HStack(spacing:14) {
+                  Text("\(wins[0])")
+                  Text(recordTitle).font(.caption2.bold()).tracking(1)
+                  Text("\(wins[1])")
+                }.font(.title3.bold().monospacedDigit()).padding(.horizontal,18).padding(.vertical,6)
+                  .background(.black.opacity(0.72),in:Capsule())
+                  .accessibilityElement(children:.combine).accessibilityIdentifier("introWins")
+              } else {
+                comparison(players, compact: compact)
+              }
             }
-            if head {
-              HStack(spacing:14) {
-                Text("\(wins[0])")
-                Text(recordTitle).font(.caption2.bold()).tracking(1)
-                Text("\(wins[1])")
-              }.font(.title3.bold().monospacedDigit()).padding(.horizontal,18).padding(.vertical,6)
-                .background(.black.opacity(0.72),in:Capsule())
-                .accessibilityElement(children:.combine).accessibilityIdentifier("introWins")
-            } else {
-              comparison(players, compact: compact)
-            }
+            .animation(reduceMotion ? nil : .easeInOut(duration:0.25), value:head)
+            .frame(maxWidth:520).padding(.vertical,compact ? 2 : 18)
+            .background(LinearGradient(colors:[.clear,.black.opacity(0.4),.black.opacity(0.5),.clear],
+                                       startPoint:.top,endPoint:.bottom))
+            .opacity(fade)
           }
-          .animation(reduceMotion ? nil : .easeInOut(duration:0.25), value:head)
-          .frame(maxWidth:520).padding(.vertical,compact ? 2 : 18)
-          .background(LinearGradient(colors:[.clear,.black.opacity(0.4),.black.opacity(0.5),.clear],
-                                     startPoint:.top,endPoint:.bottom))
-          .opacity(fade)
           HStack(spacing:9) {
             ZStack {
               Circle().stroke(.white.opacity(0.3),lineWidth:3)
@@ -158,7 +167,14 @@ struct MatchIntroduction: View {
             }.frame(width:17,height:17)
             Text("Coin toss in \(max(1,Int(ceil(MatchFlyover.duration-time))))s")
               .font(.subheadline.weight(.semibold).monospacedDigit())
-          }.padding(.horizontal,16).padding(.vertical,10).background(.black.opacity(0.55),in:Capsule())
+            if cup == nil {
+              Divider().frame(height:16).overlay(.white.opacity(0.45))
+              Button { clock.finish(game.coach.sessionID) } label: {
+                Label("Skip",systemImage:"forward.end.fill").font(.subheadline.bold())
+                  .frame(minHeight:44).contentShape(Rectangle())
+              }.buttonStyle(.plain).accessibilityIdentifier("skipMatchIntro")
+            }
+          }.padding(.horizontal,16).frame(minHeight:44).background(.black.opacity(0.65),in:Capsule())
             .frame(maxHeight:.infinity,alignment:.bottom).padding(.bottom,16)
         }.foregroundStyle(.white).frame(width:geo.size.width,height:geo.size.height)
       }

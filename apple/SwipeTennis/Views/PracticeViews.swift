@@ -223,7 +223,13 @@ struct PracticeGameView: View {
   }
   var body: some View {
     ZStack {
-      courtView.ignoresSafeArea()
+      // Mount the live renderer with the match. Creating it beneath the
+      // setup sheet can leave its drawable presenting stale aerial frames.
+      if !startImmediately && game.phase == .ready && game.matchToss == nil {
+        Color.clear.courtMenuSurface().ignoresSafeArea()
+      } else {
+        courtView.ignoresSafeArea()
+      }
       if replayReview == nil {
         if !session.paused && !session.scene.isIntroducingCourt && game.humanServing {
           ServeControlStatus(game: game)

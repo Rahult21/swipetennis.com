@@ -861,7 +861,7 @@ import SwiftUI
     let courtFrame = performance.frame.map(betweenPoints)
     if let stadium, !stadium.isReviewing, let frame = courtFrame {
       if !spectating && introduction.pending(engine) {
-        stadium.showFlyover(seconds:introduction.seconds,reduceMotion:reduceMotion)
+        stadium.showFlyover(seconds:introduction.seconds,reduceMotion:reduceMotion,session:engine.coach.sessionID)
         return
       }
       stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
