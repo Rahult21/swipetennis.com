@@ -979,6 +979,36 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
+  func testFrontWarmupsInSelectionOrder() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO","-athleteModel","Sara"]
+    launchReady(app)
+    let avatars = app.buttons["playerOutfits"]
+    waitForHitTarget(avatars)
+    avatars.tap()
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    for (group,first,second) in [("womenRoster","Sara","Tessa"),("menRoster","Nico","Raul")] {
+      let row = app.scrollViews[group]
+      XCTAssertTrue(row.waitForExistence(timeout:10))
+      XCTAssertLessThan(row.buttons[first].frame.midX,row.buttons[second].frame.midX)
+      for name in [first,second] {
+        let choice = row.buttons[name]
+        choice.tap()
+        let ready = XCTNSPredicateExpectation(predicate:NSPredicate(
+          format:"label BEGINSWITH %@ AND value == %@",name,"Front view"),object:preview)
+        XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:25),.completed)
+        for i in 0..<3 {
+          Thread.sleep(forTimeInterval:0.62)
+          let photo = XCTAttachment(screenshot:i == 0 ? XCUIScreen.main.screenshot() : preview.screenshot())
+          photo.name = "\(name) warmup \(i)"
+          photo.lifetime = .keepAlways
+          add(photo)
+        }
+      }
+    }
+  }
+
   func testSaraInTheWomensLocker() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
@@ -1329,8 +1359,8 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["playerOutfits"].tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     let nameAvatar = app.buttons["nameSavedAvatar"]
-    for (base,name,slot,row) in [("Woman","Sky Rally","savedWomanAvatar","womenRoster"),
-                                 ("Man","River Court","savedManAvatar","menRoster")] {
+    for (base,name,slot,row) in [("Tessa","Sky Rally","savedWomanAvatar","womenRoster"),
+                                 ("Nico","River Court","savedManAvatar","menRoster")] {
       let roster = app.scrollViews[row]
       scrollToLockerRow(roster,in:app,towardTop:true)
       let player = roster.buttons[base]
@@ -1347,7 +1377,9 @@ final class SwipeTennisUITests: XCTestCase {
       let saved = app.buttons[slot]
       scrollToLockerRow(saved,in:app,towardTop:true)
       XCTAssertEqual(saved.label,name)
-      player.tap()
+      let first = roster.buttons[row == "womenRoster" ? "Sara" : "Nico"]
+      XCTAssertLessThan(saved.frame.midX,first.frame.midX)
+      first.tap()
       XCTAssertFalse(saved.isSelected)
       saved.tap()
       XCTAssertTrue(saved.isSelected)

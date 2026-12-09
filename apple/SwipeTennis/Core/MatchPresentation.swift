@@ -322,6 +322,14 @@ enum AthleteModel: String, CaseIterable, Codable {
     }
   }
   var leftHanded: Bool { [.mara,.nico,.tessa,.finn,.remy,.ellis].contains(self) }
+  // Display order only. Keep allCases stable for opponent and draw selection.
+  static func selectionOrder(women: Bool) -> [Self] {
+    let first: [Self] = women
+      ? [.sara,.tessa,.bea,.lina,.mara,.zuri,.sylvie]
+      : [.nico,.raul,.man,.finn,.luca,.remy,.midnightBlue]
+    return first + allCases.filter { $0.isWoman == women && !first.contains($0) }
+  }
+
   static func roster(localSide: Int, selected: AthleteModel) -> [AthleteModel] {
     // Preserve the original six opponents. The new singles draws pair each
     // additional style with its counterpart from the other half of the tour.

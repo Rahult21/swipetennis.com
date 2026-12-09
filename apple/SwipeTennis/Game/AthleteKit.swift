@@ -174,7 +174,7 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let cameraAngle: Float = face ? 0.18 : angle.radians + orbit + Float(drag) * 0.012
-      LockerPortrait(face:face,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
+      LockerPortrait(face:face,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }
 
@@ -206,7 +206,7 @@ struct LockerRoom: View {
                       .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
                     }.id(women ? "savedWoman" : "savedMan")
                   }
-                  ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { athlete in
+                  ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { athlete in
                     Button(athlete.displayName) { selectBase(athlete) }
                       .id(athlete.rawValue)
                       .accessibilityIdentifier(athlete.rawValue)
@@ -216,10 +216,8 @@ struct LockerRoom: View {
                 }
               }
               .accessibilityIdentifier(women ? "womenRoster" : "menRoster")
-              .onAppear {
-                if locker.slot(women:women) == nil, base.isWoman == women {
-                  row.scrollTo(model,anchor:.center)
-                }
+              .onChange(of:locker.slot(women:women)) { _, saved in
+                if saved != nil { row.scrollTo(women ? "savedWoman" : "savedMan",anchor:.leading) }
               }
             }
           }
@@ -395,6 +393,7 @@ struct LockerRoom: View {
 // should only be notified when a newly selected kit is ready to display.
 private struct LockerPortrait: View {
   let face: Bool
+  let front: Bool
   let cameraAngle: Float
   let kit: AthleteKit
   let ready: () -> Void
@@ -408,7 +407,7 @@ private struct LockerPortrait: View {
     let moving = !reduceMotion && phase == .active && inView
     TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
       let windTime = moving ? context.date.timeIntervalSince(previewStart) : nil
-      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,previewKit:kit) { image in
+      KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,frontWarmup:front,previewKit:kit) { image in
         if portrait == nil { ready() }
         portrait = image
       }
@@ -419,7 +418,7 @@ private struct LockerPortrait: View {
       }
     }
     .onGeometryChange(for: Bool.self) { geometry in
-      geometry.frame(in:.global).minY >= 128
+      geometry.frame(in:.global).maxY > 128
     } action: { inView = $0 }
   }
 }

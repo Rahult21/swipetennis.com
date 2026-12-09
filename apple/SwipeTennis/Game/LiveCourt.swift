@@ -48,6 +48,7 @@ struct KitPreview: UIViewRepresentable {
   let azimuth: Float
   let closeUp: Bool
   let windTime: TimeInterval?
+  var frontWarmup = false
   var previewKit: AthleteKit?
   let ready: (UIImage) -> Void
 
@@ -115,8 +116,12 @@ struct KitPreview: UIViewRepresentable {
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
     guard let base = holder.base else { return }
     var pose = base.near
-    pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime)
-    if holder.model == .raul {
+    if frontWarmup, let windTime {
+      pose.lockerWarmup(model:holder.model,at:windTime)
+    } else {
+      pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime)
+    }
+    if holder.model == .raul && !frontWarmup {
       // The full-body camera is below his eye line. Let the eyes lead
       // the head toward the spinning racket, then settle on the viewer.
       let cycle = Float((windTime ?? 0).truncatingRemainder(dividingBy:8.8))

@@ -123,7 +123,7 @@ struct SlamCareerView: View {
             ForEach([true,false],id:\.self) { women in
               Text(women ? "Women’s singles" : "Men’s singles").font(.headline)
               LazyVGrid(columns:[GridItem(.adaptive(minimum:104),spacing:8)],spacing:8) {
-                ForEach(AthleteModel.allCases.filter { $0.isWoman == women },id:\.self) { model in
+                ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { model in
                   let selected = model == player
                   Button {
                     player = model

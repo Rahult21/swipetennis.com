@@ -4082,3 +4082,85 @@ extension AthletePose {
     }
   }
 }
+
+extension AthletePose {
+  /// A split-step, compact shadow forehand and reaction volley for the Front
+  /// preview. Sample from the standing frame so dragging never accumulates drift.
+  mutating func lockerWarmup(model: AthleteModel, at seconds: Double) {
+    let pace: Double
+    switch model.playStyle {
+    case .serveAndVolley, .chipAndCharger: pace = 1.13
+    case .aggressiveBaseliner, .bigServer: pace = 1.05
+    case .counterpuncher, .grinder: pace = 1.09
+    case .junkballer, .pusher: pace = 0.93
+    case .shotmaker, .allCourt: pace = 1
+    }
+    let t = Float((seconds*pace).truncatingRemainder(dividingBy:5.6))
+    func beat(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> Float {
+      ramp(t,a,b)-ramp(t,c,d)
+    }
+    let split = beat(0.12,0.30,0.30,0.49) + beat(2.98,3.16,3.16,3.35)
+    let load = beat(0.34,0.61,0.92,1.48) + beat(3.20,3.46,3.68,4.05)
+    let coil = beat(0.48,1.08,1.15,1.75)
+    let drive = beat(1.15,1.65,1.69,2.21)
+    let finish = beat(1.61,2.13,2.26,2.93)
+    let block = beat(3.54,3.98,4.16,4.83)
+    let breathe = sin(t*(2 * .pi/5.6))
+    let center = (self[.leftShoe]+self[.rightShoe])*0.5
+    let hand: Float = model.leftHanded ? -1 : 1
+    leftHanded = model.leftHanded
+    sampleTime = seconds
+    let transfer = 0.078*coil-0.060*finish+0.068*block
+    let spring = 0.036*split
+    let hip = CourtPoint3D(center.x+hand*transfer,0.897+spring-0.064*load+0.024*finish,center.z)
+    let turn = hand*(-0.53*coil+0.18*drive+0.56*finish-0.22*block)
+    let hips = simd_quatf(angle:turn*0.43,axis:[0,1,0])
+    let chest = simd_quatf(angle:turn,axis:[0,1,0])
+    let collar = hip + CourtPoint3D(0,0.493-0.015*load+0.006*breathe,-0.055-0.042*load)
+    self[.leftHip] = hip + hips.act([-0.10,0,0])
+    self[.rightHip] = hip + hips.act([0.10,0,0])
+    self[.leftShoulder] = collar + chest.act([-0.18,0,0])
+    self[.rightShoulder] = collar + chest.act([0.18,0,0])
+    self[.head] = collar + [0,0.216,-0.036]
+    heelPitch = 0
+    soleHeading = [0.15,-0.15]
+    footRoll = hand > 0 ? [0.16*coil,0.24*finish] : [0.24*finish,0.16*coil]
+    let stance = 0.205+0.027*split
+    self[.leftShoe] = [center.x-stance,0.06+spring,center.z-hand*0.05]
+    self[.rightShoe] = [center.x+stance,0.06+spring,center.z+hand*0.05]
+    for (i,leg) in [(BodyJoint.leftHip,BodyJoint.leftKnee),(.rightHip,.rightKnee)].enumerated() {
+      self[leg.1] = (self[leg.0]+ankleTarget(i))*0.5 + [i == 0 ? -0.04 : 0.04,0,-0.14]
+    }
+
+    // Lead with the hand, then let the racket catch up and wrap across
+    // the chest. Both targets remain in front of the body during recovery.
+    let lateral = 0.15+0.28*coil+0.16*drive-0.27*finish+0.21*block
+    let height = 0.18-0.08*coil-0.02*drive+0.22*finish+0.10*block
+    let reach = 0.37-0.19*coil+0.15*drive+0.07*finish+0.13*block
+    self[racketHand] = hip + [hand*lateral,height,-reach]
+    let free: BodyJoint = leftHanded ? .grip : .leftHand
+    self[free] = hip + [hand*(-0.145+0.10*coil-0.17*finish-0.16*block),
+                         0.21+0.11*coil-0.09*finish,-0.345-0.17*coil+0.12*finish]
+    for right in [false,true] {
+      let shoulder: BodyJoint = right ? .rightShoulder : .leftShoulder
+      let wrist: BodyJoint = right ? .grip : .leftHand
+      self[right ? .rightElbow : .leftElbow] = hinge(self[shoulder],self[wrist],
+        length:0.325,bend:[right ? 0.9 : -0.9,-0.76,0.3])
+    }
+    // Keep the ready racket on the hitting side so the strings don't
+    // obscure the face while the player waits between repetitions.
+    let shaft = simd_normalize(CourtPoint3D(hand*(0.36+0.38*coil+0.22*drive-1.21*finish+0.12*block),
+      0.54-0.21*coil-0.38*drive-0.22*finish+0.10*block,
+      -0.60+0.78*coil-0.28*drive+0.45*finish))
+    let edge = simd_normalize(simd_cross(shaft,[0,0,1]))
+    self[.strings] = self[racketHand]+shaft*0.49
+    self[.racketEdge] = self[.strings]+edge*0.14
+    fingerCurl = leftHanded ? [0.94,0.45] : [0.45,0.94]
+    gaze = [hand*(0.22*coil-0.16*finish+0.19*block),-0.08-0.08*drive]
+    eyeTarget = gaze
+    blink = beat(2.47,2.56,2.56,2.66)
+    smile = [0.42+0.17*breathe,0.60]
+    hairSway = [0.05*turn,0.04*split]
+    fabricLag = [-0.06*turn,0.02*load]
+  }
+}

@@ -570,3 +570,47 @@ extension CourtPresentationTests {
   }
 
 }
+
+extension CourtPresentationTests {
+  func testAvatarPickerOrderKeepsAllTourPlayers() {
+    XCTAssertEqual(AthleteModel.selectionOrder(women:true),
+      [.sara,.tessa,.bea,.lina,.mara,.zuri,.sylvie,.woman,.iconPlayer,.etta,.faye])
+    XCTAssertEqual(AthleteModel.selectionOrder(women:false),
+      [.nico,.raul,.man,.finn,.luca,.remy,.midnightBlue,.ilan,.emil,.anton,.tomas,.ellis])
+  }
+
+  func testFrontWarmupKeepsTheRacketAttachedAndReturnsToReady() {
+    for model in AthleteModel.allCases {
+      var game = PracticeEngine(settings:.init())
+      game.playerModels = AthleteModel.roster(localSide:0,selected:model)
+      var motion = AthleteMotion()
+      let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+      var previous = base
+      var low: Float = 10, high: Float = -10, lift: Float = 0
+      for frame in 0...420 {
+        var pose = base
+        pose.lockerWarmup(model:model,at:Double(frame)/60)
+        XCTAssertEqual(pose.leftHanded,model.leftHanded)
+        if frame == 0 {
+          let side: Float = model.leftHanded ? -1 : 1
+          XCTAssertGreaterThan(side*(pose[.strings].x-pose[.head].x),0.25)
+        }
+        let axis = pose[.strings]-pose[pose.racketHand]
+        let edge = pose[.racketEdge]-pose[.strings]
+        XCTAssertEqual(simd_length(axis),0.49,accuracy:0.0001)
+        XCTAssertEqual(simd_length(edge),0.14,accuracy:0.0001)
+        XCTAssertEqual(simd_dot(axis,edge),0,accuracy:0.0001)
+        XCTAssertTrue(pose.racketOrientation(at:pose[pose.racketHand]).angle.isFinite)
+        if frame > 0 {
+          XCTAssertLessThan(simd_distance(previous[.strings],pose[.strings]),0.12,model.rawValue)
+        }
+        low = min(low,pose[.strings].x)
+        high = max(high,pose[.strings].x)
+        lift = max(lift,pose[.leftShoe].y)
+        previous = pose
+      }
+      XCTAssertGreaterThan(high-low,1.0)
+      XCTAssertGreaterThan(lift,0.09)
+    }
+  }
+}
