@@ -648,6 +648,7 @@ final class SwipeTennisUITests: XCTestCase {
     let music = app.switches["lobbyBeat"].firstMatch
     XCTAssertTrue(music.waitForExistence(timeout: 8))
     checkSwitch(music)
+    checkSwitch(app.switches["matchLaunchMusic"].firstMatch)
     app.navigationBars.buttons.element(boundBy: 0).tap()
     XCTAssertTrue(app.buttons["matchdayQuickMatch"].isHittable)
     openQuickStart(app)

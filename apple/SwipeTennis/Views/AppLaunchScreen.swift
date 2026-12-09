@@ -5,11 +5,6 @@ struct AppLaunchScreen: View {
   let onFinish: () -> Void
   @State private var start = Date.now
   private let duration = 1.8
-  @Environment(\.scenePhase) private var phase
-  @AppStorage("lobbyMusic") private var music = true
-  @AppStorage("sound") private var sound = true
-  @AppStorage("courtVolume") private var volume = 0.3
-  @AppStorage("completedQuickStartV1") private var completedQuickStart = false
 
   var body: some View {
     LaunchArtwork(portrait: LaunchPortrait.current)
@@ -32,15 +27,9 @@ struct AppLaunchScreen: View {
       .accessibilityLabel("Loading")
       .accessibilityAddTraits(.isModal)
       .accessibilityIdentifier("playerLoading")
-      .onChange(of: phase, initial: true) { _, state in
-        let gain = state == .active && music && sound ? Float(volume * 0.4) : 0
-        Immersion.shared.setLobbyGain(gain, launching: true)
-      }
       .task {
         start = .now
         do { try await Task.sleep(for: .seconds(duration)) } catch { return }
-        // The home screen takes over playback. Quick Start has its own court audio.
-        if !completedQuickStart { Immersion.shared.setLobbyGain(0) }
         onFinish()
       }
   }

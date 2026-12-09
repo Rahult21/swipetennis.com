@@ -3,8 +3,11 @@ import Foundation
 enum MatchFlyover {
   static let duration = 15.0
 
-  static func track(excluding previous: Int) -> Int {
-    (1...4).filter { $0 != previous }.randomElement() ?? 1
+  static let soundtrack = "arenaLaunch"
+  static let musicKey = "matchLaunchMusic"
+
+  static func musicEnabled(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: musicKey) as? Bool ?? true
   }
 
   static let center = CourtPoint3D(4.115,0,11.885)

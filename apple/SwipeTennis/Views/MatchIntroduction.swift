@@ -24,19 +24,16 @@ import SwiftUI
     if current != id {
       current = id
       held = 0
-      let defaults = UserDefaults.standard
-      let track = MatchFlyover.track(excluding:defaults.integer(forKey:"lastEntranceTrack"))
-      defaults.set(track,forKey:"lastEntranceTrack")
-      if let url = Bundle.main.url(forResource:"entrance-\(track)",withExtension:"m4a") {
+      if let url = Bundle.main.url(forResource: MatchFlyover.soundtrack, withExtension: "wav") {
         music = try? AVAudioPlayer(contentsOf:url)
         music?.prepareToPlay()
       }
     }
     start = ProcessInfo.processInfo.systemUptime
-    if Immersion.shared.soundEnabled {
-      music?.currentTime = held
-      music?.volume = Immersion.shared.volume
-      music?.play()
+    if Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(), let music, held < music.duration {
+      music.currentTime = held
+      music.volume = Immersion.shared.volume
+      music.play()
     }
     do { try await Task.sleep(for:.seconds(MatchFlyover.duration-held)) } catch { return }
     guard !Task.isCancelled else { return }

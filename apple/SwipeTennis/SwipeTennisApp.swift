@@ -292,12 +292,14 @@ private struct CourtAudioControls: View {
   @AppStorage("matchScoreVoice") private var matchScoreVoice = true
   @AppStorage("sound") private var sound = true
   @AppStorage("lobbyMusic") private var lobbyMusic = true
+  @AppStorage(MatchFlyover.musicKey) private var matchLaunchMusic = true
   @AppStorage("courtVolume") private var volume = 0.3
 
   var body: some View {
     Toggle("Court sounds", isOn: $sound).accessibilityIdentifier("courtSounds")
     Toggle("Announce match scores", isOn: $matchScoreVoice).accessibilityIdentifier("matchScoreVoice")
-    Toggle("Launch and lobby music", isOn: $lobbyMusic).accessibilityIdentifier("lobbyBeat")
+    Toggle("Lobby music", isOn: $lobbyMusic).accessibilityIdentifier("lobbyBeat")
+    Toggle("Match launch music", isOn: $matchLaunchMusic).accessibilityIdentifier("matchLaunchMusic")
     LabeledContent("Court volume", value: "\(Int((volume * 10).rounded())) / 10")
     Slider(value: $volume, in: 0...1, step: 0.1).accessibilityLabel("Court volume")
   }

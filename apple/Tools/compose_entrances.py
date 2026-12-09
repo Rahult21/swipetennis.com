@@ -10,7 +10,7 @@ import wave
 
 RATE = 44100
 STEP = 60 / 128 / 4
-OUT = Path(__file__).resolve().parents[1] / 'SwipeTennis' / 'Audio'
+OUT = Path(__file__).resolve().parents[1] / 'AudioSources'
 # MIDI bass notes, minor chord indices, lead motif relative to the tonic, kick pattern
 SCORES = [
     ([38, 34, 41, 36], [0], [12, 19, 17, 15, 12, 10, 15, 17], [0, 4, 8, 12]),

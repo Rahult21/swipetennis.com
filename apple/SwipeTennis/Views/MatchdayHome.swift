@@ -37,7 +37,7 @@ struct HomeView: View {
   }
   private var gain: Float {
     showPlayer && music && sound
-      ? Float(volume * 0.4) : 0
+      ? Float(min(volume, 0.1)) : 0
   }
 
   var body: some View {

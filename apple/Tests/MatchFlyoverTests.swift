@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import simd
 @testable import TennisCore
 
@@ -28,13 +29,25 @@ final class MatchFlyoverTests: XCTestCase {
     }
   }
 
-  func testTrackRotation() {
-    for previous in 0...4 {
-      for _ in 0..<50 {
-        let selected = MatchFlyover.track(excluding:previous)
-        XCTAssertTrue((1...4).contains(selected))
-        XCTAssertNotEqual(selected,previous)
-      }
-    }
+  func testMatchMusicDefaultsOnAndIsIndependentOfLobby() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(false, forKey: "lobbyMusic")
+    XCTAssertTrue(MatchFlyover.musicEnabled(in: defaults))
+    defaults.set(false, forKey: MatchFlyover.musicKey)
+    defaults.set(true, forKey: "lobbyMusic")
+    XCTAssertFalse(MatchFlyover.musicEnabled(in: defaults))
+    defaults.set(true, forKey: MatchFlyover.musicKey)
+    XCTAssertTrue(MatchFlyover.musicEnabled(in: defaults))
+  }
+
+  func testArenaFinishesBeforeCoinToss() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let url = root.appendingPathComponent("SwipeTennis/Audio/\(MatchFlyover.soundtrack).wav")
+    let audio = try AVAudioFile(forReading: url)
+    let seconds = Double(audio.length) / audio.fileFormat.sampleRate
+    XCTAssertGreaterThan(seconds, MatchFlyover.duration - 0.5)
+    XCTAssertLessThanOrEqual(seconds, MatchFlyover.duration)
   }
 }
