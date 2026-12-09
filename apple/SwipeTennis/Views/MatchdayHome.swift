@@ -15,7 +15,7 @@ struct HomeView: View {
   @AppStorage("athleteModel") private var selection = AthleteModel.defaultSelection.rawValue
   private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? AthleteModel.defaultSelection }
   private var landscape: Bool { heightClass == .compact }
-  @AppStorage("lobbyMusic") private var music = false
+  @AppStorage("lobbyMusic") private var music = true
   @AppStorage("sound") private var sound = true
   @AppStorage("courtVolume") private var volume = 0.3
   @State private var visible = false
@@ -37,7 +37,7 @@ struct HomeView: View {
   }
   private var gain: Float {
     showPlayer && music && sound
-      ? Float(min(volume, 0.1)) : 0
+      ? Float(volume * 0.4) : 0
   }
 
   var body: some View {

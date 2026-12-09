@@ -49,9 +49,9 @@ import UIKit
     playback.queue.async { [playback] in playback.stopLobbyVoice() }
   }
 
-  func setLobbyGain(_ gain: Float) {
+  func setLobbyGain(_ gain: Float, launching: Bool = false) {
     let level = soundEnabled ? gain : 0
-    playback.queue.async { [playback] in playback.setLobbyGain(level) }
+    playback.queue.async { [playback] in playback.setLobbyGain(level, launching: launching) }
   }
 
   private func impactGenerators(in view: UIView?) -> (racket: UIImpactFeedbackGenerator, bounce: UIImpactFeedbackGenerator) {
@@ -302,30 +302,60 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private var lobby: AVAudioPlayer?
   private var lobbyFade: DispatchWorkItem?
 
-  func setLobbyGain(_ gain: Float) {
+  private var launchTheme: AVAudioPlayer?
+
+  func setLobbyGain(_ gain: Float, launching: Bool) {
     lobbyFade?.cancel()
-    if gain > 0 {
-      if lobby == nil, let url = Bundle.main.url(forResource: "lobby", withExtension: "wav") {
-        lobby = try? AVAudioPlayer(contentsOf: url)
-        lobby?.numberOfLoops = -1
-      }
-      guard let lobby else { return }
-      activateAudio()
-      if !lobby.isPlaying {
-        lobby.volume = 0
-        guard lobby.play() else { return }
-        lobbyLog.debug("Lobby loop playing")
-      }
-      lobby.setVolume(gain, fadeDuration: 0.38)
-    } else if let lobby, lobby.isPlaying {
-      lobby.setVolume(0, fadeDuration: 0.32)
+    lobbyFade = nil
+    guard gain > 0 else {
+      // Stop a scheduled loop too, even before its first audible frame.
+      guard lobby != nil || launchTheme != nil else { return }
+      launchTheme?.setVolume(0, fadeDuration: 0.2)
+      lobby?.setVolume(0, fadeDuration: 0.2)
       let fade = DispatchWorkItem { [weak self] in
-        lobby.pause()
-        self?.lobbyLog.debug("Lobby fade complete, transport paused")
+        self?.launchTheme?.stop()
+        self?.launchTheme = nil
+        self?.lobby?.pause()
+        self?.lobbyFade = nil
       }
       lobbyFade = fade
-      queue.asyncAfter(deadline:.now() + .milliseconds(340),execute:fade)
+      queue.asyncAfter(deadline: .now() + .milliseconds(220), execute: fade)
+      return
     }
+    activateAudio()
+    if lobby == nil, let url = Bundle.main.url(forResource: "arenaLobby", withExtension: "wav") {
+      lobby = try? AVAudioPlayer(contentsOf: url)
+      lobby?.numberOfLoops = -1
+      lobby?.prepareToPlay()
+    }
+    guard let lobby else { return }
+    if launching, launchTheme == nil,
+       let url = Bundle.main.url(forResource: "arenaLaunch", withExtension: "wav"),
+       let intro = try? AVAudioPlayer(contentsOf: url) {
+      intro.volume = gain
+      intro.prepareToPlay()
+      let start = intro.deviceCurrentTime + 0.06
+      lobby.volume = gain
+      if intro.play(atTime: start) {
+        if lobby.play(atTime: start + intro.duration) {
+          launchTheme = intro
+          lobbyLog.debug("Arena launch and lobby scheduled")
+          return
+        }
+        intro.stop()
+      }
+    }
+    if let intro = launchTheme, intro.isPlaying {
+      intro.setVolume(gain, fadeDuration: 0.2)
+      lobby.volume = gain
+      return
+    }
+    launchTheme = nil
+    if !lobby.isPlaying {
+      lobby.volume = 0
+      guard lobby.play() else { return }
+    }
+    lobby.setVolume(gain, fadeDuration: 0.38)
   }
 
   func prepareAudio() {
