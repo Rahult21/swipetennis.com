@@ -51,6 +51,10 @@ extension AthleteModel {
           refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
         }
         if reshape(&part, using:fit) { changed = true }
+        if athlete == .raul, material.hasPrefix("Sleeves"),
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
+           let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
+           anchorRaulSleeve(&part,chest:chest) { changed = true }
         if athlete == .raul, refineRaulHair(&part) { changed = true }
         if athlete == .sara, material == "Hair" || material == "SaraHair",
            groomSaraHair(&part) { changed = true }
@@ -274,7 +278,11 @@ extension AthleteModel {
     case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping":
       return { snugTop(raulFabric($0)) }
     case "Sleeves", "Cuffs":
-      return { snugTop(raulFabric($0)+nicoArmOffset($0,sleeve:true)) }
+      let sleeve = material.hasPrefix("Sleeves")
+      return { p in
+        let underlap = sleeve ? -0.008*raulSleeveSeam(p)*(p.x < 0 ? -1 : 1) : 0
+        return snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)+[underlap,0,0])
+      }
     case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
     case "Legs": return { leg($0, forward:1, knee:0.52) }
     case "Neck": return { raulFace(raulNeckline($0)) }
@@ -556,6 +564,36 @@ extension AthleteModel {
     part.normals = .init(normals)
     part.triangleIndices = .init(indices)
     return true
+  }
+
+  // The inner sleeve wall overlaps the jersey in bind space. Keep that
+  // overlap attached to the torso as the arm rises or rotates.
+  @available(iOS 18, *)
+  private static func anchorRaulSleeve(_ part: inout MeshResource.Part, chest: Int) -> Bool {
+    let points = Array(part.positions)
+    guard let skin = part.jointInfluences, !points.isEmpty else { return false }
+    var weights = Array(skin.influences)
+    guard !weights.isEmpty, weights.count.isMultiple(of:points.count) else { return false }
+    let stride = weights.count/points.count
+    var changed = false
+    for (i,p) in points.enumerated() {
+      let attachment = raulSleeveSeam(p)
+      guard attachment > 0.001 else { continue }
+      let row = (i*stride)..<((i+1)*stride)
+      let existing = row.first { weights[$0].jointIndex == chest && weights[$0].weight > 0 }
+      guard let slot = existing ?? row.first(where:{ weights[$0].weight <= 0.0001 }) else { continue }
+      let share = existing == nil ? 0 : weights[slot].weight
+      for index in row { weights[index].weight *= 1-attachment }
+      weights[slot].jointIndex = chest
+      weights[slot].weight = share*(1-attachment)+attachment
+      changed = true
+    }
+    if changed { part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride) }
+    return changed
+  }
+
+  private static func raulSleeveSeam(_ p: CourtPoint3D) -> Float {
+    (1-smoothRamp(abs(p.x),0.175,0.222))*smoothRamp(p.y,1.345,1.435)
   }
 
   // Front of the crew, jersey and visible neck move together. Fade to

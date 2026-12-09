@@ -697,8 +697,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       var pose = original
       // Both the five cached ball contacts and the displayed pose pass here.
       // Read the lane before weight transfer or handedness changes the grip.
-      if move == .racketTaps && model.isWoman {
+      if move == .racketTaps && (model.isWoman || model == .raul) {
         pose.lobbyTap = LobbyTapArm(grip:pose[.grip])
+      }
+      if move == .racketTaps && model.isWoman {
         // Present the hoop outside the wrist so the shaft crosses the
         // knuckles. Rotate the rim with it to preserve the bounce normal.
         let open = simd_quatf(angle:-0.65,axis:[0,1,0])
