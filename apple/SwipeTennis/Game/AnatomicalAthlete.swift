@@ -1413,8 +1413,16 @@ import UIKit
       // end of the blink to bring the upper and lower lash roots together.
       let closed: Float = hairStyle.isWoman ? (upperLid ? 1.17 : 1.12) : 1
       let closure = rest+(1-rest)*p.blink+(closed-1)*p.blink*p.blink
-      set(lid,at:headCenter+head.act(anchor(lid)-anchor(.head)),
-          rotation:head*simd_quatf(angle:Float(angle)*closure,axis:[1,0,0]))
+      let rotation = simd_quatf(angle:Float(angle)*closure,axis:[1,0,0])
+      var position = anchor(lid)-anchor(.head)
+      if plantedPortrait && hairStyle != .sara && p.blink > 0 {
+        // The imported lid pivot sits above the centre of the globe.
+        // Rotate about the eye during contact so the lid stays in front
+        // of the iris instead of disappearing inside it.
+        let offset = SIMD3<Float>(0,woman ? -0.015 : -0.020,0)*modelScale
+        position += (offset-rotation.act(offset))*p.blink
+      }
+      set(lid,at:headCenter+head.act(position),rotation:head*rotation)
     }
     for right in [false,true] {
       let sign: Float = right ? 1 : -1
@@ -1427,6 +1435,16 @@ import UIKit
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
       var cornerFrame = head
+      if plantedPortrait && hairStyle != .sara {
+        // Pull the corners together for rounded vowels. Once the jaw
+        // settles, lift the corners into the cheek instead.
+        let lift = max(0,cheekSmile-0.42)*(1-jawOpen)
+        mouth += SIMD3<Float>(-sign*0.005*p.lipRound,0.005*lift,-0.002*p.lipRound)*modelScale
+        let curl = simd_quatf(angle:sign*0.19*lift,axis:[0,0,1])
+        let pivot = SIMD3<Float>(0,-0.022,-0.004)*modelScale
+        mouth += pivot-curl.act(pivot)
+        cornerFrame = head*curl
+      }
       if hairStyle == .sara {
         // The lips are weighted to the corners. Curl the tips around the
         // real seam, rather than pulling the entire lower lip up with them.

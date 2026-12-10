@@ -184,7 +184,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
              racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool,
              interviewTime: Float? = nil) {
     let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
-    let next = (SIMD4(p.blink, p.smile.x, p.smile.y, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
+    // The portrait atlas has four channels. During a spoken vowel,
+    // mirror the left smile and use a negative right value for jaw travel.
+    let right = plantedPortrait && p.jawOpen > 0.02 ? -p.jawOpen : p.smile.y
+    let next = (SIMD4(p.blink, p.smile.x, right, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,

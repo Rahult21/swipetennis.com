@@ -459,6 +459,35 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var releasePosition: CourtPoint3D?
     private var elapsed = 0.0
     private var lastPose = 0.0
+    #if targetEnvironment(simulator)
+    private let reviewFace = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_FACE"]
+    #endif
+    private var jaw: Float = 0
+    private var rounding: Float = 0
+
+    private func express(_ pose: inout AthletePose, moving: Bool) {
+      #if targetEnvironment(simulator)
+      if let reviewFace, reviewTime != nil {
+        let face = LobbyExpression.sample(elapsed:0,power:nil,afterLine:reviewFace == "blink" ? 0.19 : 0.88)
+        pose.jawOpen = 0
+        pose.lipRound = 0
+        pose.blink = face.blink
+        pose.smile += (SIMD2<Float>(0.78,0.71)-pose.smile)*face.smile
+        return
+      }
+      #endif
+      guard moving else { return }
+      let face = Immersion.shared.lobbyExpression(for:model,elapsed:elapsed)
+      let dt = Float(min(0.1,elapsed-lastPose))
+      jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 40 : 34)))
+      rounding += (face.round-rounding)*(1-exp(-dt*22))
+      pose.jawOpen = jaw
+      pose.lipRound = rounding
+      pose.blink = face.blink
+      let warmth = SIMD2<Float>(0.78,0.71)
+      pose.smile = pose.smile*(1-0.55*jaw)
+      pose.smile += (warmth-pose.smile)*face.smile
+    }
     private let reviewTime: Double?
     private let camera = PerspectiveCamera()
 
@@ -713,6 +742,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
+      express(&pose,moving:moving)
       player.draw(pose,plantedPortrait:true,interviewTime:interviewTime)
       return pose
     }
@@ -725,6 +755,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       var pose = beat.pose(leftHanded:model.leftHanded,model:model)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
+      express(&pose,moving:moving)
       player.draw(pose,plantedPortrait:true)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)

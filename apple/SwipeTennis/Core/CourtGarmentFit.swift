@@ -66,6 +66,40 @@ enum CourtGarmentFit {
     return p-radial*(envelope*(cut.shoulder*cap+cut.arm*arm))
   }
 
+  // Rebuild the pinched section between deltoid and biceps. Measure
+  // along the actual bone so the same taper works on both sides and
+  // across different arm lengths. The inside edge stays at the armhole.
+  static func shoulderSurface(_ p: CourtPoint3D, fitted: CourtPoint3D,
+                              socket: CourtPoint3D, elbow: CourtPoint3D, cut: MensCut) -> CourtPoint3D {
+    let bone = elbow-socket
+    let length = (bone*bone).sum().squareRoot()
+    guard length > 0.1 else { return fitted }
+    let axis = bone/length
+    let d = p-socket
+    let along = (axis*d).sum()
+    let t = along/length
+    guard t > -0.15, t < 0.61 else { return fitted }
+    let side: Float = socket.x < 0 ? -1 : 1
+    let lateral = CourtPoint3D(-axis.y*side,axis.x*side,0)
+    let u = (d*lateral).sum()
+    let blend = ramp(t,-0.15,0.115)*ramp(t,0.61,0.42)
+      * ramp(u,-0.048,-0.004)*ramp(abs(p.x),abs(socket.x)-0.024,abs(socket.x)+0.026)
+    guard blend > 0 else { return fitted }
+    let center = socket+axis*along
+    let transition = ramp(t,0.025,0.69)
+    let depth = -0.010*transition
+    let radial = p-center-CourtPoint3D(0,0,depth)
+    let radius = (radial*radial).sum().squareRoot()
+    guard radius > 0.001 else { return fitted }
+    let cap = 0.069*(1-cut.shoulder*0.72)
+    let biceps = 0.046*(1-cut.arm)
+    let target = cap+(biceps-cap)*transition
+    let surface = center+CourtPoint3D(0,0,depth)+radial*(target/radius)
+    let delta = surface-fitted
+    let outer = ramp(u,0.012,0.048)
+    return fitted+CourtPoint3D(delta.x*outer,delta.y*outer,delta.z)*(blend*0.95*ramp(radius,0.115,0.084))
+  }
+
   // Tessa's split-hem pattern already includes ease over the thighs.
   // Give the waistband a gradual rise to a straight outside seam.
   static func tessaShorts(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {

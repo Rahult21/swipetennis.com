@@ -84,7 +84,8 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     const float brow = 1.0f - smoothstep(0.0f,1.0f,length((eye + float2(0,42))/float2(82,27)));
     // Select the expression by face side, keeping each brow continuous
     // across the pupil. Relax the inner ends of the angled brows.
-    const float smile = pixel.x < 768 ? expression.y : expression.z;
+    const float voice = max(0.0f,-expression.z);
+    const float smile = pixel.x < 768 || voice > 0.0f ? expression.y : expression.z;
     const float inner = (pixel.x < 768 ? eye.x : -eye.x);
     // Open the photographed lids about their own iris centre. Pin the
     // corners and brow, returning to the original UVs before lid contact.
@@ -104,11 +105,19 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     pixel.y += brow * distant * (6.0f + 1.5f*smile);
     float2 mouth = pixel - float2(768,514);
     float corner = 1.0f - smoothstep(0.0f,1.0f,length((abs(mouth)-float2(100,0))/float2(103,67)));
-    pixel.y += corner * (13.0f * (mouth.x < 0 ? expression.y : expression.z) - 5.0f);
+    pixel.y += corner * (13.0f * smile - 5.0f);
+    const float lipSpan = 1.0f-smoothstep(0.0f,93.0f,abs(mouth.x));
+    const float gap = voice*18.0f*lipSpan;
+    const float seam = mouth.y - 1.5f - 0.34f*gap;
+    pixel.y -= gap*smoothstep(-2.0f,3.0f,seam)*(1.0f-smoothstep(18.0f,65.0f,abs(seam)));
     auto surface = parameters.surface();
     const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
     half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
+    if (gap > 0.0f) {
+        const float opening = (1.0f-smoothstep(0.0f,2.0f,abs(seam)-0.54f*gap))*smoothstep(0.0f,2.5f,gap);
+        pigment = mix(pigment,half3(0.045h,0.013h,0.012h),half(opening));
+    }
     if (portrait && abs(eye.x) < 75.0f && abs(eye.y) < 38.0f) {
         // Keep the original iris, lash line and catchlight legible before
         // the animated eyelid covers the photographed eye.

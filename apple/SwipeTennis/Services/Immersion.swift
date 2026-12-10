@@ -36,9 +36,34 @@ import UIKit
     }
   }
 
+  private var voiceGeneration = 0
+  private var speaker: AthleteModel?
+  private var voicePower: Float?
+  private var finishedAt: Double?
+
+  func lobbyExpression(for athlete: AthleteModel, elapsed: Double) -> LobbyExpression {
+    let current = speaker == athlete
+    let end = current ? finishedAt.map { ProcessInfo.processInfo.systemUptime - $0 } : nil
+    return .sample(elapsed:elapsed,power:current ? voicePower : nil,afterLine:end)
+  }
+
   func playLobbyVoice(for athlete: AthleteModel) {
     let level = soundEnabled ? volume : 0
-    playback.queue.async { [playback] in playback.playLobbyVoice(for: athlete, volume: level) }
+    voiceGeneration += 1
+    let generation = voiceGeneration
+    speaker = athlete
+    voicePower = nil
+    finishedAt = nil
+    playback.queue.async { [playback] in
+      playback.playLobbyVoice(for:athlete,volume:level) { power in
+        Task { @MainActor in
+          let audio = Immersion.shared
+          guard audio.voiceGeneration == generation else { return }
+          audio.voicePower = power
+          if power == nil { audio.finishedAt = ProcessInfo.processInfo.systemUptime }
+        }
+      }
+    }
   }
 
   func setLobbyVoiceVolume(_ gain: Float) {
@@ -46,6 +71,10 @@ import UIKit
   }
 
   func stopLobbyVoice() {
+    voiceGeneration += 1
+    speaker = nil
+    voicePower = nil
+    finishedAt = nil
     playback.queue.async { [playback] in playback.stopLobbyVoice() }
   }
 
@@ -278,22 +307,73 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     } catch { audioActive = false }
   }
 
+  // AVAudioPlayer's averaged meter holds peaks across consonants. Read
+  // short windows once on the audio queue and use the actual playback
+  // position to follow syllables even if rendering skips a frame.
+  private static func speechPower(_ url: URL) -> [Float] {
+    guard let file = try? AVAudioFile(forReading:url) else { return [] }
+    let frames = AVAudioFrameCount(file.processingFormat.sampleRate/40)
+    guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:frames),
+          let channel = buffer.floatChannelData?[0] else { return [] }
+    var samples: [Float] = []
+    while file.framePosition < file.length {
+      do { try file.read(into:buffer,frameCount:frames) } catch { return [] }
+      let count = Int(buffer.frameLength)
+      guard count > 0 else { break }
+      var energy: Float = 0
+      for i in 0..<count { energy += channel[i]*channel[i] }
+      samples.append(10*log10(max(1e-9,energy/Float(count))))
+    }
+    return samples
+  }
+
   private var lobbyVoice: AVAudioPlayer?
+  private var voiceMeter: DispatchSourceTimer?
   private var lobbyQuotes = LobbyQuotes()
 
-  func playLobbyVoice(for athlete: AthleteModel, volume: Float) {
+  func playLobbyVoice(for athlete: AthleteModel, volume: Float, report: @escaping @Sendable (Float?) -> Void) {
     stopLobbyVoice()
+    var resource = lobbyQuotes.next(for:athlete)
+    #if targetEnvironment(simulator)
+    if ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_VOICE"] == "YES" {
+      resource = athlete.isWoman ? "lobby-female-3" : "lobby-male-3"
+    }
+    #endif
     guard volume > 0,
-          let url = Bundle.main.url(forResource: lobbyQuotes.next(for: athlete), withExtension: "wav"),
+          let url = Bundle.main.url(forResource:resource,withExtension:"wav"),
           let clip = try? AVAudioPlayer(contentsOf: url) else { return }
     activateAudio()
     clip.volume = volume
-    if clip.play() { lobbyVoice = clip }
+    let levels = Self.speechPower(url)
+    clip.isMeteringEnabled = levels.isEmpty
+    guard clip.play() else { return }
+    lobbyVoice = clip
+    let meter = DispatchSource.makeTimerSource(queue:queue)
+    meter.schedule(deadline:.now(),repeating:.milliseconds(25),leeway:.milliseconds(4))
+    meter.setEventHandler { [weak self] in
+      guard let self, let player = self.lobbyVoice else { return }
+      guard player.isPlaying else {
+        self.stopLobbyVoice()
+        report(nil)
+        return
+      }
+      if levels.isEmpty {
+        player.updateMeters()
+        report(player.averagePower(forChannel:0))
+      } else {
+        let index = Int((player.currentTime+0.025)*40)
+        report(levels.indices.contains(index) ? levels[index] : -100)
+      }
+    }
+    voiceMeter = meter
+    meter.resume()
   }
 
   func setLobbyVoiceVolume(_ gain: Float) { lobbyVoice?.volume = gain }
 
   func stopLobbyVoice() {
+    voiceMeter?.cancel()
+    voiceMeter = nil
     lobbyVoice?.stop()
     lobbyVoice = nil
   }

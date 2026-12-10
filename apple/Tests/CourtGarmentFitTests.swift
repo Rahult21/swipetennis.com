@@ -52,6 +52,27 @@ final class CourtGarmentFitTests: XCTestCase {
     XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
   }
 
+  func testShoulderTaperDoesNotPinchAtTheBicepsOrMoveTheInnerSeam() {
+    for player in AthleteModel.allCases where !player.isWoman && player != .raul {
+      let cut = CourtGarmentFit.MensCut(player)
+      for sign: Float in [-1,1] {
+        let socket = CourtPoint3D(sign*0.18,1.44,-0.017)
+        let elbow = socket+CourtPoint3D(sign*0.18,-0.24,0)
+        let outer = CourtPoint3D(sign*0.8,0.6,0)
+        func shaped(_ p: CourtPoint3D) -> CourtPoint3D {
+          CourtGarmentFit.shoulderSurface(p,fitted:p,socket:socket,elbow:elbow,cut:cut)
+        }
+        let high = socket+(elbow-socket)*0.20
+        let low = socket+(elbow-socket)*0.34
+        let cap = ((shaped(high+outer*0.068)-high)*outer).sum()
+        let arm = ((shaped(low+outer*0.041)-low)*outer).sum()
+        XCTAssertLessThan(abs(cap-arm),0.014,player.rawValue)
+        XCTAssertEqual(shaped(high-outer*0.055),high-outer*0.055)
+        XCTAssertEqual(shaped(elbow),elbow)
+      }
+    }
+  }
+
   func testShoulderCapTapersWithoutMovingTheElbowOrArmAxis() {
     for player in [AthleteModel.ellis,.finn,.remy,.man,.luca,.tomas] {
       let cut = CourtGarmentFit.MensCut(player)

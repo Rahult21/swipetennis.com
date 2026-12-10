@@ -61,10 +61,13 @@ extension AthleteModel {
         }
         let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
+        let exposedArm = material == "TankSkin" || material == "CrewSkin"
         if reshape(&part, using:{ p in
           guard armPanel, abs(p.x) > 0.134, p.y > 1.06 else { return fit(p) }
           let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
-          return fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
+          let fitted = fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
+          guard exposedArm else { return fitted }
+          return CourtGarmentFit.shoulderSurface(p,fitted:fitted,socket:socket,elbow:elbow,cut:cut)
         }) { changed = true }
         if armPanel,
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
@@ -96,7 +99,10 @@ extension AthleteModel {
               * falloff(abs(p.x),at:abs(socket.x)+0.047,radius:0.116)
             guard weight > 0, simd_length_squared(radial) > 0.0004 else { return n }
             let target = simd_normalize(radial)
-            let blend = weight * (material.hasSuffix("Skin") ? 0.91 : 0.68)
+            let blend = exposedArm
+              ? smoothRamp(abs(p.x),abs(socket.x)-0.038,abs(socket.x)+0.024)
+                * smoothRamp(along,-0.065,0.010) * (1-smoothRamp(along,0.112,0.180))
+              : weight * 0.68
             return simd_normalize(n*(1-blend)+target*blend)
           })
         }

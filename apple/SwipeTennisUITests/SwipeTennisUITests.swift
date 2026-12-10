@@ -971,6 +971,7 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     for (model,name) in [("Finn","Finn"),("Man","Theo"),("Anton","Anton"),("Luca","Luca"),
                          ("Ellis","Ellis"),("Remy","Remy"),("Tomas","Tomas"),("Icon player","Ria"),
+                         ("Ilan","Ilan"),("Nico","Nico"),("Emil","Emil"),("MidnightBlue","Paes"),("Raul","Raul"),
                          ("Sylvie","Sylvie"),("Tessa","Tessa"),("Sara","Sara")] {
       app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
       launchReady(app)
@@ -1975,6 +1976,54 @@ final class SwipeTennisUITests: XCTestCase {
         add(image)
         app.terminate()
       }
+    }
+  }
+
+  func testLobbyLidContactAndSmile() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    for player in ["Finn","Tessa","Ellis","Remy","Sara","Raul"] {
+      app.launchArguments = ["-athleteModel",player,"-sound","NO"]
+      app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
+      app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_TIME"] = "6.1"
+      for phase in ["blink","smile"] {
+        app.launchEnvironment["SWIPETENNIS_TEST_FACE"] = phase
+        launchReady(app)
+        let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+        XCTAssertTrue(hero.waitForExistence(timeout:15))
+        waitForHitTarget(app.buttons["soloCareer"])
+        Thread.sleep(forTimeInterval:1.4)
+        let frame = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        frame.name = "Face " + player + " " + phase
+        frame.lifetime = .keepAlways
+        add(frame)
+        app.terminate()
+      }
+    }
+  }
+
+  func testLobbyVoiceAndRecovery() {
+    let app = XCUIApplication()
+    XCUIDevice.shared.orientation = .portrait
+    for (player,move) in [("Finn","autograph"),("Ellis","racketTaps"),("Remy","interview"),
+                          ("Tessa","autograph"),("Raul","racketTaps"),("Sara","interview")] {
+      app.launchArguments = ["-athleteModel",player,"-sound","YES","-courtVolume","0.3","-lobbyMusic","NO"]
+      app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = move
+      app.launchEnvironment["SWIPETENNIS_TEST_VOICE"] = "YES"
+      launchReady(app)
+      let hero = app.descendants(matching:.any)["homeAthlete"].firstMatch
+      XCTAssertTrue(hero.waitForExistence(timeout:15))
+      let start = Date()
+      var index = 0
+      repeat {
+        let frame = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        frame.name = "Voice " + player + " " + String(format:"%03d",index)
+        frame.lifetime = .keepAlways
+        add(frame)
+        index += 1
+        Thread.sleep(forTimeInterval:0.12)
+      } while Date().timeIntervalSince(start) < 14
+      app.terminate()
     }
   }
 

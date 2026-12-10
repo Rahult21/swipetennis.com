@@ -2,6 +2,33 @@ import XCTest
 @testable import TennisCore
 
 final class LobbyQuotesTests: XCTestCase {
+  func testSpeechFollowsPowerAcrossActionLoopsAndSettlesOnce() {
+    for t in [0.2,5.6,6.5,7.2,9.7] {
+      let voiced = LobbyExpression.sample(elapsed:t,power:-16,afterLine:nil)
+      let pause = LobbyExpression.sample(elapsed:t,power:-60,afterLine:nil)
+      XCTAssertGreaterThan(voiced.jaw,0.55)
+      XCTAssertGreaterThan(voiced.round,0)
+      XCTAssertEqual(pause.jaw,0)
+      XCTAssertEqual(pause.smile,0)
+    }
+    let end = LobbyExpression.sample(elapsed:4,power:nil,afterLine:0.19)
+    XCTAssertEqual(end.blink,1)
+    XCTAssertEqual(end.jaw,0)
+    let smile = LobbyExpression.sample(elapsed:5,power:nil,afterLine:0.95)
+    XCTAssertEqual(smile.smile,1)
+    XCTAssertEqual(smile.blink,0)
+    XCTAssertEqual(LobbyExpression.sample(elapsed:9,power:nil,afterLine:4).smile,0)
+  }
+
+  func testIdleBlinksWithoutSpeech() {
+    for t in [1.84,5.52,10.27,14.64] {
+      let idle = LobbyExpression.sample(elapsed:t,power:nil,afterLine:nil)
+      XCTAssertEqual(idle.blink,1)
+      XCTAssertEqual(idle.jaw,0)
+      XCTAssertEqual(LobbyExpression.sample(elapsed:t+0.23,power:nil,afterLine:nil).blink,0)
+    }
+  }
+
   func testRosterAndConsecutiveQuotes() {
     var quotes = LobbyQuotes()
     var previous: String?
