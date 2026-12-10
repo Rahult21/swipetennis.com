@@ -105,8 +105,10 @@ struct HomeView: View {
       plannedMatch = nil
     }) {
       MatchdayOpponentPicker(player: athlete) { difficulty, opponent, profile in
+        let tunedProfile = profile?.applyingUpsetLosses(store.avatarUpsetLosses(opponent, owner: owner))
         plannedMatch = .quickPlay(owner: owner, name: account.displayName, preferences: store.data.practice,
-                                  difficulty: difficulty, player: athlete, opponent: opponent, profile: profile)
+                                  difficulty: difficulty, player: athlete, opponent: opponent, profile: tunedProfile,
+                                  playerRating: account.identity?.stRating)
         configuringMatch = false
       }
     }

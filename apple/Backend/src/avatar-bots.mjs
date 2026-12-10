@@ -1,7 +1,7 @@
-import {day, expectedSQL, opponents, tentativeSQL} from './st-rating-policy.mjs';
+import {day, expectedSQL, opponents, shown, tentativeSQL} from './st-rating-policy.mjs';
 
 function profile(row) {
-  const adjustment = row.adjustment;
+  const adjustment = Math.min(0.09, row.adjustment + row.upset_boost);
   const scale = (value, low, high) => Math.round(Math.max(low, Math.min(high, value)) * 10000) / 10000;
   return {avatar: row.avatar, level: row.level, target: row.target, rating: row.rating, capabilities: {
     revision: row.revision,
@@ -51,6 +51,16 @@ export async function settleAvatarBotMatch(db, cup, game, bot) {
   const slope = '(SELECT slope FROM st_curve WHERE id=1)';
   const expected = expectedSQL('p.target - recent.human_anchor', slope);
   await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO avatar_bot_upsets (id,avatar,user_id,step)
+      SELECT ?1,?2,u.id,CASE
+        WHEN ?4>?5 AND ${shown('r.points','r.practice_offset')}<?6 AND NOT ${tentativeSQL('r.human_matches', opponents('r.user_id'))}
+        THEN COALESCE((
+          SELECT MIN(previous.step)*0.9 FROM avatar_bot_upsets previous
+          WHERE previous.avatar=?2 AND previous.user_id=u.id AND previous.step>0
+        ),0.015)
+        ELSE 0 END
+      FROM users u LEFT JOIN st_ratings r ON r.user_id=u.id WHERE u.id=?3`)
+      .bind(id,avatar,game.playerIDs[0],humanScore,botScore,bot.botST),
     db.prepare(`INSERT OR IGNORE INTO avatar_bot_results
       (id,avatar,user_id,revision,human_score,bot_score,human_anchor,created_at)
       SELECT ?1,?2,r.user_id,?4,?5,?6,r.points,?7 FROM st_ratings r
@@ -80,6 +90,11 @@ export async function settleAvatarBotMatch(db, cup, game, bot) {
           adjustment=(SELECT adjustment FROM change)
       WHERE avatar=?2 AND EXISTS(SELECT 1 FROM change)
         AND EXISTS(SELECT 1 FROM avatar_bot_results WHERE id=?1 AND applied=0)`).bind(id,avatar),
-    db.prepare('UPDATE avatar_bot_results SET applied=1 WHERE id=?').bind(id)
+    db.prepare('UPDATE avatar_bot_results SET applied=1 WHERE id=?').bind(id),
+    db.prepare(`UPDATE avatar_bot_profiles
+      SET upset_boost=MIN(0.06, upset_boost+u.step),
+          revision=revision+(MIN(0.09,adjustment+MIN(0.06,upset_boost+u.step))>MIN(0.09,adjustment+upset_boost))
+      FROM avatar_bot_upsets u WHERE u.id=?1 AND u.applied=0 AND u.step>0 AND avatar_bot_profiles.avatar=u.avatar`).bind(id),
+    db.prepare('UPDATE avatar_bot_upsets SET applied=1 WHERE id=?').bind(id)
   ]);
 }

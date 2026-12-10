@@ -350,3 +350,109 @@ final class PracticeDifficultyTests: XCTestCase {
   }
 
 }
+
+extension PracticeDifficultyTests {
+  func testAvatarUpsetsTaperAndRetainTheNamedProfile() throws {
+    let tomas = try XCTUnwrap(AvatarBotProfile.roster.first { $0.avatar == .tomas })
+    let first = tomas.applyingUpsetLosses(1)
+    let second = tomas.applyingUpsetLosses(2)
+    let capped = tomas.applyingUpsetLosses(1000)
+    XCTAssertEqual(first.capabilities.error, 0.930, accuracy: 0.000001)
+    XCTAssertEqual(second.capabilities.error, 0.903, accuracy: 0.000001)
+    XCTAssertEqual(capped.capabilities.error, 0.840, accuracy: 0.000001)
+    XCTAssertEqual(second.capabilities.run-first.capabilities.run,
+                   (first.capabilities.run-tomas.capabilities.run)*0.90, accuracy: 0.000001)
+    XCTAssertEqual(second.capabilities.risk, tomas.capabilities.risk)
+    let established = STRating(points: 4, humanMatches: 5, verifiedOpponents: 3)
+    let match = SavedPracticeMatch.quickPlay(owner: "test", name: "Player", preferences: .init(),
+                                             opponent: .tomas, profile: second, playerRating: established)
+    let decoded = try JSONDecoder().decode(PracticeSettings.self, from: JSONEncoder().encode(match.engine.settings))
+    XCTAssertEqual(decoded.avatarMatchPlayerSTR, 4)
+    XCTAssertEqual(decoded.botCapabilities, second.capabilities)
+    XCTAssertEqual(decoded.style, match.engine.settings.style)
+    let tentative = SavedPracticeMatch.quickPlay(owner: "test", name: "Player", preferences: .init(),
+                                                 opponent: .tomas, profile: tomas, playerRating: STRating())
+    XCTAssertNil(tentative.engine.settings.avatarMatchPlayerSTR)
+  }
+
+  func testAvatarBaselinesThroughSeededTiebreaksAndRallyReturns() throws {
+    func returns(_ profile: AvatarBotProfile) -> Int {
+      var game = PracticeEngine(settings: .init(surface: .hard, scoring: .tiebreak))
+      profile.apply(to: &game.settings)
+      game.playerModels = [.iconPlayer, profile.avatar]
+      var rng = AvatarDryRunRandom(state: 1)
+      var misses = 0
+      for _ in 0..<4_000 {
+        incomingBall(&game)
+        game.prepareOpponentReply(random: { rng.next() })
+        if game.flight?.opponentError != nil { misses += 1 }
+      }
+      return misses
+    }
+
+    let seedsPerSurface = ProcessInfo.processInfo.environment["SWIPETENNIS_AVATAR_DRY_RUN"] == "1" ? 8 : 2
+    var points: [CupLevel: [Int]] = [:]
+    var missCounts: [CupLevel: [Int]] = [:]
+    for profile in AvatarBotProfile.roster {
+      let lower = returns(profile)
+      let stronger = returns(profile.applyingUpsetLosses(1))
+      XCTAssertLessThan(stronger, lower, profile.avatar.displayName)
+      missCounts[profile.level, default: []].append(lower)
+
+      var result = [0, 0, 0]
+      for surface in CourtSurface.allCases {
+        for seed in 1...seedsPerSurface {
+          var rng = AvatarDryRunRandom(state: UInt64(seed))
+          var settings = PracticeSettings(surface: surface, allCourtTraining: false, scoring: .tiebreak)
+          profile.apply(to: &settings)
+          var game = PracticeEngine(settings: settings)
+          game.playerModels = [.iconPlayer, profile.avatar]
+          for _ in 0..<45_000 {
+            if game.scoring.winner != nil { break }
+            if game.phase == .ready || game.phase == .point { game.start(random: { rng.next() }) }
+            if game.phase == .serving && game.humanServing {
+              game.requestServe(0)
+              game.swingAtTestToss(0)
+            }
+            if let flight = game.flight, game.phase == .live, !game.isResolvingPoint {
+              if flight.hitter == 1 {
+                game.move(0, to: flight.contact)
+                game.choose(0, seed % 2 == 0 ? .line : .cross)
+              } else {
+                game.recover(0)
+              }
+            }
+            game.step(1 / 60, random: { rng.next() })
+          }
+          guard let winner = game.scoring.winner else { XCTFail("Unfinished dry tiebreak"); continue }
+          result[0] += game.scoring.points[1]
+          result[1] += game.scoring.points.reduce(0, +)
+          result[2] += winner
+        }
+      }
+      print("Avatar dry run: \(profile.avatar.displayName), \(profile.level.rawValue), bot points \(result[0])/\(result[1]), bot wins \(result[2])/\(seedsPerSurface * CourtSurface.allCases.count), scheduled misses \(lower)/4000 → \(stronger)/4000")
+      points[profile.level, default: [0,0,0]] = zip(points[profile.level, default: [0,0,0]], result).map(+)
+    }
+    let easyMisses = try XCTUnwrap(missCounts[.easy])
+    let mediumMisses = try XCTUnwrap(missCounts[.medium])
+    let hardMisses = try XCTUnwrap(missCounts[.hard])
+    XCTAssertGreaterThan(easyMisses.min()!, mediumMisses.max()!)
+    XCTAssertGreaterThan(mediumMisses.min()!, hardMisses.max()!)
+    let shares = try CupLevel.allCases.map { level in
+      let total = try XCTUnwrap(points[level])
+      print("Avatar tier dry run: \(level.rawValue) \(total)")
+      return Double(total[0]) / Double(total[1])
+    }
+    XCTAssertLessThan(shares[0], shares[1])
+    XCTAssertLessThan(shares[1], shares[2])
+  }
+}
+
+private struct AvatarDryRunRandom {
+  var state: UInt64
+
+  mutating func next() -> Double {
+    state = state &* 6364136223846793005 &+ 1442695040888963407
+    return Double(state >> 11) / 9_007_199_254_740_992
+  }
+}

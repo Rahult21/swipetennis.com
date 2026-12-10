@@ -25,17 +25,23 @@ extension Difficulty {
 /// Counts ordinary opponent return opportunities across points; controlled lob feeds are excluded.
 struct OpponentErrors: Codable {
   private(set) var remaining: Int?
+  private var intervalRemainder: Double?
   private var serveReturns: Int?
   private var serveReturnMissed: Bool?
 
   mutating func next(
     difficulty: Difficulty, canMissByFootwork: Bool, errorScale: Double = 1,
-    interval: ClosedRange<Int>? = nil, random: () -> Double
+    interval: ClosedRange<Int>? = nil, carryIntervalRemainder: Bool = false, random: () -> Double
   ) -> OpponentError? {
     if remaining == nil {
       let range = interval ?? difficulty.errorInterval
       let interval = range.lowerBound + Int(clamp(random(), 0, 0.999999) * Double(range.count))
-      remaining = max(2, Int((Double(interval) / errorScale).rounded()))
+      // Carry rounding across avatar lapses so small calibration steps still
+      // change the average interval, including when Easy rolls only 8 or 9.
+      let precise = max(2, Double(interval) / errorScale + (intervalRemainder ?? 0))
+      let whole = precise.rounded()
+      remaining = Int(whole)
+      intervalRemainder = carryIntervalRemainder ? precise - whole : nil
     }
     remaining! -= 1
     guard remaining == 0 else { return nil }
@@ -91,7 +97,7 @@ extension PracticeEngine {
       difficulty: settings.difficulty,
       canMissByFootwork: settings.avatarBot == nil && !contestEveryBall && players[1].pos.distance(to: incoming.contact) > 2.2,
       errorScale: settings.avatarBot == nil ? settings.botErrorScale : min(1, settings.botErrorScale),
-      interval: settings.botErrorInterval, random: random)
+      interval: settings.botErrorInterval, carryIntervalRemainder: settings.avatarBot != nil, random: random)
     flight!.opponentError = error
     if error == .unreachable {
       // A late chase stops short of contact. Keep a real, visible gap instead of faking a hit.

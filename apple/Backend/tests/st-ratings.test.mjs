@@ -279,7 +279,7 @@ test('named bots calibrate from the last thirty eligible Cup matches, once per p
     assert.equal(seed.target, 7.6);
     assert.equal((await avatarBotProfiles(db)).find(profile => profile.avatar === 'MidnightBlue').target, 3.9);
     const addUser = sql.prepare('INSERT INTO users VALUES(?,?,?,1)');
-    const establish = sql.prepare("INSERT INTO st_ratings(user_id,points,human_matches) VALUES(?,5,5)");
+    const establish = sql.prepare("INSERT INTO st_ratings(user_id,points,human_matches) VALUES(?,8,5)");
     const evidence = sql.prepare(`INSERT INTO st_results
       (id,player0,player1,winner,score0,score1,before0,before1,after0,after1,matches0,matches1,created_at,applied)
       VALUES(?,?,?,0,7,5,5,5,5,5,5,5,?,1)`);
@@ -322,6 +322,58 @@ test('named bots calibrate from the last thirty eligible Cup matches, once per p
     assert(next.rating < tuned.rating);
     assert.deepEqual(next.capabilities,tuned.capabilities);
     assert.equal(sql.prepare("SELECT revision FROM bot_profiles WHERE level='hard' AND style='volley'").get().revision,1);
+  } finally { sql.close(); }
+});
+
+test('named avatar upsets strengthen the shared profile with a 90% repeat step', async () => {
+  const {sql,db,game} = fixture();
+  try {
+    sql.exec(`INSERT INTO users VALUES('d','apple-d','Dana',1),('e','apple-e','Eli',1);
+      INSERT INTO st_ratings(user_id,points,human_matches)
+      VALUES('a',7,5),('b',7,5),('c',7,5),('d',4,5),('e',4,5);
+      INSERT INTO st_results
+      (id,player0,player1,winner,score0,score1,before0,before1,after0,after1,matches0,matches1,created_at,applied)
+      SELECT human.user_id||peer.user_id,human.user_id,peer.user_id,0,7,5,4,7,4,7,5,5,1,1
+      FROM st_ratings human CROSS JOIN st_ratings peer
+      WHERE human.user_id IN ('d','e') AND peer.user_id IN ('a','b','c');`);
+    const profile = async () => (await avatarBotProfiles(db)).find(p => p.avatar === 'Tomas');
+    async function play(code, user = 'd', score = [7,4], verified = true) {
+      const bot = {id:'bot',kind:'bot'};
+      const cup = {code,level:'medium',rankingVersion:2,participants:[{id:user,kind:'human'},bot]};
+      await attachAvatarBots(db,cup,() => 0.4);
+      assert.equal(bot.avatarBot.avatar,'Tomas');
+      const played = {...game,playerIDs:[user,bot.id],authorityID:user,score,startedAt:1,completedAt:30000};
+      if (verified) observeBotSnapshot(cup,played,{avatarBot:'Tomas',botST:bot.botST,botCapabilities:bot.capabilities});
+      await settleBotMatch(db,cup,played);
+      return bot.avatarBot.capabilities;
+    }
+    const seed = (await profile()).capabilities;
+    assert.deepEqual(await play('first'),seed);
+    const first = (await profile()).capabilities;
+    assert.deepEqual(first,{revision:2,run:1.025,pace:1.0075,reaction:0.9375,error:0.93,risk:0.94});
+    await play('first'); // Settlement retry cannot apply another boost.
+    await play('unverified','d',[7,4],false);
+    await play('bot-wins','d',[4,7]);
+    sql.exec("UPDATE st_ratings SET points=4 WHERE user_id='a'");
+    await play('tentative','a');
+    sql.exec("UPDATE st_ratings SET points=6 WHERE user_id='e'");
+    await play('higher-ranked','e');
+    sql.exec("UPDATE st_ratings SET points=4 WHERE user_id='e'");
+    await play('higher-ranked','e'); // Retries keep the original decision.
+    assert.deepEqual((await profile()).capabilities,first);
+    assert.deepEqual(await play('second'),first);
+    const second = (await profile()).capabilities;
+    assert.equal(second.run,1.0385);
+    assert.equal(second.error,0.903);
+    assert.deepEqual(await play('new-human','e'),second);
+    assert.equal((await profile()).capabilities.run,1.0535);
+    for (let i = 0; i < 20; i++) await play('repeat-'+i);
+    const steps = sql.prepare("SELECT id,step FROM avatar_bot_upsets WHERE step>0 ORDER BY rowid").all();
+    assert.equal(steps[0].step,0.015);
+    assert.equal(steps[1].step,0.0135);
+    assert.equal(steps[2].step,0.015);
+    assert.equal(sql.prepare("SELECT upset_boost FROM avatar_bot_profiles WHERE avatar='Tomas'").get().upset_boost,0.06);
+    assert.equal((await profile()).capabilities.error,0.84);
   } finally { sql.close(); }
 });
 

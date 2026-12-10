@@ -5,6 +5,7 @@ struct PracticeJournalEntry: Codable, Identifiable {
   let playedAt: Date
   let opponent: String
   var opponentModel: AthleteModel?
+  var avatarUpset: Bool?
   let score: String
   let won: Bool
   let kind: String
@@ -72,6 +73,11 @@ struct SavedData: Codable {
     }
   }
 
+  func avatarUpsetLosses(_ avatar: AthleteModel, owner: String) -> Int {
+    guard owner == (self.owner ?? DemoProgressArchive.guest) else { return 0 }
+    return (data.practiceHistory ?? []).count { $0.opponentModel == avatar && $0.avatarUpset == true }
+  }
+
   func recordPractice(_ match: PracticeEngine, owner: String) throws {
     guard owner == (self.owner ?? DemoProgressArchive.guest), let winner = match.scoring.winner,
           match.demo == nil, !match.settings.tournament else { return }
@@ -81,7 +87,10 @@ struct SavedData: Codable {
     let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
     let kind = match.settings.clubEncounter != nil ? "Career" : match.settings.pressureDay != nil ? "Daily challenge" : "Practice"
     let coaching = match.settings.local ? nil : CoachJournalStats(points: match.coach.records)
+    let upset: Bool? = if winner == 0, let playerSTR = match.settings.avatarMatchPlayerSTR,
+                         let avatarSTR = match.settings.botST, playerSTR < avatarSTR { true } else { nil }
     entries.append(.init(id: id, playedAt: .now, opponent: match.name(1), opponentModel:match.athleteModel(1),
+      avatarUpset: upset,
       score: "\(scoreboard[0])–\(scoreboard[1])", won: winner == 0, kind: kind, coaching: coaching))
     if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
     var next = data
