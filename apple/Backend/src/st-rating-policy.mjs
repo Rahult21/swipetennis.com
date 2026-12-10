@@ -21,12 +21,27 @@ export const humanExperienceTentativeSQL = (matches, unique) => `(${matches}<${t
 
 export const avatarMatchesPerLevel = 2;
 export const avatarLevels = Object.keys(practiceWeights);
+export const strLevel = rating => rating < 4 ? 'easy' : rating < 7 ? 'medium' : 'hard';
+const tierSQL = rating => `CASE WHEN ${rating}<4 THEN 'easy' WHEN ${rating}<7 THEN 'medium' ELSE 'hard' END`;
+export const qualificationResultsSQL = (user, pending = null) => {
+  const applied = pending == null ? 'applied=1' : `(applied=1 OR id=${pending})`;
+  return `SELECT level, created_at, id, bot_rating AS opponent_rating,
+      score_human AS own_score, score_bot AS other_score
+    FROM st_bot_results WHERE user_id=${user} AND ${applied}
+    UNION ALL
+    SELECT ${tierSQL('before1')},created_at,id,before1,score0,score1
+      FROM st_results WHERE player0=${user} AND ${applied}
+    UNION ALL
+    SELECT ${tierSQL('before0')},created_at,id,before0,score1,score0
+      FROM st_results WHERE player1=${user} AND ${applied}`;
+};
 export const avatarMatchCount = (user, level) => `(
-  SELECT COUNT(*) FROM (
-    SELECT 1 FROM st_bot_results
-    WHERE user_id=${user} AND level='${level}' AND avatar IS NOT NULL AND applied=1
-    LIMIT ${avatarMatchesPerLevel}
+  SELECT COUNT(*) FROM (SELECT 1 FROM (${qualificationResultsSQL(user)})
+    WHERE level='${level}' LIMIT ${avatarMatchesPerLevel})
+)`;
+export const avatarTentativeSQL = (user, pending = null) => `(
+  SELECT COUNT(*)<${avatarLevels.length} FROM (
+    SELECT level FROM (${qualificationResultsSQL(user,pending)})
+    GROUP BY level HAVING COUNT(*)>=${avatarMatchesPerLevel}
   )
 )`;
-export const avatarTentativeSQL = user => `(${avatarLevels.map(level =>
-  `${avatarMatchCount(user, level)}<${avatarMatchesPerLevel}`).join(' OR ')})`;

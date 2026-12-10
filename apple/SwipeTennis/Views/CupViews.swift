@@ -8,6 +8,51 @@ struct CupCourt: Identifiable {
   let identity: CoachIdentity
   var watching = false
   var id: String { cup.code + match.id }
+
+  @MainActor static func rankedAvatar(_ level: CupLevel, surface: CourtSurface, cups: CupStore,
+                                     account: CoachAccountStore) async -> Self? {
+    await cups.rankedAvatar(account, level: level, surface: surface)
+    guard cups.error == nil, let cup = cups.selected, cup.rankedAvatar == true,
+          let identity = account.identity, let match = cup.nextMatch(for: identity.userID) else { return nil }
+    return Self(cup: cup, match: match, identity: identity)
+  }
+}
+
+struct STRQualificationSection: View {
+  let rating: STRating
+  let play: (CupLevel) -> Void
+
+  @AppStorage("athleteModel") private var selected = AthleteModel.defaultSelection.rawValue
+
+  var body: some View {
+    if rating.tentative {
+      let progress = rating.avatarMatches ?? AvatarSTRProgress()
+      Section {
+        ForEach(CupLevel.allCases) { level in
+          let remaining = progress.remaining(for: level)
+          let opponents = AvatarBotProfile.suggestedOpponents(for: level,
+            excluding: AthleteModel(rawValue: selected) ?? .defaultSelection)
+          Button {
+            play(level)
+          } label: {
+            HStack {
+              VStack(alignment: .leading, spacing: 4) {
+                Text("Play \(level.title) avatar")
+                if remaining > 0 {
+                  Text("Practice with " + opponents.map(\.displayName).joined(separator: " or "))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+              }
+              Spacer()
+              Text("\(AvatarSTRProgress.requiredPerLevel - remaining)/\(AvatarSTRProgress.requiredPerLevel)")
+                .foregroundStyle(.secondary).monospacedDigit()
+            }
+          }.accessibilityIdentifier("rankedAvatar-\(level.rawValue)")
+        }
+      } header: { Text("Establish your STR") }
+        footer: { Text("Finish two matches at each difficulty. Practice, Quick Cup, Grand Slam, and human matches count. Wins and losses both count.") }
+    }
+  }
 }
 
 struct CupHubView: View {
@@ -55,31 +100,18 @@ struct CupHubView: View {
             }.disabled(cups.busy || QuickCup.inviteCode(from: invite) == nil)
               .accessibilityIdentifier("joinCup")
           } header: { Text("Got an invite?") }
-          Section {
-            ForEach(CupLevel.allCases) { tier in
-              Button {
-                Task {
-                  await cups.rankedAvatar(account, level: tier, surface: store.data.practice.surface)
-                  if cups.error == nil, let cup = cups.selected, cup.rankedAvatar == true,
-                     let identity = account.identity, let next = cup.nextMatch(for: identity.userID) {
-                    court = CupCourt(cup: cup, match: next, identity: identity)
-                  }
+          let rating = account.identity?.stRating ?? STRating()
+          if rating.tentative {
+            STRQualificationSection(rating: rating, play: playRankedAvatar).disabled(cups.busy)
+          } else {
+            Section {
+              Menu("Play ranked avatar") {
+                ForEach(CupLevel.allCases) { level in
+                  Button(level.title) { playRankedAvatar(level) }
                 }
-              } label: {
-                let progress = account.identity?.stRating?.avatarMatches ?? AvatarSTRProgress()
-                HStack {
-                  Text("Play \(tier.title) avatar")
-                  Spacer()
-                  if account.identity?.stRating?.tentative != false {
-                    Text("\(progress[tier])/\(AvatarSTRProgress.requiredPerLevel)")
-                      .foregroundStyle(.secondary).monospacedDigit()
-                  }
-                }
-              }.accessibilityIdentifier("rankedAvatar-\(tier.rawValue)")
+              }.disabled(cups.busy)
             }
-          } header: { Text("Ranked avatar matches") }
-            footer: { Text("Finish two matches at each difficulty to establish your STR. Wins and losses both count.") }
-            .disabled(cups.busy)
+          }
           Section("Tour") {
             Button("Find an STR opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
@@ -178,6 +210,10 @@ struct CupHubView: View {
         }
       }
     } message: { Text("Leaving an active match gives your opponent the win. If you are hosting a lobby, leaving cancels the cup.") }
+  }
+
+  private func playRankedAvatar(_ level: CupLevel) {
+    Task { court = await CupCourt.rankedAvatar(level, surface: store.data.practice.surface, cups: cups, account: account) }
   }
 
   @ViewBuilder private func cupDetail(_ cup: QuickCup) -> some View {

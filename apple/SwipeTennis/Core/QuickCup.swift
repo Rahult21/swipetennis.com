@@ -6,6 +6,14 @@ struct AvatarSTRProgress: Codable, Equatable {
   var medium = 0
   var hard = 0
 
+  var remaining: Int {
+    CupLevel.allCases.reduce(0) { $0 + remaining(for: $1) }
+  }
+
+  func remaining(for level: CupLevel) -> Int {
+    Self.requiredPerLevel - max(0, min(Self.requiredPerLevel, self[level]))
+  }
+
   subscript(level: CupLevel) -> Int {
     switch level {
     case .easy: easy
@@ -27,7 +35,7 @@ struct STRating: Codable, Equatable {
   var avatarMatches: AvatarSTRProgress?
   var tentative: Bool {
     if let avatarMatches {
-      return CupLevel.allCases.contains { avatarMatches[$0] < AvatarSTRProgress.requiredPerLevel }
+      return avatarMatches.remaining > 0
     }
     guard let verifiedOpponents else { return humanMatches < 3 }
     return humanMatches < Self.tentativeMatchCount || verifiedOpponents < Self.minimumOpponents
@@ -38,6 +46,31 @@ struct STRating: Codable, Equatable {
     return "STR \(number)\(tentative ? "t" : "")"
   }
 }
+struct PlayedSTRMatch: Codable {
+  let id: UUID
+  let playedAt: Int
+  let level: CupLevel
+  let score: [Int]
+  let displayScore: String
+  let won: Bool
+  let source: String
+  let name: String
+  var avatar: AthleteModel?
+  var rating: Double?
+
+  static func savedAvatar(id: UUID, date: Date, name: String, model: AthleteModel?,
+                          score: String, won: Bool) -> Self? {
+    guard let model, let profile = AvatarBotProfile.roster.first(where: { $0.avatar == model }),
+          name == model.displayName else { return nil }
+    let points = score.split(separator: "–").compactMap { Int($0) }
+    guard points.count == 2, let high = points.max(), let low = points.min(), low >= 0,
+          won == (points[0] > points[1]) else { return nil }
+    guard (high == 7 && low <= 5) || (high > 7 && high - low == 2) else { return nil }
+    return Self(id: id, playedAt: Int(date.timeIntervalSince1970 * 1000), level: profile.level, score: points,
+                displayScore: score, won: won, source: "Practice", name: name, avatar: model)
+  }
+}
+
 struct STRatingChange: Codable {
   let userID: String
   let before: Double
@@ -151,6 +184,11 @@ struct AvatarBotProfile: Equatable, Codable {
     seed(.faye, .medium, 5.8, run: 1.02, reaction: 0.92, error: 0.93, pace: 1.04, risk: 1.02),
     seed(.lina, .medium, 6.3, run: 1.04, reaction: 0.88, error: 0.89, pace: 1.04, risk: 1.05)
   ]
+
+  static func suggestedOpponents(for level: CupLevel, excluding player: AthleteModel) -> [AthleteModel] {
+    roster.filter { $0.level == level && $0.avatar != player }
+      .sorted { $0.target < $1.target }.prefix(2).map(\.avatar)
+  }
 
   static func profiles(using live: [Self]) -> [Self] {
     roster.map { seed in live.first { $0.avatar == seed.avatar && $0.level == seed.level } ?? seed }

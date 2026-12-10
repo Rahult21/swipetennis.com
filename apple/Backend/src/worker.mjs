@@ -3,7 +3,7 @@ import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntrie
 import {career, findDraw, playerJournal, rematchDraw} from './tour.mjs';
 import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from './clubs.mjs';
 import {validCode, matchSocket} from './cup-rules.mjs';
-import {botProfiles} from './bot-profiles.mjs';
+import {botProfiles, settleLocalMatches} from './bot-profiles.mjs';
 import {avatarBotProfiles} from './avatar-bots.mjs';
 import {ratingFor, ratingAlgorithm} from './st-ratings.mjs';
 import {avatarLevels, avatarMatchesPerLevel, avatarTentativeSQL, shown} from './st-rating-policy.mjs';
@@ -181,6 +181,10 @@ export default {
       if (path === '/me' && request.method === 'GET') {
         const account = await user(request, env);
         return json({userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
+      }
+      if (path === '/me/match-results' && request.method === 'POST') {
+        const account = await user(request, env), data = await body(request);
+        return json({accepted:await settleLocalMatches(env.DB,account.id,data?.matches)});
       }
       if (path === '/me/profile' && request.method === 'PUT') {
         const account = await user(request, env), data = await body(request);

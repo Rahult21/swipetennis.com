@@ -55,6 +55,23 @@ final class QuickCupTests: XCTestCase {
     let fourth = STRatingChange(userID:"me",before:4.2,after:4.3,humanMatches:4,tentative:false,beforeTentative:false)
     XCTAssertEqual(fourth.summary,"STR 4.2 → STR 4.3")
   }
+  func testQualificationShowsRemainingMatchesAndRecognizesSavedNamedPractice() throws {
+    var progress = AvatarSTRProgress(easy: 1, medium: 0, hard: 1)
+    XCTAssertEqual(progress.remaining, 4)
+    XCTAssertEqual(progress.remaining(for: .hard), 1)
+    progress = AvatarSTRProgress(easy: 2, medium: 8, hard: 2)
+    XCTAssertEqual(progress.remaining, 0)
+    XCTAssertFalse(AvatarBotProfile.suggestedOpponents(for: .easy, excluding: .woman).contains(.woman))
+    let match = try XCTUnwrap(PlayedSTRMatch.savedAvatar(id: UUID(), date: .now, name: "Asha",
+                                                        model: .woman, score: "7–5", won: true))
+    XCTAssertEqual(match.level, .easy)
+    XCTAssertEqual(match.score, [7,5])
+    XCTAssertNil(PlayedSTRMatch.savedAvatar(id: UUID(), date: .now, name: "Asha",
+                                          model: .woman, score: "5–3", won: true))
+    XCTAssertNil(PlayedSTRMatch.savedAvatar(id: UUID(), date: .now, name: "Opponent",
+                                          model: .woman, score: "7–5", won: true))
+  }
+
   func testAvatarQualificationOverridesLegacyHumanCounts() throws {
     let payload = Data(#"{"points":5.2,"humanMatches":0,"wins":0,"avatarMatches":{"easy":2,"medium":2,"hard":1}}"#.utf8)
     var rating = try JSONDecoder().decode(STRating.self, from: payload)

@@ -56,6 +56,7 @@ export async function settleSTMatch(db, cup, game, slope) {
         wins=wins+(SELECT CASE WHEN winner=${side} THEN 1 ELSE 0 END FROM st_results WHERE id=?)
         WHERE user_id=? AND EXISTS(SELECT 1 FROM st_results WHERE id=? AND applied=0)`)
         .bind(id, id, game.playerIDs[side], id)),
+      qualifyHumanReceipt(db,id),
       db.prepare('UPDATE st_results SET applied=1 WHERE id=?').bind(id)
     ]);
   }
@@ -109,9 +110,17 @@ async function settleWeightedMatch(db, game, id, a, b, winner, share, slope) {
       practice_offset=ROUND(practice_offset*0.8,4),human_matches=human_matches+1,
       wins=wins+(SELECT winner=${side} FROM st_results WHERE id=?1)
       WHERE user_id=?2 AND EXISTS(SELECT 1 FROM st_results WHERE id=?1 AND applied=0)`).bind(id,player)),
+    qualifyHumanReceipt(db,id),
     db.prepare('UPDATE st_results SET applied=1 WHERE id=?').bind(id),
     ...(slope == null ? [fitCurve(db,time)] : [])
   ]);
+}
+
+function qualifyHumanReceipt(db,id) {
+  return db.prepare(`UPDATE st_results AS receipt
+    SET after_tentative0=${avatarTentativeSQL('receipt.player0','?1')},
+        after_tentative1=${avatarTentativeSQL('receipt.player1','?1')}
+    WHERE receipt.id=?1 AND receipt.applied=0`).bind(id);
 }
 
 // Fit once a day from recent matches between established players. One result

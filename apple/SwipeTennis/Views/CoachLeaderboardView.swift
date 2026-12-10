@@ -18,7 +18,7 @@ struct PlayerStatsView: View {
 
     var explanation: String {
       switch self {
-      case .rating: "Finish two ranked matches at each avatar difficulty to establish your STR. A t marks a tentative rating."
+      case .rating: "Finish two matches at each difficulty to establish your STR. A t marks a tentative rating."
       case .cp: "Total Coachability Points across synced practice points. Earn CP by following the coach’s cues."
       case .wins: "Wins against other players in ranked matches."
       }
@@ -329,12 +329,13 @@ struct STRankingSummary: View {
         .accessibilityLabel("About Swipe Tennis Ranking")
         .accessibilityIdentifier("strInformation")
       }
-      Text("\(rating.wins) wins · \(rating.humanMatches - rating.wins) losses against human players")
+      Text("\(rating.wins) wins · \(rating.humanMatches - rating.wins) losses against online human players")
         .font(.subheadline)
       if rating.tentative {
         let progress = rating.avatarMatches ?? AvatarSTRProgress()
-        Text("Tentative · Easy \(progress.easy)/2 · Medium \(progress.medium)/2 · Hard \(progress.hard)/2")
-          .font(.caption).foregroundStyle(.secondary)
+        Text(progress.remaining == 1 ? "1 match to establish STR" : "\(progress.remaining) matches to establish STR")
+          .font(.subheadline.weight(.semibold))
+          .accessibilityIdentifier("strMatchesRemaining")
       } else {
         Text("Established Swipe Tennis Ranking")
           .font(.caption).foregroundStyle(.secondary)
@@ -355,12 +356,12 @@ struct STRankingHelp: View {
       CourtMenu(.list) {
         Section("Establishing your STR") {
           Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t. The t means tentative.")
-          Text("In Quick Cup, open Ranked avatar matches and finish two Easy, two Medium, and two Hard matches. Wins and losses both count.")
+          Text("Finish two Easy, two Medium, and two Hard matches. Matches played in Practice, Quick Cup, and Grand Slam count, as do matches played against people. Wins and losses both count.")
         }
         Section("How results affect STR") {
           Text("STR compares your share of points won with the share expected from the two ratings. Beating that expectation raises your rating. Falling short lowers it.")
-          Text("If you’ve only played avatars, the six qualifying scores estimate your starting STR. If you already have ranked human results, those remain the basis of your rating.")
-          Text("Ranked human results carry the most weight. Avatar results have a smaller effect. Easy counts least and Hard counts most. Repeat matches at the same difficulty carry less weight.")
+          Text("The first six qualifying scores estimate a starting STR for accounts with solo or local results. Rated online human results are the basis of STR for players who have them.")
+          Text("Online human results carry the most weight. Avatar results have a smaller effect. Easy counts least and Hard counts most. Repeat matches at the same difficulty carry less weight.")
           Text("Longer ranked human tiebreaks carry more weight. New results can move your rating faster after a break. Time away by itself leaves your rating steady.")
         }
       }

@@ -6,6 +6,7 @@ struct PracticeJournalEntry: Codable, Identifiable {
   let opponent: String
   var opponentModel: AthleteModel?
   var avatarUpset: Bool?
+  var strMatch: PlayedSTRMatch?
   let score: String
   let won: Bool
   let kind: String
@@ -16,6 +17,7 @@ struct SavedData: Codable {
   var match: TennisMatch?
   var history: [TennisMatch] = []
   var practiceHistory: [PracticeJournalEntry]?
+  var syncedSTRMatches: Set<UUID>?
   var player: TennisPlayer?
   var practice: PracticeSettings = .init()
 }
@@ -25,6 +27,7 @@ struct SavedData: Codable {
   private let directory: URL
   private var url: URL
   private var owner: String?
+  private var strSync: Task<Void, Error>?
   init() {
     directory = FileManager.default.urls(
       for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(
@@ -78,25 +81,81 @@ struct SavedData: Codable {
     return (data.practiceHistory ?? []).count { $0.opponentModel == avatar && $0.avatarUpset == true }
   }
 
-  func recordPractice(_ match: PracticeEngine, owner: String) throws {
+  func recordPractice(_ match: PracticeEngine, owner: String) throws -> Bool {
     guard owner == (self.owner ?? DemoProgressArchive.guest), let winner = match.scoring.winner,
-          match.demo == nil, !match.settings.tournament else { return }
+          match.demo == nil, (!match.settings.tournament || match.settings.isCareer) else { return false }
     let id = match.coach.sessionID
     var entries = data.practiceHistory ?? []
-    guard !entries.contains(where: { $0.id == id }) else { return }
+    guard !entries.contains(where: { $0.id == id }) else { return false }
     let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
-    let kind = match.settings.clubEncounter != nil ? "Career" : match.settings.pressureDay != nil ? "Daily challenge" : "Practice"
+    let kind = match.settings.slamRound != nil ? "Grand Slam"
+      : match.settings.clubEncounter != nil ? "Career"
+      : match.settings.pressureDay != nil ? "Daily challenge"
+      : match.settings.local ? "Local human" : "Practice"
     let coaching = match.settings.local ? nil : CoachJournalStats(points: match.coach.records)
     let upset: Bool? = if winner == 0, let playerSTR = match.settings.avatarMatchPlayerSTR,
                          let avatarSTR = match.settings.botST, playerSTR < avatarSTR { true } else { nil }
-    entries.append(.init(id: id, playedAt: .now, opponent: match.name(1), opponentModel:match.athleteModel(1),
-      avatarUpset: upset,
-      score: "\(scoreboard[0])–\(scoreboard[1])", won: winner == 0, kind: kind, coaching: coaching))
+    let playedAt = Date.now
+    let displayScore = "\(scoreboard[0])–\(scoreboard[1])"
+    var points = [0, 0]
+    for record in match.coach.records where (0...1).contains(record.winner) { points[record.winner] += 1 }
+    if (match.scoring.format == .tiebreak && match.settings.pressureDay == nil) || points == [0, 0] {
+      points = scoreboard
+    }
+    let level = match.settings.local ? CupLevel.medium : CupLevel(match.settings.difficulty)
+    let namedAvatar = AvatarBotProfile.roster.first { $0.avatar == match.settings.avatarBot && $0.level == level }?.avatar
+    let strMatch = PlayedSTRMatch(id: id, playedAt: Int(playedAt.timeIntervalSince1970 * 1000),
+      level: level,
+      score: points, displayScore: displayScore, won: winner == 0, source: kind, name: String(match.name(1).prefix(60)),
+      avatar: namedAvatar, rating: match.settings.local ? 4 : match.settings.botST)
+    entries.append(.init(id: id, playedAt: playedAt, opponent: match.name(1), opponentModel:match.athleteModel(1),
+      avatarUpset: upset, strMatch: strMatch,
+      score: displayScore, won: winner == 0, kind: kind, coaching: coaching))
     if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
     var next = data
     next.practiceHistory = entries
     try JSONEncoder().encode(next).write(to: url, options: .atomic)
     data = next
+    return true
+  }
+
+  func syncSTRMatches(_ account: CoachAccountStore) async throws {
+    guard let owner, account.identity?.userID == owner else { return }
+    if let strSync {
+      try await strSync.value
+      return
+    }
+    let task = Task { try await uploadSTRMatches(account, owner: owner) }
+    strSync = task
+    defer { strSync = nil }
+    try await task.value
+  }
+
+  private func uploadSTRMatches(_ account: CoachAccountStore, owner: String) async throws {
+    struct Upload: Encodable { let matches: [PlayedSTRMatch] }
+    struct Receipt: Decodable { let accepted: [UUID] }
+    while self.owner == owner, account.identity?.userID == owner {
+      let synced = data.syncedSTRMatches ?? []
+      let pending = (data.practiceHistory ?? []).compactMap { entry -> PlayedSTRMatch? in
+        guard !synced.contains(entry.id) else { return nil }
+        if let played = entry.strMatch { return played }
+        guard entry.kind == "Practice" else { return nil }
+        return PlayedSTRMatch.savedAvatar(id: entry.id, date: entry.playedAt, name: entry.opponent,
+                                          model: entry.opponentModel, score: entry.score, won: entry.won)
+      }
+      let batch = Array(pending.prefix(12))
+      guard !batch.isEmpty else { return }
+      let receipt: Receipt = try await account.request("me/match-results", method: "POST",
+        body: JSONEncoder().encode(Upload(matches: batch)), authenticated: true)
+      guard self.owner == owner, account.identity?.userID == owner else { return }
+      let accepted = Set(receipt.accepted).intersection(batch.map(\.id))
+      guard !accepted.isEmpty else { return }
+      if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
+      var next = data
+      next.syncedSTRMatches = (next.syncedSTRMatches ?? []).union(accepted)
+      try JSONEncoder().encode(next).write(to: url, options: .atomic)
+      data = next
+    }
   }
 
   func save() {

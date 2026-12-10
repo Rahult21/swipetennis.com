@@ -450,7 +450,12 @@ struct PracticeGameView: View {
   private func persistCheckpoint(duringPlay: Bool) throws {
     guard !leaving else { return }
     let engine = session.scene.engine
-    if engine.scoring.winner != nil { try journal.recordPractice(engine, owner: owner) }
+    if engine.scoring.winner != nil, try journal.recordPractice(engine, owner: owner) {
+      Task {
+        try? await journal.syncSTRMatches(account)
+        await account.refreshRanking()
+      }
+    }
     let backgroundFailure: ((Error) -> Void)? = duringPlay && engine.phase != .finished ? showSaveError : nil
     if engine.settings.isCareer {
       try career.checkpoint(engine, owner: owner, onBackgroundFailure:backgroundFailure)

@@ -186,6 +186,12 @@ import SwiftUI
         .environmentObject(practiceSlot).environmentObject(cups).environmentObject(clubs).environmentObject(career)
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
           store.activate(userID: id, profile: coachAccount.profile)
+          if id != nil {
+            Task {
+              try? await store.syncSTRMatches(coachAccount)
+              await coachAccount.refreshRanking()
+            }
+          }
           demos.activate(userID: id)
           LocalPlayerMedia.shared.activate(coachAccount.owner)
         }

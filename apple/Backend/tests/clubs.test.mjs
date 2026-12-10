@@ -290,3 +290,43 @@ test('a signed-in player can start one ranked match against a named avatar at a 
     await api('b',`/cups/${cup.code}/join`,{},409);
   } finally { sql.close(); }
 });
+
+test('completed local Practice and Grand Slam results combine with human Cup matches and sync once', async () => {
+  const {sql,api} = await fixture();
+  try {
+    await api('a','/me');
+    sql.prepare("UPDATE st_ratings SET human_matches=1 WHERE user_id='a'").run();
+    sql.prepare(`INSERT INTO st_results
+      (id,player0,player1,winner,score0,score1,before0,before1,after0,after1,matches0,matches1,created_at,applied)
+      VALUES('human-easy','a','b',0,7,5,4,3.5,4,3.5,0,0,1,1)`).run();
+    const make = (source,name,level,score,avatar,rating) => ({
+      id:crypto.randomUUID(),playedAt:Date.now()-1000,source,name,level,score,avatar,rating,
+      displayScore:score.join('–'),won:score[0]>score[1]
+    });
+    const matches = [
+      make('Practice','Asha','easy',[7,5],'Woman'),
+      make('Practice','Theo','hard',[5,7],'Man'),
+      make('Local human','Player 2','medium',[7,4],undefined,4),
+      make('Practice','Opponent','medium',[5,7]),
+      make('Grand Slam','Ria','hard',[7,1],undefined,8.4)
+    ];
+    await api(null,'/me/match-results',{matches},401);
+    await api('a','/me/match-results',{matches:[{...matches[0],source:'Recorded'}]},400);
+    const synced = await api('a','/me/match-results',{matches});
+    assert.deepEqual(new Set(synced.accepted),new Set(matches.map(m=>m.id)));
+    const first = (await api('a','/me')).stRating;
+    assert.deepEqual(first.avatarMatches,{easy:2,medium:2,hard:2});
+    assert.equal(first.tentative,false);
+    assert.equal(first.humanMatches,1);
+    await api('a','/me/match-results',{matches});
+    assert.deepEqual((await api('a','/me')).stRating,first);
+    assert.deepEqual((await api('b','/me')).stRating.avatarMatches,{easy:0,medium:1,hard:0});
+    const journal = (await api('a','/journal')).matches;
+    assert.equal(journal.length,6);
+    const theo=journal.find(row=>row.opponent==='Theo');
+    assert.equal(theo.won,false);
+    assert.equal(theo.source,'Practice');
+    assert.equal(theo.displayScore,'5–7');
+    assert.equal(sql.prepare("SELECT COUNT(*) n FROM avatar_bot_upsets").get().n,0);
+  } finally { sql.close(); }
+});

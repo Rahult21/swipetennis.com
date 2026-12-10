@@ -87,10 +87,16 @@ export async function playerJournal(db,id) {
         FROM st_results WHERE player0=?1 AND applied=1
       UNION ALL
       SELECT id,created_at,player0,score1,score0,winner=1,before1,after1 FROM st_results WHERE player1=?1 AND applied=1
-    ) SELECT m.id,m.created_at AS playedAt,m.ownScore,m.otherScore,m.won,m.before,m.after,
-      u.email_mask AS name,p.display_name AS displayName
+    ) SELECT m.id AS id,m.created_at AS playedAt,m.ownScore,m.otherScore,m.won,m.before,m.after,
+      u.email_mask AS name,p.display_name AS displayName,NULL AS source,NULL AS displayScore
       FROM played m JOIN users u ON u.id=m.opponent LEFT JOIN player_profiles p ON p.user_id=m.opponent
-      ORDER BY m.created_at DESC,m.id`,id),
+      UNION ALL
+      SELECT CASE WHEN b.local_source IS NULL THEN b.id ELSE 'practice:'||SUBSTR(b.id,-36) END,
+        b.created_at,b.score_human,b.score_bot,COALESCE(b.local_won,b.score_human>b.score_bot),b.before,b.after,
+        NULL,COALESCE(b.local_name,a.name,b.level||' avatar'),b.local_source,b.local_score
+        FROM st_bot_results b LEFT JOIN avatar_bot_profiles a ON a.avatar=b.avatar
+        WHERE b.user_id=?1 AND b.applied=1
+      ORDER BY playedAt DESC,id`,id),
     db.prepare('SELECT MAX(cp) AS best FROM coach_points WHERE user_id=?').bind(id).first(),
     db.prepare(`SELECT MAX(total) AS best FROM (
       SELECT SUM(c.cp) AS total FROM coach_points c JOIN play_sessions p ON p.id=c.session_id

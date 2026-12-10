@@ -41,8 +41,8 @@ test('new players start at 4t, human results update both and retries are exactly
     const changes = await settleSTMatch(db, cup, game);
     assert.deepEqual(changes.map(c => c.after), [4.07, 3.93]);
     await settleSTMatch(db, cup, game);
-    assert.deepEqual(await ratingFor(db, 'a'), {points: 4.07, humanMatches: 1, wins: 1, tentative: true, avatarMatches:{easy:0,medium:0,hard:0}, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
-    assert.deepEqual(await ratingFor(db, 'b'), {points: 3.93, humanMatches: 1, wins: 0, tentative: true, avatarMatches:{easy:0,medium:0,hard:0}, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
+    assert.deepEqual(await ratingFor(db, 'a'), {points: 4.07, humanMatches: 1, wins: 1, tentative: true, avatarMatches:{easy:0,medium:1,hard:0}, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
+    assert.deepEqual(await ratingFor(db, 'b'), {points: 3.93, humanMatches: 1, wins: 0, tentative: true, avatarMatches:{easy:0,medium:1,hard:0}, verifiedOpponents:0, beatHardBot:false,clubTitles:0});
   } finally { sql.close(); }
 });
 test('bots, forfeits, disconnects, unfinished games, old cups and unready humans never change ST', async () => {
@@ -119,7 +119,7 @@ test('existing version-1 receipts retain their changes and labels when retried u
     const changes = await settleSTMatch(db,cup,game);
     assert.deepEqual(changes.map(c=>c.after),[4.4,3.6]);
     assert(changes.every(c=>c.beforeTentative && c.tentative && c.algorithmVersion === 1));
-    assert.deepEqual(await ratingFor(db,'a'),{points:4.4,humanMatches:4,wins:1,tentative:true,avatarMatches:{easy:0,medium:0,hard:0},verifiedOpponents:1,beatHardBot:false,clubTitles:0});
+    assert.deepEqual(await ratingFor(db,'a'),{points:4.4,humanMatches:4,wins:1,tentative:true,avatarMatches:{easy:0,medium:1,hard:0},verifiedOpponents:1,beatHardBot:false,clubTitles:0});
   } finally { sql.close(); }
 });
 test('simultaneous cups use latest ratings without lost updates and old receipt retries cannot rewind them', async () => {
@@ -173,8 +173,6 @@ async function playNamed(db, level, code, user, score, reason='played') {
 test('two verified named avatar matches per tier establish STR and estimate bot-only skill once', async () => {
   const {sql,db} = fixture();
   try {
-    const generic = await botDraw(db,'hard','a');
-    await settleBotMatch(db,generic.cup,generic.game);
     for (const user of ['a','b','c']) {
       // An existing rating from human play remains the anchor.
       if (user==='c') {
@@ -235,7 +233,7 @@ test('ranked humans outweigh hard bots, hard outweighs medium and easy, and repe
   } finally { sql.close(); }
 });
 
-test('human matches move STR but cannot complete avatar qualification', async () => {
+test('human matches fill their opponents’ tiers without filling a missing tier', async () => {
   const {sql,db,cup,game} = fixture();
   try {
     sql.exec("INSERT INTO users VALUES('d','apple-d','Drew',1)");

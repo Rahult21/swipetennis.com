@@ -8,6 +8,7 @@ struct HistoryView: View {
   @State private var showAffirmations = false
   @State private var online: OnlineJournal?
   @State private var loadFailed = false
+  @State private var rankedCourt: CupCourt?
 
   private struct OnlineJournal: Decodable {
     struct RankedMatch: Decodable {
@@ -15,6 +16,8 @@ struct HistoryView: View {
       let playedAt, before, after: Double
       let ownScore, otherScore: Int
       let won: Bool
+      var source: String?
+      var displayScore: String?
     }
     struct CoachabilityBests: Decodable {
       let highestPoint, highestMatch: Int?
@@ -26,9 +29,13 @@ struct HistoryView: View {
   private typealias Entry = MatchJournal.Entry
 
   private var entries: [Entry] {
-    let personal = (store.data.practiceHistory ?? []).map { match in
-      Entry(id:"practice:"+match.id.uuidString, date:match.playedAt, opponent:match.opponent,
-        score:match.score, kind:match.kind, won:match.won, coaching:match.coaching)
+    let history = store.data.practiceHistory ?? []
+    let synced = Dictionary(uniqueKeysWithValues: (online?.matches ?? []).map { ($0.id, $0) })
+    let personal = history.map { match in
+      let id = "practice:" + match.id.uuidString.lowercased()
+      let change = synced[id].map { $0.after - $0.before }
+      return Entry(id:id, date:match.playedAt, opponent:match.opponent,
+        score:match.score, kind:match.kind, won:match.won, change:change, coaching:match.coaching)
     }
     let manual = store.data.history.compactMap { match -> Entry? in
       guard match.players.count == 2, let winner = match.winner else { return nil }
@@ -38,9 +45,11 @@ struct HistoryView: View {
       return Entry(id:"manual:"+match.id.uuidString, date:match.log.last?.date ?? match.createdAt,
         opponent:match.players[1-own].name, score:match.score, kind:"Recorded", won:own == winner, manual:match)
     }
-    let ranked = (online?.matches ?? []).map { match in
+    let personalIDs = Set(personal.map(\.id))
+    let ranked = (online?.matches ?? []).filter { !personalIDs.contains($0.id) }.map { match in
       Entry(id:match.id, date:Date(timeIntervalSince1970:match.playedAt/1000), opponent:match.opponent,
-        score:"\(match.ownScore)–\(match.otherScore)", kind:"Ranked", won:match.won, change:match.after-match.before)
+        score:match.displayScore ?? "\(match.ownScore)–\(match.otherScore)", kind:match.source ?? "Ranked",
+        won:match.won, change:match.after-match.before)
     }
     var result = personal + manual + ranked
     if let owner = account.identity?.userID {
@@ -82,6 +91,14 @@ struct HistoryView: View {
         STRankingSummary(rating: account.identity?.stRating ?? STRating())
         if !account.isSignedIn { Text("Sign in from Profile to save your ranked results.").font(.caption) }
       }
+      if account.isSignedIn {
+        STRQualificationSection(rating: account.identity?.stRating ?? STRating()) { level in
+          Task { rankedCourt = await CupCourt.rankedAvatar(level, surface: store.data.practice.surface, cups: cups, account: account) }
+        }.disabled(cups.busy)
+      }
+      if let error = cups.error, account.isSignedIn {
+        Text(error).foregroundStyle(.secondary)
+      }
       Section("Coachability bests") {
         LabeledContent("Highest points in a point", value: cp(bests.highestPoint))
         LabeledContent("Highest points in a match", value: cp(bests.highestMatch))
@@ -118,6 +135,9 @@ struct HistoryView: View {
       .sheet(isPresented: $showAffirmations) {
         AffirmationView(owner: account.owner).id(account.owner)
       }
+      .fullScreenCover(item: $rankedCourt, onDismiss: { Task { await reload() } }) { context in
+        CupMatchView(cup: context.cup, match: context.match, identity: context.identity, onCup: cups.update)
+      }
       .task(id:account.owner) {
         online = nil
         loadFailed = false
@@ -146,18 +166,21 @@ struct HistoryView: View {
 
   private func reload() async {
     guard let owner = account.identity?.userID else { return }
+    var syncFailed = false
+    do { try await store.syncSTRMatches(account) }
+    catch { syncFailed = true }
+    await cups.refresh(account)
     async let ranking: Void = account.refreshRanking()
-    async let recent: Void = cups.refresh(account)
     do {
       let data: OnlineJournal = try await account.request("journal", authenticated: true)
       if account.identity?.userID == owner && !Task.isCancelled {
         online = data
-        loadFailed = false
+        loadFailed = syncFailed
       }
     } catch {
       if account.identity?.userID == owner && !Task.isCancelled { loadFailed = true }
     }
-    _ = await (ranking, recent)
+    await ranking
   }
 }
 struct ReportView: View {
