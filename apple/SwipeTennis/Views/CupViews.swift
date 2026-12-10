@@ -55,6 +55,31 @@ struct CupHubView: View {
             }.disabled(cups.busy || QuickCup.inviteCode(from: invite) == nil)
               .accessibilityIdentifier("joinCup")
           } header: { Text("Got an invite?") }
+          Section {
+            ForEach(CupLevel.allCases) { tier in
+              Button {
+                Task {
+                  await cups.rankedAvatar(account, level: tier, surface: store.data.practice.surface)
+                  if cups.error == nil, let cup = cups.selected, cup.rankedAvatar == true,
+                     let identity = account.identity, let next = cup.nextMatch(for: identity.userID) {
+                    court = CupCourt(cup: cup, match: next, identity: identity)
+                  }
+                }
+              } label: {
+                let progress = account.identity?.stRating?.avatarMatches ?? AvatarSTRProgress()
+                HStack {
+                  Text("Play \(tier.title) avatar")
+                  Spacer()
+                  if account.identity?.stRating?.tentative != false {
+                    Text("\(progress[tier])/\(AvatarSTRProgress.requiredPerLevel)")
+                      .foregroundStyle(.secondary).monospacedDigit()
+                  }
+                }
+              }.accessibilityIdentifier("rankedAvatar-\(tier.rawValue)")
+            }
+          } header: { Text("Ranked avatar matches") }
+            footer: { Text("Finish two matches at each difficulty to establish your STR. Wins and losses both count.") }
+            .disabled(cups.busy)
           Section("Tour") {
             Button("Find an STR opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
@@ -207,7 +232,7 @@ struct CupHubView: View {
         } footer: { Text("The draw locks when play starts.") }
       }
     } else {
-      if let champion = cup.player(cup.championID) {
+      if cup.rankedAvatar != true, let champion = cup.player(cup.championID) {
         Section {
           VStack(spacing: 8) {
             Image(systemName: "trophy.fill").font(.system(size: 42)).foregroundStyle(TennisTheme.accent)
@@ -232,7 +257,7 @@ struct CupHubView: View {
           }
         }
       }
-      Section(cup.format == nil ? "Final" : "Medal matches") {
+      Section(cup.rankedAvatar == true ? "Match result" : cup.format == nil ? "Final" : "Medal matches") {
         if let final = cup.matches.first(where: { $0.id == "final" }) {
           bracketMatch(final, cup: cup)
           if let bronze = cup.matches.first(where: { $0.id == "bronze" }) { bracketMatch(bronze, cup: cup) }
@@ -244,9 +269,11 @@ struct CupHubView: View {
       if let identity = account.identity, let next = cup.nextMatch(for: identity.userID) {
         Section {
           Button { court = CupCourt(cup: cup, match: next, identity: identity) } label: {
-            Label("Play \(next.title.lowercased())", systemImage: "play.fill").font(.headline)
+            Label(cup.rankedAvatar == true ? "Play avatar" : "Play \(next.title.lowercased())", systemImage: "play.fill").font(.headline)
           }.accessibilityIdentifier("playCupMatch")
-        } footer: { Text("Enter the court together. A missing player has 60 seconds to join or reconnect.") }
+        } footer: {
+          if cup.rankedAvatar != true { Text("Enter the court together. A missing player has 60 seconds to join or reconnect.") }
+        }
       } else if cup.status == "playing" {
         Section {
           Text(cup.format != nil ? "Waiting for the other matches to finish. The draw updates automatically." : cup.matches.contains(where: { $0.complete && $0.playerIDs.contains(account.identity?.userID ?? "") && $0.winnerID != account.identity?.userID })

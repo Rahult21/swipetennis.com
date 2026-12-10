@@ -273,3 +273,20 @@ test('Club round robin uses the normal draw, history and human-only stats endpoi
     assert.equal(detail.board.head.reduce((total,pair) => total+pair.matches,0),human.length);
   } finally { sql.close(); }
 });
+
+test('a signed-in player can start one ranked match against a named avatar at a fixed tier', async () => {
+  const {sql,api} = await fixture();
+  try {
+    const payload = {requestID:crypto.randomUUID(),rankedAvatar:true,level:'hard',surface:'hard'};
+    const cup = await api('a','/cups',payload);
+    assert.equal(cup.rankedAvatar,true);
+    assert.equal(cup.status,'playing');
+    assert.equal(cup.size,2);
+    assert.equal(cup.matches.length,1);
+    const bot = cup.participants.find(player=>player.kind==='bot');
+    assert.equal(bot.avatarBot.level,'hard');
+    assert.deepEqual(cup.matches[0].playerIDs,['a',bot.id]);
+    assert.deepEqual(await api('a','/cups',payload),cup);
+    await api('b',`/cups/${cup.code}/join`,{},409);
+  } finally { sql.close(); }
+});

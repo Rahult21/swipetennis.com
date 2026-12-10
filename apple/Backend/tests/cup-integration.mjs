@@ -206,7 +206,7 @@ try {
     assert.deepEqual(bot.avatarBot,named.find(profile=>profile.avatar===bot.avatarBot.avatar));
   }
   for (const account of accounts) assert.deepEqual((await api('me', account)).stRating,
-    {points:4,humanMatches:0,wins:0,tentative:true,verifiedOpponents:0,beatHardBot:false,clubTitles:0});
+    {points:4,humanMatches:0,wins:0,tentative:true,verifiedOpponents:0,avatarMatches:{easy:0,medium:0,hard:0},beatHardBot:false,clubTitles:0});
   const requestID = randomUUID();
   let cup = await api('cups', accounts[0], {requestID, title: 'Local Cup', level: 'medium', surface: 'hard'});
   assert.equal((await api('cups', accounts[0], {requestID, level: 'medium', surface: 'hard'})).code, cup.code, 'Create retries reuse the cup');

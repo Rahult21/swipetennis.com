@@ -5,8 +5,8 @@ import {clubRoute, clubInviteLink, checkClubDrawAccess, registerRematch} from '.
 import {validCode, matchSocket} from './cup-rules.mjs';
 import {botProfiles} from './bot-profiles.mjs';
 import {avatarBotProfiles} from './avatar-bots.mjs';
-import {ratingFor, tentativeMatches, minimumOpponents, ratingAlgorithm} from './st-ratings.mjs';
-import {opponents, shown, tentativeSQL} from './st-rating-policy.mjs';
+import {ratingFor, ratingAlgorithm} from './st-ratings.mjs';
+import {avatarLevels, avatarMatchesPerLevel, avatarTentativeSQL, shown} from './st-rating-policy.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
 async function body(request) {
@@ -68,7 +68,8 @@ export default {
       if (path === '/cups/bots' && request.method === 'GET') return json(await botProfiles(env.DB));
       if (path === '/cups/avatars' && request.method === 'GET') return json(await avatarBotProfiles(env.DB));
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
-        clubSpectating: true, stRankings: true, stTentativeMatches: tentativeMatches, stMinimumOpponents: minimumOpponents, stRatingAlgorithm: ratingAlgorithm});
+        clubSpectating: true, stRankings: true, stTentativeMatches: avatarLevels.length * avatarMatchesPerLevel,
+        stAvatarLevels: avatarLevels, stAvatarMatchesPerLevel: avatarMatchesPerLevel, stRatingAlgorithm: ratingAlgorithm});
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
       if (path === '/journal' && request.method === 'GET') return json(await playerJournal(env.DB, (await user(request,env)).id));
       const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);
@@ -126,7 +127,13 @@ export default {
           const code = Array.from({length: 8}, (_, i) => alphabet[parseInt(seed.slice(i * 2, i * 2 + 2), 16) % alphabet.length]).join('');
           const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM cup_memberships WHERE user_id=? AND joined_at>?').bind(account.id, Date.now() - 86400000).first();
           if (count.n >= 20) throw fail(429, 'You have joined twenty cups today. Try again tomorrow.');
-          const response = await roomRequest(code, '/create', {level:data.level, surface:data.surface, title:data.title, name:data.name, format:data.format, avatar:data.avatar, size:modern && data.size === 8 ? 8 : 4, adaptive:data.adaptive === true, avatarBots:modern && data.avatarBots === true, code});
+          const rankedAvatar = modern && data.rankedAvatar === true;
+          const response = await roomRequest(code, '/create', {level:data.level, surface:data.surface,
+            title:rankedAvatar ? 'Ranked avatar match' : data.title, name:data.name,
+            format:rankedAvatar ? undefined : data.format, avatar:data.avatar,
+            size:rankedAvatar ? 2 : modern && data.size === 8 ? 8 : 4,
+            adaptive:!rankedAvatar && data.adaptive === true,
+            avatarBots:rankedAvatar || (modern && data.avatarBots === true), rankedAvatar, code});
           if (response.ok) await env.DB.prepare('INSERT OR IGNORE INTO cup_memberships VALUES(?,?,?)').bind(account.id, code, Date.now()).run();
           return response;
         }
@@ -263,8 +270,9 @@ export default {
           ? 'SELECT c.user_id,SUM(c.cp) AS score FROM coach_points c JOIN eligible e ON e.id=c.user_id GROUP BY c.user_id'
           : `SELECT r.user_id,${metric === 'rating' ? shown('r.points','r.practice_offset') : 'r.wins'} AS score,
              r.human_matches AS matches,r.wins,
-             ${metric === 'rating' ? tentativeSQL('r.human_matches', opponents('r.user_id')) : 'NULL'} AS tentative
-             FROM st_ratings r JOIN eligible e ON e.id=r.user_id WHERE r.human_matches>0`;
+             ${metric === 'rating' ? avatarTentativeSQL('r.user_id') : 'NULL'} AS tentative
+             FROM st_ratings r JOIN eligible e ON e.id=r.user_id
+             WHERE r.human_matches>0 ${metric === 'rating' ? `OR NOT ${avatarTentativeSQL('r.user_id')}` : ''}`;
         const {results} = await env.DB.prepare(`
           WITH viewer(id) AS (VALUES (?)), eligible AS (
             SELECT u.id,COALESCE(p.display_name,'Player') AS name

@@ -1,4 +1,4 @@
-import {day, expectedSQL, opponents, shown, tentativeSQL} from './st-rating-policy.mjs';
+import {avatarTentativeSQL, day, expectedSQL, shown} from './st-rating-policy.mjs';
 
 function profile(row) {
   const adjustment = Math.min(0.09, row.adjustment + row.upset_boost);
@@ -53,7 +53,7 @@ export async function settleAvatarBotMatch(db, cup, game, bot) {
   await db.batch([
     db.prepare(`INSERT OR IGNORE INTO avatar_bot_upsets (id,avatar,user_id,step)
       SELECT ?1,?2,u.id,CASE
-        WHEN ?4>?5 AND ${shown('r.points','r.practice_offset')}<?6 AND NOT ${tentativeSQL('r.human_matches', opponents('r.user_id'))}
+        WHEN ?4>?5 AND ${shown('r.points','r.practice_offset')}<?6 AND NOT ${avatarTentativeSQL('r.user_id')}
         THEN COALESCE((
           SELECT MIN(previous.step)*0.9 FROM avatar_bot_upsets previous
           WHERE previous.avatar=?2 AND previous.user_id=u.id AND previous.step>0
@@ -64,7 +64,7 @@ export async function settleAvatarBotMatch(db, cup, game, bot) {
     db.prepare(`INSERT OR IGNORE INTO avatar_bot_results
       (id,avatar,user_id,revision,human_score,bot_score,human_anchor,created_at)
       SELECT ?1,?2,r.user_id,?4,?5,?6,r.points,?7 FROM st_ratings r
-      WHERE r.user_id=?3 AND NOT ${tentativeSQL('r.human_matches', opponents('r.user_id'))}
+      WHERE r.user_id=?3 AND NOT ${avatarTentativeSQL('r.user_id')}
         AND NOT EXISTS(SELECT 1 FROM avatar_bot_results previous
           WHERE previous.avatar=?2 AND previous.user_id=?3 AND ABS(previous.created_at-?7)<${7*day})`)
       .bind(id,avatar,game.playerIDs[0],bot.avatarBot.capabilities.revision,humanScore,botScore,game.completedAt),

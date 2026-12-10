@@ -331,11 +331,12 @@ struct STRankingSummary: View {
       }
       Text("\(rating.wins) wins · \(rating.humanMatches - rating.wins) losses against human players")
         .font(.subheadline)
-      if rating.tentative, let opponents = rating.verifiedOpponents {
-        Text("Tentative · \(min(rating.humanMatches, STRating.tentativeMatchCount))/\(STRating.tentativeMatchCount) ranked matches · \(min(opponents, STRating.minimumOpponents))/\(STRating.minimumOpponents) experienced opponents")
+      if rating.tentative {
+        let progress = rating.avatarMatches ?? AvatarSTRProgress()
+        Text("Tentative · Easy \(progress.easy)/2 · Medium \(progress.medium)/2 · Hard \(progress.hard)/2")
           .font(.caption).foregroundStyle(.secondary)
       } else {
-        Text(rating.tentative ? "Tentative Swipe Tennis Ranking" : "Established Swipe Tennis Ranking")
+        Text("Established Swipe Tennis Ranking")
           .font(.caption).foregroundStyle(.secondary)
       }
       if rating.beatHardBot == true {
@@ -350,11 +351,12 @@ struct STRankingSummary: View {
               Text("After a ranked match, STR compares your share of the points won with the share expected from the difference between your two ratings. Beating that expectation raises your rating. Falling short lowers it.")
               Text("Ranked human results count most. Longer tiebreaks carry more weight, and new results can move your rating faster after time away. Time away by itself leaves your rating steady.")
             }
-            Section("Practice matches") {
+            Section("Avatar matches") {
+              Text("For players with only avatar results, those six matches estimate a starting STR. Human results carry more weight once available.")
               Text("Completed online bot matches can move STR a little. Easy counts least and Hard counts most. Repeated matches at the same difficulty count less.")
             }
             Section("What t means") {
-              Text("Your STR is tentative until you finish five ranked human matches and face three different opponents who have each played at least three ranked human matches.")
+              Text("Your STR is tentative until you finish two ranked matches at each avatar difficulty. Choose Easy, Medium, and Hard under Ranked avatar matches in Quick Cup. Wins and losses both count.")
             }
           }
           .navigationTitle("Swipe Tennis Ranking")

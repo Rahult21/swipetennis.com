@@ -55,6 +55,17 @@ final class QuickCupTests: XCTestCase {
     let fourth = STRatingChange(userID:"me",before:4.2,after:4.3,humanMatches:4,tentative:false,beforeTentative:false)
     XCTAssertEqual(fourth.summary,"STR 4.2 → STR 4.3")
   }
+  func testAvatarQualificationOverridesLegacyHumanCounts() throws {
+    let payload = Data(#"{"points":5.2,"humanMatches":0,"wins":0,"avatarMatches":{"easy":2,"medium":2,"hard":1}}"#.utf8)
+    var rating = try JSONDecoder().decode(STRating.self, from: payload)
+    XCTAssertEqual(rating.label, "STR 5.2t")
+    rating.humanMatches = 30
+    rating.verifiedOpponents = 8
+    XCTAssertTrue(rating.tentative)
+    rating.avatarMatches?.hard = 2
+    XCTAssertEqual(rating.label, "STR 5.2")
+  }
+
   func testWeightedSTRUsesOpponentVariety() {
     var rating = STRating(points:4.4, humanMatches:5, wins:3, verifiedOpponents:2)
     XCTAssertTrue(rating.tentative)

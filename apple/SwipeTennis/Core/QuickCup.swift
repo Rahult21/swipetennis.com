@@ -1,5 +1,20 @@
 import Foundation
 
+struct AvatarSTRProgress: Codable, Equatable {
+  static let requiredPerLevel = 2
+  var easy = 0
+  var medium = 0
+  var hard = 0
+
+  subscript(level: CupLevel) -> Int {
+    switch level {
+    case .easy: easy
+    case .medium: medium
+    case .hard: hard
+    }
+  }
+}
+
 struct STRating: Codable, Equatable {
   static let tentativeMatchCount = 5
   static let minimumOpponents = 3
@@ -9,7 +24,11 @@ struct STRating: Codable, Equatable {
   var clubTitles: Int?
   var verifiedOpponents: Int?
   var beatHardBot: Bool?
+  var avatarMatches: AvatarSTRProgress?
   var tentative: Bool {
+    if let avatarMatches {
+      return CupLevel.allCases.contains { avatarMatches[$0] < AvatarSTRProgress.requiredPerLevel }
+    }
     guard let verifiedOpponents else { return humanMatches < 3 }
     return humanMatches < Self.tentativeMatchCount || verifiedOpponents < Self.minimumOpponents
   }
@@ -195,6 +214,7 @@ struct QuickCup: Codable, Identifiable {
   var size: Int?
   var division: String?
   var adaptive: Bool?
+  var rankedAvatar: Bool?
   var eventWeek: Double?
   var clubID: String?
   var format: CupFormat?

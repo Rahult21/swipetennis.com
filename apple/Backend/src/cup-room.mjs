@@ -199,7 +199,13 @@ export class CupRoom {
             return json(publicCup(this.cup));
           }
           if (this.cup) throw cupError(409, 'This invite code is already in use. Please retry.');
-          this.cup = createCup(data.code, user, data);
+          const draw = createCup(data.code, user, data);
+          if (draw.rankedAvatar) {
+            startCup(draw, user.id, Math.random, true);
+            await attachAvatarBots(this.env.DB, draw);
+            advanceCup(draw);
+          }
+          this.cup = draw;
           await this.announce(); await this.schedule();
           return json(publicCup(this.cup));
         }

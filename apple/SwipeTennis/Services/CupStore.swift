@@ -39,6 +39,13 @@ import SwiftUI
     await perform(account, path: "cups", payload: fields)
     if error == nil { requestID = UUID().uuidString }
   }
+  func rankedAvatar(_ account: CoachAccountStore, level: CupLevel, surface: CourtSurface) async {
+    await perform(account, path: "cups", payload: [
+      "requestID": requestID, "rankedAvatar": true, "level": level.rawValue,
+      "surface": surface.rawValue.lowercased(), "avatar": AthleteModel.selected.rawValue
+    ])
+    if error == nil { requestID = UUID().uuidString }
+  }
   func openDraw(_ account: CoachAccountStore, code: String, select: Bool = true) async -> QuickCup? {
     guard let owner = account.identity?.userID else { return nil }
     do {

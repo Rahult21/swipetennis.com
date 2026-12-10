@@ -17,4 +17,16 @@ export const opponents = id => `(
     SELECT player0 FROM st_results WHERE player1=${id} AND applied=1
   ) played JOIN st_ratings peer ON peer.user_id=played.opponent WHERE peer.human_matches>=3
 )`;
-export const tentativeSQL = (matches, unique) => `(${matches}<${tentativeMatches} OR ${unique}<${minimumOpponents})`;
+export const humanExperienceTentativeSQL = (matches, unique) => `(${matches}<${tentativeMatches} OR ${unique}<${minimumOpponents})`;
+
+export const avatarMatchesPerLevel = 2;
+export const avatarLevels = Object.keys(practiceWeights);
+export const avatarMatchCount = (user, level) => `(
+  SELECT COUNT(*) FROM (
+    SELECT 1 FROM st_bot_results
+    WHERE user_id=${user} AND level='${level}' AND avatar IS NOT NULL AND applied=1
+    LIMIT ${avatarMatchesPerLevel}
+  )
+)`;
+export const avatarTentativeSQL = user => `(${avatarLevels.map(level =>
+  `${avatarMatchCount(user, level)}<${avatarMatchesPerLevel}`).join(' OR ')})`;

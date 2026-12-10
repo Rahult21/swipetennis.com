@@ -36,7 +36,7 @@ export function createCup(code, user, data, now = Date.now()) {
   }
   const size = [2, 8].includes(data.size) ? data.size : 4;
   return {code, size, format: tournamentFormat(size, data.format), clubID: data.clubID, adaptive: data.adaptive === true,
-    avatarBots: data.avatarBots === true, division: division(user.stRating?.points ?? 4),
+    avatarBots: data.avatarBots === true, rankedAvatar: data.rankedAvatar === true || undefined, division: division(user.stRating?.points ?? 4),
     divisionLocked: data.divisionLocked === true, restrictedTo: data.restrictedTo, eventWeek: data.eventWeek, title: displayName(data.title || 'Quick Cup'), hostID: user.id, status: 'lobby',
     level: data.level, surface: data.surface, createdAt: now, expiresAt: now + (size === 2 && data.divisionLocked ? 300000 : 86400000),
     participants: [{id: user.id, name: user.display_name ?? displayName(data.name || user.email_mask), kind: 'human', ready: true, stRating: user.stRating, avatar: avatar(data.avatar)}],
@@ -68,7 +68,7 @@ export function startCup(cup, userID, random = Math.random, deferPlay = false) {
   if (cup.clubID && cup.participants.filter(p => p.kind === 'human').length < 2) {
     throw cupError(409, 'At least two club members must join before the draw starts.');
   }
-  if (cup.size === 2 && cup.participants.length !== 2) throw cupError(409, 'Waiting for your opponent.');
+  if (cup.size === 2 && !cup.rankedAvatar && cup.participants.length !== 2) throw cupError(409, 'Waiting for your opponent.');
   if (cup.participants.some(p => !p.ready)) throw cupError(409, 'Wait for your friends to tap Ready.');
   const size = cup.size ?? 4;
   const humans = [...cup.participants];
