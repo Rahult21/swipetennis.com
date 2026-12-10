@@ -114,6 +114,20 @@ struct PlayerCamera {
     return frame
   }
 
+  static func tossFlight(hand: CourtPoint3D, apex: CourtPoint3D, head: CourtPoint3D, aspect: Float) -> Self {
+    let target = (hand+apex)*0.5
+    var frame = Self(eye:target+[-1.56,0.31,-0.43],target:target,verticalFOV:38)
+    for marker in [hand-[0,0.33,0],apex+[0,0.07,0],head+[0,0.26,0]] {
+      frame = frame.including(marker,aspect:aspect,margin:1.13)
+    }
+    return frame
+  }
+
+  static func tossReveal(coin: CourtPoint3D, aspect: Float) -> Self {
+    let retreat = max(1,0.48/aspect)
+    return Self(eye:coin + CourtPoint3D(-0.10,0.183,0)*retreat,target:coin,verticalFOV:35)
+  }
+
   /// Keep the entire player-side swing inside a narrow portrait frame, even
   /// when the follow-through and the outgoing ball occupy opposite edges.
   func including(_ athlete: AthletePose, aspect: Float) -> Self {

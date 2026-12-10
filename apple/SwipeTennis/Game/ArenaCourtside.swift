@@ -413,16 +413,6 @@ import UIKit
       for side: Float in [-1,1] {
         face.oval([side*0.013,0.140,-0.101],radii:[0.009,0.008,0.010])
         face.oval([side*0.086,0.154,0.013],radii:[0.013,0.030,0.020])
-        hair.oval([side*0.077,0.202,0.035],radii:[0.014,0.040,0.048])
-      }
-      if woman {
-        hair.oval([0,0.208,0.036],radii:[0.091,0.079,0.082])
-        hair.oval([-0.018,0.247,-0.018],radii:[0.078,0.047,0.077])
-        hair.oval([0.033,0.231,-0.025],radii:[0.052,0.049,0.069])
-        hair.oval([0,0.157,0.110],radii:[0.045,0.055,0.046])
-      } else {
-        hair.oval([0,0.220,0.041],radii:[0.089,0.065,0.077])
-        hair.oval([-0.014,0.248,-0.026],radii:[0.077,0.045,0.071])
       }
     } else {
       face.contour(.zero,rings:[(0.058,0.045,0.065,-0.024),(0.10,0.083,0.085,-0.014),
@@ -491,15 +481,20 @@ import UIKit
     head.position = neck
     if woman { head.scale = [0.97,0.99,0.97] }
     head.addChild(face.model(color:tone))
-    head.addChild(hair.model(color:woman ? .init(red:0.15,green:0.09,blue:0.064,alpha:1)
-      : formal ? .init(red:0.112,green:0.075,blue:0.062,alpha:1) : board))
+    if formal { dressOfficialHair(head,woman:woman) }
+    else { head.addChild(hair.model(color:board)) }
     if formal {
       let whites = ReplayMeshLines(), pupils = ReplayMeshLines(), brows = ReplayMeshLines()
-      let glints = ReplayMeshLines()
+      let glints = ReplayMeshLines(), lids = ReplayMeshLines()
       for side: Float in [-1,1] {
-        whites.oval([side*0.037,0,-0.082],radii:[0.018,0.007,0.006])
-        pupils.oval([side*0.036,0,-0.087],radii:[0.007,0.0065,0.004])
-        glints.oval([side*0.036-0.002,0.002,-0.091],radii:[0.0022,0.0022,0.0016])
+        let inner = CourtPoint3D(side*0.020,-0.001,-0.090)
+        let center = CourtPoint3D(side*0.037,0,-0.087)
+        let outer = CourtPoint3D(side*0.054,0.001,-0.076)
+        whites.oval(center,radii:[0.016,0.006,0.0055])
+        lids.line(inner,center+[0,0.0055,-0.004],radius:0.0017)
+        lids.line(center+[0,0.0055,-0.004],outer,radius:0.0017)
+        pupils.oval(center+[0,0,-0.0045],radii:[0.0064,0.0052,0.0023])
+        glints.oval(center+[-0.002,0.002,-0.0065],radii:[0.0018,0.0016,0.0012])
         brows.line([side*0.018,0.191,-0.090],[side*0.039,0.197,-0.084],radius:0.0035)
         brows.line([side*0.039,0.197,-0.084],[side*0.057,0.193,-0.073],radius:0.003)
       }
@@ -507,24 +502,34 @@ import UIKit
       eyes.name = "official-eyes"
       eyes.position.y = 0.177
       eyes.addChild(whites.model(color:.init(white:0.98,alpha:1)))
-      eyes.addChild(pupils.model(color:.init(white:0.08,alpha:1)))
-      eyes.addChild(glints.model(color:.white))
+      eyes.addChild(lids.model(color:.init(red:0.24,green:0.12,blue:0.084,alpha:1)))
+      let gaze = Entity()
+      gaze.name = "official-gaze"
+      gaze.addChild(pupils.model(color:.init(red:0.105,green:0.066,blue:0.051,alpha:1)))
+      gaze.addChild(glints.model(color:.white))
+      eyes.addChild(gaze)
       head.addChild(eyes)
-      let eyebrows = brows.model(color:.brown)
+      let eyebrows = brows.model(color:.init(red:0.17,green:0.098,blue:0.068,alpha:1))
       eyebrows.name = "official-brows"
       head.addChild(eyebrows)
       let lips = ReplayMeshLines()
       for i in 0..<8 {
         func arc(_ index: Int) -> CourtPoint3D {
           let u = Float(index)/4-1
-          return [0.025*u,0.005*u*u,-0.003+0.008*u*u]
+          return [0.025*u,0.008*u*u,-0.002+0.007*u*u]
         }
         lips.line(arc(i),arc(i+1),radius:0.0038)
       }
-      let mouth = Entity()
+      let smile = lips.model(color:.init(red:0.33,green:0.145,blue:0.12,alpha:1))
+      smile.name = "official-smile"
+      smile.position = [0,0.113,-0.095]
+      head.addChild(smile)
+      let opening = ReplayMeshLines()
+      opening.oval(.zero,radii:[0.018,0.009,0.0035])
+      let mouth = opening.model(color:.init(red:0.14,green:0.048,blue:0.036,alpha:1))
       mouth.name = "official-mouth"
-      mouth.position = [0,0.113,-0.093]
-      mouth.addChild(lips.model(color:.init(red:0.31,green:0.13,blue:0.108,alpha:1)))
+      mouth.position = [0,0.110,-0.097]
+      mouth.scale.y = 0.12
       head.addChild(mouth)
     }
     root.addChild(head)
@@ -532,14 +537,81 @@ import UIKit
     return root
   }
 
+  private static func dressOfficialHair(_ head: Entity, woman: Bool) {
+    let cap = ReplayMeshLines(), strands = ReplayMeshLines()
+    let center = CourtPoint3D(0,0.194,0.010)
+    let radius = CourtPoint3D(woman ? 0.100 : 0.098,woman ? 0.108 : 0.110,0.105)
+    func lock(_ angle: Float, _ t: Float, lift: Float = 0) -> CourtPoint3D {
+      // End each lock at the local hairline. The temples taper into the nape.
+      let front = max(0,cos(angle))
+      let back = max(0,-cos(angle))
+      let part = 0.095*sin(2*angle+0.4)*front
+      let edge = 1.50-0.42*front+0.61*back+part
+      let theta = max(0.008,edge*t)
+      let swept = angle+(woman ? 0.28 : 0.48)*(1-t)*(0.5+0.5*front)
+      let direction = CourtPoint3D(sin(theta)*sin(swept),cos(theta),-sin(theta)*cos(swept))
+      return center+(radius+SIMD3(repeating:lift))*direction
+    }
+    let sectors = 36, rings = 12
+    for sector in 0..<sectors {
+      let angle = 2 * Float.pi * Float(sector)/Float(sectors)
+      let next = angle+2 * .pi/Float(sectors)
+      for ring in 0..<rings {
+        let start = Float(ring)/Float(rings), end = Float(ring+1)/Float(rings)
+        let a = lock(angle,start), b = lock(next,start)
+        let c = lock(next,end), d = lock(angle,end)
+        let normal = simd_normalize(((a+b+c+d)*0.25-center)/radius)
+        cap.panel(a,b,c,d,facing:normal)
+      }
+      let trace = angle+0.057
+      for segment in 0..<9 {
+        let start = 0.19+Float(segment)*0.086
+        strands.line(lock(trace,start,lift:0.0010),lock(trace,start+0.086,lift:0.0010),radius:0.0015)
+      }
+    }
+    if woman {
+      let knot = CourtPoint3D(-0.009,0.172,0.110)
+      cap.oval(knot,radii:[0.047,0.048,0.043])
+      for row in 0..<5 {
+        let y = Float(row-2)*0.013
+        for segment in 0..<10 {
+          func wrap(_ i: Int) -> CourtPoint3D {
+            let t = Float(i)*0.23-1.15
+            let taper = sqrt(1-y*y/(0.048*0.048))
+            return knot+[sin(t)*0.048*taper,y+0.006*sin(t),cos(t)*0.044*taper]
+          }
+          strands.line(wrap(segment),wrap(segment+1),radius:0.0014)
+        }
+      }
+    }
+    head.addChild(cap.model(color:woman ? .init(red:0.105,green:0.062,blue:0.046,alpha:1)
+                                      : .init(red:0.089,green:0.057,blue:0.043,alpha:1)))
+    head.addChild(strands.model(color:woman ? .init(red:0.168,green:0.101,blue:0.068,alpha:1)
+                                          : .init(red:0.139,green:0.088,blue:0.060,alpha:1)))
+  }
+
   private static func dressForearm(_ arm: Entity, to palm: CourtPoint3D, palmUp: Bool, coat: UIColor, tone: UIColor) {
     let sleeve = ReplayMeshLines(), cuff = ReplayMeshLines(), hand = ReplayMeshLines()
     sleeve.sleeve([(.zero,0.051),(palm*0.46,0.048),(palm*0.81,0.040)])
     cuff.line(palm*0.77,palm*0.87,radius:0.040)
     hand.line(palm*0.85,palm,radius:0.031)
-    hand.oval(palm,radii:palmUp ? [0.039,0.022,0.054] : [0.037,0.050,0.028])
-    let thumb: CourtPoint3D = palmUp ? [0.033,0.006,-0.022] : [0.028,0.017,-0.016]
-    hand.oval(palm+thumb,radii:[0.014,0.014,0.025])
+    if palmUp {
+      hand.oval(palm,radii:[0.038,0.021,0.047],sectors:20,rings:12)
+      let thumb: CourtPoint3D = [0.033,0.006,-0.022]
+      let thumbMesh = ReplayMeshLines()
+      thumbMesh.oval([0,0,-0.012],radii:[0.012,0.014,0.024],sectors:16,rings:10)
+      let thumbJoint = thumbMesh.model(color:tone)
+      thumbJoint.name = "coin-thumb"
+      thumbJoint.position = palm+thumb+[0,0,0.012]
+      arm.addChild(thumbJoint)
+      for finger in 0..<4 {
+        let x = (Float(finger)-1.5)*0.017
+        hand.oval(palm+[x,0.003,-0.035],radii:[0.010,0.014,0.027-abs(x)*0.27],sectors:16,rings:10)
+      }
+    } else {
+      hand.oval(palm,radii:[0.037,0.050,0.028])
+      hand.oval(palm+[0.028,0.017,-0.016],radii:[0.014,0.014,0.025])
+    }
     arm.addChild(sleeve.model(color:coat))
     arm.addChild(cuff.model(color:.init(white:0.91,alpha:1)))
     arm.addChild(hand.model(color:tone))

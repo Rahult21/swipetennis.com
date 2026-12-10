@@ -3,6 +3,27 @@ import simd
 @testable import TennisCore
 
 final class MatchRealismTests: XCTestCase {
+  func testUmpireCoinFollowsGravityAndSettlesWithTheResultUp() {
+    let release = CourtPoint3D(4.9,1.29,12.02)
+    let hand = CourtPoint3D(4.8,1.22,12.00)
+    XCTAssertEqual(MatchCoinToss.flightProgress(at:MatchCoinToss.releaseTime),0)
+    XCTAssertEqual(MatchCoinToss.flightProgress(at:MatchCoinToss.catchTime),1)
+    XCTAssertEqual(MatchCoinToss.coinPosition(from:release,to:hand,progress:0),release)
+    XCTAssertEqual(simd_distance(MatchCoinToss.coinPosition(from:release,to:hand,progress:1),hand),0,accuracy:0.00001)
+    let apex = MatchCoinToss.coinPosition(from:release,to:hand,progress:0.5)
+    XCTAssertEqual(apex.y-(release.y+hand.y)/2,1.038,accuracy:0.002)
+    for face in [CoinFace.heads,.tails] {
+      let normal = CourtPoint3D(0,face == .heads ? 1 : -1,0)
+      XCTAssertEqual(MatchCoinToss.coinRotation(face:face,progress:1).act(normal).y,1,accuracy:0.00001)
+    }
+    XCTAssertLessThan(MatchCoinToss.catchTime,MatchCoinToss.revealTime)
+    XCTAssertGreaterThanOrEqual(MatchCoinToss.revealDuration,3)
+    XCTAssertLessThanOrEqual(MatchCoinToss.revealDuration,4)
+    let closeup = PlayerCamera.tossReveal(coin:hand,aspect:0.46)
+    XCTAssertEqual(simd_length(closeup.projected(hand,aspect:0.46)),0,accuracy:0.0001)
+    XCTAssertGreaterThan(closeup.eye.y,hand.y)
+  }
+
   func testCoinTossWarmupStaggersToeOffAndSettlesWhenMotionIsDisabled() {
     let base = AthletePose.winnerReaction(at:0,celebration:.saluteCrowd)
     var near = base, far = base, still = base, split = base

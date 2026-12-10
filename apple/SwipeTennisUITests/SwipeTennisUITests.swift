@@ -117,6 +117,12 @@ final class SwipeTennisUITests: XCTestCase {
     let opening = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
     opening.name = "Players and umpire at the net"; opening.lifetime = .keepAlways; add(opening)
     tails.tap()
+    capture("Umpire toss")
+    let result = app.staticTexts["coinTossFace"]
+    XCTAssertTrue(result.waitForExistence(timeout:8))
+    let face = result.label
+    XCTAssertTrue(["Heads","Tails"].contains(face))
+    capture("Coin showing " + face)
     let choose = app.buttons["coinServe"]
     XCTAssertTrue(choose.waitForExistence(timeout:10))
     choose.tap()

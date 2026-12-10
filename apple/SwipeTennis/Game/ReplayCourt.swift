@@ -165,9 +165,9 @@ enum ReplayAngle: String, CaseIterable {
   private weak var welcomingArm: Entity?
   private var farewellStart: Double?
   private var questionStart: Double?
-  private var flipStart: Double?
-  private var releasedCoin: CourtPoint3D?
-  private var restingCoin: CourtPoint3D?
+  private weak var officialSmile: Entity?
+  private weak var officialGaze: Entity?
+  private weak var coinThumb: Entity?
   private let impression: ModelEntity
   private let ball: ModelEntity
   private var portraitBackdrop: ModelEntity?
@@ -723,7 +723,7 @@ enum ReplayAngle: String, CaseIterable {
     visitors?.update(seconds:seconds,reduceMotion:reduceMotion)
   }
 
-  func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, reduceMotion: Bool) {
+  func showCoinToss(_ toss: MatchCoinToss?, frame: RallyFrame, time: Double, tossTime: Double, reduceMotion: Bool) {
     if let visitors {
       visitors.root.removeFromParent()
       self.visitors = nil
@@ -735,22 +735,12 @@ enum ReplayAngle: String, CaseIterable {
         seatedOfficial?.isEnabled = true
         questionStart = nil
         farewellStart = nil
-        flipStart = nil
-        releasedCoin = nil
-        restingCoin = nil
+        officialHead?.orientation = simd_quatf(angle:0,axis:[1,0,0])
       }
       return
     }
     if tossCoin == nil {
-      let coin = Entity()
-      let disc = MeshResource.generateSphere(radius:1)
-      let rim = ModelEntity(mesh:disc,materials:[SimpleMaterial(color:.systemYellow,roughness:0.34,isMetallic:true)])
-      rim.scale = [0.0195,0.0016,0.0195]
-      coin.addChild(rim)
-      let tails = ModelEntity(mesh:disc,materials:[SimpleMaterial(color:.lightGray,roughness:0.28,isMetallic:true)])
-      tails.scale = [0.0168,0.0007,0.0168]
-      tails.position.y = -0.00145
-      coin.addChild(tails)
+      let coin = Self.umpireCoin()
       court.addChild(coin)
       tossCoin = coin
       standingOfficial = court.findEntity(named: "toss-official")
@@ -762,57 +752,75 @@ enum ReplayAngle: String, CaseIterable {
       officialEyes = standingOfficial?.findEntity(named:"official-eyes")
       welcomingArm = standingOfficial?.findEntity(named:"welcome-forearm")
       coinPalm = standingOfficial?.findEntity(named:"coin-palm")
+      coinThumb = standingOfficial?.findEntity(named:"coin-thumb")
+      officialSmile = standingOfficial?.findEntity(named:"official-smile")
+      officialGaze = standingOfficial?.findEntity(named:"official-gaze")
     }
     courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
     tossCoin?.isEnabled = true
     standingOfficial?.isEnabled = true
     seatedOfficial?.isEnabled = false
-    if toss.call == nil { flipStart = nil; releasedCoin = nil }
-    else if flipStart == nil { flipStart = time }
     if questionStart == nil { questionStart = time }
-    let elapsed = flipStart.map { time-$0 } ?? 0
+    let asking = toss.result == nil
+    let elapsed = !asking && reduceMotion ? MatchCoinToss.revealDuration : tossTime
     if toss.server != nil && farewellStart == nil { farewellStart = time }
     let farewell = farewellStart.map { time-$0 }
-    let asking = toss.call == nil
     let woman = matchVenue.official == .woman
-    let revealTime = reduceMotion ? 0 : MatchCoinToss.revealDuration
-    let resultClip = woman ? 0.69 : 0.76
-    let farewellSpeech = farewell.map { min($0,elapsed-revealTime-resultClip-0.07) }
-    let lineTime = farewellSpeech ?? (asking ? time-(questionStart ?? time) : elapsed-revealTime)
-    let duration = farewell != nil ? (woman ? 1.18 : 1.29) : asking ? (woman ? 1.16 : 1.30) : resultClip
-    let emphasis = Float(StrokeAnimation.ease(lineTime/0.12)
-      * (1-StrokeAnimation.ease((lineTime-duration+0.2)/0.2)))
-    let syllable = Float(abs(sin(lineTime*11.5)*cos(lineTime*2.3)))
-    officialMouth?.scale.y = 1+emphasis*(reduceMotion ? 0.3 : 1.6*syllable)
-    officialBrows?.position.y = 0.004+emphasis*0.005
-    let u = reduceMotion ? Float(1) : Float(clamp((elapsed-0.16)/0.83,0,1))
-    let airborne = toss.call == nil ? 0 : 4*u*(1-u)
-    let reveal = reduceMotion ? Float(1) : Float(StrokeAnimation.ease((elapsed-0.99)/0.28))
-    let windup = StrokeAnimation.ease(elapsed/0.10)*(1-StrokeAnimation.ease((elapsed-0.11)/0.09))
-    let flick = StrokeAnimation.ease((elapsed-0.10)/0.06)*(1-StrokeAnimation.ease((elapsed-0.20)/0.32))
-    let catching = StrokeAnimation.ease((elapsed-0.82)/0.16)*(1-StrokeAnimation.ease((elapsed-1.04)/0.17))
-    let gesture = farewellSpeech.map { StrokeAnimation.ease($0/0.22)*(1-StrokeAnimation.ease(($0-0.68)/0.36)) } ?? 0
-    coinForearm?.orientation = simd_quatf(angle:reduceMotion ? 0 : Float(-0.32*windup+0.61*flick-0.19*catching),axis:[1,0,0])
+    let lineTime = farewell ?? (asking ? time-(questionStart ?? time) : elapsed-MatchCoinToss.revealTime)
+    let duration = farewell != nil ? MatchVoiceLines.openingDuration : asking ? (woman ? 1.16 : 1.30) : 0.76
+    let speech = Float(StrokeAnimation.ease(lineTime/0.08)
+      * (1-StrokeAnimation.ease((lineTime-duration+0.14)/0.14)))
+    let syllable = Float(abs(sin(lineTime*13.5)*cos(lineTime*3.3)))
+    let progress = MatchCoinToss.flightProgress(at:elapsed)
+    let airborne = 4*progress*(1-progress)
+    let reveal = Float(StrokeAnimation.ease((elapsed-MatchCoinToss.catchTime)/0.42))
+    let gesture = farewell.map { StrokeAnimation.ease($0/0.22)*(1-StrokeAnimation.ease(($0-0.68)/0.36)) } ?? 0
+
+    func forearmRotation(_ t: Double) -> simd_quatf {
+      let load = StrokeAnimation.ease(t/0.46)*(1-StrokeAnimation.ease((t-0.47)/0.20))
+      let lift = StrokeAnimation.ease((t-0.47)/0.20)*(1-StrokeAnimation.ease((t-0.74)/0.30))
+      let catchTime = MatchCoinToss.catchTime
+      let reach = StrokeAnimation.ease((t-catchTime+0.22)/0.22)
+      let give = StrokeAnimation.ease((t-catchTime)/0.11)*(1-StrokeAnimation.ease((t-catchTime-0.11)/0.20))
+      let pitch = Float(-0.40*load+0.64*lift+0.21*reach-0.29*give)
+      return simd_quatf(angle:pitch,axis:[1,0,0])
+    }
+    coinForearm?.orientation = forearmRotation(elapsed)
+    let snap = StrokeAnimation.ease((elapsed-0.56)/0.11)*(1-StrokeAnimation.ease((elapsed-0.72)/0.19))
+    coinThumb?.orientation = simd_quatf(angle:Float(-0.95*snap),axis:[1,0,0])
     welcomingArm?.orientation = simd_quatf(angle:reduceMotion ? 0 : Float(gesture)*0.50,axis:[0.8,0,-0.6])
-    let look = reduceMotion ? 0 : Float(0.25*sin((farewell ?? elapsed)*2.3)*Double(reveal)*(1-Double(airborne)))
-    let nod = reduceMotion ? 0 : Float(gesture)*0.19
-    officialHead?.orientation = simd_quatf(angle:look,axis:[0,1,0])
-      * simd_quatf(angle:nod-0.37*airborne,axis:[1,0,0])
+
+    let down = reveal*(farewell == nil ? 1 : 0)
+    let smile = max(reveal*(1-speech),Float(gesture))
+    officialMouth?.scale = [1-0.18*speech,0.12+speech*(0.32+0.80*syllable),1]
+    officialSmile?.scale = [1+0.15*smile,0.38+0.85*smile,1]
+    officialBrows?.position.y = 0.010*airborne+0.004*speech-0.003*down
+    officialGaze?.position.y = 0.003*airborne-0.0025*down
+    let glance = Float(sin((time-(questionStart ?? time))*1.6))*0.14*(1-airborne)*(1-down)
+    let pitch = 0.34*airborne-0.24*down-Float(gesture)*0.17
+    officialHead?.orientation = simd_quatf(angle:reduceMotion ? 0 : glance,axis:[0,1,0])
+      * simd_quatf(angle:pitch,axis:[1,0,0])
     let blinkTime = (time+0.7).truncatingRemainder(dividingBy:3.6)
     let blink = reduceMotion ? 0 : Float(StrokeAnimation.ease((blinkTime-2.8)/0.07)
       * (1-StrokeAnimation.ease((blinkTime-2.88)/0.1)))
-    officialEyes?.scale.y = 1-0.89*blink
-    let hand = coinPalm?.position(relativeTo:court) ?? [4.69,1.16,12.22]
-    if restingCoin == nil || toss.call == nil { restingCoin = hand }
-    if elapsed >= 0.16 && releasedCoin == nil { releasedCoin = hand }
-    if let release = releasedCoin, let rest = restingCoin, u < 1 {
-      // Flight time and apex match gravity for a catch at palm level.
-      tossCoin?.position = release+(rest-release)*u+[-0.045*airborne,0.845*airborne,0]
-    } else { tossCoin?.position = hand }
-    tossCoin?.orientation = simd_quatf(angle:u * .pi * (toss.result == .tails ? 9 : 8),axis:[0.88,0,0.475])
-    if farewell != nil { tossCoin?.isEnabled = false }
+    officialEyes?.scale.y = 1-0.88*blink-0.13*down*(1-blink)
+
+    func palm(at seconds: Double) -> CourtPoint3D {
+      guard let official = standingOfficial, let arm = coinForearm, let palm = coinPalm else {
+        return [4.98,1.22,12.12]
+      }
+      return official.convert(position:arm.position+forearmRotation(seconds).act(palm.position),to:court)
+    }
+    let release = palm(at:MatchCoinToss.releaseTime)
+    let catchPoint = palm(at:MatchCoinToss.catchTime)
+    let hand = palm(at:elapsed)
+    let coinPosition = progress > 0 && progress < 1
+      ? MatchCoinToss.coinPosition(from:release,to:catchPoint,progress:progress) : hand
+    tossCoin?.position = coinPosition
+    tossCoin?.orientation = MatchCoinToss.coinRotation(face:toss.result ?? .heads,progress:progress)
+    tossCoin?.isEnabled = farewell == nil
     let poses = [frame.near,frame.far]
-    let tossFocus = StrokeAnimation.ease(elapsed/0.16)*(1-StrokeAnimation.ease((elapsed-1.12)/0.28))
+    let tossFocus = StrokeAnimation.ease(elapsed/0.16)*(1-StrokeAnimation.ease((elapsed-MatchCoinToss.revealDuration)/0.28))
     let activity = reduceMotion ? 0 : Float((1-tossFocus)*(1-min(1,gesture)))
     for (side, base) in poses.enumerated() {
       var player = base
@@ -835,10 +843,85 @@ enum ReplayAngle: String, CaseIterable {
     impression.isEnabled = false
     hideBaselineStand(nil)
     let aspect = max(0.29,Float(bounds.width/max(1,bounds.height)))
-    let view = PlayerCamera.coinToss(players:poses,official:standingOfficial?.position ?? [5.42,0,Float(PracticeEngine.net)+0.35],aspect:aspect)
+    let official = standingOfficial?.position(relativeTo:court) ?? [5.42,0,Float(PracticeEngine.net)+0.35]
+    let view: PlayerCamera
+    if !asking, farewell == nil && (reduceMotion || elapsed >= MatchCoinToss.revealTime && elapsed < MatchCoinToss.revealDuration) {
+      view = .tossReveal(coin:coinPosition,aspect:aspect)
+    } else if !asking, farewell == nil && elapsed < MatchCoinToss.revealTime {
+      let apex = MatchCoinToss.coinPosition(from:release,to:catchPoint,progress:0.5)
+      let head = officialHead?.position(relativeTo:court) ?? official+[0,1.54,0]
+      view = .tossFlight(hand:palm(at:0),apex:apex,head:head,aspect:aspect)
+    } else {
+      view = .coinToss(players:poses,official:official,aspect:aspect)
+    }
     camera.camera.fieldOfViewInDegrees = view.verticalFOV
     camera.look(at:view.target,from:view.eye,relativeTo:nil)
     audience?.face(camera:view.eye,view:audienceView)
+  }
+
+  private static func umpireCoin() -> Entity {
+    let coin = Entity()
+    let radius: Float = 0.0205
+    let rim = SimpleMaterial(color:UIColor(red:0.75,green:0.48,blue:0.17,alpha:1),roughness:0.36,isMetallic:true)
+    let edge = ReplayMeshLines()
+
+    let sectors = 48
+    var points: [CourtPoint3D] = [[0,0.0017,0]]
+    var uv: [SIMD2<Float>] = [[0.5,0.5]]
+    var indices: [UInt32] = []
+    for i in 0..<sectors {
+      let angle = 2 * Float.pi * Float(i)/Float(sectors)
+      let next = angle+2 * .pi/Float(sectors)
+      let x = cos(angle), z = sin(angle)
+      let a = CourtPoint3D(radius*x,0.0017,radius*z)
+      let b = CourtPoint3D(radius*cos(next),0.0017,radius*sin(next))
+      edge.panel(a,b,b-[0,0.0034,0],a-[0,0.0034,0],facing:[cos((angle+next)/2),0,sin((angle+next)/2)])
+      points.append(a)
+      uv.append([0.5+0.5*z,0.5+0.5*x])
+      indices += [0,UInt32((i+1)%sectors+1),UInt32(i+1)]
+    }
+    if let edgeMesh = try? MeshResource.generate(from:[edge.descriptor()]) {
+      coin.addChild(ModelEntity(mesh:edgeMesh,materials:[rim]))
+    }
+    var face = MeshDescriptor()
+    face.positions = .init(points)
+    face.textureCoordinates = .init(uv)
+    face.normals = .init(Array(repeating:[0,1,0],count:points.count))
+    face.primitives = .triangles(indices)
+    guard let mesh = try? MeshResource.generate(from:[face]) else { return coin }
+
+    for side in [CoinFace.heads,.tails] {
+      let gold = UIColor(red:0.96,green:0.76,blue:0.39,alpha:1)
+      let ink = UIColor(red:0.27,green:0.15,blue:0.047,alpha:1)
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      format.opaque = true
+      let image = UIGraphicsImageRenderer(size:CGSize(width:256,height:256),format:format).image { renderer in
+        gold.setFill()
+        renderer.fill(CGRect(x:0,y:0,width:256,height:256))
+        ink.setStroke()
+        for (inset,width) in [(12.0,4.0),(21.0,1.5)] {
+          let ring = UIBezierPath(ovalIn:CGRect(x:inset,y:inset,width:256-2*inset,height:256-2*inset))
+          ring.lineWidth = width
+          ring.stroke()
+        }
+        let symbol = side == .heads ? "person.fill" : "tennis.racket"
+        UIImage(systemName:symbol)?.withTintColor(ink,renderingMode:.alwaysOriginal)
+          .draw(in:CGRect(x:86,y:51,width:84,height:83))
+        let text = side.rawValue.uppercased() as NSString
+        let attributes: [NSAttributedString.Key:Any] = [.font:UIFont.systemFont(ofSize:37,weight:.black),.foregroundColor:ink]
+        let size = text.size(withAttributes:attributes)
+        text.draw(at:CGPoint(x:(256-size.width)/2,y:143),withAttributes:attributes)
+      }
+      var material = UnlitMaterial(color:gold)
+      if let cg = image.cgImage, let texture = try? TextureResource.generate(from:cg,options:.init(semantic:.color)) {
+        material.color = .init(tint:.white,texture:.init(texture))
+      }
+      let disc = ModelEntity(mesh:mesh,materials:[material])
+      if side == .tails { disc.orientation = simd_quatf(angle:.pi,axis:[1,0,0]) }
+      coin.addChild(disc)
+    }
+    return coin
   }
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,

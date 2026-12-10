@@ -946,7 +946,9 @@ struct MatchTossPanel: View {
   let call: (CoinFace) -> Void
   let choose: (Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var phase
   @AppStorage("sound") private var sound = true
+  @State private var revealed = false
   @State private var landed = false
 
   var body: some View {
@@ -958,6 +960,12 @@ struct MatchTossPanel: View {
     }
   }
 
+  private struct TossPlayback: Equatable {
+    let face: CoinFace?
+    let active: Bool
+    let reduceMotion: Bool
+  }
+
   private var tossContent: some View {
     VStack(spacing: 0) {
       if toss.server == nil || !sound { panel }
@@ -967,17 +975,33 @@ struct MatchTossPanel: View {
       do { try await Task.sleep(for:MatchCoinToss.welcomeDuration) } catch { return }
       finish()
     }
-    .task(id: toss.result) {
-      landed = false
-      guard let face = toss.result else {
-        if !Task.isCancelled { announce(nil) }
-        return
+    .task(id: TossPlayback(face:toss.result,active:phase == .active && toss.server == nil,reduceMotion:reduceMotion)) {
+      guard phase == .active, toss.server == nil else { intro.stopToss(); return }
+      guard let face = toss.result else { announce(nil); return }
+      let id = game.coach.sessionID
+      if reduceMotion { intro.stopToss() }
+      else {
+        intro.startToss(id)
+        let untilReveal = MatchCoinToss.revealTime - intro.tossSeconds(for:id)
+        if untilReveal > 0 {
+          do { try await Task.sleep(for:.seconds(untilReveal)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        intro.duckTossMusic()
       }
-      if !reduceMotion { try? await Task.sleep(for: .seconds(MatchCoinToss.revealDuration)) }
-      guard !Task.isCancelled else { return }
-      landed = true
+      revealed = true
       announce(face)
+      if !reduceMotion {
+        let remaining = MatchCoinToss.revealDuration - intro.tossSeconds(for:id)
+        if remaining > 0 {
+          do { try await Task.sleep(for:.seconds(remaining)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        intro.stopToss()
+      }
+      landed = true
     }
+    .onDisappear { intro.stopToss() }
   }
 
   private var panel: some View {
@@ -987,7 +1011,7 @@ struct MatchTossPanel: View {
         Text("Ready to play").font(.headline).accessibilityIdentifier("matchOpeningReady")
       } else if let result = toss.result, let winner = toss.winner {
         if landed {
-          Text((sound ? "" : result.rawValue + ". ") + (winner != game.openingChooser
+          Text(result.rawValue + ". " + (winner != game.openingChooser
             ? game.name(1) + " defers the choice." : game.name(winner) + " won the toss."))
             .font(.subheadline)
           if viewer == nil || viewer == game.openingChooser {
@@ -997,7 +1021,11 @@ struct MatchTossPanel: View {
               Button("Receive") { choose(false) }.accessibilityIdentifier("coinReceive")
             }
           } else { Text("Waiting for the toss winner to choose.").font(.headline) }
-        } else { Text("The coin is in the air.").font(.headline) }
+        } else if revealed {
+          Text(result.rawValue).font(.headline).accessibilityIdentifier("coinTossFace")
+        } else {
+          Text("Coin toss").font(.headline)
+        }
       } else {
         if !sound {
           Text(game.name(0) == "You" ? "Heads or tails?" : "Heads or tails, " + game.name(0) + "?")

@@ -8,6 +8,58 @@ import SwiftUI
   private var start: TimeInterval?
   private var held = 0.0
   private var music: AVAudioPlayer?
+  private var tossID: UUID?
+  private var tossHeld = 0.0
+  private var tossStart: TimeInterval?
+
+  func tossSeconds(for id: UUID) -> Double {
+    guard tossID == id else { return 0 }
+    let elapsed = tossStart.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+    return min(MatchCoinToss.revealDuration,tossHeld + elapsed)
+  }
+
+  func startToss(_ id: UUID) {
+    prepareMusic(for:id)
+    if tossID != id {
+      tossID = id
+      tossHeld = 0
+    }
+    guard tossStart == nil, tossHeld < MatchCoinToss.revealDuration else { return }
+    tossStart = ProcessInfo.processInfo.systemUptime
+    playMusic(at:tossHeld,volume:tossHeld < MatchCoinToss.revealTime ? 0.7 : 0.36)
+  }
+
+  func duckTossMusic() {
+    music?.setVolume(Immersion.shared.volume*0.36,fadeDuration:0.22)
+  }
+
+  func stopToss() {
+    guard let tossID, tossStart != nil else { return }
+    tossHeld = tossSeconds(for:tossID)
+    tossStart = nil
+    music?.pause()
+  }
+
+  private func prepareMusic(for id: UUID) {
+    guard current != id else { return }
+    stopToss()
+    current = id
+    held = 0
+    start = nil
+    music = nil
+    if Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(),
+       let url = Bundle.main.url(forResource:MatchFlyover.nextTrack(),withExtension:"m4a") {
+      music = try? AVAudioPlayer(contentsOf:url)
+      music?.prepareToPlay()
+    }
+  }
+
+  private func playMusic(at position: Double, volume: Float) {
+    guard Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(), let music, position < music.duration else { return }
+    music.currentTime = position
+    music.volume = Immersion.shared.volume*volume
+    music.play()
+  }
 
   var seconds: Double {
     guard let start else { return held }
@@ -21,22 +73,9 @@ import SwiftUI
 
   func run(_ id: UUID) async {
     guard !Task.isCancelled, completed != id else { return }
-    if current != id {
-      current = id
-      held = 0
-      music = nil
-      if Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(),
-         let url = Bundle.main.url(forResource:MatchFlyover.nextTrack(),withExtension:"m4a") {
-        music = try? AVAudioPlayer(contentsOf:url)
-        music?.prepareToPlay()
-      }
-    }
+    prepareMusic(for:id)
     start = ProcessInfo.processInfo.systemUptime
-    if Immersion.shared.soundEnabled, MatchFlyover.musicEnabled(), let music, held < music.duration {
-      music.currentTime = held
-      music.volume = Immersion.shared.volume
-      music.play()
-    }
+    playMusic(at:held,volume:1)
     do { try await Task.sleep(for:.seconds(MatchFlyover.duration-held)) } catch { return }
     guard !Task.isCancelled, current == id else { return }
     finish(id)
@@ -46,10 +85,10 @@ import SwiftUI
     guard current == id, completed != id else { return }
     stop()
     completed = id
-    music = nil
   }
 
   func stop() {
+    guard start != nil else { return }
     held = seconds
     start = nil
     music?.pause()

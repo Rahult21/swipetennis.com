@@ -450,10 +450,10 @@ import UIKit
     }
   }
 
-  func oval(_ center: CourtPoint3D, radii: CourtPoint3D) {
-    let base = UInt32(vertices.count), sectors = 8
-    for row in 0...4 {
-      let phi = Float(row) * .pi / 4
+  func oval(_ center: CourtPoint3D, radii: CourtPoint3D, sectors: Int = 8, rings: Int = 4) {
+    let base = UInt32(vertices.count)
+    for row in 0...rings {
+      let phi = Float(row) * .pi / Float(rings)
       for i in 0..<sectors {
         let a = 2 * Float.pi * Float(i) / Float(sectors)
         let n = CourtPoint3D(sin(phi)*cos(a),cos(phi),sin(phi)*sin(a))

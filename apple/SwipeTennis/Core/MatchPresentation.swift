@@ -168,7 +168,25 @@ extension AthletePose {
 
 struct MatchCoinToss: Codable, Equatable {
   static let officialScale: Float = 1.12
-  static let revealDuration = 1.13
+  static let releaseTime = 0.67
+  static let catchTime = 1.59
+  static let revealTime = 2.16
+  static let revealDuration = 3.60
+
+  static func flightProgress(at elapsed: Double) -> Float {
+    Float(clamp((elapsed-releaseTime)/(catchTime-releaseTime),0,1))
+  }
+
+  static func coinPosition(from release: CourtPoint3D, to catchPoint: CourtPoint3D, progress: Float) -> CourtPoint3D {
+    let duration = Float(catchTime-releaseTime)
+    let height = 0.5*9.81*duration*duration*progress*(1-progress)
+    return release + (catchPoint-release)*progress + [0,height,0]
+  }
+
+  static func coinRotation(face: CoinFace, progress: Float) -> simd_quatf {
+    let turns: Float = face == .heads ? 6 : 6.5
+    return simd_quatf(angle:2 * .pi * turns * progress,axis:[1,0,0])
+  }
   // Allow the recorded toss result and longest welcome before presenting the first serve.
   static let welcomeDuration = Duration.seconds(MatchVoiceLines.openingDuration + 0.65)
 

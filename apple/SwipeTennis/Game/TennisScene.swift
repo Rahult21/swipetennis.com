@@ -864,7 +864,8 @@ import SwiftUI
         stadium.showFlyover(seconds:introduction.seconds,reduceMotion:reduceMotion,session:engine.coach.sessionID)
         return
       }
-      stadium.showCoinToss(engine.openingToss, frame: frame, time: animationTime, reduceMotion: reduceMotion)
+      stadium.showCoinToss(engine.openingToss, frame:frame,time:animationTime,
+                           tossTime:introduction.tossSeconds(for:engine.coach.sessionID),reduceMotion:reduceMotion)
       if engine.openingToss != nil { return }
       let sharedScreen = engine.settings.local && controlledSide == nil
       let style: MatchViewpoint = spectating || sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
