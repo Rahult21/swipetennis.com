@@ -5,6 +5,7 @@ struct CourtGuideView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var page = 0
   @State private var pageCount = 1
+  @State private var showRankingHelp = false
   private var url: URL? { Bundle.main.url(forResource: "CourtGuide", withExtension: "pdf") }
   init(initialPage: Int = 0) { _page = State(initialValue: initialPage) }
   var body: some View {
@@ -32,6 +33,11 @@ struct CourtGuideView: View {
             NavigationLink { ShotDemoHub() } label: { Image(systemName: "figure.tennis") }
               .accessibilityLabel("Practice shots in the guided demo")
           }
+          ToolbarItem(placement: .topBarLeading) {
+            Button { showRankingHelp = true } label: { Image(systemName: "info.circle") }
+              .accessibilityLabel("About Swipe Tennis Ranking")
+              .accessibilityIdentifier("courtGuideSTR")
+          }
           ToolbarItemGroup(placement: .bottomBar) {
             Button("Previous", systemImage: "chevron.left") { page = max(0, page - 1) }
               .labelStyle(.iconOnly).disabled(page == 0)
@@ -44,6 +50,7 @@ struct CourtGuideView: View {
           }
         }
     }.presentationDragIndicator(.visible)
+      .sheet(isPresented: $showRankingHelp) { STRankingHelp() }
   }
 }
 
@@ -51,6 +58,7 @@ struct CourtGuideCard: View {
   @State private var isExpanded = false
   @State private var showFullGuide = false
   @State private var showFilm = false
+  @State private var showRankingHelp = false
   @State private var page = 0
   private let topics = ["Move, serve & split", "Choose your shot", "Combine your moves", "Attack the short ball",
     "Earn Coachability Points", "Read your opponent", "Scores & a fresh start", "Court markings & out balls"]
@@ -74,9 +82,13 @@ struct CourtGuideCard: View {
           }
         }.accessibilityIdentifier(index == 0 ? "openHomeCourtGuide" : "guideTopic\(index)")
       }
+      Button { showRankingHelp = true } label: {
+        Label("Swipe Tennis Ranking (STR)", systemImage: "info.circle")
+      }.accessibilityIdentifier("courtGuideTopicSTR")
     } label: { Label("How to play", systemImage: "hand.draw").courtMenuLinkLabel() }
       .accessibilityIdentifier("howToPlay")
       .sheet(isPresented: $showFilm) { QuickStartFilm() }
+      .sheet(isPresented: $showRankingHelp) { STRankingHelp() }
       .sheet(isPresented: $showFullGuide) { CourtGuideView(initialPage: page).id(page) }
   }
 }

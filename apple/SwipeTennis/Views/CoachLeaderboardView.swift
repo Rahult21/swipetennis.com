@@ -18,7 +18,7 @@ struct PlayerStatsView: View {
 
     var explanation: String {
       switch self {
-      case .rating: "Swipe Tennis Ranking after at least one ranked match against another player. A t marks a tentative rating."
+      case .rating: "Finish two ranked matches at each avatar difficulty to establish your STR. A t marks a tentative rating."
       case .cp: "Total Coachability Points across synced practice points. Earn CP by following the coach’s cues."
       case .wins: "Wins against other players in ranked matches."
       }
@@ -343,27 +343,31 @@ struct STRankingSummary: View {
         Label("Beat a Hard bot", systemImage: "checkmark.seal").font(.caption)
       }
     }.padding(.vertical, 4)
-      .sheet(isPresented: $showingInformation) {
-        NavigationStack {
-          CourtMenu(.list) {
-            Section("How STR is calculated") {
-              Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t.")
-              Text("After a ranked match, STR compares your share of the points won with the share expected from the difference between your two ratings. Beating that expectation raises your rating. Falling short lowers it.")
-              Text("Ranked human results count most. Longer tiebreaks carry more weight, and new results can move your rating faster after time away. Time away by itself leaves your rating steady.")
-            }
-            Section("Avatar matches") {
-              Text("For players with only avatar results, those six matches estimate a starting STR. Human results carry more weight once available.")
-              Text("Completed online bot matches can move STR a little. Easy counts least and Hard counts most. Repeated matches at the same difficulty count less.")
-            }
-            Section("What t means") {
-              Text("Your STR is tentative until you finish two ranked matches at each avatar difficulty. Choose Easy, Medium, and Hard under Ranked avatar matches in Quick Cup. Wins and losses both count.")
-            }
-          }
-          .navigationTitle("Swipe Tennis Ranking")
-          .navigationBarTitleDisplayMode(.inline)
-          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingInformation = false } } }
+      .sheet(isPresented: $showingInformation) { STRankingHelp() }
+  }
+}
+
+struct STRankingHelp: View {
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      CourtMenu(.list) {
+        Section("Establishing your STR") {
+          Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t. The t means tentative.")
+          Text("In Quick Cup, open Ranked avatar matches and finish two Easy, two Medium, and two Hard matches. Wins and losses both count.")
+        }
+        Section("How results affect STR") {
+          Text("STR compares your share of points won with the share expected from the two ratings. Beating that expectation raises your rating. Falling short lowers it.")
+          Text("If you’ve only played avatars, the six qualifying scores estimate your starting STR. If you already have ranked human results, those remain the basis of your rating.")
+          Text("Ranked human results carry the most weight. Avatar results have a smaller effect. Easy counts least and Hard counts most. Repeat matches at the same difficulty carry less weight.")
+          Text("Longer ranked human tiebreaks carry more weight. New results can move your rating faster after a break. Time away by itself leaves your rating steady.")
         }
       }
+      .navigationTitle("Swipe Tennis Ranking")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
   }
 }
 
