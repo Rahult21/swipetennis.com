@@ -15,15 +15,15 @@ enum MatchVoiceLines {
     .init(words: "Thanks for the match. I’d book that court again.", name: "handshake-winner-10", maleFrames: 56704, femaleFrames: 57264),
   ]
   static let reply: [HandshakeLine] = [
-    .init(words: "Thanks. Well played.", name: "handshake-reply-1", maleFrames: 35106, femaleFrames: 28947),
-    .init(words: "You earned it. See you next time.", name: "handshake-reply-2", maleFrames: 43947, femaleFrames: 41404),
-    .init(words: "I’d be up for a rematch. Well played.", name: "handshake-reply-3", maleFrames: 55202, femaleFrames: 51487),
-    .init(words: "Glad we got to play.", name: "handshake-reply-4", maleFrames: 37745, femaleFrames: 25902),
-    .init(words: "Good match. Thanks for playing.", name: "handshake-reply-5", maleFrames: 42627, femaleFrames: 42652),
-    .init(words: "Nicely done. See you out here again.", name: "handshake-reply-6", maleFrames: 49936, femaleFrames: 50095),
-    .init(words: "Congratulations. I enjoyed the hit.", name: "handshake-reply-7", maleFrames: 53954, femaleFrames: 53369),
-    .init(words: "You played well today. All the best.", name: "handshake-reply-8", maleFrames: 47622, femaleFrames: 46187),
-    .init(words: "Nice work today. Take care.", name: "handshake-reply-9", maleFrames: 43772, femaleFrames: 42424),
-    .init(words: "Well played. The next one starts at love all.", name: "handshake-reply-10", maleFrames: 58067, femaleFrames: 60741),
+    .init(words: "Thanks. Well played.", name: "handshake-reply-1", maleFrames: 27361, femaleFrames: 33693),
+    .init(words: "You earned it. See you next time.", name: "handshake-reply-2", maleFrames: 37942, femaleFrames: 48715),
+    .init(words: "I’d be up for a rematch. Well played.", name: "handshake-reply-3", maleFrames: 48764, femaleFrames: 55408),
+    .init(words: "Glad we got to play.", name: "handshake-reply-4", maleFrames: 27338, femaleFrames: 38130),
+    .init(words: "Good match. Thanks for playing.", name: "handshake-reply-5", maleFrames: 37023, femaleFrames: 41439),
+    .init(words: "Nicely done. See you out here again.", name: "handshake-reply-6", maleFrames: 42588, femaleFrames: 48959),
+    .init(words: "Congratulations. I enjoyed the hit.", name: "handshake-reply-7", maleFrames: 49828, femaleFrames: 56030),
+    .init(words: "You played well today. All the best.", name: "handshake-reply-8", maleFrames: 44850, femaleFrames: 48924),
+    .init(words: "Nice work today. Take care.", name: "handshake-reply-9", maleFrames: 36857, femaleFrames: 44291),
+    .init(words: "Well played. The next one starts at love all.", name: "handshake-reply-10", maleFrames: 57069, femaleFrames: 58384),
   ]
 }
