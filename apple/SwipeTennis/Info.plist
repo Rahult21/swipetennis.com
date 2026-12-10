@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>240</string>
+	<string>241</string>
 	<key>CoachAPIURL</key>
 	<string>https://swipetennis.com/api/</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

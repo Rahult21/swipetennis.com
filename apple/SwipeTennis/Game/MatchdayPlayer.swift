@@ -552,7 +552,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
       anchor.addChild(microphone)
       lightPortrait(anchor,refinedDaylight:refined,saraDaylight:model == .sara)
-      camera.camera.fieldOfViewInDegrees = 34
+      camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
         tapContacts = RacketTapSequence.hits.enumerated().map { index, hit in
