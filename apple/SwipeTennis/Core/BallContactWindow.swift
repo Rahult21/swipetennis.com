@@ -240,6 +240,27 @@ struct BallContactWindow {
     return BallContactWindow(entry: entry, exit: exit, volley: true, overhead: true)
   }
 
+  /// A compact block uses the actual ball path and can be played off the hip.
+  static func cupPickup(flight: BallFlight, player: Vec, side: Int, from: Double, through: Double) -> Double? {
+    func reachable(from start: Double, to end: Double) -> Double? {
+      guard end >= start else { return nil }
+      // Sample both ends and the closest point: a fast rebound can cross reach between ticks.
+      let a = flight.courtPosition(at: start), b = flight.courtPosition(at: end)
+      let dx = b.x - a.x, dy = b.y - a.y
+      let nearest = clamp(((player.x-a.x)*dx + (player.y-a.y)*dy) / max(0.000001, dx*dx + dy*dy), 0, 1)
+      return [end, start + nearest * (end - start), start].first { progress in
+        let ball = flight.worldBall(at: progress)
+        let depth = ball.courtPosition.y
+        return ball.y >= 0.12 && ball.y <= 2.1
+          && (side == 0 ? depth > PracticeEngine.net : depth < PracticeEngine.net)
+          && player.distance(to: ball.courtPosition) <= 1.20
+      }
+    }
+    if let rebound = reachable(from: max(0.800001, from), to: through) { return rebound }
+    guard !flight.serve else { return nil }
+    return reachable(from: from, to: min(0.799999, through))
+  }
+
   static func groundstroke(flight: BallFlight, player: Vec) -> BallContactWindow? {
     // A moving player may pass close to the ball before reaching the guide. Let that player
     // finish positioning instead of forcing an early, off-balance return outside yellow.

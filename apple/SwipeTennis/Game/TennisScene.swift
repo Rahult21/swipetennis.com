@@ -607,7 +607,7 @@ import SwiftUI
     if oldPhase == .serveFault && engine.phase == .serving { configureMotion(); trails.removeAll() }
     render()
     if !isReplica, (engine.needsSimulation && currentTime - networkPublishAt >= 0.05)
-      || oldPhase != engine.phase || oldResultVisible != engine.showsPointResult {
+      || racketContact || oldPhase != engine.phase || oldResultVisible != engine.showsPointResult {
       networkPublishAt = currentTime
       onCupFrame?(engine)
     }
@@ -1281,7 +1281,7 @@ import SwiftUI
       let point = touch.location(in: self)
       guard let serve = engine.servePreparation, serve.server == engine.scoring.server else { return }
       if let id = serveTouch.tossID {
-        guard serve.acceptsSwing, id == serve.tossID else { return }
+        guard engine.acceptsServeSwipe(serve), id == serve.tossID else { return }
         let feet = project(engine.players[serve.server].pos), blue = project(serve.destination)
         let dx = blue.x - feet.x, dy = blue.y - feet.y
         let length = max(1, hypot(dx, dy))
@@ -1339,6 +1339,10 @@ import SwiftUI
       let showedGauges = engine.displayedServeGauges != nil
       var input = CupInput(action, shotEpoch: gesture.shotEpoch, movementEpoch: gesture.movementEpoch,
                            runPace: gesture.runPace, shotDistance: gesture.screenTravelled)
+      if isReplica, engine.isLiveCup, case .shotSwipe = action,
+         engine.phase == .live, gesture.shotEpoch == engine.contactSerial {
+        input.seenFlightElapsed = engine.flight?.elapsed
+      }
       if let cue = ShotDirection(action:action,side:gesture.side,epoch:gesture.shotEpoch,game:engine,
                                  time:ProcessInfo.processInfo.systemUptime, gestureDistance:gesture.screenTravelled) {
         shotDirection = cue
@@ -1376,7 +1380,7 @@ import SwiftUI
         if onMark || controlledSide != nil || !engine.settings.local || serverEnd || (!serve.pickedBlue && engine.demo != nil) {
           guard serveTouches.isEmpty else { continue }
           let canPlace = !serve.isTossing && (!serve.pickedBlue || onMark)
-          let swingID = !canPlace && serve.acceptsSwing ? serve.tossID : nil
+          let swingID = !canPlace && engine.acceptsServeSwipe(serve) ? serve.tossID : nil
           serveTouches[touch] = ServeTouch(start:finger,startCourt:p,initialTarget:serve.destination,
             relative:!onMark, tossID:swingID, canPlace:canPlace)
           continue
@@ -1428,7 +1432,7 @@ import SwiftUI
         shotEpoch: engine.shotGestureEpoch(side), allowsDrop: engine.canDrawDrop(side),
         targetGuide: engine.swipeMovementGuide(side, onPlayer: intent == .shot),
         movementOrigin: engine.players[side].pos, allowsApproach: engine.offersSwipeApproach(side),
-        incomingShortBall: engine.showsGoldenContact(side))
+        incomingShortBall: engine.showsGoldenContact(side), isLiveCup: engine.isLiveCup)
       applyTouch(touch)
     }
   }

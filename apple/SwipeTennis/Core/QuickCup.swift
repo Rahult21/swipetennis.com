@@ -357,6 +357,7 @@ struct CupInput: Codable {
   var tossID: UUID?
   var shotDistance: Double?
   var displayedLanding: Vec?
+  var seenFlightElapsed: Double?
   var runPace: Double?
   var speed: ServeLevel?
   var spin: ServeLevel?
@@ -408,7 +409,17 @@ struct CupInput: Codable {
     }
     if let displayedLanding, !displayedLanding.x.isFinite || !displayedLanding.y.isFinite ||
         displayedLanding != PracticeEngine.aim(side, displayedLanding) { return }
-    if let action { engine.apply(action, side: side, shotEpoch: shotEpoch, movementEpoch: movementEpoch, runPace: runPace, shotDistance: shotDistance, displayedLanding: displayedLanding) }
+    guard let action else { return }
+    let previousSwing = engine.flight?.swipeFinishedAt
+    engine.apply(action, side: side, shotEpoch: shotEpoch, movementEpoch: movementEpoch,
+      runPace: runPace, shotDistance: shotDistance, displayedLanding: displayedLanding)
+    // Use the displayed ball clock within a bounded allowance and only for a new
+    // stroke on this flight. The host still decides whether contact was possible.
+    if case .shotSwipe = action, engine.isLiveCup, shotEpoch == engine.contactSerial,
+       previousSwing == nil, let current = engine.flight, current.swipeFinishedAt != nil,
+       let seenFlightElapsed, seenFlightElapsed.isFinite, (0...current.elapsed).contains(seenFlightElapsed) {
+      engine.flight?.swipeFinishedAt = max(current.elapsed - 0.12, seenFlightElapsed)
+    }
   }
 }
 

@@ -288,7 +288,7 @@ struct CourtIntercept: Codable {
 }
 
 enum ReturnSwipeTiming: String, Codable {
-  case clean, slightlyLate
+  case clean, slightlyLate, lateBlock
 
   var mishitChance: Double { self == .slightlyLate ? 1.0 / 3 : 0 }
 }
@@ -322,6 +322,7 @@ struct BallFlight: Codable {
   var expectedContactTime: Double?
   var swipeFinishedAt: Double?
   var missedSwingWindow: Bool?
+  var lastCupContact: Double?
   var isOutFlight: Bool { fault == "wide" || fault == "long" }
   var isFirstServeFault: Bool { serve && serveNumber == 1 && fault != nil }
   var swipeDeadline: Double { time(at: 0.8) + 0.20 }
@@ -471,6 +472,8 @@ struct PracticeEngine: Codable {
     playerModels = AthleteModel.roster(localSide:0,selected:.selected)
     avatarAppearance = .current()
   }
+  var isLiveCup: Bool { settings.tournament && settings.local }
+
   func name(_ side: Int) -> String { settings.name(side) }
   func athleteModel(_ side: Int) -> AthleteModel {
     if let models = playerModels, models.count == 2 { return models[side] }
@@ -1328,6 +1331,13 @@ struct PracticeEngine: Codable {
       aim = Vec(x: Self.width/2, y: side == 0 ? 2.2 : Self.length-2.2)
       quality = .stretched
     }
+    let lateBlock = timing == .lateBlock
+    if lateBlock {
+      kind = .cross
+      let depth = 7.2
+      aim = Vec(x: clamp(aim.x, 2.7, Self.width - 2.7), y: side == 0 ? depth : Self.length - depth)
+      quality = .stretched
+    }
     if defense { kind = .lob }
     let defensiveLob = defense || jumpLob || quality == .diving
     if kind == .lob, queuedPower == nil, demo == nil, p.tappedLanding == nil {
@@ -1362,7 +1372,7 @@ struct PracticeEngine: Codable {
     let controlledFeed = bot && ((overhead && f.isDefensiveLob) || dropReply || f.kind == .slice || f.trainingApproach
       || netReply == .volley || queuedPower == .overhead)
     let redirect = !f.serve && CourtTactics.redirects(from: f.from, at: p.pos, to: aim)
-    let netAttack = (smash || volley) && !defense && !jumpLob && quality != .diving && queuedPower == nil && demo == nil
+    let netAttack = !lateBlock && (smash || volley) && !defense && !jumpLob && quality != .diving && queuedPower == nil && demo == nil
     let decision = ReturnDecision(shot: kind, redirected: redirect,
       shorterSide: redirect && CourtTactics.courtLength(from: p.pos, toward: aim, side: side) + 0.35
         < CourtTactics.courtLength(from: p.pos, toward: f.from, side: side),
@@ -1383,7 +1393,7 @@ struct PracticeEngine: Codable {
     // pickup and a special power retain their own rules.
 
     let miss: Bool
-    if defense {
+    if defense || lateBlock {
       miss = false
     } else if bot && settings.avatarBot != nil {
       // Use one error schedule for named opponents so placement and
@@ -1400,7 +1410,8 @@ struct PracticeEngine: Codable {
         || (placementChance < 1 && random() < 1 - placementChance))
     }
     let reason =
-      defense ? "Opponent scrambled back a defensive lob."
+      lateBlock ? "Late contact floated a short ball into the middle of the court."
+      : defense ? "Opponent scrambled back a defensive lob."
       : netAttack ? (miss ? "The net attack missed." : "Clean attacking contact.")
       : timing == .slightlyLate ? (miss ? "The swipe finished just after the bounce and the return was mishit." : "The swipe was slightly late, but the return landed cleanly.")
       : timing == .clean ? "The return was ready by the bounce."
@@ -1457,7 +1468,8 @@ struct PracticeEngine: Codable {
       tactics[side].openCourtShots += 1
     }
     let title: String
-    if netAttack { title = miss ? "Net attack missed." : "Clean net attack." }
+    if lateBlock { title = "Late contact. Short reply." }
+    else if netAttack { title = miss ? "Net attack missed." : "Clean net attack." }
     else if timing == .slightlyLate { title = miss ? "Late swipe. Mishit." : "Late swipe. Clean return." }
     else if miss { title = "Shot missed." }
     else if timing == .clean || onTime && !bot { title = "On time. Clean return." }
@@ -1542,11 +1554,14 @@ struct PracticeEngine: Codable {
       }
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
       let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
-      let speed = calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
+      let speed = lateBlock ? 30 : calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
       let earnedInsideOut = flight?.insideOutForehand == true && f.receiverResetAtWhite == true && f.kind == .cross
       let insideOutBoost = earnedInsideOut ? 1.2 : 1
       let scale = (queuedPower == nil && !smash ? settings.rallySpeedScale(for: side) : 1) * insideOutBoost
-      if var drive = flight, drive.stroke == .groundstroke, [.cross,.line,.angle].contains(kind),
+      if lateBlock, var reply = flight {
+        _ = reply.shapeDrive(overNetAt: 1.40, speed: speed)
+        flight = reply
+      } else if var drive = flight, drive.stroke == .groundstroke, [.cross,.line,.angle].contains(kind),
          !bot, !controlledFeed, queuedPower == nil, !drive.trainingApproach, !drive.trainingReply,
          drive.fault == nil, p.swingStrength != nil {
         let firm = max(0,2*(effort-0.5))
@@ -1749,7 +1764,13 @@ struct PracticeEngine: Codable {
     let saving = players[receiver].netEffort.map {
       $0.serial == contactSerial && ($0.fullExtension == true || $0.stroke == .jumpLob || (guidedChase && $0.stroke == .dive && $0.afterBounce == true))
     } ?? false
-    let timing = manualStrike && !saving && players[receiver].swingStrength != nil ? current.returnSwipeTiming : nil
+    let hasStroke = manualStrike && !saving && players[receiver].swingStrength != nil
+    let timing: ReturnSwipeTiming?
+    if hasStroke, isLiveCup, let finished = current.swipeFinishedAt {
+      timing = finished <= current.time(at: 0.8) + 1.0 / 30 ? .clean : .lateBlock
+    } else {
+      timing = hasStroke ? current.returnSwipeTiming : nil
+    }
     let swingReady = saving || !manualStrike || timing != nil
     // Airborne finishes have their own contact clock. The player still has
     // to reach the ball, but a bounce-timed groundstroke is unnecessary.
@@ -1778,8 +1799,14 @@ struct PracticeEngine: Codable {
     updateCoachApproaches()
     updateCoachRecovery()
     flight!.elapsed = current.elapsed + dt
-    let f = flight!
+    var f = flight!
     let progress = f.progress
+    if isLiveCup && manualStrike,
+       let contact = BallContactWindow.cupPickup(flight: f, player: players[receiver].pos, side: receiver,
+         from: current.progress, through: progress) {
+      f.lastCupContact = f.time(at: contact)
+      flight?.lastCupContact = f.lastCupContact
+    }
     // Resolve a swept air contact before counting a bounce in the same display frame.
     let window = contactWindow(receiver, after: current.progress)
     let preparesContact = swingReady || window?.overhead == true || (attackingVolley && window?.volley == true)
@@ -1789,7 +1816,7 @@ struct PracticeEngine: Codable {
               players[receiver].pos.distance(to:f.contact) <= 1.35 {
       plantAssistedApproach(f.hitter)
     }
-    if manualStrike && !saving && timing == nil && f.elapsed > f.swipeDeadline {
+    if manualStrike && !isLiveCup && !saving && timing == nil && f.elapsed > f.swipeDeadline {
       flight?.missedSwingWindow = true
     }
     if let window, window.volley || window.netStroke != nil,
@@ -1842,6 +1869,17 @@ struct PracticeEngine: Codable {
       }
       returnBall(receiver, volley: window.volley, overhead: window.overhead, timing: timing, random: random)
       return
+    }
+    if isLiveCup && manualStrike, let contact = f.lastCupContact, f.elapsed - contact <= 0.12 {
+      if hasStroke {
+        let impact = f.cupContactProgress(at: contact)
+        flight?.elapsed = contact
+        ball = f.courtPosition(at: impact)
+        returnBall(receiver, volley: impact < 0.8, timing: .lateBlock, random: random)
+        return
+      }
+      // A swipe still in transit may use the last reachable contact on this flight.
+      if f.elapsed < f.time(at: 1) + 0.10 { return }
     }
     if progress < 1 { return }
     if manualStrike {

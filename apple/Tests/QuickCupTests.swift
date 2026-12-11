@@ -2,6 +2,93 @@ import XCTest
 @testable import TennisCore
 
 final class QuickCupTests: XCTestCase {
+  func testFullCupSwipeTowardYellowQueuesTheReturn() throws {
+    let feet = Vec(x: 3, y: 22)
+    let yellow = Vec(x: 3, y: 19)
+    let guide = MovementGuide(kind: .receive, from: feet, to: yellow)
+    for length in [12.0, 55.0] {
+      var gesture = PracticeGesture(side: 0, intent: .rally, movementEpoch: 4, shotEpoch: 4,
+        targetGuide: guide, movementOrigin: feet, isLiveCup: true)
+      XCTAssertNil(gesture.update(at: feet, screenPoint: .zero, timestamp: 0))
+      let action = try XCTUnwrap(gesture.update(at: yellow, screenPoint: Vec(x: 0, y: -length),
+        ended: true, timestamp: 0.12))
+      XCTAssertEqual(action, length < 24 ? .guidedMove(.receive) : .shotSwipe(Vec(x: 0, y: -length)))
+    }
+  }
+
+  func testLiveCupLateBodyBallsApproachesAndServeReturnsBlockShortOnEitherEnd() throws {
+    for receiver in 0...1 {
+      for (depth, serve) in [(22.0, false), (16.0, false), (18.0, true)] {
+        let sign = receiver == 0 ? 1.0 : -1.0
+        let bounce = receiver == 0 ? depth : PracticeEngine.length - depth
+        var game = PracticeEngine(settings: .init(local: true, scoring: .tiebreak))
+        game.settings.tournament = true
+        game.phase = .live
+        var flight = BallFlight(from: Vec(x: 3, y: receiver == 0 ? 1 : 22.77),
+          landing: Vec(x: 3, y: bounce), contact: Vec(x: 3, y: bounce + 2 * sign),
+          duration: 2.2, hitter: 1 - receiver, fault: nil, explanation: "", loft: 1)
+        flight.serve = serve
+        flight.expectedContactTime = flight.time(at: 0.9)
+        flight.elapsed = flight.time(at: 0.93)
+        game.flight = flight
+        game.ball = flight.position
+        game.players[receiver].pos = flight.position
+        game.players[receiver].destination = flight.position
+
+        CupInput(kind: "swipe", point: Vec(x: 10, y: -60), shotEpoch: -1).apply(to: &game, side: receiver)
+        XCTAssertNil(game.flight?.swipeFinishedAt)
+        CupInput(kind: "swipe", point: Vec(x: 10, y: -60), shotEpoch: game.contactSerial)
+          .apply(to: &game, side: receiver)
+        game.step(PointReplay.tick, interactiveRally: true, random: { 0 })
+        let reply = try XCTUnwrap(game.flight)
+        XCTAssertEqual(reply.hitter, receiver, "receiver \(receiver), depth \(depth), serve \(serve)")
+        XCTAssertNil(reply.fault)
+        XCTAssertEqual(game.feedback.title, "Late contact. Short reply.")
+        XCTAssertTrue(PracticeEngine.isShortBall(reply, receiving: 1 - receiver))
+      }
+    }
+  }
+
+  func testGuestSwipeTimingCompensationIsBoundToTheCurrentFlight() throws {
+    var game = PracticeEngine(settings: .init(local: true, scoring: .tiebreak))
+    game.settings.tournament = true
+    game.phase = .live
+    game.launch(0, aim: Vec(x: 3, y: 2), kind: .cross)
+    let elapsed = try XCTUnwrap(game.flight).time(at: 0.8) + 0.08
+    game.flight?.elapsed = elapsed
+    var input = CupInput(kind: "swipe", point: Vec(x: 10, y: -60), shotEpoch: game.contactSerial - 1)
+    input.seenFlightElapsed = 0
+    input.apply(to: &game, side: 1)
+    XCTAssertNil(game.flight?.swipeFinishedAt)
+
+    input.shotEpoch = game.contactSerial
+    input.apply(to: &game, side: 1)
+    XCTAssertEqual(try XCTUnwrap(game.flight?.swipeFinishedAt), elapsed - 0.12, accuracy: 0.000001)
+  }
+
+  func testCupLateServeStaysPlayableAndUsesLowerPace() throws {
+    for server in 0...1 {
+      var game = PracticeEngine(settings: .init(local: true, scoring: .tiebreak))
+      game.settings.tournament = true
+      game.scoring.chooseOpeningServer(server)
+      game.start(random: { 0.9 })
+      game.requestServe(server)
+      let tossID = try XCTUnwrap(game.servePreparation?.tossID)
+      game.servePreparation?.tossElapsed = ServePreparation.tossDuration * 0.92
+      var input = CupInput(kind: "serveSwing", point: Vec(x: 0, y: 85))
+      input.tossID = UUID()
+      input.apply(to: &game, side: server)
+      XCTAssertNotEqual(game.servePreparation?.swingCommitted, true)
+      input.tossID = tossID
+      input.apply(to: &game, side: server)
+      XCTAssertEqual(game.servePreparation?.lateSwing, true)
+      for _ in 0..<20 where game.phase == .serving { game.step(PointReplay.tick, random: { 0.9 }) }
+      XCTAssertEqual(game.phase, .live)
+      XCTAssertEqual(game.flight?.serveProfile?.speed, .low)
+      XCTAssertNil(game.flight?.fault)
+    }
+  }
+
   func testNetworkRestartKeepsTheScoreAndServerAndStartsWithFirstServe() {
     var game = PracticeEngine(settings: .init(local: true, scoring: .tiebreak))
     game.scoring.award(0)

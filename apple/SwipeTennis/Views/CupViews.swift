@@ -482,8 +482,13 @@ struct CupMatchView: View {
     .onAppear { session.scene.reduceMotion = reduceMotion; session.connect(); UIApplication.shared.isIdleTimerDisabled = true }
     .onDisappear { session.close(); UIApplication.shared.isIdleTimerDisabled = false }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { session.resume(); UIApplication.shared.isIdleTimerDisabled = true }
-      else { session.suspend(); UIApplication.shared.isIdleTimerDisabled = false }
+      if phase == .active {
+        session.resume()
+        UIApplication.shared.isIdleTimerDisabled = true
+      } else if phase == .background {
+        session.suspend()
+        UIApplication.shared.isIdleTimerDisabled = false
+      }
     }
     .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
     .confirmationDialog("Leave this match?", isPresented: $leaving, titleVisibility: .visible) {
@@ -570,7 +575,10 @@ struct CupMatchView: View {
               Text(game.name(1) + " · STR " + rating.formatted(.number.precision(.fractionLength(1...2))))
                 .font(.subheadline)
             }
-            Text(game.phase == .ready ? "Swipe toward yellow to receive. Tap or swipe toward white to recover. Use a fresh swipe from your moving player to choose a shot." : game.scoreSummary)
+            Text(game.phase == .ready
+              ? (game.isLiveCup ? "A short swipe toward yellow starts the run. A full swipe plays the shot. Tap or swipe toward white to recover."
+                                : "Swipe toward yellow to receive. Tap or swipe toward white to recover. Use a fresh swipe from your moving player to choose a shot.")
+              : game.scoreSummary)
               .font(.subheadline).foregroundStyle(.secondary)
             if game.phase == .point && game.showsPointResult {
               Toggle("Show point results", isOn:$showPointResults)

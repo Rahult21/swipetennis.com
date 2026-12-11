@@ -25,6 +25,7 @@ struct PracticeGesture {
   var movementOrigin: Vec?
   var allowsApproach = false
   var incomingShortBall = false
+  var isLiveCup = false
   var startedOnMovementRing: MovementGuideKind?
   private var guidedRunStarted = false
   private var lastTarget: Vec?
@@ -92,9 +93,9 @@ struct PracticeGesture {
     let shortFlick = shotEpoch != nil && targetGuide == nil && distance < 20 && elapsed < 0.20
     let slowDrag = !shortFlick && elapsed >= 0.09 && pathSpeed < 160
     let heldDrag = elapsed >= Self.flickDuration && (pathSpeed <= 320 || needsHoldSample(at: time))
-    let isShortBallStroke = incomingShortBall && shotEpoch != nil && elapsed < Self.flickDuration
+    let isFullStroke = (incomingShortBall || isLiveCup) && shotEpoch != nil && elapsed < Self.flickDuration
       && distance >= 24 && distance >= pathLength * 0.90
-    if screenTravelled >= Self.tapSlop && (heldDrag || (slowDrag && !incomingShortBall)) {
+    if screenTravelled >= Self.tapSlop && (heldDrag || (slowDrag && !incomingShortBall && !(isLiveCup && isFullStroke))) {
       positioning = true
     }
     // A forward movement cue on a short ball commits the whole diagonal run.
@@ -137,7 +138,7 @@ struct PracticeGesture {
     if ended, screenTravelled < Self.tapSlop { return elapsed < Self.flickDuration ? .courtTap(point) : nil }
     // A compact cue sends the feet to yellow. A full, straight stroke on a
     // short ball also queues the racket while the player is still running.
-    if !isShortBallStroke, elapsed < Self.flickDuration, distance >= 8, (speed >= 160 || forwardApproach), distance >= pathLength * 0.9,
+    if !isFullStroke, elapsed < Self.flickDuration, distance >= 8, (speed >= 160 || forwardApproach), distance >= pathLength * 0.9,
        let guide = targetGuide, guide.kind == .receive {
       let dx = point.x - start.x, dy = point.y - start.y
       let tx = guide.to.x - guide.from.x, ty = guide.to.y - guide.from.y
@@ -404,7 +405,7 @@ extension PracticeEngine {
     guard canChooseShot(side) else { return }
     if delta.length < 5 { beginSplit(side); return }
     guard let selection = ShotSwipe.read(delta) else { return }
-    if showsGoldenContact(side) {
+    if showsGoldenContact(side) || isLiveCup && phase == .live && players[side].receiveFlight != contactSerial {
       receiveAtGuide(side)
     } else if phase == .live, let yellow = contactGuide(side),
               players[side].pos.distance(to: yellow) <= Self.contactRadius,

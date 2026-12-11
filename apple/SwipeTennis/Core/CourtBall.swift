@@ -230,6 +230,12 @@ extension BallFlight {
     return clamp(landing.distance(to:reboundEnd)/(speed*reboundDuration),0.001,1)
   }
 
+  func cupContactProgress(at elapsed: Double) -> Double {
+    var sample = self
+    sample.elapsed = elapsed
+    return sample.progress
+  }
+
   func time(at progress: Double) -> Double {
     let bounce = 0.8*travelDuration
     if progress > 0.8 { return bounce+(progress-0.8)/0.2*reboundDuration }

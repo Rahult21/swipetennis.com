@@ -139,14 +139,16 @@ private struct CupMessage: Decodable {
   private var pointEpoch = 0
   private var notifiedEpoch: Int?
   private var appliedRestart: Int?
-  private var lastPong = ContinuousClock.now
+  private var lastReceived = ContinuousClock.now
+  private var nextRequest: Task<Void, Never>?
   private var netNoticeTask: Task<Void, Never>?
   private enum Outgoing {
-    case control(Data), snapshot(PracticeEngine, Int)
+    case control(Data, replaceable: Bool), snapshot(PracticeEngine, Int)
 
     /// Preserve scoring, toss and stroke transitions. Only an unsent position
     /// update for the same flight may be replaced by a newer one.
     func supersedes(_ other: Self) -> Bool {
+      if case .control(_, true) = self, case .control(_, true) = other { return true }
       guard case .snapshot(let next, let epoch) = self,
             case .snapshot(let previous, let oldEpoch) = other, epoch == oldEpoch else { return false }
       return next.phase == previous.phase && next.contactSerial == previous.contactSerial
@@ -157,7 +159,7 @@ private struct CupMessage: Decodable {
 
     func text() async throws -> String {
       switch self {
-      case .control(let data): return String(decoding:data,as:UTF8.self)
+      case .control(let data, _): return String(decoding:data,as:UTF8.self)
       case .snapshot(let state, let epoch):
         struct Envelope: Encodable {
           let type = "snapshot"
@@ -222,7 +224,7 @@ private struct CupMessage: Decodable {
     var request = URLRequest(url: socketURL)
     request.setValue("Bearer \(identity.token)", forHTTPHeaderField: "Authorization")
     request.setValue("1", forHTTPHeaderField: "X-Cup-Net")
-    lastPong = .now
+    lastReceived = .now
     let task = URLSession.shared.webSocketTask(with: request)
     task.maximumMessageSize = 128000
     socket = task; connection = retries == 0 ? "Connecting to the court…" : "Reconnecting…"
@@ -242,6 +244,7 @@ private struct CupMessage: Decodable {
             return try JSONDecoder().decode(CupMessage.self, from:data)
           }.value
           guard generation == current else { return }
+          lastReceived = .now
           if let message { handle(message) }
         }
       } catch {
@@ -253,7 +256,7 @@ private struct CupMessage: Decodable {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(10)) } catch { return }
         guard let self, generation == current else { return }
-        guard lastPong.duration(to: .now) < .seconds(24) else { lostConnection(); return }
+        guard lastReceived.duration(to: .now) < .seconds(24) else { lostConnection(); return }
         send(["type": "ping"])
       }
     }
@@ -325,11 +328,12 @@ private struct CupMessage: Decodable {
         game = checkpoint
       }
       if ready && !watching { announceTossControls(); sendSnapshot(scene.engine); finishOpeningTossWhenReady() }
-    case "pong":
-      lastPong = .now
     case "snapshot":
       if !isAuthority, (message.epoch ?? pointEpoch) == pointEpoch, let snapshot = message.snapshot {
-        if snapshot.phase != .point && snapshot.phase != .ready { waitingForNext = false }
+        if snapshot.openingToss != nil || (snapshot.phase != .point && snapshot.phase != .ready) {
+          nextRequest?.cancel()
+          waitingForNext = false
+        }
         if watching { scene.queueSpectatorFrame(snapshot) }
         else { scene.receiveCupSnapshot(snapshot) }
       }
@@ -359,6 +363,7 @@ private struct CupMessage: Decodable {
         else { applyInput(input, from: side) }
       }
     case "advance":
+      nextRequest?.cancel()
       waitingForNext = !isAuthority
       if isAuthority, ready, message.point == scene.engine.scoring.points.reduce(0, +), [.ready, .point].contains(scene.engine.phase) {
         if scene.engine.phase == .ready {
@@ -396,7 +401,9 @@ private struct CupMessage: Decodable {
       lastAimSent = Date()
     }
     if isAuthority { applyInput(input, from: side) }
-    else if let value = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) { send(["type": "input", "input": value]) }
+    else if let value = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) {
+      send(["type": "input", "input": value], replaceable: input.kind == "serveAim" && input.finished == false)
+    }
   }
   private var openingTossTask: Task<Void,Never>?
 
@@ -431,11 +438,22 @@ private struct CupMessage: Decodable {
     }
   }
   func next() {
-    guard !watching, ready, result == nil else { return }
+    guard !watching, ready, result == nil, !waitingForNext else { return }
     waitingForNext = true
     // The room relays inputs in socket order. Older guests only send "next".
     announceTossControls()
-    send(["type": "next", "point": game.scoring.points.reduce(0, +)])
+    let point = scene.engine.scoring.points.reduce(0, +)
+    send(["type": "next", "point": point])
+    nextRequest?.cancel()
+    nextRequest = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        guard let self, ready, waitingForNext, result == nil,
+              scene.engine.scoring.points.reduce(0, +) == point,
+              [.ready, .point].contains(scene.engine.phase) else { return }
+        send(["type": "next", "point": point])
+      }
+    }
   }
   func forfeit() { send(["type": "forfeit"]) }
   private func sendSnapshot(_ engine: PracticeEngine) {
@@ -444,11 +462,11 @@ private struct CupMessage: Decodable {
     state.history = []; state.coach = engine.coach.cupSnapshot
     enqueue(.snapshot(state, pointEpoch))
   }
-  private func send(_ value: [String: Any]) {
+  private func send(_ value: [String: Any], replaceable: Bool = false) {
     var envelope = value
     envelope["epoch"] = pointEpoch
     guard let data = try? JSONSerialization.data(withJSONObject: envelope) else { return }
-    enqueue(.control(data))
+    enqueue(.control(data, replaceable: replaceable))
   }
   private func enqueue(_ message: Outgoing) {
     guard let socket else { return }
@@ -510,12 +528,16 @@ private struct CupMessage: Decodable {
   private func stopConnection() {
     generation = UUID(); receiveTask?.cancel(); heartbeat?.cancel()
     openingTossTask?.cancel(); openingTossTask = nil
+    nextRequest?.cancel(); nextRequest = nil
     socket?.cancel(with: .goingAway, reason: nil); socket = nil
     outbox = []; sending = false; connected = false; ready = false
     waitingForNext = false; scene.suspended = true; scene.resetClock()
   }
   func suspend() { active = false; reconnectTask?.cancel(); stopConnection() }
-  func resume() { active = true; retries = 0; connect() }
+  func resume() {
+    guard !active else { return }
+    active = true; retries = 0; connect()
+  }
   func close() {
     suspend()
     netNoticeTask?.cancel()

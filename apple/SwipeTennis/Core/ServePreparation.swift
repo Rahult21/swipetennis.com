@@ -53,6 +53,7 @@ struct ServePreparation: Codable {
   var tossID: UUID?
   var swingCommitted: Bool?
   var swipeStrength: Double?
+  var lateSwing: Bool?
   var swipeLanding: Vec?
   var intendedLanding: Vec { swipeLanding ?? target }
   var catching: Bool?
@@ -261,21 +262,28 @@ extension PracticeEngine {
     }
   }
 
+  func acceptsServeSwipe(_ serve: ServePreparation) -> Bool {
+    serve.acceptsSwing || (isLiveCup && serve.pickedBlue && serve.tossID != nil
+      && serve.catching != true && serve.swingCommitted != true && serve.aimingBlue != true)
+  }
+
   /// Screen points in a frame whose positive y-axis points along the projected blue line.
   private func serveSwingCue(_ swipe: Vec, side: Int, tossID: UUID?) -> ShotDirection? {
-    guard humanServing, let serve = servePreparation, serve.server == side, serve.acceptsSwing,
+    guard humanServing, let serve = servePreparation, serve.server == side, acceptsServeSwipe(serve),
           let tossID, tossID == serve.tossID, swipe.length.isFinite, swipe.length >= 16,
           swipe.y >= swipe.length * 0.5 else { return nil }
     let origin = serviceImpact(at: players[side].pos, side: side, explosive: queuedPower == .ace,leftHanded:athleteModel(side).leftHanded)
+    let late = isLiveCup && (serve.tossProgress ?? 0) >= 0.82
     let bounce = ServeGeometry.swipeLanding(through: serve.destination, from: origin.courtPosition,
-      server: side, length: swipe.length)
+      server: side, length: late ? 22 : swipe.length)
     return ShotDirection(serveTarget: bounce, origin: origin.courtPosition,
-      strength: ShotSwipe.strength(swipe.length), side: side, serial: contactSerial, time: time)
+      strength: late ? 0.15 : ShotSwipe.strength(swipe.length), side: side, serial: contactSerial, time: time)
   }
 
   mutating func swingServe(_ swipe: Vec, side: Int, tossID: UUID?) {
     guard let cue = serveSwingCue(swipe, side: side, tossID: tossID) else { return }
     let placement = servePreparation?.destination ?? cue.landing
+    if isLiveCup && (servePreparation?.tossProgress ?? 0) >= 0.82 { servePreparation?.lateSwing = true }
     servePreparation?.target = placement
     if servePreparation?.isTossing == false { servePreparation?.tossElapsed = 0 }
     servePreparation?.requested = true
@@ -331,10 +339,10 @@ extension PracticeEngine {
           serve.requested = false
           serve.tuningDeadline = serve.elapsed + (legacyTiming ? 0.5 : ServePreparation.placementPause)
         }
-      } else if humanServing && serve.swingCommitted != true && next >= ServePreparation.tossDuration * 0.82 {
+      } else if humanServing && serve.swingCommitted != true && next >= ServePreparation.tossDuration * (isLiveCup ? 1.10 : 0.82) {
         // Catch an unstruck toss before the racket accelerates. Play the
         // release back into the hand, then allow another toss at the same mark.
-        serve.tossElapsed = ServePreparation.tossDuration * 0.82
+        serve.tossElapsed = ServePreparation.tossDuration * (isLiveCup ? 1 : 0.82)
         serve.catching = true
       } else { serve.tossElapsed = next }
     } else {
@@ -369,12 +377,14 @@ extension PracticeEngine {
       servePreparation = nil
       let depth = ServeDepth(target: serve.intendedLanding)
       let miss = demo == nil && queuedPower != .ace && random() < ServePreparation.faultChance
-      serveExplanation = queuedPower == .ace ? "The on-demand ace guaranteed this serve."
+      let profile = serve.lateSwing == true ? ServeProfile(speed: .low, spin: .medium) : serve.profile
+      serveExplanation = serve.lateSwing == true ? "Late contact took pace and depth off the serve."
+        : queuedPower == .ace ? "The on-demand ace guaranteed this serve."
         : "\(name(serve.server)) served \(depth.rawValue) with \(serve.profile.speed.label.lowercased()) speed and \(serve.profile.spin.label.lowercased()) spin (9 in 10 land in)."
       let fault = miss ? ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] : nil
       let receivingRun = players[receiver].receiveFlight == contactSerial
       launch(serve.server, aim: serve.intendedLanding, kind: .cross, fault: fault, serve: true,
-        serveNumber: serve.number, serveProfile: serve.profile)
+        serveNumber: serve.number, serveProfile: profile)
       if queuedPower == .ace { commitPowerFlight(.ace, random: random) }
       else if fault == nil && receivingRun { players[receiver].receiveFlight = contactSerial }
       flight?.servePlacement = serve.target
