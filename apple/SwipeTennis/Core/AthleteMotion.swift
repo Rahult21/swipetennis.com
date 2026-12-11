@@ -97,6 +97,7 @@ struct AthletePose {
   var blink: Float = 0
   var jawOpen: Float = 0
   var lipRound: Float = 0
+  var portraitSpeech: Float = 0
   var supportGrip: Float = 0
   var shoeYaw = SIMD2<Float>.zero
   /// Player-relative sole heading, recorded through turns past half a rotation.
@@ -203,6 +204,7 @@ struct AthletePose {
     result.exertion += (other.exertion-exertion)*fraction
     result.recoveryBreath += (other.recoveryBreath-recoveryBreath)*fraction
     result.lipRound += (other.lipRound-lipRound)*fraction
+    result.portraitSpeech += (other.portraitSpeech-portraitSpeech)*fraction
     result.smile += (other.smile-smile)*fraction
     result.hemDrift += (other.hemDrift-hemDrift)*fraction
     result.gaze += (other.gaze - gaze) * fraction

@@ -1385,7 +1385,21 @@ import UIKit
     let jawOpen = max(1.12*fistAccent,p.jawOpen)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
-    let lip = anchor(.upperLip)-anchor(.head)+SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
+    let jawLedPortrait: Bool
+    switch hairStyle {
+    case .sylvie, .iconPlayer, .etta, .woman, .faye: jawLedPortrait = plantedPortrait
+    default: jawLedPortrait = false
+    }
+    let portraitSpread = jawLedPortrait ? modelScale*(1-p.portraitSpeech) : 0
+    var lip = anchor(.upperLip)-anchor(.head)
+    if jawLedPortrait {
+      // In a silent smile the center lifts and retracts less than the corners.
+      // During a line the jaw carries the syllables beneath a settled upper lip.
+      let center = portraitSpread*max(0,((smile.x+smile.y)*0.5-0.24)/0.76)
+      lip += SIMD3<Float>(0,-0.0013+0.0025*center,0.0035*center)
+    } else {
+      lip += SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
+    }
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
     if hairStyle == .sara {
       // The seam is centred at 1.6057 m in the bind mesh. Let the lower
@@ -1424,12 +1438,6 @@ import UIKit
       }
       set(lid,at:headCenter+head.act(position),rotation:head*rotation)
     }
-    let portraitSpread: Float
-    switch hairStyle {
-    case .sylvie, .iconPlayer, .etta, .woman, .faye:
-      portraitSpread = plantedPortrait ? modelScale*max(0,1-1.45*jawOpen-1.7*p.lipRound) : 0
-    default: portraitSpread = 0
-    }
     for right in [false,true] {
       let sign: Float = right ? 1 : -1
       let brow: Joint = right ? .browR : .browL
@@ -1440,13 +1448,13 @@ import UIKit
       // outward as the smile opens, with less lift at the cheek than the lip.
       let spread = portraitSpread*max(0,(cheekSmile-0.24)/0.76)
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
-        + SIMD3<Float>(sign*0.0065,0.003,0)*spread
+        + SIMD3<Float>(sign*0.003,0.001,0)*spread
       let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
-      mouth += SIMD3<Float>(sign*0.015,0.007,0.0015)*spread
+      mouth += SIMD3<Float>(sign*0.0065,0.0016,0.004)*spread
       var cornerFrame = head
-      if plantedPortrait && hairStyle != .sara {
+      if plantedPortrait && !jawLedPortrait && hairStyle != .sara {
         // Pull the corners together for rounded vowels. Once the jaw
         // settles, lift the corners into the cheek instead.
         let lift = max(0,cheekSmile-0.42)*(1-jawOpen)

@@ -30,15 +30,15 @@ class Portrait:
     lower: float
     lip_roll: float
     mouth_spread: float
-    cupid: float
+    upper_recess: float
 
 
 PORTRAITS = {
-    "Sylvie": Portrait(47, 38, 6.8, 5.6, 2.8, .31, .38, 2.5, 2.4, 0.7),
-    "IconPlayer": Portrait(49, 32, 6.3, 5.1, 2.0, .40, .32, 2.3, 3.7, 0.8),  # Ria
-    "Etta": Portrait(52, 45, 5.8, 7.2, 4.4, .25, .33, 2.0, 3.3, 0.3),
-    "Woman": Portrait(44, 39, 8.0, 6.3, 3.8, .30, .48, 2.8, 3.4, 0.5),  # Asha
-    "Faye": Portrait(48, 43, 6.4, 5.3, 3.4, .28, .52, 2.8, 4.0, 0.6),
+    "Sylvie": Portrait(47, 38, 6.8, 5.6, 2.8, -.04, .38, 2.5, 2.4, 0.6),
+    "IconPlayer": Portrait(49, 32, 6.3, 5.1, 2.0, -.12, .32, 2.3, 3.7, 0.8),  # Ria
+    "Etta": Portrait(52, 45, 5.8, 7.2, 4.4, .04, .33, 2.0, 3.3, 0.3),
+    "Woman": Portrait(44, 39, 8.0, 6.3, 3.8, -.07, .48, 2.8, 3.4, 0.6),  # Asha
+    "Faye": Portrait(48, 43, 6.4, 5.3, 3.4, -.09, .52, 2.8, 4.0, 0.4),
 }
 FACE_SKIN = ("TankSkin", "CrewSkin")
 
@@ -105,16 +105,61 @@ def fit_face(points, joints, mouth, profile):
     lip = np.exp(-(across / half_width)**4 - (from_seam / .014)**2) * lip_front
     upper_share = smooth(-.002, .002, from_seam)
     height = profile.lower + (profile.upper - profile.lower) * upper_share
-    bow = np.exp(-((across - .0057) / .0045)**2 - ((from_seam - .005) / .0036)**2) * lip_front
+    # The original vermilion already traces the philtral peaks. Keep that
+    # border continuous and reserve the forward roll for the lower lip.
+    roll = profile.lip_roll * (.48 + .52 * smooth(.0008, .0045, abs(from_seam)))
+    roll += (-profile.upper_recess - roll) * smooth(0, .006, from_seam)
     corner = np.exp(-((across - half_width) / .010)**2 - (from_seam / .008)**2) * lip_front
 
     result = points.copy()
     result[:, 0] += .001 * direction * (profile.cheek_spread * cheek + profile.jaw_spread * jaw
                                          + profile.mouth_spread * corner)
-    result[:, 1] += height * from_seam * lip + .001 * profile.cupid * bow
+    result[:, 1] += height * from_seam * lip
     result[:, 2] -= .001 * (profile.cheek_depth * cheek + .34 * profile.jaw_spread * jaw
-                            + profile.lip_roll * lip * (.48 + .52 * smooth(.0008, .0045, abs(from_seam))))
+                            + roll * lip)
     return result
+
+
+def bind_upper_lip(mesh, skeleton, points, mouth):
+    binding = UsdSkel.BindingAPI(mesh)
+    slots = binding.GetJointIndicesPrimvar()
+    weights = binding.GetJointWeightsPrimvar()
+    indices = np.array(slots.Get()).reshape(len(points), -1)
+    values = np.array(weights.Get()).reshape(indices.shape)
+    names = [path.rsplit("/", 1)[-1] for path in skeleton.GetJointsAttr().Get()]
+    upper, jaw, left, right = [names.index(j) for j in ("upperLip", "jaw", "lipCornerL", "lipCornerR")]
+    center, corner_l, corner_r = mouth
+    x, y, z = (points - center).T
+    width = (corner_r[0] - corner_l[0]) / 2
+    lateral = abs(x) / width
+    # Upper and lower mucosal margins double back at the same position.
+    # Their original jaw weighting distinguishes the lower, mobile margin.
+    jaw_share = (values * (indices == jaw)).sum(axis=1)
+    blend = (1 - smooth(.23, .42, jaw_share)) * (1 - smooth(.95, 1.55, lateral))
+    blend *= (1 - smooth(.014, .027, abs(y))) * (1 - smooth(.011, .024, z))
+    # The original rig assigns the corner control most of the upper lip
+    # only a few mm from center. Distribute its pull across the full width.
+    side_share = .88 * smooth(.05, 1.10, lateral)
+    for i in np.flatnonzero(blend > 0):
+        original = {int(j): float(w) for j, w in zip(indices[i], values[i]) if w > 0}
+        influenced = sum(original.get(j, 0) for j in (upper, jaw, left, right))
+        if influenced == 0:
+            continue
+        moved = blend[i] * influenced
+        for j in (upper, jaw, left, right):
+            original[j] = original.get(j, 0) * (1 - blend[i])
+        side = right if x[i] > 0 else left
+        original[side] += moved * side_share[i]
+        original[upper] += moved * (1 - side_share[i])
+        strongest = sorted(original.items(), key=lambda item: -item[1])[:indices.shape[1]]
+        total = sum(w for _, w in strongest)
+        indices[i] = 0
+        values[i] = 0
+        for k, (j, w) in enumerate(strongest):
+            indices[i, k] = j
+            values[i, k] = w / total
+    slots.Set(Vt.IntArray.FromNumpy(indices.ravel()))
+    weights.Set(Vt.FloatArray.FromNumpy(values.ravel()))
 
 
 def fit_hair(stage, skeleton, joints, style):
@@ -197,6 +242,7 @@ def fit_asset(source, output, profile, hair):
             mesh = UsdGeom.Mesh.Get(stage, "/Athlete/" + name)
             points = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
             reshape_mesh(mesh, points, fit)
+            bind_upper_lip(mesh, skeleton, points, mouth)
 
         # Translate the existing expression controls by the surface offsets
         # at the landmarks they drive, preserving their authored lever arms.
@@ -216,7 +262,7 @@ def fit_asset(source, output, profile, hair):
                 rest[i] = bind[i] @ np.linalg.inv(bind[indices[path.rsplit("/", 1)[0]]])
         skeleton.GetBindTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(bind))
         skeleton.GetRestTransformsAttr().Set(Vt.Matrix4dArray.FromNumpy(rest))
-        athlete.SetCustomDataByKey("portraitFitRevision", 1)
+        athlete.SetCustomDataByKey("portraitFitRevision", 2)
         stage.GetRootLayer().Save()
         if not UsdUtils.CreateNewUsdzPackage(Sdf.AssetPath(str(root)), str(output)):
             raise RuntimeError(f"Could not package {output}")

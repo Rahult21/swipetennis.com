@@ -18,6 +18,7 @@ struct LobbyExpression {
   var round: Float = 0
   var smile: Float = 0
   var blink: Float = 0
+  var speaking = false
 
   static func sample(elapsed: Double, power: Float?, afterLine: Double?) -> Self {
     func ease(_ x: Double) -> Float {
@@ -31,6 +32,7 @@ struct LobbyExpression {
     var face = Self()
     face.blink = max(blink(t-1.84),blink(t-5.52),blink(t-10.27))
     if let power {
+      face.speaking = true
       // Meter values are in dBFS. Keep breaths and gaps between words closed.
       let sound = ease(Double(power+36)/22)
       face.jaw = 0.62*sound

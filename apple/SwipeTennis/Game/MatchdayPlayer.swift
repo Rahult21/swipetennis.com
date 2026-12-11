@@ -492,6 +492,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     #endif
     private var jaw: Float = 0
     private var rounding: Float = 0
+    private var speech: Float = 0
 
     private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
       let portrait = LobbyPose.portraitSmile(model)
@@ -509,16 +510,28 @@ struct MatchdayPlayer: UIViewRepresentable {
         return
       }
       #endif
-      guard moving else { return }
-      let face = Immersion.shared.lobbyExpression(for:model,elapsed:elapsed)
-      let dt = Float(min(0.1,elapsed-lastPose))
-      jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 40 : 34)))
-      rounding += (face.round-rounding)*(1-exp(-dt*22))
-      pose.jawOpen = jaw
-      pose.lipRound = rounding
-      pose.blink = face.blink
-      pose.smile = pose.smile*(1-0.55*jaw)
-      pose.smile += (warmth-pose.smile)*face.smile
+      if moving {
+        let face = Immersion.shared.lobbyExpression(for:model,elapsed:elapsed)
+        let dt = Float(min(0.1,elapsed-lastPose))
+        jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 40 : 34)))
+        pose.jawOpen = jaw
+        pose.blink = face.blink
+        if portrait != nil {
+          // The recording stays active through pauses between words.
+          let speaking: Float = face.speaking ? 1 : 0
+          speech += (speaking-speech)*(1-exp(-dt*(face.speaking ? 24 : 11)))
+          pose.portraitSpeech = speech
+        } else {
+          rounding += (face.round-rounding)*(1-exp(-dt*22))
+          pose.lipRound = rounding
+          pose.smile *= 1-0.55*jaw
+        }
+        pose.smile += (warmth-pose.smile)*face.smile
+      }
+      if let portrait {
+        pose.lipRound = 0
+        pose.smile += (portrait.rest*0.32-pose.smile)*pose.portraitSpeech
+      }
     }
     private let reviewTime: Double?
     private let camera = PerspectiveCamera()
@@ -730,6 +743,7 @@ struct MatchdayPlayer: UIViewRepresentable {
           let round = 0.5+0.5*sin(10.5*t+0.6)
           pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
           pose.lipRound = voice*0.21*round*round
+          if LobbyPose.portraitSmile(model) != nil { pose.portraitSpeech = voice }
           let sara = model == .sara
           pose.gaze = [0.14+(sara ? 0.085 : 0.055)*sin(phase),0.039-0.092*nod*nod]
           // Keep eye contact through the nod and reacquire the interviewer
