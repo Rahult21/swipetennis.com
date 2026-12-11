@@ -136,6 +136,34 @@ private enum LobbyPose {
     return u*u*(3-2*u)
   }
 
+  static func portraitSmile(_ model: AthleteModel) -> (rest: SIMD2<Float>, peak: SIMD2<Float>)? {
+    switch model {
+    case .sylvie: ([0.53,0.43], [0.87,0.76])
+    case .iconPlayer: ([0.46,0.57], [0.79,0.94])
+    case .etta: ([0.49,0.47], [0.79,0.77])
+    case .woman: ([0.58,0.55], [0.96,0.91])
+    case .faye: ([0.59,0.47], [0.99,0.85])
+    default: nil
+    }
+  }
+
+  static func smileBeat(_ move: LobbyMove, time t: Float) -> Float {
+    switch move {
+    case .autograph:
+      // Smile up after signing, then brighten again once the toss clears.
+      let signing = ease(t,0.15,0.95)*(1-ease(t,2.65,3.60))
+      let follow = ease(t,4.05,4.45)*(1-ease(t,5.05,5.90))
+      return 0.68*(1-signing) - 0.29*follow + 0.31*ease(t,5.4,6.1)*(1-ease(t,6.60,7.14))
+    case .racketTaps:
+      let catchBall = ease(t,3.8,4.63)*(1-ease(t,4.97,5.57))
+      return 0.30 + 0.68*catchBall
+    case .interview:
+      let pause = ease(t,2.52,3.12)*(1-ease(t,3.32,3.92))
+      let finish = ease(t,4.04,4.78)*(1-ease(t,5.84,6.48))
+      return 0.43 + 0.44*max(pause,finish)
+    }
+  }
+
   static func raulGaze(_ move: LobbyMove, at t: Float) -> SIMD2<Float> {
     func look(_ start: Float, _ arrive: Float, _ hold: Float, _ release: Float) -> Float {
       func soften(_ a: Float, _ b: Float) -> Float {
@@ -465,14 +493,19 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var jaw: Float = 0
     private var rounding: Float = 0
 
-    private func express(_ pose: inout AthletePose, moving: Bool) {
+    private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
+      let portrait = LobbyPose.portraitSmile(model)
+      let warmth = portrait?.peak ?? SIMD2<Float>(0.78,0.71)
+      if let portrait {
+        pose.smile = portrait.rest + (portrait.peak-portrait.rest)*LobbyPose.smileBeat(move,time:time)
+      }
       #if targetEnvironment(simulator)
       if let reviewFace, reviewTime != nil {
         let face = LobbyExpression.sample(elapsed:0,power:nil,afterLine:reviewFace == "blink" ? 0.19 : 0.88)
         pose.jawOpen = 0
         pose.lipRound = 0
         pose.blink = face.blink
-        pose.smile += (SIMD2<Float>(0.78,0.71)-pose.smile)*face.smile
+        pose.smile += (warmth-pose.smile)*face.smile
         return
       }
       #endif
@@ -484,7 +517,6 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.jawOpen = jaw
       pose.lipRound = rounding
       pose.blink = face.blink
-      let warmth = SIMD2<Float>(0.78,0.71)
       pose.smile = pose.smile*(1-0.55*jaw)
       pose.smile += (warmth-pose.smile)*face.smile
     }
@@ -742,7 +774,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
-      express(&pose,moving:moving)
+      express(&pose,time:clip,moving:moving)
       player.draw(pose,plantedPortrait:true,interviewTime:interviewTime)
       return pose
     }
@@ -755,7 +787,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       var pose = beat.pose(leftHanded:model.leftHanded,model:model)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
-      express(&pose,moving:moving)
+      express(&pose,time:beat.t,moving:moving)
       player.draw(pose,plantedPortrait:true)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)

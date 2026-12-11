@@ -1424,16 +1424,27 @@ import UIKit
       }
       set(lid,at:headCenter+head.act(position),rotation:head*rotation)
     }
+    let portraitSpread: Float
+    switch hairStyle {
+    case .sylvie, .iconPlayer, .etta, .woman, .faye:
+      portraitSpread = plantedPortrait ? modelScale*max(0,1-1.45*jawOpen-1.7*p.lipRound) : 0
+    default: portraitSpread = 0
+    }
     for right in [false,true] {
       let sign: Float = right ? 1 : -1
       let brow: Joint = right ? .browR : .browL
       let cheek: Joint = right ? .cheekR : .cheekL
       let gather = SIMD3<Float>(-sign*0.002,-0.003,0)*max(p.focus,0.72*fistAccent)
       let cheekSmile = smile[right ? 1 : 0]
+      // The outer lip shares its skin weights with the cheek. Carry both
+      // outward as the smile opens, with less lift at the cheek than the lip.
+      let spread = portraitSpread*max(0,(cheekSmile-0.24)/0.76)
       let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
+        + SIMD3<Float>(sign*0.0065,0.003,0)*spread
       let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
+      mouth += SIMD3<Float>(sign*0.015,0.007,0.0015)*spread
       var cornerFrame = head
       if plantedPortrait && hairStyle != .sara {
         // Pull the corners together for rounded vowels. Once the jaw
