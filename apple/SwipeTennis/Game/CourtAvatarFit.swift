@@ -24,8 +24,9 @@ extension AthleteModel {
     }
     let cut = CourtGarmentFit.MensCut(athlete)
     var changed = false
+    var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
-      MeshResource.Model(id:mesh.id,parts:mesh.parts.map { original in
+      let parts = mesh.parts.map { original in
         let slot = original.materialIndex
         guard component.materials.indices.contains(slot),
               let material = component.materials[slot].name else { return original }
@@ -69,6 +70,22 @@ extension AthleteModel {
           guard exposedArm else { return fitted }
           return CourtGarmentFit.shoulderSurface(p,fitted:fitted,socket:socket,elbow:elbow,cut:cut)
         }) { changed = true }
+        if athlete == .sara, material.hasSuffix("Skin") || material.hasSuffix("Eye") ||
+           material.contains("LidMargin") || material.contains("Brows_9") {
+          // Translate the row through the socket without re-tilting its
+          // painted lid and cheek normals at the edge of the displacement.
+          part.positions = .init(zip(part.positions,original.positions).map { fitted,bind in
+            fitted+CourtPoint3D(0,saraSocketHeight(bind),0)
+          })
+        }
+        if athlete == .sara, material == "Eye" || material == "SaraEye" {
+          // Sample a round iris in the fitted socket. The shipping mesh
+          // has the equivalent UV projection for its original bind shape.
+          part.textureCoordinates = .init(part.positions.map { p in
+            let centerX: Float = p.x < 0 ? -0.0335 : 0.0335
+            return SIMD2<Float>(0.125-4.9*(p.x-centerX),0.375+4.9*(p.y-1.6716))
+          })
+        }
         if armPanel,
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }) {
@@ -131,9 +148,29 @@ extension AthleteModel {
            bindExpression(&part, material:material, joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
           changed = true
         }
+        if athlete == .sara, material == "Skin" || material == "SaraSkin" {
+          socketSkin += socketTriangles(part)
+        }
         return part
-      })
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
     })
+    if !socketSkin.isEmpty, let rig = contents.skeletons.first,
+       let skin = component.materials.firstIndex(where:{ ["Skin","SaraSkin"].contains($0.name ?? "") }),
+       let lash = component.materials.firstIndex(where:{ $0.name?.contains("LidMargin_5") == true }) {
+      let joints = rig.joints.map { String($0.name.split(separator:"/").last ?? "") }
+      contents.models = .init(contents.models.map { mesh in
+        var parts = Array(mesh.parts)
+        for part in mesh.parts {
+          let name = component.materials[part.materialIndex].name ?? ""
+          if name.contains("LidMargin") {
+            parts += saraLids(part,upper:name.contains("LidMargin_5"),skin:skin,lash:lash,
+                              joints:joints,socket:socketSkin)
+          }
+        }
+        return MeshResource.Model(id:mesh.id,parts:parts)
+      })
+    }
     guard changed, let fitted = try? MeshResource.generate(from:contents) else { return }
     let original = component
     let joints = model.jointNames
@@ -145,6 +182,158 @@ extension AthleteModel {
       return
     }
     model.jointTransforms = transforms
+  }
+
+  private struct SocketVertex {
+    let p, n: CourtPoint3D
+    let uv: SIMD2<Float>
+  }
+
+  private struct SocketTriangle {
+    let a, b, c: SocketVertex
+  }
+
+  @available(iOS 18, *)
+  private static func socketTriangles(_ part: MeshResource.Part) -> [SocketTriangle] {
+    guard let indices = part.triangleIndices, let normal = part.normals, let texture = part.textureCoordinates
+    else { return [] }
+    let p = Array(part.positions), n = Array(normal), uv = Array(texture), triangles = Array(indices)
+    var result = [SocketTriangle]()
+    func vertex(_ i: Int) -> SocketVertex { .init(p:p[i],n:n[i],uv:uv[i]) }
+    for i in stride(from:0,to:triangles.count,by:3) {
+      let a = Int(triangles[i]), b = Int(triangles[i+1]), c = Int(triangles[i+2])
+      guard (1.651...1.690).contains(p[a].y), (0.008...0.063).contains(abs(p[a].x)), p[a].z < -0.092 else { continue }
+      result.append(.init(a:vertex(a),b:vertex(b),c:vertex(c)))
+    }
+    return result
+  }
+
+  // Locate the visible face surface directly under each outer lid row.
+  // Interpolate the same depth, normals and skin texels as its triangle.
+  private static func socketSurface(at p: CourtPoint3D, in triangles: [SocketTriangle]) -> SocketVertex? {
+    var front: SocketVertex?
+    for t in triangles {
+      let a = t.a.p, ab = t.b.p-a, ac = t.c.p-a
+      let d = ab.x*ac.y-ac.x*ab.y
+      guard abs(d) > 1e-10 else { continue }
+      let r = p-a
+      let u = (r.x*ac.y-ac.x*r.y)/d, v = (ab.x*r.y-r.x*ab.y)/d
+      guard u >= 0, v >= 0, u+v <= 1 else { continue }
+      let z = a.z+ab.z*u+ac.z*v
+      guard z < (front?.p.z ?? .infinity) else { continue }
+      let w = 1-u-v
+      front = .init(p:[p.x,p.y,z],n:t.a.n*w+t.b.n*u+t.c.n*v,uv:t.a.uv*w+t.b.uv*u+t.c.uv*v)
+    }
+    return front
+  }
+
+  // Build the lid fold out from the imported lash root, using the face
+  // atlas for its skin. The upper fold travels with the lash during a blink.
+  @available(iOS 18, *)
+  private static func saraLids(_ margin: MeshResource.Part, upper: Bool, skin: Int, lash: Int,
+                               joints: [String], socket: [SocketTriangle]) -> [MeshResource.Part] {
+    guard let head = joints.firstIndex(of:"head") else { return [] }
+    let source = Array(margin.positions)
+    let direction: Float = upper ? 1 : -1
+    var body = [CourtPoint3D](), normals = [CourtPoint3D](), texture = [SIMD2<Float>]()
+    var triangles = [UInt32](), weights = [MeshJointInfluence]()
+    var hairs = [CourtPoint3D](), hairNormals = [CourtPoint3D](), hairIndices = [UInt32]()
+    var hairWeights = [MeshJointInfluence]()
+    for sign: Float in [-1,1] {
+      let side = source.filter { $0.x*sign > 0 }
+      guard let joint = joints.firstIndex(of:sign < 0 ? "lidBottomL" : "lidBottomR"),
+            let first = side.map({ abs($0.x) }).min(), let last = side.map({ abs($0.x) }).max()
+      else { return [] }
+      let start = UInt32(body.count)
+      for column in 0...64 {
+        let u = Float(column)/64
+        let x = first+(last-first)*u
+        var center = CourtPoint3D.zero
+        var total: Float = 0
+        for p in side {
+          let weight = falloff(abs(p.x),at:x,radius:0.00115)
+          center += p*weight
+          total += weight
+        }
+        guard total > 0 else { return [] }
+        center /= total
+        center.x = sign*x
+        let taper = 0.12+0.88*sin(.pi*u)
+        let height = (upper ? Float(0.0030) : 0.00235)*taper
+        let outer = center+CourtPoint3D(0,direction*(height-0.00065*taper),0)
+        let face = socketSurface(at:outer,in:socket)
+        func profile(_ v: Float) -> CourtPoint3D {
+          let y = direction*(height*v-0.00065*taper)
+          let rolled = center.z-taper*(0.00076+0.00049*sin(.pi*v))
+          let seated = (face?.p.z ?? center.z)+0.00018
+          return [center.x,center.y+y,rolled+(seated-rolled)*smoothRamp(v,0.27,1)]
+        }
+        for row in 0...4 {
+          let v = Float(row)/4
+          // The round free edge overlaps the white. The outer row
+          // ends under the socket skin to avoid a second outline.
+          let point = profile(v)
+          body.append(point)
+          let normal = simd_normalize(CourtPoint3D(sign*(0.22+0.47*u),direction*(-0.30+0.44*v),-1))
+          let blend = smoothRamp(v,0.12,0.96)
+          normals.append(simd_normalize(normal*(1-blend)+(face?.n ?? normal)*blend))
+          let uv = SIMD2<Float>(0.25-2.64*point.x,0.832+2.35*(point.y-1.668))
+          texture.append(uv*(1-blend)+(face?.uv ?? uv)*blend)
+          // The existing head mesh covers the closing socket. Fold the
+          // whole upper trim with the lash to avoid stretching a skin card.
+          let follow: Float = upper ? 1 : 0
+          weights.append(.init(jointIndex:joint,weight:follow))
+          weights.append(.init(jointIndex:head,weight:1-follow))
+        }
+        if column > 0 {
+          let base = start+UInt32(column-1)*5
+          for row: UInt32 in 0..<4 {
+            let j = base+row
+            if sign*direction > 0 { triangles += [j,j+1,j+5,j+1,j+6,j+5] }
+            else { triangles += [j,j+5,j+1,j+1,j+5,j+6] }
+          }
+        }
+        // Short individual lashes turn out from the lid. The lower
+        // margin carries only a few finer lashes toward the temple.
+        let seed = sin(Float(column)*37.23+sign)*938.17
+        let noise = seed-floor(seed)
+        if u > (upper ? 0.10 : 0.35), u < 0.98, noise > (upper ? 0.15 : 0.64) {
+          let size = (upper ? Float(0.0030) : 0.0018)*(0.45+0.55*sin(.pi*u*0.78))*(0.66+0.44*noise)
+          let along = (u-0.23)*0.94+0.28*sin(Float(column)*1.93+sign)
+          // Roots touch the forward surface of the rounded rim. Bow
+          // the shafts forward before they turn toward the temple.
+          let root = profile(upper ? 0.10 : 0.38)+CourtPoint3D(0,0,-0.00018)
+          let delta = CourtPoint3D(sign*along*size,direction*size,-size*(0.65+0.20*noise))
+          let mid = root+delta*0.49+CourtPoint3D(0,-direction*size*0.16,-size*0.24)
+          let width: Float = upper ? 0.00015 : 0.000105
+          let edge = CourtPoint3D(width,0,0)
+          let j = UInt32(hairs.count)
+          hairs += [root-edge,root+edge,mid-edge*0.7,mid+edge*0.7,root+delta]
+          let tris = [j,j+1,j+2,j+1,j+3,j+2,j+2,j+3,j+4]
+          hairIndices += upper ? Array(tris.reversed()) : tris
+          for _ in 0..<5 {
+            hairNormals.append([0,0,-1])
+            hairWeights.append(.init(jointIndex:upper ? joint : head,weight:1))
+          }
+        }
+      }
+    }
+    var lid = MeshResource.Part(id:margin.id+"-fold",materialIndex:skin)
+    lid.skeletonID = margin.skeletonID
+    lid.positions = .init(body)
+    lid.normals = .init(normals)
+    lid.textureCoordinates = .init(texture)
+    if #available(iOS 27, *) { lid.textureCoordinates1 = .init(Array(repeating:.zero,count:body.count)) }
+    lid.triangleIndices = .init(triangles)
+    lid.jointInfluences = .init(influences:.init(weights),influencesPerVertex:2)
+    var lashes = MeshResource.Part(id:margin.id+"-lashes",materialIndex:lash)
+    lashes.skeletonID = margin.skeletonID
+    lashes.positions = .init(hairs)
+    lashes.normals = .init(hairNormals)
+    lashes.textureCoordinates = .init(Array(repeating:.zero,count:hairs.count))
+    lashes.triangleIndices = .init(hairIndices)
+    lashes.jointInfluences = .init(influences:.init(hairWeights),influencesPerVertex:1)
+    return [lid,lashes]
   }
 
   // Several rows of the imported lip and chin mesh double back across
@@ -546,6 +735,21 @@ extension AthleteModel {
     return p+CourtPoint3D(p.x*width,0.0016*jaw,(eyeDepth+midDepth+lowerDepth))*front
   }
 
+  // The lateral canthus is 3 mm higher and 15 mm farther back than the
+  // medial one. Level their projected heights and open the centre. Limit
+  // the stretch to the actual lids and spread its return into the cheeks.
+  private static func saraSocketHeight(_ p: CourtPoint3D) -> Float {
+    guard p.y > 1.637, p.y < 1.702, p.z < -0.08 else { return 0 }
+    let x = abs(p.x)
+    let across = min(1,max(0,(x-0.0154)/0.0363))
+    let height = p.y-(1.6687+0.0030*across)
+    let span = smoothRamp(x,0.005,0.015)*(1-smoothRamp(x,0.052,0.069))
+    let fade = 1-smoothRamp(abs(height),0.007,0.029)
+    let stretch: Float = height > 0 ? 0.13 : 0.30
+    let open = stretch*min(0.007,max(-0.007,height))
+    return (0.0028-0.0056*across+open)*span*fade*smoothRamp(-p.z,0.080,0.110)
+  }
+
   private static func raulFace(_ p: CourtPoint3D) -> CourtPoint3D {
     guard p.y > 1.59, p.y < 1.77, p.z > 0.025 else { return p }
     // Head_0 faces +Z. The atlas puts the iris at 1.711 m and the
@@ -592,47 +796,56 @@ extension AthleteModel {
     let stride = bindings.count/original.count
     var points = [CourtPoint3D](), normals = [CourtPoint3D](), indices = [UInt32]()
     var weights = Array(bindings.prefix(0))
-    // Retain the fitted arch and its expression weights. Each tapered ribbon
-    // rises at the inner brow, then sweeps outward into the thinner tail.
+    var uv = [SIMD2<Float>]()
     for sign: Float in [-1,1] {
       let side = original.indices.filter { original[$0].x*sign > 0 }
-      guard let first = side.map({ abs(original[$0].x) }).min(),
+      guard let jointSample = side.first,
+            let first = side.map({ abs(original[$0].x) }).min(),
             let last = side.map({ abs(original[$0].x) }).max() else { return }
-      for n in 0..<150 {
-        let seed = (Float(n)+0.5)/150
-        // More follicles through the body, fewer at the soft inner edge and tail.
-        let u = seed + 0.032*sin(2 * .pi * seed)
-        let body = smoothRamp(u,0,0.24)*(1-smoothRamp(u,0.46,1))
-        let x = sign*((first-0.0018)+u*(last-first+0.0058))
-        guard let j = side.min(by:{abs(original[$0].x-x)<abs(original[$1].x-x)}) else { continue }
-        let width = (0.00075+0.0049*body)*(1-0.16*u)
-        let noise = sin(Float(n)*47.37+sign)
-        let nearby = side.filter { abs(original[$0].x-x) < 0.0012 }
-        let center = nearby.isEmpty ? original[j] : nearby.reduce(CourtPoint3D.zero) { $0+original[$1] }/Float(nearby.count)
-        // Extend the tail along the orbital curve, with an individually tapered last hair.
-        let overhang = max(0,abs(x)-last)
-        let root = CourtPoint3D(x,center.y+width*(0.23*noise-0.46)-0.30*overhang,
-                                center.z-0.0013+0.82*overhang)
-        let run = sign*(0.0008+0.0027*body+0.0012*u+0.00028*noise)
-        let rise = width*(0.85+0.18*sin(Float(n)*3.7))
-        let tip = root+CourtPoint3D(run,rise,abs(run)*(0.2+0.65*u))
-        let mid = (root+tip)*0.5+CourtPoint3D(0,0.0005,-0.00035)
-        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00014+0.00035*body+0.00004*noise)
-        let base = UInt32(points.count)
-        points += [root-edge,root+edge,mid-edge,mid+edge,tip]
-        indices += [base,base+1,base+2,base+1,base+3,base+2,base+2,base+3,base+4]
-        for _ in 0..<5 {
-          normals.append(simd_normalize(CourtPoint3D(sign*u*0.7,0.15,-1)))
-          weights.append(contentsOf:bindings[j*stride..<(j+1)*stride])
+      let start = UInt32(points.count)
+      for column in 0...64 {
+        let u = Float(column)/64
+        let x = first-0.0028+u*(last-first+0.0078)
+        let sample = min(last,max(first,x))
+        var center = CourtPoint3D.zero
+        var total: Float = 0
+        for j in side {
+          let weight = falloff(abs(original[j].x),at:sample,radius:0.0038)
+          center += original[j]*weight
+          total += weight
+        }
+        guard total > 0 else { return }
+        center /= total
+        let overhang = max(0,x-last)
+        let inner = max(0,first-x)
+        center.y += 0.0012*falloff(u,at:0.59,radius:0.49)-0.40*overhang-0.16*inner
+        center.z += 0.95*overhang-0.00165
+        for row in 0...2 {
+          let v = Float(row)/2, y = (v-0.5)*0.0094
+          points.append([sign*x,center.y+y,center.z-0.12*y-(row == 1 ? 0.00020 : 0)])
+          normals.append(simd_normalize(CourtPoint3D(sign*u*0.8,0.12,-1)))
+          uv.append([u,v])
+          weights.append(contentsOf:bindings[jointSample*stride..<(jointSample+1)*stride])
+        }
+        if column > 0 {
+          let j = start+UInt32(column-1)*3
+          for row: UInt32 in 0..<2 {
+            let i = j+row
+            if sign > 0 { indices += [i,i+1,i+3,i+1,i+4,i+3] }
+            else { indices += [i,i+3,i+1,i+1,i+3,i+4] }
+          }
         }
       }
     }
-    part.positions = .init(points)
-    part.normals = .init(normals)
-    part.textureCoordinates = .init(Array(repeating:SIMD2<Float>.zero,count:points.count))
-    part.tangents = nil
-    part.triangleIndices = .init(indices)
-    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+    // The alpha texture supplies the fine hairline and sparse tips.
+    var groom = MeshResource.Part(id:part.id+"-brow-groom",materialIndex:part.materialIndex)
+    groom.skeletonID = part.skeletonID
+    groom.positions = .init(points)
+    groom.normals = .init(normals)
+    groom.textureCoordinates = .init(uv)
+    groom.triangleIndices = .init(indices)
+    groom.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+    part = groom
   }
 
   private static func groomSaraHair(_ part: inout MeshResource.Part) -> Bool {

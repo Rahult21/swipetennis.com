@@ -85,6 +85,8 @@ import UIKit
   private let wearsSkort: Bool
   private let skinSlots: [Int]
   private let saraLowerRim: (slot: Int, material: PhysicallyBasedMaterial)?
+  private let saraEyeSlot: Int?
+  private var shownEyeOffset = SIMD2<Float>.zero
   private var shownRimOpacity: Float = 1
   private var shownFlush: Float = -1
   private static let saraSkinShaders = MTLCreateSystemDefaultDevice()
@@ -96,6 +98,11 @@ import UIKit
   private static let saraHairShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraHair",in:$0) }
+  private static let browTexture: MaterialParameters.Texture? = {
+    guard let image = UIImage(named:"SaraBrow")?.cgImage,
+          let map = try? TextureResource.generate(from:image,options:.init(semantic:.color)) else { return nil }
+    return .init(map)
+  }()
   private static let lipShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
     .map { CustomMaterial.SurfaceShader(named:"saraLips",in:$0) }
@@ -317,6 +324,7 @@ import UIKit
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
     var skinSlots: [Int] = []
     var lowerRim: (Int, PhysicallyBasedMaterial)?
+    var eyeSlot: Int?
     var probes: [ClothProbe] = []
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
@@ -344,6 +352,9 @@ import UIKit
             bindNames:copy.jointNames,standardJoints:keys,hip:bindHip,garment:true)
         }
       }
+      let fittedBrows = kit.model == .sara && component.mesh.contents.models.contains { mesh in
+        mesh.parts.contains { $0.id.hasSuffix("-brow-groom") }
+      }
       var shoeIndex: Int?
       component.materials = component.materials.enumerated().map { i, material in
         let name: String
@@ -362,6 +373,7 @@ import UIKit
           guard var pbr = material as? PhysicallyBasedMaterial else { return material }
           switch name {
           case "Eye", "SaraEye":
+            eyeSlot = i
             if let shader = Self.eyeShader, pbr.baseColor.texture != nil,
                let eye = try? CustomMaterial(from:pbr,surfaceShader:shader) { return eye }
             pbr.roughness = .init(floatLiteral:0.18)
@@ -384,16 +396,20 @@ import UIKit
           case "DetailBrows_9", "SaraDetailBrows_9":
             pbr.faceCulling = .none
             pbr.baseColor.tint = UIColor(red:0.32,green:0.21,blue:0.16,alpha:1)
+            if fittedBrows, let texture = Self.browTexture {
+              pbr.baseColor = .init(tint:.white,texture:texture)
+              pbr.blending = .transparent(opacity:.init(floatLiteral:1))
+            }
             pbr.roughness = .init(floatLiteral:0.86)
             pbr.specular = .init(floatLiteral:0.06)
           case "DetailLidMargin_5", "SaraDetailLidMargin_5":
-            pbr.baseColor.tint = UIColor(red:0.225,green:0.119,blue:0.095,alpha:1)
+            pbr.baseColor.tint = UIColor(red:0.285,green:0.165,blue:0.115,alpha:1)
             pbr.roughness = .init(floatLiteral:0.72)
             pbr.specular = .init(floatLiteral:0.12)
           case "DetailLidMargin_6", "SaraDetailLidMargin_6":
             pbr.baseColor.tint = UIColor(red:0.735,green:0.435,blue:0.345,alpha:1)
-            pbr.roughness = .init(floatLiteral:0.49)
-            pbr.specular = .init(floatLiteral:0.24)
+            pbr.roughness = .init(floatLiteral:0.75)
+            pbr.specular = .init(floatLiteral:0.09)
             lowerRim = (i,pbr)
           case "Hair", "SaraHair":
             if let shader = Self.saraHairShader, pbr.baseColor.texture != nil,
@@ -458,6 +474,7 @@ import UIKit
     skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
     self.skinSlots = skinSlots
     saraLowerRim = lowerRim
+    saraEyeSlot = eyeSlot
     if fittedAnchors.isEmpty {
       walkingHeels = heels
     } else {
@@ -1599,12 +1616,10 @@ import UIKit
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
         let warmth = eye == .eyeL ? smile.x : smile.y
-        // The 11.2 mm eye patch opens about 2 mm farther at rest.
-        // A smile raises the lower rim and narrows the opening again.
-        let rest = 1.12 - 0.12*p.focus - 0.15*warmth + 0.20*eyePitch
+        // The fitted opening already exposes the iris at rest. Focus and
+        // smiling bring the upper lid down from that neutral position.
+        let rest = 1.00 - 0.08*p.focus - 0.12*warmth + 0.14*eyePitch
         let aperture = max(0.002, (1 - p.blink) * rest)
-        let slide = max(-0.0022, min(0.0022, eyeYaw * 0.011))
-        let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
         // Ease the arch into a shallow line through the last part of
         // closure. Only the upper lash strip keeps this residual height.
@@ -1615,23 +1630,18 @@ import UIKit
         // the eye layers as they close.
         let rise = 0.0008*warmth*(1-p.blink)*modelScale
         margin.y += (anchor(eye).y-anchor(lash).y)*(1-lashScale) + rise
-        margin.y -= (0.0143*(1.17-lashScale)+0.0035*p.blink)*modelScale
+        // Scale about the fitted lower lid, 20 mm below the eye joint.
+        let pivotDepth: Float = 0.020
+        margin.y += (pivotDepth*(lashScale-1)-0.0035*p.blink)*modelScale
         margin.z -= 0.0023*p.blink*modelScale
         set(lash,at:headCenter+head.act(margin),rotation:head)
         transforms[index[lash]!].scale.y = lashScale
-        for joint in [lid, eye] {
-          var local = anchor(joint) - anchor(.head)
-          local.y += (anchor(eye).y - anchor(joint).y) * (1 - aperture)
-          // The eye patch sits 14 mm below its joint in the bind mesh.
-          // Scale around the lash line to avoid sliding up into the socket.
-          local.y += rise - (1.17-aperture)*0.0143*modelScale
-          local.z += pow(p.blink,4)*0.003*modelScale
-          if joint == eye {
-            local += SIMD3(slide, eyePitch * 0.0036 * aperture, depth - 0.00015) * modelScale
-          }
-          set(joint, at:headCenter + head.act(local), rotation:head)
-          transforms[index[joint]!].scale.y = aperture
-        }
+        var local = anchor(lid) - anchor(.head)
+        local.y += (anchor(eye).y - anchor(lid).y) * (1 - aperture)
+        local.y += rise + (aperture-1)*pivotDepth*modelScale
+        local.z += pow(p.blink,4)*0.003*modelScale
+        set(lid,at:headCenter + head.act(local),rotation:head)
+        transforms[index[lid]!].scale.y = aperture
       } else {
         set(eye,at:headCenter+head.act(anchor(eye)-anchor(.head)),rotation:eyes)
       }
@@ -2426,6 +2436,24 @@ import UIKit
       soles[i] = SoleContact(toe:soles[i].toe+airborneOffset,heel:soles[i].heel+airborneOffset)
     }
     if renderMesh { entity.jointTransforms = transforms }
+    if renderMesh, let slot = saraEyeSlot {
+      // Move the photographed iris inside the single curved eye surface.
+      // Blink scales that same surface, so the iris stays under the lids.
+      let slide = max(-0.0022,min(0.0022,eyeYaw*0.011))
+      let offset = SIMD2<Float>(slide,-eyePitch*0.0036)*4.9
+      let step = SIMD2<Float>((offset.x*4096).rounded(),(offset.y*4096).rounded())/4096
+      if step != shownEyeOffset, var component = entity.model {
+        if var eye = component.materials[slot] as? CustomMaterial {
+          eye.custom.value = [step.x,step.y,0,0]
+          component.materials[slot] = eye
+        } else if var eye = component.materials[slot] as? PhysicallyBasedMaterial {
+          eye.textureCoordinateTransform.offset = step
+          component.materials[slot] = eye
+        }
+        entity.model = component
+        shownEyeOffset = step
+      }
+    }
     if renderMesh, let rim = saraLowerRim {
       // The socket stays still while the lash sweeps down. Fade its wet
       // edge before contact so only the closing lash describes the seam.

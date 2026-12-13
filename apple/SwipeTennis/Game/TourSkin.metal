@@ -475,25 +475,25 @@ void saraHair(realitykit::surface_parameters parameters) {
     surface.set_metallic(0.0h);
 }
 
-// The imported pupil vertices centre on (0.14728, 0.37157), while
-// the photographed iris centres on (0.125, 0.375). Align the atlas
-// to the rig so a neutral gaze points ahead on both eyes.
+// The one eye surface samples a single photographed iris and pupil.
+// Keep gaze in texture space while the curved rim stays in the socket.
 [[visible]]
 void saraEye(realitykit::surface_parameters parameters) {
     constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
                             filter::linear, mip_filter::linear);
     const float2 st = parameters.geometry().uv0();
-    // Widen the iris around the calibrated pupil. Offset some of the
-    // extra vertical stretch from the lids so the iris stays round.
-    const float2 offset = (st - float2(0.14728f,0.37157f)) * float2(1.035f,1.235f);
-    const float2 uv = float2(0.125f,0.625f) + float2(offset.x,-offset.y);
+    const float2 uvGaze = st + parameters.uniforms().custom_parameter().xy;
+    const float2 offset = uvGaze - float2(0.125f,0.375f);
+    const float2 uv(uvGaze.x,1.0f-uvGaze.y);
     const half3 pigment = parameters.textures().base_color().sample(atlas,uv).rgb;
     const half sclera = half(smoothstep(0.033f,0.040f,length(offset)));
     const half lid = half(smoothstep(0.004f,0.030f,offset.y));
     const float radius = length(offset - float2(-0.010f,0.010f));
     const half glint = half(1.0f - smoothstep(0.0006f,0.0036f,radius));
     auto surface = parameters.surface();
-    surface.set_base_color(pigment * (1.0h - 0.14h*sclera - 0.26h*lid));
+    const half canthus = half(smoothstep(0.046f,0.088f,abs(offset.x)));
+    const half3 cornerTone = mix(half3(1),half3(0.84h,0.73h,0.69h),canthus*sclera);
+    surface.set_base_color(pigment * cornerTone * (1.0h - 0.12h*sclera - 0.24h*lid));
     surface.set_emissive_color(half3(0.32h,0.35h,0.38h)*glint);
     surface.set_roughness(0.245h);
     surface.set_specular(0.31h);

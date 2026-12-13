@@ -7,6 +7,29 @@ import numpy as np
 from pxr import Sdf, Usd, UsdGeom, UsdSkel, UsdUtils, Vt
 
 
+def eye_surface(mesh):
+    # The sclera spans the entire eye tile, including its photographed
+    # iris and pupil. Remove the two smaller copies drawn over each eye.
+    count = 2 * 588
+    points = mesh.GetPointsAttr().Get()
+    api = UsdSkel.BindingAPI(mesh.GetPrim())
+    if len(points) == 2712:
+        triangles = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        keep = (triangles < count).all(axis=1)
+        assert (keep | (triangles >= count).all(axis=1)).all()
+        triangles = np.ascontiguousarray(triangles[keep], dtype=np.int32)
+        mesh.GetFaceVertexIndicesAttr().Set(Vt.IntArray.FromNumpy(triangles.ravel()))
+        mesh.GetFaceVertexCountsAttr().Set(Vt.IntArray.FromNumpy(np.full(len(triangles), 3, dtype=np.int32)))
+        mesh.GetPointsAttr().Set(points[:count])
+        mesh.GetNormalsAttr().Set(mesh.GetNormalsAttr().Get()[:count])
+        for attr in (api.GetJointIndicesAttr(), api.GetJointWeightsAttr()):
+            attr.Set(attr.Get()[:count * 4])
+    assert len(mesh.GetPointsAttr().Get()) == count
+    x, y, _ = np.asarray(mesh.GetPointsAttr().Get()).T
+    uv = np.column_stack((.125 - 4.9 * (x - np.sign(x) * .0335), .375 + 4.9 * (y - 1.6713)))
+    UsdGeom.PrimvarsAPI(mesh.GetPrim()).GetPrimvar('st').Set(Vt.Vec2fArray.FromNumpy(uv.astype(np.float32)))
+
+
 def bind(stage):
     rig = UsdSkel.Skeleton.Get(stage, '/Athlete/Rig')
     joints = [name.split('/')[-1] for name in rig.GetJointsAttr().Get()]
@@ -16,6 +39,8 @@ def bind(stage):
                         'SaraDetailBrows_9', 'SaraLips', 'SaraDetailLipSeam_13'):
             continue
         mesh = UsdGeom.Mesh(prim)
+        if name == 'SaraEye':
+            eye_surface(mesh)
         xyz = np.array(mesh.GetPointsAttr().Get())
         x, y, z = xyz.T
         api = UsdSkel.BindingAPI(prim)
@@ -32,14 +57,7 @@ def bind(stage):
         all_points = np.ones(len(x), dtype=bool)
         full = np.ones_like(x)
         if name == 'SaraEye' or 'LidMargin' in name:
-            # Two sclera patches, followed by the two irises and pupils.
-            if name == 'SaraEye':
-                assert len(x) == 2712
-                iris = np.arange(len(x)) >= 1176
-                assign(iris, 'eye', full)
-                assign(~iris, 'lidTop', full)
-            else:
-                assign(all_points, 'lidTop', full)
+            assign(all_points, 'lidTop', full)
         elif 'Brows' in name:
             assign(all_points, 'brow', full)
         else:
@@ -62,9 +80,11 @@ if __name__ == '__main__':
     source, target = map(Path, sys.argv[1:])
     with TemporaryDirectory() as folder:
         with ZipFile(source) as package:
-            for item in ('CourtSara.usdc', 'SaraAtlas.png'):
+            scene_name = next(path for path in package.namelist() if path.endswith('.usdc'))
+            atlas = next(path for path in package.namelist() if Path(path).name == 'SaraAtlas.png')
+            for item in (scene_name, atlas):
                 package.extract(item, folder)
-        scene = str(Path(folder) / 'CourtSara.usdc')
+        scene = str(Path(folder) / scene_name)
         stage = Usd.Stage.Open(scene)
         bind(stage)
         stage.GetRootLayer().Save()
