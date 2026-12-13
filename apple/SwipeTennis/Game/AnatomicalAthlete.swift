@@ -235,7 +235,7 @@ import UIKit
     }
     // Place the sphere against the metacarpal pads. Walk each digit around
     // its own great circle, retaining the fitted lengths of all three bones.
-    ballOffset = knuckles.reduce(.zero,+)*0.25 - along*0.011 + inward*0.037
+    ballOffset = knuckles.reduce(.zero,+)*0.25 - along*0.002 + inward*0.039
     var cupRotations: [Int:simd_quatf] = [:]
     for digit in 1...5 {
       var at = digitOffset(digit,1)-ballOffset
@@ -1159,7 +1159,7 @@ import UIKit
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil, ballHold: Float = 0) {
+            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
@@ -2218,13 +2218,23 @@ import UIKit
       } else {
         (upperRotation,proximal,handRotation) = strokeArm()
       }
-      if ballHold > 0 && !hitting {
-        // Turn the open side of the hand toward the ball and the camera.
+      if palmUp > 0 && !hitting {
+        // Supinate before the ball arrives so its lower hemisphere settles on the pads.
         let axis = simd_normalize(proximal.act(anchor(hand)-anchor(fore)))
         let pad = handRotation.act(leftPalmNormal * SIMD3<Float>(right ? -1 : 1,1,1))
-        let face = CourtPoint3D(0,0.60,-0.80)
+        let face = CourtPoint3D(0,1,0)
         let twist = atan2(simd_dot(axis,simd_cross(pad,face)),simd_dot(pad,face)-simd_dot(axis,pad)*simd_dot(axis,face))
-        handRotation = simd_quatf(angle:max(-1.10,min(1.10,twist))*ballHold,axis:axis)*handRotation
+        let roll = simd_quatf(angle:twist,axis:axis)
+        var openPalm = simd_quatf(from:roll.act(pad),to:face)*roll*handRotation
+        if p.lobbyTap == nil {
+          // For the autograph the marker approaches from across the body.
+          // Carry the ball on a transverse shelf of fingers below that path.
+          let forward = openPalm.act(anchor(palmJoint)-anchor(hand))
+          let bearing = CourtPoint3D(right ? -0.88 : 0.88,0,-0.47)
+          let yaw = atan2(simd_dot(face,simd_cross(forward,bearing)),simd_dot(forward,bearing))
+          openPalm = simd_quatf(angle:yaw,axis:face)*openPalm
+        }
+        handRotation = simd_slerp(handRotation,openPalm,palmUp)
       }
       let e = s+upperRotation.act(anchor(fore)-anchor(upper))
       let wristPoint = e+proximal.act(anchor(hand)-anchor(fore))

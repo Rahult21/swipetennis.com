@@ -578,19 +578,22 @@ extension AthleteModel {
       guard let first = side.map({ abs(original[$0].x) }).min(),
             let last = side.map({ abs(original[$0].x) }).max() else { return }
       for n in 0..<150 {
-        let u = (Float(n)+0.5)/150
+        let seed = (Float(n)+0.5)/150
+        // More follicles through the body, fewer at the soft inner edge and tail.
+        let u = seed + 0.055*sin(2 * .pi * seed)
+        let body = pow(max(0,sin(.pi*u)),0.78)
         let x = sign*(first+u*(last-first))
         guard let j = side.min(by:{abs(original[$0].x-x)<abs(original[$1].x-x)}) else { continue }
-        let width = 0.0048*(1-0.72*u)
+        let width = (0.0014+0.0065*body)*(1-0.26*u)
         let noise = sin(Float(n)*47.37+sign)
         let nearby = side.filter { abs(original[$0].x-x) < 0.0012 }
         let center = nearby.isEmpty ? original[j] : nearby.reduce(CourtPoint3D.zero) { $0+original[$1] }/Float(nearby.count)
-        let root = center+CourtPoint3D(0,width*(0.34*noise-0.47),-0.0013)
-        let run = sign*(0.0021+0.0033*u+0.00055*noise)
-        let rise = width*(0.75+0.28*sin(Float(n)*3.7))
+        let root = center+CourtPoint3D(0,width*(0.27*noise-0.46),-0.0013)
+        let run = sign*(0.0014+0.0030*body+0.0014*u+0.00038*noise)
+        let rise = width*(0.85+0.18*sin(Float(n)*3.7))
         let tip = root+CourtPoint3D(run,rise,abs(run)*(0.2+0.65*u))
         let mid = (root+tip)*0.5+CourtPoint3D(0,0.0005,-0.00035)
-        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00038+0.00008*noise)
+        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00020+0.00049*body+0.00005*noise)
         let base = UInt32(points.count)
         points += [root-edge,root+edge,mid-edge,mid+edge,tip]
         indices += [base,base+1,base+2,base+1,base+3,base+2,base+2,base+3,base+4]

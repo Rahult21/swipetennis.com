@@ -410,15 +410,20 @@ void saraHair(realitykit::surface_parameters parameters) {
     // The broad swept locks survive minification when individual fibres disappear.
     const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
     const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
-    const half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
+    half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
     if (parameters.uniforms().custom_parameter().w > 0.5f) {
         const float2 root = parameters.geometry().uv1();
         // Individual roots first, overlapping swept groups above, then solid crown.
-        const float depth = root.y + 0.12f*saraGrain(float2(root.x*12,0));
+        const float depth = root.y + 0.25f*saraGrain(float2(root.x*12,0)) + 0.12f*saraGrain(float2(root.x*47,1));
+        // Fine short hairs transmit more scalp colour than the layered crown.
+        const half feather = half(1.0f-smoothstep(-0.18f,0.93f,depth));
+        body = mix(body,half3(0.104h,0.054h,0.036h),0.43h*feather);
         const float track = root.x*123.0f + depth*(2.4f*sin(2.8f*root.x+0.55f)+0.65f*depth);
         const float bundle = saraGrain(float2(track*0.35f,depth*0.8f));
         const float density = smoothstep(-0.35f,1.0f,depth+bundle*0.26f);
-        const float line = abs(fract(track+0.26f*saraGrain(float2(track,depth)))-0.5f)*2;
+        // Offset neighbouring follicles to break the regular comb along the temples.
+        const float jitter = saraGrain(float2(floor(track),2.0f));
+        const float line = abs(fract(track)-0.5f-0.40f*jitter)*2;
         const float aa = clamp(fwidth(track),0.045f,0.46f);
         const float strands = smoothstep(line-aa,line+aa,density)*smoothstep(-0.38f,-0.12f,depth);
         surface.set_opacity(half(mix(strands,1.0f,smoothstep(0.58f,0.94f,depth))));

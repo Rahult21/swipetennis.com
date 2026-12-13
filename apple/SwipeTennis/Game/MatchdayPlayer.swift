@@ -792,8 +792,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
       let cup: Float = model == .sara && move == .racketTaps
-        ? 1-LobbyPose.ease(clip,0.20,0.37)+LobbyPose.ease(clip,4.80,4.98) : 0
-      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup)
+        ? 1-LobbyPose.ease(clip,0.20,0.37)+LobbyPose.ease(clip,4.92,5.05) : 0
+      let up: Float = model == .sara && move == .racketTaps
+        ? 1-LobbyPose.ease(clip,0.24,0.50)+LobbyPose.ease(clip,4.48,4.80) : 0
+      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup,palmUp:up)
       return pose
     }
 
@@ -807,10 +809,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)
       let cup: Float = model == .sara ? 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release) : 0
-      player.draw(pose,plantedPortrait:true,ballHold:cup)
+      player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
-      let held = (model == .sara ? player.cuppedBall : nil) ?? (holding + CourtPoint3D(0,0.026,-0.019))
+      let held = (model == .sara ? player.cuppedBall.map { $0 + CourtPoint3D(0,0.005*cup,0) } : nil) ?? (holding + CourtPoint3D(0,0.026,-0.019))
       if beat.t < Autograph.release {
         releasePosition = nil
         ball.position = held

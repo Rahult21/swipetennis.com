@@ -62,10 +62,10 @@ import UIKit
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil, ballHold: Float = 0) {
+            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
-                  plantedPortrait:plantedPortrait,interviewTime:interviewTime,ballHold:ballHold)
+                  plantedPortrait:plantedPortrait,interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
     showingHandshake = handshake
     fallback?.draw(pose,handshake:handshake)
     racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]
