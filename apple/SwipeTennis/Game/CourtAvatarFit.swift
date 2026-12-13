@@ -49,6 +49,13 @@ extension AthleteModel {
           // The arms and legs reuse the same atlas tile. Carry their masks
           // through skinning without changing the original pigment UVs.
           part.textureCoordinates1 = .init(part.positions.map { p in
+            if p.y > 1.575 {
+              // Keep the scalp UV registered to the skin through the head pose.
+              let root = saraRootUV(p)
+              // Leave the limb-mask channel zero over the lower face. Interpolating
+              // across the head/neck boundary must not introduce an arm tint.
+              return SIMD2<Float>(min(7,max(0,root.y+1)),5+root.x)
+            }
             let arm = min(1,max(0,(abs(p.x)-0.15)/0.092))*min(1,max(0,(p.y-0.90)/0.10))
             let leg = min(1,max(0,(0.95-p.y)/0.12))
             let elbow = falloff(abs(p.x),at:0.353,radius:0.094)*falloff(p.y,at:1.22,radius:0.11)
@@ -902,6 +909,14 @@ extension AthleteModel {
     part = groom
   }
 
+  private static func saraRootUV(_ p: CourtPoint3D) -> SIMD2<Float> {
+    let a = atan2(p.x,-(p.z+0.035))
+    let edge: Float = 1.738 - 0.064*smoothRamp(abs(a),0.32,1.49)
+                    + 0.003*sin(a*4.6) - 0.003*cos(a*2.8)
+                    - 0.015*smoothRamp(abs(a),0.78,1.34) + 0.012*smoothRamp(abs(a),1.43,1.68)
+    return [a,(p.y-edge)/0.016]
+  }
+
   private static func groomSaraHair(_ part: inout MeshResource.Part) -> Bool {
     guard let triangles = part.triangleIndices, triangles.count.isMultiple(of:3),
           let texture = part.textureCoordinates, texture.count == part.positions.count,
@@ -969,16 +984,18 @@ extension AthleteModel {
         normals[i] = simd_normalize(outward*0.79+normals[i]*0.21)
       }
     }
-    // All layers share a bind-space hairline, including the scalp undercoat.
-    // The second UV measures distance up from it so animated strands stay registered.
     if #available(iOS 27, *) {
-      part.textureCoordinates1 = .init(points.map { p in
-        let a = atan2(p.x,-(p.z+0.035))
-        let temple = smoothRamp(abs(a),0.32,1.49)
-        let edge: Float = 1.738 - 0.064*temple + 0.003*sin(a*4.6) - 0.003*cos(a*2.8)
-        let sideburn = smoothRamp(abs(a),0.78,1.34)
-        return SIMD2<Float>(a,(p.y-edge+0.032*sideburn)/0.016 + 3*smoothRamp(abs(a),1.3,1.65))
-      })
+      let roots = points.map(saraRootUV)
+      part.textureCoordinates1 = .init(roots)
+      // Clipping cuts across some of the imported lock ribbons. Shade
+      // their reattached ends along the scalp, including interpolated vertices.
+      for i in points.indices {
+        let weight = (1-smoothRamp(abs(roots[i].x),1.43,1.70))*(1-smoothRamp(roots[i].y,0.6,2.45))
+        guard weight > 0 else { continue }
+        let p = points[i]
+        let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))
+        normals[i] = simd_normalize(normals[i]*(1-0.85*weight)+outward*(0.85*weight))
+      }
     }
     part.triangleIndices = .init(kept)
     part.positions = .init(points)

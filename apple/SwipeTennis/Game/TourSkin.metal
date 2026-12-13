@@ -410,7 +410,8 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     // first channel distinguishes arm from leg, the second marks joints.
     const float2 regions = parameters.uniforms().custom_parameter().w > 0.5f
                          ? parameters.geometry().uv1() : float2(0.0f);
-    const half arm = half(saturate(regions.x));
+    const bool scalp = regions.y > 1.7f;
+    const half arm = scalp ? 0.0h : half(saturate(regions.x));
     const half leg = half(saturate(-regions.x));
     const half joint = half(saturate(regions.y)) * max(arm,leg);
     const half3 flush = warmth*half3(0.042h,-0.038h,-0.022h)
@@ -421,7 +422,24 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const half flushVariation = half(saraGrain(st*31))*faceMask;
     color *= 1.0h + faceMask*0.077h*grain + flushVariation*half3(0.08h,-0.027h,-0.048h);
     const half3 skinTone = color * complexion * (1.0h + flush + shade);
-    surface.set_base_color(skinTone);
+    half3 scalpTone = skinTone;
+    half scalpCover = 0.0h;
+    if (scalp && parameters.uniforms().custom_parameter().w > 1.5f) {
+        const float angle = regions.y - 5.0f;
+        const float depth = regions.x - 1.0f;
+        const float2 rootUV((angle+1.72f)/3.44f,(8.0f+256.0f*(2.38f-depth)/3.0f)/272.0f);
+        const half4 root = parameters.textures().custom().sample(atlas,rootUV);
+        const half frontal = half(1.0f-smoothstep(1.48f,1.72f,abs(angle)));
+        // The densest roots form the backing under the swept locks. Applying
+        // coverage on the scalp itself keeps the two layers joined through skinning.
+        // Fade to bare skin below the lowest tips. Sample across the whole
+        // forehead so adjacent pixels use consistent texture derivatives.
+        const half tips = half(smoothstep(-0.62f,-0.50f,depth));
+        scalpCover = frontal*tips*max(root.a,half(smoothstep(0.18f,0.70f,depth)));
+        const half3 fibre = mix(root.rgb,half3(0.022h,0.014h,0.012h),0.42h);
+        scalpTone = mix(skinTone,fibre,scalpCover);
+    }
+    surface.set_base_color(scalpTone);
     if (nightCourt) {
         // Midnight Pier's overhead lights leave the underside of the
         // cheek in shade. Carry a little reflected skin tone down that
@@ -432,9 +450,11 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const half fill = 0.074h*slope*lateral + 0.032h*underEye + 0.054h*smile;
         surface.set_emissive_color(skinTone*min(fill,0.085h)*(1.0h-half(seam)));
     }
-    surface.set_roughness(0.67h + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
-                          - 0.085h*arm - 0.045h*leg + 0.086h*joint);
-    surface.set_specular(0.19h - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg);
+    const half skinRoughness = 0.67h + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
+                             - 0.085h*arm - 0.045h*leg + 0.086h*joint;
+    const half skinSpecular = 0.19h - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg;
+    surface.set_roughness(mix(skinRoughness,0.79h,scalpCover));
+    surface.set_specular(mix(skinSpecular,0.09h,scalpCover));
     surface.set_metallic(0.0h);
 }
 
@@ -471,27 +491,29 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
     const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
     half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
+    half atRoot = 0.0h;
     if (parameters.uniforms().custom_parameter().w > 0.5f) {
         const float2 root = parameters.geometry().uv1();
-        // Individual roots first, overlapping swept groups above, then solid crown.
-        const float depth = root.y + 0.25f*saraGrain(float2(root.x*12,0)) + 0.12f*saraGrain(float2(root.x*47,1));
-        // Fine short hairs transmit more scalp colour than the layered crown.
-        const half feather = half(1.0f-smoothstep(-0.18f,0.93f,depth));
-        body = mix(body,half3(0.104h,0.054h,0.036h),0.43h*feather);
-        const float track = root.x*123.0f + depth*(2.4f*sin(2.8f*root.x+0.55f)+0.65f*depth);
-        const float bundle = saraGrain(float2(track*0.35f,depth*0.8f));
-        const float density = smoothstep(-0.35f,1.0f,depth+bundle*0.26f);
-        // Offset neighbouring follicles to break the regular comb along the temples.
-        const float jitter = saraGrain(float2(floor(track),2.0f));
-        const float line = abs(fract(track)-0.5f-0.40f*jitter)*2;
-        const float aa = clamp(fwidth(track),0.045f,0.46f);
-        const float strands = smoothstep(line-aa,line+aa,density)*smoothstep(-0.38f,-0.12f,depth);
-        surface.set_opacity(half(mix(strands,1.0f,smoothstep(0.58f,0.94f,depth))));
+        const float frontal = 1.0f-smoothstep(1.48f,1.72f,abs(root.x));
+        const float variation = 0.20f*saraGrain(float2(root.x*16.0f,1.0f))
+                              + 0.11f*saraGrain(float2(root.x*41.0f,3.0f));
+        const float overlap = smoothstep(0.38f,1.48f,root.y+variation);
+        // The thicker sweep above the ear backs the temple at grazing views.
+        const float sideburn = smoothstep(1.11f,1.44f,abs(root.x));
+        const float coverage = max(sideburn,mix(1.0f,overlap,frontal));
+        // Resolve overlap as short, swept groups of opaque hairs. Optical
+        // transparency across stacked ribbons gives their edges a grey sheen.
+        const float track = root.x*380.0f-root.y*3.7f*tanh(2.2f*(root.x+0.20f));
+        const float threshold = 0.50f+0.83f*saraGrain(float2(track,root.y*3.1f))
+                                    +0.13f*saraGrain(float2(track*2.7f,root.y*6.3f));
+        surface.set_opacity(half(step(threshold,coverage)));
+        atRoot = half(frontal*(1.0f-smoothstep(0.76f,1.96f,root.y)));
+        body = mix(body,half3(0.025h,0.016h,0.013h),0.28h*atRoot);
     }
     const half wisp = half(saraGrain(float2(across*940,st.y*7)));
     surface.set_base_color(body*(1.08h+0.32h*strands+0.49h*wisp));
-    surface.set_roughness(0.60h-0.045h*strands-0.035h*ribbon);
-    surface.set_specular(0.21h);
+    surface.set_roughness(mix(0.60h-0.045h*strands-0.035h*ribbon,0.76h,atRoot));
+    surface.set_specular(mix(0.21h,0.10h,atRoot));
     surface.set_metallic(0.0h);
 }
 

@@ -355,6 +355,11 @@ import UIKit
       let fittedBrows = kit.model == .sara && component.mesh.contents.models.contains { mesh in
         mesh.parts.contains { $0.id.hasSuffix("-brow-groom") }
       }
+      var hairlineMap: MaterialParameters.Texture?
+      if #available(iOS 27, *), kit.model == .sara {
+        let roots = component.materials.first { $0.name == "Hairline" || $0.name == "SaraHairline" }
+        hairlineMap = (roots as? PhysicallyBasedMaterial)?.baseColor.texture
+      }
       var shoeIndex: Int?
       component.materials = component.materials.enumerated().map { i, material in
         let name: String
@@ -411,12 +416,22 @@ import UIKit
             pbr.roughness = .init(floatLiteral:0.75)
             pbr.specular = .init(floatLiteral:0.09)
             lowerRim = (i,pbr)
+          case "Hairline", "SaraHairline":
+            if #available(iOS 27, *), hairlineMap != nil, Self.saraSkinShaders != nil {
+              // On fitted models the same fibres are shaded directly on the scalp.
+              Self.hide(&pbr)
+              return pbr
+            }
+            pbr.faceCulling = .none
+            pbr.blending = .transparent(opacity:.init(floatLiteral:1))
+            pbr.roughness = .init(floatLiteral:0.77)
+            pbr.specular = .init(floatLiteral:0.12)
           case "Hair", "SaraHair":
             if let shader = Self.saraHairShader, pbr.baseColor.texture != nil,
                var hair = try? CustomMaterial(from:pbr,surfaceShader:shader) {
-              if #available(iOS 27, *) {
+              if #available(iOS 27, *), hairlineMap != nil {
                 hair.blending = .transparent(opacity:.init(floatLiteral:1))
-                hair.opacityThreshold = 0.30
+                hair.opacityThreshold = 0.50
                 hair.custom.value.w = 1
               }
               return hair
@@ -430,7 +445,13 @@ import UIKit
             if pbr.baseColor.texture != nil, let shaders = Self.saraSkinShaders,
                var skin = (nightCourt ? try? CustomMaterial(from:pbr,surfaceShader:shaders.night) : nil)
                           ?? (try? CustomMaterial(from:pbr,surfaceShader:shaders.standard)) {
-              if #available(iOS 27, *) { skin.custom.value.w = 1 }
+              if #available(iOS 27, *) {
+                skin.custom.value.w = 1
+                if let hairlineMap {
+                  skin.custom.texture = .init(hairlineMap)
+                  skin.custom.value.w = 2
+                }
+              }
               return skin
             }
             pbr.roughness = .init(floatLiteral:0.64)
