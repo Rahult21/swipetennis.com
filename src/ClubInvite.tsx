@@ -20,11 +20,11 @@ export default function ClubInvite() {
       <section className="cup-copy" aria-labelledby="club-heading">
         <h1 id="club-heading">{token ? <>You’re invited<br/>to join a <em>club.</em></> : "Check your invitation."}</h1>
         {token ? <>
-          <p>Open SwipeTennis on your iPhone or iPad to see the club and respond to the invitation.</p>
+          <p>Already have SwipeTennis? Open the app on your iPhone or iPad to join the club.</p>
           <a className="cup-open" href={`swipetennis://club/invite/${token}`}>Open SwipeTennis</a>
-          {unavailable ? <p role="status">SwipeTennis is currently unavailable in your App Store.</p> :
-            <p><a className="cup-home" href={download}>Get SwipeTennis from the App Store</a></p>}
-          <p className="cup-requirement">After downloading, open the original invitation link again to join the club.</p>
+          {unavailable ? <p role="status">An install link is currently unavailable. Ask your club admin for access to SwipeTennis, then reopen this invitation.</p> :
+            <p><a className="cup-home" href={download}>Install SwipeTennis</a></p>}
+          <p className="cup-requirement">New player? Install SwipeTennis first, then return to your text and tap the same invitation link.</p>
         </> : <p>Ask the club admin for a new link.</p>}
       </section>
     </main>

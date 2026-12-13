@@ -1,3 +1,4 @@
+import {preferences} from './club-alerts.mjs';
 import {digest,randomToken} from './apple-auth.mjs';
 import {cupError,tournamentFormat} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
@@ -197,7 +198,8 @@ async function detail(db, club, actor, now, start, week) {
       LEFT JOIN st_ratings r ON r.user_id=u.id WHERE m.club_id=? ORDER BY p.display_name,u.id`,club.id),
     actor === club.adminID ? rows(db,`SELECT ${personFields} FROM club_admissions a JOIN users u ON u.id=a.user_id
       LEFT JOIN player_profiles p ON p.user_id=u.id WHERE a.club_id=? AND a.kind='request' ORDER BY a.created_at,u.id`,club.id) : [],
-    rows(db,`SELECT code,title,kind,status,host_id AS hostID,opponent_id AS opponentID,
+    rows(db,`SELECT code,title,kind,status,created_at AS createdAt,
+      (SELECT created_at FROM club_alert_events WHERE code=d.code AND kind='started') AS startedAt,host_id AS hostID,opponent_id AS opponentID,
       EXISTS(SELECT 1 FROM cup_memberships m WHERE m.cup_code=d.code AND m.user_id=?) AS enrolled
       FROM club_draws d WHERE club_id=? AND ((expires_at>? AND status IN ('lobby','playing'))
         OR (expires_at>? AND status='abandoned'))
@@ -294,6 +296,7 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
     return admit(db,clubID,id,id,'invite',(await read())?.accept===true,now);
   }
   const club = await member(db,clubID,id);
+  if (action==='alerts' && ['GET','POST'].includes(method)) return preferences(db,clubID,id,method==='POST'?await read():null);
   if (method==='GET' && !action) {
     const param = url.searchParams.get('season');
     const start = param == null ? null : Number(param);

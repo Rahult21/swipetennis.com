@@ -1,3 +1,4 @@
+import {alertFeed,registerDevice} from './club-alerts.mjs';
 import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
 import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntries} from './rules.mjs';
 import {career, findDraw, playerJournal, rematchDraw} from './tour.mjs';
@@ -64,12 +65,20 @@ export default {
           : 'signin:' + (request.headers.get('CF-Connecting-IP') ?? 'local');
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
-      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 2, journalVersion: 1});
+      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1});
       if (path === '/cups/bots' && request.method === 'GET') return json(await botProfiles(env.DB));
       if (path === '/cups/avatars' && request.method === 'GET') return json(await avatarBotProfiles(env.DB));
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
         clubSpectating: true, stRankings: true, stTentativeMatches: avatarLevels.length * avatarMatchesPerLevel,
         stAvatarLevels: avatarLevels, stAvatarMatchesPerLevel: avatarMatchesPerLevel, stRatingAlgorithm: ratingAlgorithm});
+      if (path === '/club-alerts' && request.method === 'GET') {
+        const after = url.searchParams.get('after');
+        return json(await alertFeed(env.DB,(await user(request,env)).id,after===null?null:Number(after)));
+      }
+      if (path === '/club-alert-device' && request.method === 'POST') {
+        await user(request,env);
+        return json(await registerDevice(env.DB,request.headers.get('Authorization'),(await body(request)).token));
+      }
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
       if (path === '/journal' && request.method === 'GET') return json(await playerJournal(env.DB, (await user(request,env)).id));
       const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);

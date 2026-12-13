@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {digest} from '../src/apple-auth.mjs';
+import {sendClubPushes} from '../src/club-alerts.mjs';
 import worker from '../src/worker.mjs';
 import {CupRoom} from '../src/cup-room.mjs';
 import {startCup, recordResult} from '../src/cup-rules.mjs';
@@ -49,7 +50,7 @@ async function fixture() {
     assert.ok([status].flat().includes(response.status),JSON.stringify({path,result,expected:status,actual:response.status}));
     return result;
   }
-  return {sql,api,rooms};
+  return {sql,api,rooms,env};
 }
 const clubFields = (name,visibility='public') => ({name,city:'Portland',state:'Oregon',country:'United States',visibility});
 const create = (api,player,name,visibility) => api(player,'/clubs',clubFields(name,visibility));
@@ -106,8 +107,19 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     const {id:another} = await create(api,'d','Other club');
     await join(api,club,'b','a'); await join(api,club,'c','a'); await join(api,another,'a','d');
     const path = `/clubs/${club}`;
+    const alerts = path+'/alerts';
+    const feed = id=>api(id,'/club-alerts?after=0');
+    await api('d',alerts,{kind:'live',enabled:true},404);
+    assert.deepEqual((await api('c',alerts)).enabled,[]);
+    for (const kind of ['created','started','live']) await api('c',alerts,{kind,enabled:true});
+    await api('b',alerts,{kind:'live',enabled:true});
     const tournament = await api('b',path+'/draw',{title:'Saturday Cup',size:4,requestID:crypto.randomUUID()});
     const cups = '/cups/'+tournament.code;
+    assert.deepEqual((await feed('c')).events.map(e=>e.kind),['created']);
+    assert.deepEqual((await feed('b')).events,[]);
+    await api('a',alerts,{kind:'created',enabled:true});
+    assert.deepEqual((await feed('a')).events,[]);
+
     await api('d',cups+'/join',{},404);
     await api('b',cups+'/start',{},409);
     await api('a',cups+'/join',{});
@@ -125,6 +137,11 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     human.status = 'live';
     human.startedAt = Date.now();
     await room.announce();
+    await room.announce();
+    assert.deepEqual((await feed('c')).events.map(e=>[e.kind,e.matchID]),[['started',''],['live',human.id]]);
+    assert.deepEqual((await feed('b')).events,[]);
+    await api('c',alerts,{kind:'live',enabled:false});
+    assert.deepEqual((await feed('c')).events.map(e=>e.kind),['started']);
     assert.deepEqual((await api('a',path)).liveMatches.map(match=>match.matchID),[human.id]);
     sql.exec("INSERT INTO st_ratings(user_id,points) VALUES('b',4),('a',7) ON CONFLICT(user_id) DO UPDATE SET points=excluded.points");
     const sockets = human.playerIDs.map(userID => ({
@@ -328,5 +345,34 @@ test('completed local Practice and Grand Slam results combine with human Cup mat
     assert.equal(theo.source,'Practice');
     assert.equal(theo.displayScore,'5–7');
     assert.equal(sql.prepare("SELECT COUNT(*) n FROM avatar_bot_upsets").get().n,0);
+  } finally { sql.close(); }
+});
+
+
+test('club pushes target active subscribed sessions and advance the device cursor', async t => {
+  const {sql,api,env} = await fixture();
+  try {
+    const {id} = await create(api,'a','Court Club');
+    await join(api,id,'b','a');
+    await api('b','/clubs/'+id+'/alerts',{kind:'created',enabled:true});
+    const token = 'a'.repeat(64);
+    await api('b','/club-alert-device',{token});
+    const {code} = await api('a','/clubs/'+id+'/draw',{title:'Evening Cup',size:4,requestID:crypto.randomUUID()});
+    const key = await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+    Object.assign(env,{APNS_PRIVATE_KEY:Buffer.from(await crypto.subtle.exportKey('pkcs8',key.privateKey)).toString('base64'),
+      APNS_KEY_ID:'test',APNS_TEAM_ID:'team',APPLE_CLIENT_ID:'com.swipetennis.app'});
+    const send = t.mock.method(globalThis,'fetch',async (url,options)=>{
+      assert.ok(url.endsWith('/device/'+token));
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.owner,'b');
+      assert.equal(payload.events[0].code,code);
+      assert.equal(payload.aps.category,'CLUB_DRAW');
+      return new Response(null,{status:200});
+    });
+    await sendClubPushes(env);
+    await sendClubPushes(env);
+    assert.equal(send.mock.callCount(),1);
+    await api('b','/auth/logout',{});
+    assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM club_alert_devices').get().n,0);
   } finally { sql.close(); }
 });

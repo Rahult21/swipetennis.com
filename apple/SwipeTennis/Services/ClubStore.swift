@@ -24,6 +24,7 @@ struct ClubRecord: Decodable, Identifiable {
 struct ClubDraw: Decodable, Identifiable {
   let code, title, kind, status: String
   let hostID, opponentID: String?
+  let createdAt, startedAt: Double?
   let enrolled: Bool
   var id: String { code }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import MessageUI
 
 private func clubQuery(_ text: String) -> String {
   var query = URLComponents()
@@ -214,6 +215,7 @@ private struct ClubView: View {
   @State private var error: String?
   @State private var busy = false
   @State private var transfer: ClubPerson?
+  @State private var showAlerts = false
   @State private var confirmLeave = false
   @State private var cupCode: String?
   @State private var tournament = false
@@ -236,6 +238,11 @@ private struct ClubView: View {
     }
     .disabled(busy)
     .navigationTitle(name)
+    .toolbar {
+      Button("Club alerts", systemImage: "bell") { showAlerts = true }
+        .accessibilityIdentifier("clubAlerts")
+    }
+    .sheet(isPresented: $showAlerts) { ClubAlertSettings(id: id, name: name) }
     .task(id: account.owner) {
       while !Task.isCancelled {
         if cupCode == nil && liveCourt == nil && !busy { await load() }
@@ -268,7 +275,7 @@ private struct ClubView: View {
   @ViewBuilder private func overview(_ detail: ClubDetails) -> some View {
     let live = detail.liveMatches ?? detail.history.matches.filter { $0.kind == "tournament" && $0.status == "live" && $0.ongoing }
     if !live.isEmpty {
-      Section("Live matches") {
+      Section("Live now") {
         ForEach(live) { match in
           let playing = match.player0 == me || match.player1 == me
           Button {
@@ -278,7 +285,7 @@ private struct ClubView: View {
             Label {
               VStack(alignment: .leading) {
                 Text(match.vs)
-                Text(match.title + (playing ? " · Open draw" : " · Watch live"))
+                Text(match.title + (playing ? " · Open draw" : " · Watch & cheer"))
                   .font(.caption).foregroundStyle(.secondary)
               }
             } icon: { Image(systemName: playing ? "tennis.racket" : "play.rectangle") }
@@ -286,13 +293,21 @@ private struct ClubView: View {
         }
       }
     }
+    if let me, me == detail.club.adminID {
+      Section("Invite by text") { ClubInviteSharing(club: detail.club).id(me) }
+    }
     let current = detail.draws.filter { $0.kind == "tournament" && $0.status != "abandoned" }
-    Section("Current tournaments") {
-      ForEach(current) { draw in
-        Button { cupCode = draw.code } label: {
-          Label(draw.title + (draw.status == "playing" ? " · In progress" : ""), systemImage: "trophy")
-        }
+    let today = current.filter { draw in
+      guard let stamp = draw.startedAt ?? draw.createdAt else { return false }
+      return Calendar.current.isDateInToday(Date(timeIntervalSince1970: stamp / 1000))
+    }
+    if !today.isEmpty {
+      Section("Today’s tournaments") {
+        ForEach(today) { draw in drawButton(draw) }
       }
+    }
+    Section(today.isEmpty ? "Current tournaments" : "Club tournaments") {
+      ForEach(current.filter { draw in !today.contains { $0.id == draw.id } }) { draw in drawButton(draw) }
       Button("Create tournament", systemImage: "trophy") { tournamentError = nil; tournament = true }
     }
     ClubNameRow(club: detail.club)
@@ -338,7 +353,6 @@ private struct ClubView: View {
         }
       }
       Section("Invite players") {
-        ClubInviteSharing(club: detail.club).id(me)
         TextField("Player name or player ID", text: $query).submitLabel(.search).onSubmit(findPlayers)
         Button("Find players", systemImage: "magnifyingglass", action: findPlayers)
           .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -353,6 +367,20 @@ private struct ClubView: View {
       }
     } else {
       Button("Leave club", role: .destructive) { confirmLeave = true }
+    }
+  }
+
+  private func drawButton(_ draw: ClubDraw) -> some View {
+    Button { cupCode = draw.code } label: {
+      VStack(alignment: .leading) {
+        Label(draw.title, systemImage: "trophy")
+        if let started = draw.startedAt, draw.status == "playing" {
+          Text("In progress · Started " + Date(timeIntervalSince1970: started / 1000).formatted(date: .omitted, time: .shortened))
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          Text(draw.status == "playing" ? "In progress" : "Open for entry").font(.caption).foregroundStyle(.secondary)
+        }
+      }
     }
   }
 
@@ -587,8 +615,9 @@ private struct ClubTournamentForm: View {
   }
 }
 
-private struct ClubCupSheet: View {
+struct ClubCupSheet: View {
   let code: String
+  var autoJoin = true
   @EnvironmentObject private var cups: CupStore
   @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
@@ -605,7 +634,7 @@ private struct ClubCupSheet: View {
       .task(id: code) {
         cups.error = nil
         if let cup = await cups.openDraw(account, code: code) {
-          if cup.isLobby && cup.player(account.identity?.userID) == nil {
+          if autoJoin && cup.isLobby && cup.player(account.identity?.userID) == nil {
             await cups.join(account, text: code, name: account.displayName)
           }
           ready = cups.selected?.code == code && cups.error == nil
@@ -709,24 +738,41 @@ private struct ClubInviteSharing: View {
   let club: ClubSummary
   @EnvironmentObject private var account: CoachAccountStore
   @State private var link: ClubInviteLink?
+  @State private var composer: ClubInviteLink?
   @State private var busy = false
   @State private var error: String?
 
   var body: some View {
+    Button("Text an invite", systemImage: "message") { createLink(forText: true) }
+      .disabled(busy)
+      .accessibilityIdentifier("textClubInvite")
+      .sheet(item: $composer) { invite in
+        let message = "Join " + club.name + " on SwipeTennis! Open your invitation: " + invite.shareURL.absoluteString
+          + "\nNew to SwipeTennis? Install the app from the invitation page, then tap this same link to join."
+        if MFMessageComposeViewController.canSendText() {
+          ClubInviteMessage(bodyText: message) { result in
+            composer = nil
+            if result == .failed { error = "The message couldn’t be sent. Try again or share the link." }
+            if result == .sent { link = nil }
+          }
+        } else {
+          ClubInviteShareSheet(message: message)
+        }
+      }
     if let link {
       ShareLink(item: link.shareURL, subject: Text("Join " + club.name + " on SwipeTennis")) {
         Label("Send invite link", systemImage: "square.and.arrow.up")
       }.accessibilityIdentifier("sendClubInviteLink")
     }
     Button(link == nil ? "Create invite link" : "Create another invite link", systemImage: "link") {
-      createLink()
+      createLink(forText: false)
     }.disabled(busy).accessibilityIdentifier("createClubInviteLink")
     Text("Each link is for one recipient and expires after seven days.")
       .font(.caption).foregroundStyle(.secondary)
     if let error { Text(error).foregroundStyle(.red) }
   }
 
-  private func createLink() {
+  private func createLink(forText: Bool) {
     guard !busy, let owner = account.identity?.userID else { return }
     busy = true
     Task {
@@ -736,10 +782,93 @@ private struct ClubInviteSharing: View {
         let result: CreatedLink = try await account.clubWrite("clubs/" + club.id + "/invite-link", [:])
         guard account.identity?.userID == owner else { return }
         link = ClubInviteLink(token: result.token)
+        if forText { composer = link }
         error = link == nil ? "Could not create an invitation link. Try again." : nil
       } catch {
         if account.identity?.userID == owner { self.error = error.localizedDescription }
       }
     }
+  }
+}
+
+private struct ClubInviteMessage: UIViewControllerRepresentable {
+  let bodyText: String
+  let finish: (MessageComposeResult) -> Void
+
+  final class Coordinator: NSObject, MFMessageComposeViewControllerDelegate {
+    let finish: (MessageComposeResult) -> Void
+    init(_ finish: @escaping (MessageComposeResult) -> Void) { self.finish = finish }
+    func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) {
+      finish(result)
+    }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator(finish) }
+  func makeUIViewController(context: Context) -> MFMessageComposeViewController {
+    let controller = MFMessageComposeViewController()
+    controller.messageComposeDelegate = context.coordinator
+    controller.body = bodyText
+    return controller
+  }
+  func updateUIViewController(_ controller: MFMessageComposeViewController, context: Context) {}
+}
+
+private struct ClubInviteShareSheet: UIViewControllerRepresentable {
+  let message: String
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    UIActivityViewController(activityItems: [message], applicationActivities: nil)
+  }
+  func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct ClubAlertSettings: View {
+  let id, name: String
+  @EnvironmentObject private var account: CoachAccountStore
+  @Environment(\.dismiss) private var dismiss
+  @State private var enabled: Set<String>?
+  @State private var saving = false
+  @State private var error: String?
+  private let choices = [("created","New tournaments"),("started","Tournament starts"),("live","Live matches")]
+  struct Selection: Decodable { let enabled: Set<String> }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section(name) {
+          if let enabled {
+            ForEach(choices, id: \.0) { kind, label in
+              Toggle(label, isOn: Binding(get: { enabled.contains(kind) }, set: { on in
+                saving = true
+                Task { await update(kind, on) }
+              })).disabled(saving)
+            }
+          } else if error == nil { ProgressView() }
+          if let error {
+            Text(error).foregroundStyle(.red)
+            Button("Reload") { Task { await load() } }
+          }
+        }
+      }
+      .navigationTitle("Club alerts")
+      .toolbar { Button("Done") { dismiss() } }
+      .task(id: account.owner) { await load() }
+    }
+  }
+
+  private func load() async {
+    do {
+      let selection: Selection = try await account.request("clubs/" + id + "/alerts", authenticated: true)
+      enabled = selection.enabled
+      error = nil
+    } catch { self.error = error.localizedDescription }
+  }
+
+  private func update(_ kind: String, _ on: Bool) async {
+    defer { saving = false }
+    do {
+      let selection: Selection = try await account.clubWrite("clubs/" + id + "/alerts", ["kind":kind,"enabled":on])
+      enabled = selection.enabled
+      error = nil
+      if on { await ClubAlertDelegate.requestDelivery() }
+    } catch { self.error = error.localizedDescription }
   }
 }

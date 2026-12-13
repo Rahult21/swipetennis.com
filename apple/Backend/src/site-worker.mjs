@@ -1,3 +1,4 @@
+import {sendClubPushes} from './club-alerts.mjs';
 import api from './worker.mjs';
 export {CupRoom} from './cup-room.mjs';
 
@@ -32,7 +33,8 @@ async function clubLanding(request, env, url) {
   const invite = url.pathname.match(invitePage);
   const isiOS = /iPhone|iPad|iPod/i.test(request.headers.get('User-Agent') ?? '');
   if (request.method==='GET' && (download || (env.CLUB_UNIVERSAL_LINKS_ENABLED === 'true' && invite && isiOS && !url.searchParams.has('browser')))) {
-    const store = await appStoreURL(env,request.cf?.country);
+    const beta = /^[A-Za-z0-9]{8}$/.test(env.TESTFLIGHT_JOIN_CODE ?? '') ? 'https://testflight.apple.com/join/' + env.TESTFLIGHT_JOIN_CODE : null;
+    const store = await appStoreURL(env,request.cf?.country) ?? beta;
     if (store) return inviteRedirect(store);
     if (download) return inviteRedirect('/club/invite/' + download[1] + '?browser=1&store=unavailable');
   }
@@ -44,6 +46,7 @@ async function clubLanding(request, env, url) {
 
 // The existing Git-connected Worker serves the website and the native app's JSON API.
 export default {
+  async scheduled(event, env) { await sendClubPushes(env); },
   fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {

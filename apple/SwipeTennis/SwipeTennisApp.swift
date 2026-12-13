@@ -1,6 +1,8 @@
 import SwiftUI
 
 @main struct SwipeTennisApp: App {
+  @UIApplicationDelegateAdaptor(ClubAlertDelegate.self) private var alerts
+  @Environment(\.scenePhase) private var scenePhase
   @State private var isLaunching = true
   @State private var lobbyMove: LobbyMove = {
     #if targetEnvironment(simulator)
@@ -212,6 +214,10 @@ import SwiftUI
             clubs.pendingInvitation = nil
             cups.pendingInvite = ""
           }
+        }
+        .task(id: "\(scenePhase == .active)-\(coachAccount.identity?.userID ?? "")") {
+          guard scenePhase == .active, let owner = coachAccount.identity?.userID else { return }
+          await alerts.monitor(owner: owner, account: coachAccount, store: store)
         }
         .task { await coachAccount.restore() }.tint(TennisTheme.accent)
     }
