@@ -24,9 +24,10 @@ struct DoublesDrill {
   private(set) var origin: Vec
   private(set) var landing: Vec
   private(set) var elapsed = 0.0
-  private var duration = 2.2
+  private(set) var time = 0.0
+  private(set) var duration = 2.2
   private var lob: Bool
-  private var initialHeight = 1.05
+  private(set) var initialHeight = 1.05
   private var swingRemaining = 0.0
   private var aim = 0.0
   private var depth = 0.0
@@ -97,6 +98,7 @@ struct DoublesDrill {
   }
   mutating func tick(_ dt: Double) {
     guard winner == nil, dt > 0 else { return }
+    time += dt
     elapsed += dt
     updateTargets()
     let incoming = hitter >= 2

@@ -1,6 +1,40 @@
 import XCTest
 
 final class SwipeTennisUITests: XCTestCase {
+  func testDoublesNetAndBaselineViews() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    launchReady(app)
+    let practice = app.buttons["lobbyPractice"]
+    waitForHitTarget(practice)
+    practice.tap()
+    app.buttons["Doubles with bots"].tap()
+    let feed = app.buttons["Feed ball"]
+    XCTAssertTrue(feed.waitForExistence(timeout: 20))
+    let rallyHits = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[1-9][0-9]* hits")).firstMatch
+    app.buttons["Net"].tap()
+    app.buttons["Lob"].tap()
+    XCTAssertTrue(app.staticTexts["Partner chasing the lob"].exists)
+    feed.tap()
+    XCTAssertTrue(rallyHits.waitForExistence(timeout: 12))
+    let net = XCTAttachment(screenshot: app.screenshot())
+    net.name = "Net view after partner retrieves lob"
+    net.lifetime = .keepAlways
+    add(net)
+    app.buttons["Baseline"].tap()
+    XCTAssertTrue(feed.waitForExistence(timeout: 5))
+    app.buttons["Crosscourt"].tap()
+    XCTAssertTrue(app.staticTexts["Partner poaching · cover behind"].exists)
+    feed.tap()
+    XCTAssertTrue(rallyHits.waitForExistence(timeout: 12))
+    let baseline = XCTAttachment(screenshot: app.screenshot())
+    baseline.name = "Baseline view after partner poaches"
+    baseline.lifetime = .keepAlways
+    add(baseline)
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.buttons["Doubles with bots"].waitForExistence(timeout: 5))
+  }
+
   private func launchReady(_ app: XCUIApplication) {
     if !app.launchArguments.contains("-completedQuickStartV1") {
       app.launchArguments += ["-completedQuickStartV1", "YES"]

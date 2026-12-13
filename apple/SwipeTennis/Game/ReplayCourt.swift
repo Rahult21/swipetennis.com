@@ -924,6 +924,27 @@ enum ReplayAngle: String, CaseIterable {
     return coin
   }
 
+  func addDoublesPair(partner: AthleteModel, opponent: AthleteModel) {
+    let sphere = MeshResource.generateSphere(radius: 1)
+    for (side, model) in [partner, opponent].enumerated() {
+      let athlete = ReplayAthlete(side: side, sphere: sphere, shadow: Self.shadowStamp(),
+                                 kitOverride: .tour(model), nightCourt: nightCourt)
+      court.addChild(athlete.root)
+      players.append(athlete)
+    }
+  }
+
+  func drawDoubles(_ poses: [AthletePose], ball point: CourtPoint3D, camera view: PlayerCamera,
+                   time: Double, reduced: Bool) {
+    hideBaselineStand(1)
+    camera.camera.fieldOfViewInDegrees = view.verticalFOV
+    camera.look(at: view.target, from: view.eye, relativeTo: nil)
+    draw(RallyFrame(near: poses[0], far: poses[3], ball: point), angle: .you, reduceMotion: reduced,
+         powerBeat: nil, time: time, live: true)
+    players[2].draw(poses[1])
+    players[3].draw(poses[2])
+  }
+
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
                   contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil,
                   serving: Bool = false) {
