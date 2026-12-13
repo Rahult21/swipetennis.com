@@ -341,7 +341,7 @@ import UIKit
             pbr.clearcoatRoughness = .init(floatLiteral:0.14)
           case "DetailLipSeam_13", "SaraDetailLipSeam_13":
             // A muted, matte crease between the separate textured lips.
-            pbr.baseColor.tint = UIColor(red:0.49,green:0.245,blue:0.205,alpha:1)
+            pbr.baseColor.tint = UIColor(red:0.55,green:0.30,blue:0.265,alpha:1)
             pbr.roughness = .init(floatLiteral:0.81)
             pbr.specular = .init(floatLiteral:0.09)
           case "Lips", "SaraLips":
@@ -1559,9 +1559,9 @@ import UIKit
         let warmth = eye == .eyeL ? smile.x : smile.y
         // The 11.2 mm eye patch opens about 2 mm farther at rest.
         // A smile raises the lower rim and narrows the opening again.
-        let rest = 1.27 - 0.145*p.focus - 0.19*warmth + 0.16*eyePitch
+        let rest = 1.12 - 0.12*p.focus - 0.15*warmth + 0.20*eyePitch
         let aperture = max(0.002, (1 - p.blink) * rest)
-        let slide = max(-0.00165, min(0.00165, eyeYaw * 0.009))
+        let slide = max(-0.0022, min(0.0022, eyeYaw * 0.011))
         let depth = slide * (eye == .eyeL ? -0.36 : 0.36)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
         // Ease the arch into a shallow line through the last part of

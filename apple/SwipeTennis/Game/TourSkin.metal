@@ -383,10 +383,13 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float phase = across*1690.0f;
     const float detail = 1.0f - smoothstep(0.8f,2.9f,fwidth(phase));
     const half strands = half(detail*powr(0.5f+0.5f*sin(phase),5.0f));
-    const half3 body = mix(mix(fibre,lock,0.50h),brown,0.33h);
-    surface.set_base_color(body*(1.0h+0.085h*strands));
-    surface.set_roughness(0.68h-0.035h*strands);
-    surface.set_specular(0.165h);
+    // The broad swept locks survive minification when individual fibres disappear.
+    const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
+    const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
+    const half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
+    surface.set_base_color(body*(1.0h+0.16h*strands));
+    surface.set_roughness(0.60h-0.045h*strands-0.035h*ribbon);
+    surface.set_specular(0.21h);
     surface.set_metallic(0.0h);
 }
 

@@ -164,13 +164,19 @@ extension AthleteModel {
         let blend = span*height
         if blend > 0 {
           let offset = (x-0.032)/0.023
-          let slope = 0.35 + 0.32*offset*offset
+          let slope = 0.27 + 0.38*offset*offset
           let down = min(0.16,max(-0.55,(1.672-p.y)*56))
           let socket = simd_normalize(CourtPoint3D(p.x < 0 ? -slope : slope,down,-1))
           let weight = blend*(0.82-0.23*falloff(x,at:0.0335,radius:0.015))
           normals[i] = simd_normalize(normals[i]*(1-weight)+socket*weight)
         }
         continue
+      }
+      // Round the malar plane into the outer cheek before it meets the jaw.
+      if !lips, p.z < -0.080 {
+        let cheek = falloff(abs(p.x),at:0.050,radius:0.028)*falloff(p.y,at:1.647,radius:0.024)
+        points[i].z -= 0.0028*cheek
+        normals[i] = simd_normalize(normals[i]+CourtPoint3D(p.x < 0 ? -0.10 : 0.10,0.16,-0.06)*cheek)
       }
       guard lips || (p.y >= 1.565 && p.y < 1.621 && p.z < -0.108) else { continue }
       let u = (lips ? Float(0.375) : Float(0.25))-uv.x
@@ -601,6 +607,12 @@ extension AthleteModel {
     }
     for i in points.indices {
       let p = points[i]
+      // Vary the fringe along the forehead and taper the change into the crown.
+      if p.z < -0.048 && !bun[i] {
+        let edge = falloff(p.y,at:1.711,radius:0.025)
+        let temple = min(1,abs(p.x)*13)
+        points[i].y += edge*(0.0018*sin(210*p.x+32*p.z)+0.0011*sin(382*p.x)-0.0025*temple)
+      }
       if bun[i] {
         // Ease the upper rings into a dome with a horizontal tangent
         // at the pole. Keep the knot's lower wrap and tie in place.

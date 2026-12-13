@@ -435,18 +435,19 @@ private struct RacketTapSequence {
 
 @MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false, saraDaylight: Bool = false) {
   let sun = DirectionalLight()
-  sun.light.intensity = saraDaylight ? 2180 : (refinedDaylight ? 2300 : 2080)
+  sun.light.intensity = saraDaylight ? 2820 : (refinedDaylight ? 2300 : 2080)
   sun.light.color = saraDaylight ? .init(red:1,green:0.985,blue:0.96,alpha:1)
     : (refinedDaylight ? .init(red:1,green:0.95,blue:0.89,alpha:1) : .white)
-  sun.look(at:[0,1,0],from:refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4],relativeTo:nil)
+  let keyPosition: CourtPoint3D = saraDaylight ? [-4.1,3.7,-3.1] : (refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4])
+  sun.look(at:[0,1,0],from:keyPosition,relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = saraDaylight ? 735 : (refinedDaylight ? 610 : 770)
+  fill.light.intensity = saraDaylight ? 370 : (refinedDaylight ? 610 : 770)
   if refinedDaylight { fill.light.color = .init(red:0.84,green:0.92,blue:1,alpha:1) }
   fill.look(at:[0,1,0],from:refinedDaylight ? [3,2.5,-2] : [-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
   let rim = DirectionalLight()
-  rim.light.intensity = refinedDaylight ? 520 : 610
+  rim.light.intensity = saraDaylight ? 910 : (refinedDaylight ? 520 : 610)
   rim.light.color = UIColor(red:0.86, green:0.92, blue:1, alpha:1)
   rim.look(at:[0,1.3,0],from:[-2,4,3],relativeTo:nil)
   anchor.addChild(rim)
@@ -695,7 +696,8 @@ struct MatchdayPlayer: UIViewRepresentable {
           let look = sequence.gaze
           sequence.eyeTarget = [look.x+0.10,look.y-0.17]
           if model == .sara {
-            sequence.smile = [0.52,0.46] + SIMD2<Float>(0.22,0.19)*max(0,cos(t*2 * .pi/5.6))
+            sequence.eyeTarget = [look.x+0.16,look.y-0.24]
+            sequence.smile = [0.24,0.20] + SIMD2<Float>(0.14,0.11)*max(0,cos(t*2 * .pi/5.6))
           }
           sequence.blink = LobbyPose.blink(t,at:5.12)
         } else if model == .raul {
