@@ -287,11 +287,13 @@ struct LobbyShortcut<Icon: View>: View {
 
 private struct MatchdayPracticeView: View {
   @State private var quickStart = false
+  @State private var doubles = false
   var body: some View {
     CourtMenu(.list) {
       Section {
         Button { quickStart = true } label: { Label("Quick Start", systemImage: "tennis.racket") }
           .accessibilityIdentifier("matchdayWarmup")
+        Button { doubles = true } label: { Label("Doubles with bots", systemImage: "person.2.fill") }
         CourtGuideCard()
         CoachRulesCard()
         ShotDemoLink()
@@ -302,6 +304,7 @@ private struct MatchdayPracticeView: View {
       DailyPressureSection()
     }
     .navigationTitle("Practice")
+    .fullScreenCover(isPresented: $doubles) { DoublesPracticeView() }
     .fullScreenCover(isPresented: $quickStart) { MatchdayWarmup { quickStart = false } }
   }
 }
