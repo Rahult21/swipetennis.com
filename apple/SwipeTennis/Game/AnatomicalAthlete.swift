@@ -429,7 +429,8 @@ import UIKit
           case "Hair", "SaraHair":
             if let shader = Self.saraHairShader, pbr.baseColor.texture != nil,
                var hair = try? CustomMaterial(from:pbr,surfaceShader:shader) {
-              if #available(iOS 27, *), hairlineMap != nil {
+              if #available(iOS 27, *), let hairlineMap {
+                hair.custom.texture = .init(hairlineMap)
                 hair.blending = .transparent(opacity:.init(floatLiteral:1))
                 hair.opacityThreshold = 0.50
                 hair.custom.value.w = 1

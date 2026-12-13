@@ -990,11 +990,11 @@ extension AthleteModel {
       // Clipping cuts across some of the imported lock ribbons. Shade
       // their reattached ends along the scalp, including interpolated vertices.
       for i in points.indices {
-        let weight = (1-smoothRamp(abs(roots[i].x),1.43,1.70))*(1-smoothRamp(roots[i].y,0.6,2.45))
+        let weight = (1-smoothRamp(abs(roots[i].x),1.50,1.80))*(1-smoothRamp(roots[i].y,2.30,4.55))
         guard weight > 0 else { continue }
         let p = points[i]
         let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))
-        normals[i] = simd_normalize(normals[i]*(1-0.85*weight)+outward*(0.85*weight))
+        normals[i] = simd_normalize(normals[i]*(1-0.98*weight)+outward*(0.98*weight))
       }
     }
     part.triangleIndices = .init(kept)

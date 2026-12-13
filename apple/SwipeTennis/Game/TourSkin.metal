@@ -282,6 +282,12 @@ static inline float saraGrain(float2 p) {
     return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5f;
 }
 
+// Shared bind-space pigment coordinates span the whole forehead and both
+// temples. Rows continue from the first fine hairs into the swept crown.
+static inline float2 saraRootMapUV(float angle, float depth) {
+    return float2((angle+1.72f)/3.44f,(8.0f+512.0f*(4.58f-depth)/5.20f)/528.0f);
+}
+
 // Sample just beyond the painted mouth on Sara's face atlas. Both meshes
 // use the same surrounding skin so the vermilion border has no separate band.
 static inline half3 saraMouthSkin(texture2d<half> pigment, sampler atlas, float u, float height) {
@@ -427,7 +433,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     if (scalp && parameters.uniforms().custom_parameter().w > 1.5f) {
         const float angle = regions.y - 5.0f;
         const float depth = regions.x - 1.0f;
-        const float2 rootUV((angle+1.72f)/3.44f,(8.0f+256.0f*(2.38f-depth)/3.0f)/272.0f);
+        const float2 rootUV = saraRootMapUV(angle,depth);
         const half4 root = parameters.textures().custom().sample(atlas,rootUV);
         const half frontal = half(1.0f-smoothstep(1.48f,1.72f,abs(angle)));
         // The densest roots form the backing under the swept locks. Applying
@@ -435,8 +441,11 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         // Fade to bare skin below the lowest tips. Sample across the whole
         // forehead so adjacent pixels use consistent texture derivatives.
         const half tips = half(smoothstep(-0.62f,-0.50f,depth));
-        scalpCover = frontal*tips*max(root.a,half(smoothstep(0.18f,0.70f,depth)));
-        const half3 fibre = mix(root.rgb,half3(0.022h,0.014h,0.012h),0.42h);
+        // The short wisps stay distinct over the forehead. Behind them the
+        // dense root bed becomes fully brunette before the sweep rises off it.
+        const half backing = half(smoothstep(0.34f,1.16f,depth));
+        scalpCover = frontal*tips*mix(root.a,1.0h,backing);
+        const half3 fibre = root.rgb;
         scalpTone = mix(skinTone,fibre,scalpCover);
     }
     surface.set_base_color(scalpTone);
@@ -491,29 +500,32 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
     const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
     half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
+    const half wisp = half(saraGrain(float2(across*940,st.y*7)));
+    body *= 1.08h+0.32h*strands+0.49h*wisp;
     half atRoot = 0.0h;
     if (parameters.uniforms().custom_parameter().w > 0.5f) {
         const float2 root = parameters.geometry().uv1();
-        const float frontal = 1.0f-smoothstep(1.48f,1.72f,abs(root.x));
-        const float variation = 0.20f*saraGrain(float2(root.x*16.0f,1.0f))
-                              + 0.11f*saraGrain(float2(root.x*41.0f,3.0f));
-        const float overlap = smoothstep(0.38f,1.48f,root.y+variation);
-        // The thicker sweep above the ear backs the temple at grazing views.
-        const float sideburn = smoothstep(1.11f,1.44f,abs(root.x));
-        const float coverage = max(sideburn,mix(1.0f,overlap,frontal));
-        // Resolve overlap as short, swept groups of opaque hairs. Optical
-        // transparency across stacked ribbons gives their edges a grey sheen.
-        const float track = root.x*380.0f-root.y*3.7f*tanh(2.2f*(root.x+0.20f));
-        const float threshold = 0.50f+0.83f*saraGrain(float2(track,root.y*3.1f))
-                                    +0.13f*saraGrain(float2(track*2.7f,root.y*6.3f));
-        surface.set_opacity(half(step(threshold,coverage)));
-        atRoot = half(frontal*(1.0f-smoothstep(0.76f,1.96f,root.y)));
-        body = mix(body,half3(0.025h,0.016h,0.013h),0.28h*atRoot);
+        const float angle = abs(root.x);
+        const float frontal = 1.0f-smoothstep(1.50f,1.80f,angle);
+        const half3 swept = parameters.textures().custom().sample(atlas,saraRootMapUV(root.x,root.y)).rgb;
+        atRoot = half(frontal*(1.0f-smoothstep(2.45f,4.42f,root.y)));
+        body = mix(body,swept,atRoot);
+        // Each fine swept strand joins the dense bed at its own height. Use
+        // opaque coverage here so the room does not shine through stacked locks.
+        const float depth = root.y;
+        const float flow = root.x+(0.048f*depth+0.006f*depth*depth)*tanh(2.4f*(root.x+0.14f))
+                         +0.010f*sin(4.0f*root.x+0.8f*depth);
+        const float strand = flow*910.0f;
+        const float along = 0.5f+0.5f*sin(6.283185f*strand);
+        const float stagger = 0.50f+saraGrain(float2(floor(strand)*1.73f,7.0f));
+        const float density = smoothstep(0.45f,1.91f,depth);
+        const float side = smoothstep(1.14f,1.51f,angle);
+        const float cutoff = 0.04f+0.92f*(0.64f*stagger+0.36f*along);
+        surface.set_opacity(half(step(cutoff,mix(density,1.0f,side))));
     }
-    const half wisp = half(saraGrain(float2(across*940,st.y*7)));
-    surface.set_base_color(body*(1.08h+0.32h*strands+0.49h*wisp));
-    surface.set_roughness(mix(0.60h-0.045h*strands-0.035h*ribbon,0.76h,atRoot));
-    surface.set_specular(mix(0.21h,0.10h,atRoot));
+    surface.set_base_color(body);
+    surface.set_roughness(mix(0.60h-0.045h*strands-0.035h*ribbon,0.79h,atRoot));
+    surface.set_specular(mix(0.21h,0.09h,atRoot));
     surface.set_metallic(0.0h);
 }
 

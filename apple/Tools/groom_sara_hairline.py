@@ -91,7 +91,7 @@ def scalp_sheet(sample,head_joint):
     tl,tr,bl,br = (x.ravel() for x in (v[:-1,:-1],v[:-1,1:],v[1:,:-1],v[1:,1:]))
     triangles = np.vstack([np.column_stack([tl,bl,tr]),np.column_stack([tr,bl,br])])
     return {'points':p.reshape(-1,3),'normals':n.reshape(-1,3),
-            'primvars:st':np.column_stack(((a.ravel()+1.72)/3.44,(8+256*(d.ravel()+.62)/3.00)/272)),
+            'primvars:st':np.column_stack(((a.ravel()+1.72)/3.44,(8+512*(d.ravel()+.62)/5.20)/528)),
             'faceVertexCounts':np.full(len(triangles),3),'faceVertexIndices':triangles.ravel(),
             'primvars:skel:jointIndices':np.tile([head_joint,0,0,0],a.size),
             'primvars:skel:jointWeights':np.tile([1.,0.,0.,0.],a.size),
@@ -160,9 +160,9 @@ def fit_roots(mesh,sample):
     fitted = fit_front(pos)
     angle = np.arctan2(fitted[:,0],-(fitted[:,2]+.035))
     depth = (fitted[:,1]-edge(angle))/.016
-    mask = (1-ramp(np.abs(angle),1.53,1.76))*(1-ramp(depth,.74,2.12))
+    mask = (1-ramp(np.abs(angle),1.53,1.76))*(1-ramp(depth,1.60,3.12))
     radius = np.hypot(fitted[:,0],fitted[:,2]+.035)
-    limit = sample(angle,fitted[:,1])-.0008+.003*ramp(depth,.62,1.75)
+    limit = sample(angle,fitted[:,1])-.0018+.004*ramp(depth,1.38,2.55)
     pull = np.maximum(radius-limit,0)*mask
     changed = pull>.00001
     target = fitted[changed].copy()
@@ -178,33 +178,48 @@ def fit_roots(mesh,sample):
 
 def fibre_map(path):
     rng = random.Random(4817)
-    width,height = 2560,256
+    width,height = 3072,512
     y,x = np.mgrid[:height,:width]
     u = (x+.5)/width
-    d = 2.38-3.00*(y+.5)/height
+    d = 4.58-5.20*(y+.5)/height
     def contour(x):
-        return .072*np.sin(2*np.pi*3.1*x+.6)+.047*np.sin(2*np.pi*9.6*x)+.022*np.sin(2*np.pi*23.3*x+.8)
+        return .034*np.sin(2*np.pi*3.1*x+.6)+.018*np.sin(2*np.pi*9.6*x)+.009*np.sin(2*np.pi*23.3*x+.8)
     fade = ramp(u,0,.028)*ramp(1-u,0,.028)
-    base = ramp(d-contour(u),.36,1.12)**1.5*fade
+    guide = d-contour(u)
+    # Build the dense crown and the root bed in one coordinate system.
+    # Nearby ribbon surfaces therefore sample the same swept pigment.
+    angle = 3.44*u-1.72
+    track = angle+(.048*d+.006*d*d)*np.tanh(2.4*(angle+.14))+.010*np.sin(4*angle+.8*d)
+    pigment_rng = np.random.default_rng(829)
+    def streak(freq):
+        knots = np.linspace(-3,3,round(6*freq))
+        return np.interp(track,knots,pigment_rng.uniform(-1,1,len(knots)))
+    pigment = 5.8*streak(17)+3.8*streak(79)+4.3*streak(265)+2.8*streak(709)
+    lift = 3.8*ramp(d,.65,3.8)
     image = np.zeros((height,width,4),dtype=np.uint8)
-    image[:,:,:3] = [46,34,29]
-    image[:,:,3] = np.uint8(255*base)
+    for channel,(base,gain) in enumerate([(46,1.0),(35,.85),(31,.76)]):
+        image[:,:,channel] = np.uint8(base+gain*(pigment+lift))
+    base = ramp(guide,.11,1.65)**1.35
+    image[:,:,3] = np.uint8(255*base*fade)
     canvas = Image.fromarray(image)
-    for i in range(6400):
-        start = rng.uniform(.005,.995)
+    # Stratifying the lateral roots removes clusters caused by independent
+    # random positions, while depth, curvature, thickness and tint still vary.
+    for i in range(9400):
+        baby = i<2200
+        count = 2200 if baby else 7200
+        index = i if baby else i-2200
+        start = .003+.994*(index+rng.random())/count
         a = start*3.44-1.72
-        baby = i < 1150
-        root = (rng.triangular(-.51,.25,.025) if baby else rng.triangular(-.20,.93,.31))+contour(start)
-        length = rng.uniform(.22,.62) if baby else rng.uniform(.56,1.22)
-        group = math.sin(85*start+.8*math.sin(31*start))
-        flow = math.tanh((a+.20)*2.2)
-        sweep = (flow*.009+.005*group+rng.uniform(-.005,.005))*width*length
-        curl = (.005*rng.uniform(-1,1)+.0035*group)*width*(1.3 if baby else 1)
+        root = (rng.triangular(-.62,.52,.025) if baby else rng.triangular(-.33,1.40,.59))+contour(start)
+        length = rng.uniform(.20,.59) if baby else rng.uniform(.52,1.32)
+        flow = math.tanh(2.4*(a+.14))
+        sweep = (-.014*flow+rng.uniform(-.0028,.0028))*width*length
+        curl = rng.uniform(-.0024,.0024)*width*(1.25 if baby else 1)
         t = np.linspace(0,1,13)
         rx = start*width+sweep*t+curl*np.sin(np.pi*t)
-        ry = (2.38-root-t*length)*height/3.00
+        ry = (4.58-root-t*length)*height/5.20
         dx,dy = np.gradient(rx),np.gradient(ry)
-        scale = rng.uniform(.42,.88)*(0.78 if baby else 1)
+        scale = rng.uniform(.32,.67)*(.75 if baby else 1)
         thickness = scale*np.sin(np.pi*(.018+.965*t))**.62/np.hypot(dx,dy)
         vx,vy = -dy*thickness,dx*thickness
         lo = np.floor([min(rx-vx)-2,min(ry-vy)-2]).astype(int)
@@ -212,12 +227,29 @@ def fibre_map(path):
         scale_aa = 3
         patch = Image.new('RGBA',tuple((hi-lo)*scale_aa))
         outline = np.concatenate([np.column_stack([rx-vx,ry-vy]),np.column_stack([rx+vx,ry+vy])[::-1]])
-        tone = rng.uniform(-9,13)+(7 if baby else 0)
-        color = tuple(int(v+tone*k) for v,k in [(47,1),(34,.83),(29,.72)])
-        alpha = rng.uniform(.40,.71) if baby else rng.uniform(.67,.95)
+        tone = rng.uniform(-5,10)+(6 if baby else 0)
+        color = tuple(int(v+tone*k) for v,k in [(47,1),(36,.85),(32,.76)])
+        alpha = rng.uniform(.30,.59) if baby else rng.uniform(.54,.82)
         alpha *= float(ramp(start,0,.028)*ramp(1-start,0,.028))
         ImageDraw.Draw(patch).polygon([tuple(p) for p in (outline-lo)*scale_aa],fill=(*color,int(255*alpha)))
         canvas.alpha_composite(patch.resize(tuple(hi-lo),Image.Resampling.LANCZOS),tuple(lo))
+    # Normalize the local average across about 4 mm of scalp. Preserve each
+    # strand's tapered profile and let the coverage increase with root depth.
+    pixels = np.array(canvas)
+    alpha = pixels[:,:,3].astype(np.float32)/255
+    window = 43
+    pad = np.pad(alpha,((0,0),(window//2,window//2)),mode='edge')
+    sums = np.pad(np.cumsum(pad,axis=1,dtype=np.float64),((0,0),(1,0)))
+    average = (sums[:,window:]-sums[:,:-window])/window
+    density = ramp(guide,-.52,1.65)**1.20*fade
+    thinner = alpha*density/np.maximum(average,.0001)
+    fuller = 1-(1-alpha)*(1-density)/np.maximum(1-average,.0001)
+    adjusted = np.where(average>density,thinner,fuller)
+    # At the very edge only individual hairs introduce pigment.
+    sparse = np.minimum(adjusted,alpha)
+    adjusted = sparse+ramp(guide,.04,.39)*(adjusted-sparse)
+    pixels[:,:,3] = np.uint8(255*np.clip(adjusted,0,1))
+    canvas = Image.fromarray(pixels)
     # A repeated sampler can blend the dark crown into the bare forehead at
     # lower mip levels. Keep an empty border below the tips and extend the crown above.
     padded = Image.new('RGBA',(width,height+16))
