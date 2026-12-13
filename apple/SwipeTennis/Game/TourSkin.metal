@@ -285,7 +285,17 @@ static inline float saraGrain(float2 p) {
 // Sample just beyond the painted mouth on Sara's face atlas. Both meshes
 // use the same surrounding skin so the vermilion border has no separate band.
 static inline half3 saraMouthSkin(texture2d<half> pigment, sampler atlas, float u, float height) {
-    const half3 above = pigment.sample(atlas,float2(u,1.0f-0.703f),level(2.0f)).rgb;
+    const float2 upperUV(u,1.0f-0.703f);
+    half3 above = pigment.sample(atlas,upperUV,level(2.0f)).rgb;
+    const half center = half(1.0f-smoothstep(0.012f,0.042f,abs(u-0.25f)));
+    if (center > 0.0h) {
+        // The source skin has a pair of narrow painted highlights here.
+        // Average across them before extending this row to the lip border.
+        const float2 span(0.013f,0.0f);
+        const half3 neighbors = pigment.sample(atlas,upperUV-span,level(2.0f)).rgb
+                              + pigment.sample(atlas,upperUV+span,level(2.0f)).rgb;
+        above = mix(above,neighbors*0.5h,0.74h*center);
+    }
     const half3 below = pigment.sample(atlas,float2(u,1.0f-0.604f),level(2.0f)).rgb;
     return mix(below,above,half(smoothstep(0.624f,0.687f,height)));
 }
@@ -308,7 +318,8 @@ void saraLips(realitykit::surface_parameters p) {
     const float lowerPad = (uv.y-0.077f)/0.033f;
     const half light = half((1.0f-span*span)*exp(-lowerPad*lowerPad));
     const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease)*(1.0h+0.105h*light);
-    surface.set_base_color(mix(lip,skin,0.38h*edge)*half3(p.material_constants().base_color_tint()));
+    const half bow = half((1.0f-smoothstep(0.22f,0.54f,span))*smoothstep(0.124f,0.178f,uv.y));
+    surface.set_base_color(mix(lip,skin,(0.38h+0.19h*bow)*edge)*half3(p.material_constants().base_color_tint()));
     surface.set_opacity(0.91h*(1.0h-edge));
     surface.set_roughness(0.73h+0.08h*crease);
     surface.set_specular(0.12h);

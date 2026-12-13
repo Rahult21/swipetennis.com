@@ -308,7 +308,13 @@ extension AthleteModel {
       // before the next follicle. End the last pair inside the outer corner.
       for (index,column) in follicles.enumerated() {
         let next = index+1 < follicles.count ? Float(follicles[index+1]) : min(Float(column+1),0.98*64)
-        for station in [Float(column),(Float(column)+next)*0.5] {
+        let start = Float(column), half = (start+next)*0.5
+        var stations = [start,half]
+        if !upper {
+          // Retain both existing roots and split alternate half intervals.
+          stations.append(index.isMultiple(of:2) ? (start+half)*0.5 : (half+next)*0.5)
+        }
+        for station in stations {
           let step = Int(station)
           let root = rim[step]+(rim[step+1]-rim[step])*(station-Float(step))
           let u = station/64
@@ -367,6 +373,19 @@ extension AthleteModel {
           texture.count == part.positions.count, source.count == part.positions.count else { return }
     var points = Array(part.positions)
     var normals = Array(source)
+    // Each face-atlas row follows a horizontal section of the muzzle.
+    // Sample beyond the pinched philtral columns to recover its broad arc
+    // and the slope into the underside of the nose at that same height.
+    var muzzleRows = [Float:SIMD3<Float>]()
+    if !lips {
+      for (i,uv) in texture.enumerated() {
+        let p = points[i], x = abs(p.x)
+        guard (1.609...1.627).contains(p.y), p.z < -0.125,
+              x > 0.007, x < 0.012, abs(uv.x-0.25) < 0.045 else { continue }
+        let n = normals[i].z > 0 ? -normals[i] : normals[i]
+        muzzleRows[uv.y,default:.zero] += [p.z-12*x*x,n.y/max(0.35,-n.z),1]
+      }
+    }
     for (i,uv) in texture.enumerated() {
       let p = points[i]
       // The raised lid strip and the face underneath have discontinuous
@@ -399,6 +418,18 @@ extension AthleteModel {
         let forward = simd_normalize(CourtPoint3D(17*p.x,-0.12,-1))
         let n = normals[i].z > 0 ? -normals[i] : normals[i]
         normals[i] = simd_normalize(n*(1-0.75*mouth)+forward*(0.75*mouth))
+      }
+      if let row = muzzleRows[uv.y], p.z < -0.125, abs(uv.x-0.25) < 0.042 {
+        let x = abs(p.x)
+        let taper = (1-smoothRamp(x,0.0055,0.012))*smoothRamp(p.y,1.609,1.615)
+          * (1-smoothRamp(p.y,1.622,1.626))
+        let arc = row.x/row.z+12*x*x
+        // Keep a shallow paired ridge above the two peaks of Cupid's bow.
+        let column = falloff(x,at:0.0044,radius:0.0036)
+        points[i].z += (arc-0.00027*column-points[i].z)*0.88*taper
+        let surface = simd_normalize(CourtPoint3D(24*p.x,row.y/row.z,-1))
+        let blend = 0.92*taper
+        normals[i] = simd_normalize(normals[i]*(1-blend)+surface*blend)
       }
       if lips {
         // The rolled edge of the imported lip turns away from the key light.
@@ -620,7 +651,7 @@ extension AthleteModel {
           let height = p.y-1.6057
           let upper = height > 0
           let arch = falloff(abs(p.x),at:0.006,radius:0.006)
-          let stretch: Float = upper ? 1.56+0.24*arch : 0.98+0.35*lateral
+          let stretch: Float = upper ? 1.56+0.16*arch : 0.98+0.35*lateral
           let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
           let projection = body*t*(0.0008+0.0044*(1-t))
           return saraFace(p)+[0,height*stretch*body,-projection]
