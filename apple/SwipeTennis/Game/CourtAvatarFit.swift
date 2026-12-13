@@ -244,6 +244,12 @@ extension AthleteModel {
       guard let joint = joints.firstIndex(of:sign < 0 ? "lidBottomL" : "lidBottomR"),
             let first = side.map({ abs($0.x) }).min(), let last = side.map({ abs($0.x) }).max()
       else { return [] }
+      var rim = [CourtPoint3D]()
+      var follicles = [Int]()
+      func lashNoise(_ column: Float) -> Float {
+        let seed = sin(column*37.23+sign)*938.17
+        return seed-floor(seed)
+      }
       let start = UInt32(body.count)
       for column in 0...64 {
         let u = Float(column)/64
@@ -293,16 +299,22 @@ extension AthleteModel {
             else { triangles += [j,j+5,j+1,j+1,j+5,j+6] }
           }
         }
-        // Short individual lashes turn out from the lid. The lower
-        // margin carries only a few finer lashes toward the temple.
-        let seed = sin(Float(column)*37.23+sign)*938.17
-        let noise = seed-floor(seed)
-        if u > (upper ? 0.10 : 0.35), u < 0.98, noise > (upper ? 0.15 : 0.64) {
+        rim.append(profile(upper ? 0.10 : 0.38)+CourtPoint3D(0,0,-0.00018))
+        if u > (upper ? 0.10 : 0.35), u < 0.98, lashNoise(Float(column)) > (upper ? 0.15 : 0.64) {
+          follicles.append(column)
+        }
+      }
+      // Keep each established lash and insert one along the same rim
+      // before the next follicle. End the last pair inside the outer corner.
+      for (index,column) in follicles.enumerated() {
+        let next = index+1 < follicles.count ? Float(follicles[index+1]) : min(Float(column+1),0.98*64)
+        for station in [Float(column),(Float(column)+next)*0.5] {
+          let step = Int(station)
+          let root = rim[step]+(rim[step+1]-rim[step])*(station-Float(step))
+          let u = station/64
+          let noise = lashNoise(station)
           let size = (upper ? Float(0.0030) : 0.0018)*(0.45+0.55*sin(.pi*u*0.78))*(0.66+0.44*noise)
-          let along = (u-0.23)*0.94+0.28*sin(Float(column)*1.93+sign)
-          // Roots touch the forward surface of the rounded rim. Bow
-          // the shafts forward before they turn toward the temple.
-          let root = profile(upper ? 0.10 : 0.38)+CourtPoint3D(0,0,-0.00018)
+          let along = (u-0.23)*0.94+0.28*sin(station*1.93+sign)
           let delta = CourtPoint3D(sign*along*size,direction*size,-size*(0.65+0.20*noise))
           let mid = root+delta*0.49+CourtPoint3D(0,-direction*size*0.16,-size*0.24)
           let width: Float = upper ? 0.00015 : 0.000105
