@@ -41,11 +41,25 @@ def sew(a, b, angle_a, angle_b):
     return np.array(faces)
 
 
+def blend_cloth_uv(start, end, fraction):
+    # Travel the short way around the side seam of the cylindrical projection.
+    delta = end-start
+    delta[:,0] -= np.round(delta[:,0])
+    return start + fraction*delta
+
+
 def fit(mesh, joints):
     points = attribute(mesh,'points')
     normals = attribute(mesh,'normals')
     uv = attribute(mesh,'primvars:st')
     indices = attribute(mesh,'faceVertexIndices').reshape(-1,3)
+    cloth_corners = attribute(mesh,'primvars:st1').reshape(-1,3,2)
+    if len(cloth_corners) != len(indices):
+        raise ValueError('Cloth coordinates must cover every triangle corner')
+    cloth_uv = np.zeros((len(points),2))
+    cloth_uv[indices.ravel()] = cloth_corners.reshape(-1,2)
+    cloth_uv[:,0] %= 1.0
+    new_cloth_uv = []
     bindings = attribute(mesh,'primvars:skel:jointIndices').reshape(-1,4)
     weights = attribute(mesh,'primvars:skel:jointWeights').reshape(-1,4)
     # The original yoke is a 51 by 60 grid of continuous horizontal
@@ -127,6 +141,7 @@ def fit(mesh, joints):
         start_weights = weights[seam]
         arm_at_cuff = (weights[sleeve_ring]*(bindings[sleeve_ring]==arm)).sum(axis=1)
         end_arm = arm_at_cuff[lo]*(1-frac[:,0])+arm_at_cuff[hi]*frac[:,0]
+        cuff_uv = blend_cloth_uv(cloth_uv[sleeve_ring[lo]],cloth_uv[sleeve_ring[hi]],frac)
         previous = seam
         for t in np.arange(1,8)/8:
             t2,t3 = t*t,t*t*t
@@ -134,6 +149,7 @@ def fit(mesh, joints):
             base = len(points)+len(new_p)
             ring = base+np.arange(len(seam))
             new_p.extend(p)
+            new_cloth_uv.extend(blend_cloth_uv(cloth_uv[seam],cuff_uv,t))
             new_uv.extend(uv[seam]*(1-t)+((1-frac)*uv[sleeve_ring[lo]]+frac*uv[sleeve_ring[hi]])*t)
             new_j.extend(np.tile([rib,clav,deltoid,arm],(len(ring),1)))
             end_weights = np.column_stack([end_arm*0,1-end_arm,end_arm*0,end_arm])
@@ -168,7 +184,14 @@ def fit(mesh, joints):
     old_unused[np.unique(indices)] = False
     used[:original_count] |= old_unused
     remap = np.cumsum(used)-1
-    values = {'points':points[used], 'normals':normals[used], 'primvars:st':np.vstack([uv,new_uv])[used],
+    # Preserve the original per-corner embroidery and pattern coordinates
+    # on every retained face. Unwrap the new panels at the same side seam.
+    panel_uv = np.vstack([cloth_uv,new_cloth_uv])[np.vstack(new_faces)]
+    u = panel_uv[:,:,0]
+    u %= 1.0
+    u += (np.ptp(u,axis=1)[:,None] > .5) & (u < .5)
+    all_cloth = np.concatenate([cloth_corners[~removed],panel_uv])
+    values = {'primvars:st1':all_cloth.reshape(-1,2),'points':points[used], 'normals':normals[used], 'primvars:st':np.vstack([uv,new_uv])[used],
               'primvars:skel:jointIndices':np.vstack([bindings,new_j])[used].ravel(),
               'primvars:skel:jointWeights':np.vstack([weights,new_w])[used].ravel(),
               'faceVertexIndices':remap[faces].ravel(),'faceVertexCounts':np.full(len(faces),3)}
