@@ -181,6 +181,23 @@ extension AthleteModel {
         points[i].z -= 0.0028*cheek
         normals[i] = simd_normalize(normals[i]+CourtPoint3D(p.x < 0 ? -0.10 : 0.10,0.16,-0.06)*cheek)
       }
+      if !lips, p.z < -0.114 {
+        // Blend the lip bed and philtrum across the split centre vertices.
+        let mouth = falloff(abs(p.x),at:0,radius:0.033)*falloff(p.y,at:1.608,radius:0.021)
+        let forward = simd_normalize(CourtPoint3D(17*p.x,-0.12,-1))
+        let n = normals[i].z > 0 ? -normals[i] : normals[i]
+        normals[i] = simd_normalize(n*(1-0.75*mouth)+forward*(0.75*mouth))
+      }
+      if lips {
+        // The rolled edge of the imported lip turns away from the key light.
+        // Match the adjacent muzzle normal as we approach the outer margin.
+        let x = min(1,abs(uv.x-0.375)/0.115)
+        let height = max(0.006,(uv.y > 0.118 ? 0.087 : 0.101)*(1-pow(x,1.55)))
+        let edge = smoothRamp(abs(uv.y-0.118)/height,0.30,0.94)
+        let face = simd_normalize(CourtPoint3D(p.x*18,-0.08,-1))
+        let outward = normals[i].z > 0 ? -normals[i] : normals[i]
+        normals[i] = simd_normalize(outward*(0.85-0.78*edge)+face*(0.15+0.78*edge))
+      }
       guard lips || (p.y >= 1.565 && p.y < 1.621 && p.z < -0.108) else { continue }
       let u = (lips ? Float(0.375) : Float(0.25))-uv.x
       let radius: Float = lips ? 0.036 : 0.024
@@ -580,20 +597,23 @@ extension AthleteModel {
       for n in 0..<150 {
         let seed = (Float(n)+0.5)/150
         // More follicles through the body, fewer at the soft inner edge and tail.
-        let u = seed + 0.055*sin(2 * .pi * seed)
-        let body = pow(max(0,sin(.pi*u)),0.78)
-        let x = sign*(first+u*(last-first))
+        let u = seed + 0.032*sin(2 * .pi * seed)
+        let body = smoothRamp(u,0,0.24)*(1-smoothRamp(u,0.46,1))
+        let x = sign*((first-0.0018)+u*(last-first+0.0058))
         guard let j = side.min(by:{abs(original[$0].x-x)<abs(original[$1].x-x)}) else { continue }
-        let width = (0.0014+0.0065*body)*(1-0.26*u)
+        let width = (0.00075+0.0049*body)*(1-0.16*u)
         let noise = sin(Float(n)*47.37+sign)
         let nearby = side.filter { abs(original[$0].x-x) < 0.0012 }
         let center = nearby.isEmpty ? original[j] : nearby.reduce(CourtPoint3D.zero) { $0+original[$1] }/Float(nearby.count)
-        let root = center+CourtPoint3D(0,width*(0.27*noise-0.46),-0.0013)
-        let run = sign*(0.0014+0.0030*body+0.0014*u+0.00038*noise)
+        // Extend the tail along the orbital curve, with an individually tapered last hair.
+        let overhang = max(0,abs(x)-last)
+        let root = CourtPoint3D(x,center.y+width*(0.23*noise-0.46)-0.30*overhang,
+                                center.z-0.0013+0.82*overhang)
+        let run = sign*(0.0008+0.0027*body+0.0012*u+0.00028*noise)
         let rise = width*(0.85+0.18*sin(Float(n)*3.7))
         let tip = root+CourtPoint3D(run,rise,abs(run)*(0.2+0.65*u))
         let mid = (root+tip)*0.5+CourtPoint3D(0,0.0005,-0.00035)
-        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00020+0.00049*body+0.00005*noise)
+        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00014+0.00035*body+0.00004*noise)
         let base = UInt32(points.count)
         points += [root-edge,root+edge,mid-edge,mid+edge,tip]
         indices += [base,base+1,base+2,base+1,base+3,base+2,base+2,base+3,base+4]

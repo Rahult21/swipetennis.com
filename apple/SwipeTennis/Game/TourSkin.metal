@@ -282,6 +282,14 @@ static inline float saraGrain(float2 p) {
     return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5f;
 }
 
+// Sample just beyond the painted mouth on Sara's face atlas. Both meshes
+// use the same surrounding skin so the vermilion border has no separate band.
+static inline half3 saraMouthSkin(texture2d<half> pigment, sampler atlas, float u, float height) {
+    const half3 above = pigment.sample(atlas,float2(u,1.0f-0.703f),level(2.0f)).rgb;
+    const half3 below = pigment.sample(atlas,float2(u,1.0f-0.604f),level(2.0f)).rgb;
+    return mix(below,above,half(smoothstep(0.624f,0.687f,height)));
+}
+
 [[visible]]
 void saraLips(realitykit::surface_parameters p) {
     constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
@@ -290,7 +298,15 @@ void saraLips(realitykit::surface_parameters p) {
     const float phase = uv.x*900+4*sin(uv.y*17)+2*saraGrain(uv*68);
     const half crease = half((1-smoothstep(0.3f,2.2f,fwidth(phase)))*powr(0.5f+0.5f*cos(phase),6.0f));
     auto surface = p.surface();
-    surface.set_base_color(mix(pigment,half3(0.27h,0.133h,0.108h),0.38h)*(1-0.13h*crease));
+    const float span = min(1.0f,abs(uv.x-0.375f)/0.115f);
+    const float depth = max(0.006f,(uv.y>0.118f ? 0.087f : 0.101f)*(1.0f-powr(span,1.55f)));
+    const half edge = half(smoothstep(0.45f,1.02f,abs(uv.y-0.118f)/depth));
+    const half3 skin = saraMouthSkin(p.textures().base_color(),atlas,0.25f+(uv.x-0.375f)*0.56f,
+                                      0.658f+(uv.y-0.118f)*0.16f);
+    const half3 rose = mix(skin*half3(1.015h,0.69h,0.84h),half3(0.31h,0.143h,0.139h),0.40h);
+    const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease);
+    surface.set_base_color(mix(lip,skin,0.38h*edge)*half3(p.material_constants().base_color_tint()));
+    surface.set_opacity(0.84h*(1.0h-edge));
     surface.set_roughness(0.73h+0.08h*crease);
     surface.set_specular(0.12h);
 }
@@ -346,6 +362,27 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const float seam = smoothstep(6.0f,14.0f,fwidth(st.x) / max(0.003f,fwidth(st.y)))
                      * smoothstep(0.52f,0.57f,st.y);
     color = mix(color,neutral,max(mask*0.60h,half(seam)));
+    const float mouth = length((st-float2(0.25f,0.655f))/float2(0.087f,0.046f));
+    if (mouth < 1.45f) {
+        half3 perioral = saraMouthSkin(pigment,atlas,st.x,st.y);
+        // Preserve a diffuse lower-lip shadow; remove the smaller painted lips
+        // under the animated patch, including their obsolete corner marks.
+        const half shadow = portraitZone(face,float2(0.0f,0.637f),float2(0.049f,0.016f));
+        perioral *= 1.0h-0.075h*shadow;
+        // Carry the outer wash of vermilion onto the skin under the feathered
+        // geometry. The tapered corners follow the smile; only the mesh carries
+        // the meeting line so the opening is free to move during speech.
+        const float lateral = saturate(face.x / 0.070f);
+        const float mid = 0.658f + 0.002f*lateral*lateral;
+        const float span = max(0.002f,1.0f-lateral*lateral);
+        const float upper = 0.018f + 0.004f*exp(-((lateral-0.27f)*(lateral-0.27f))/0.0361f);
+        const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.024f);
+        const half coverage = half(1.0f-smoothstep(0.36f,1.26f,abs(vertical)/span))
+                            * half(1.0f-smoothstep(0.87f,1.0f,lateral));
+        const half3 roseSkin = perioral*half3(1.015h,0.69h,0.84h);
+        perioral = mix(perioral,roseSkin,coverage);
+        color = mix(color,perioral,half(1.0f-smoothstep(0.90f,1.45f,mouth))*(1.0h-half(seam)));
+    }
     // UV1 is zero without the optional bind-space masks. The signed
     // first channel distinguishes arm from leg, the second marks joints.
     const float2 regions = parameters.uniforms().custom_parameter().w > 0.5f

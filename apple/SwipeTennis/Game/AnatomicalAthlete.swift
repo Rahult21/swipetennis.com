@@ -369,12 +369,16 @@ import UIKit
             pbr.clearcoatRoughness = .init(floatLiteral:0.14)
           case "DetailLipSeam_13", "SaraDetailLipSeam_13":
             // A muted, matte crease between the separate textured lips.
-            pbr.baseColor.tint = UIColor(red:0.55,green:0.30,blue:0.265,alpha:1)
+            pbr.baseColor.tint = UIColor(red:0.62,green:0.375,blue:0.34,alpha:1)
             pbr.roughness = .init(floatLiteral:0.81)
             pbr.specular = .init(floatLiteral:0.09)
           case "Lips", "SaraLips":
+            if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
             if let shader = Self.lipShader, pbr.baseColor.texture != nil,
-               let lip = try? CustomMaterial(from:pbr,surfaceShader:shader) { return lip }
+               var lip = try? CustomMaterial(from:pbr,surfaceShader:shader) {
+              lip.blending = .transparent(opacity:.init(floatLiteral:1))
+              return lip
+            }
             pbr.roughness = .init(floatLiteral:0.73)
             pbr.specular = .init(floatLiteral:0.23)
           case "DetailBrows_9", "SaraDetailBrows_9":
