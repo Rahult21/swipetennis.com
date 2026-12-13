@@ -313,17 +313,28 @@ extension AthleteModel {
           let root = rim[step]+(rim[step+1]-rim[step])*(station-Float(step))
           let u = station/64
           let noise = lashNoise(station)
-          let size = (upper ? Float(0.0030) : 0.0018)*(0.45+0.55*sin(.pi*u*0.78))*(0.66+0.44*noise)
-          let along = (u-0.23)*0.94+0.28*sin(station*1.93+sign)
-          let delta = CourtPoint3D(sign*along*size,direction*size,-size*(0.65+0.20*noise))
+          let size = (upper ? Float(0.0035) : 0.00205)*(0.45+0.55*sin(.pi*u*0.78))*(0.66+0.44*noise)
+          // The outer upper lashes fan into small groups. Carry their
+          // shafts forward of the convex lid so their tips show in portrait.
+          let fan = upper ? smoothRamp(u,0.30,0.85) : 0
+          let phase = 2*Float.pi*(7.4*u+0.14*sin(21*u))
+          let plume = fan*pow(max(0,cos(phase)),2)
+          let along = (u-0.23)*0.94+0.28*sin(station*1.93+sign)+fan*(0.23-0.23*sin(phase))
+          let forward = 0.65+0.20*noise+(upper ? 0.16+0.28*fan : 0)
+          let delta = CourtPoint3D(sign*along*size,direction*size,-size*forward)
           let mid = root+delta*0.49+CourtPoint3D(0,-direction*size*0.16,-size*0.24)
-          let width: Float = upper ? 0.00015 : 0.000105
+          let curl = upper ? size*(0.10+0.17*fan+0.24*plume) : 0
+          let tip = root+delta+CourtPoint3D(sign*0.32*curl,curl,0.42*curl)
+          let turn = mid+(tip-mid)*0.56+CourtPoint3D(0,-0.18*curl,-0.48*curl)
+          let width: Float = upper ? 0.00019+0.00008*fan+0.00010*plume : 0.000105
           let edge = CourtPoint3D(width,0,0)
+          let middleEdge = edge*(upper ? 0.76+0.07*fan : 0.70)
+          let tipEdge = edge*(upper ? 0.36+0.05*plume : 0.31)
           let j = UInt32(hairs.count)
-          hairs += [root-edge,root+edge,mid-edge*0.7,mid+edge*0.7,root+delta]
-          let tris = [j,j+1,j+2,j+1,j+3,j+2,j+2,j+3,j+4]
+          hairs += [root-edge,root+edge,mid-middleEdge,mid+middleEdge,turn-tipEdge,turn+tipEdge,tip]
+          let tris = [j,j+1,j+2,j+1,j+3,j+2,j+2,j+3,j+4,j+3,j+5,j+4,j+4,j+5,j+6]
           hairIndices += upper ? Array(tris.reversed()) : tris
-          for _ in 0..<5 {
+          for _ in 0..<7 {
             hairNormals.append([0,0,-1])
             hairWeights.append(.init(jointIndex:upper ? joint : head,weight:1))
           }

@@ -1506,7 +1506,7 @@ import UIKit
       // The outer lip shares its skin weights with the cheek. Carry both
       // outward as the smile opens, with less lift at the cheek than the lip.
       let spread = portraitSpread*max(0,(cheekSmile-0.24)/0.76)
-      let lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
+      var lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
         + SIMD3<Float>(sign*0.003,0.001,0)*spread
       let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
       let corner: Joint = right ? .lipCornerR : .lipCornerL
@@ -1529,7 +1529,13 @@ import UIKit
         // Relax the corners as the jaw opens. A broad smile spreads
         // laterally before it lifts the cheek.
         mouth += SIMD3<Float>(sign*0.0021,-0.0014-0.0016*jawOpen,0.0006)*cheekSmile*modelScale
-        let curl = simd_quatf(angle:sign*0.068*cheekSmile,axis:[0,0,1])
+        // Lift the joined lip tips with the adjacent cheek at rest.
+        // Release the smile as speech rounds the lips or play takes focus.
+        let quiet = max(0,1-3*jawOpen-p.lipRound-p.portraitSpeech)*max(0,1-1.4*p.focus)
+        let closedSmile = quiet*(1-fistAccent)*(1-0.40*cheekSmile)
+        mouth += SIMD3<Float>(sign*0.0014,0.00235,0.00035)*closedSmile*modelScale
+        lift += SIMD3<Float>(sign*0.00032,0.00085,-0.00015)*closedSmile*modelScale
+        let curl = simd_quatf(angle:sign*(0.068*cheekSmile+0.056*closedSmile),axis:[0,0,1])
         let pivot: SIMD3<Float> = [0,-0.019,0.018]
         mouth += (pivot-curl.act(pivot))*modelScale
         mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
