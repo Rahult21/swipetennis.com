@@ -9,7 +9,6 @@ struct DoublesPracticeView: View {
   @State private var drill = DoublesDrill(role: .net, feed: .drive)
   @State private var playing = false
   private let clock = Timer.publish(every: 1/30, on: .main, in: .common).autoconnect()
-  private let team = [Color.cyan, .mint, .orange, .orange]
 
   var body: some View {
     VStack(spacing: 6) {
@@ -25,7 +24,7 @@ struct DoublesPracticeView: View {
       GeometryReader { geo in
         let camera = DoublesCourtCamera(size: geo.size, role: role)
         DoublesMatchCourt(drill: drill, camera: camera.frame)
-          .overlay(alignment: .topLeading) { overview.padding(6) }
+          .overlay(alignment: .topLeading) { DoublesOverview(players: drill.players).padding(6) }
           .contentShape(Rectangle())
           .gesture(DragGesture(minimumDistance: 0).onEnded { gesture in
             guard playing else { return }
@@ -76,7 +75,13 @@ struct DoublesPracticeView: View {
     drill = DoublesDrill(role: role, feed: feed)
   }
 
-  private var overview: some View {
+}
+
+struct DoublesOverview: View {
+  let players: [Vec]
+  private let team = [Color.cyan, .mint, .orange, .orange]
+
+  var body: some View {
     Canvas { ctx, sz in
       let box = CGRect(origin: .zero, size: sz).insetBy(dx: 3, dy: 4)
       ctx.stroke(Path(box), with: .color(.white.opacity(0.65)))
@@ -84,7 +89,7 @@ struct DoublesPracticeView: View {
       net.move(to: CGPoint(x: box.minX, y: box.midY))
       net.addLine(to: CGPoint(x: box.maxX, y: box.midY))
       ctx.stroke(net, with: .color(.white.opacity(0.65)))
-      for (i, p) in drill.players.enumerated() {
+      for (i, p) in players.enumerated() {
         let x = box.midX + p.x * box.width/11
         let y = box.maxY - p.y * box.height/24
         ctx.fill(Path(ellipseIn: CGRect(x: x-2.7, y: y-2.7, width: 5.4, height: 5.4)), with: .color(team[i]))

@@ -42,19 +42,22 @@ struct DoublesCourtCamera {
   let drill: DoublesDrill
   let camera: PlayerCamera
 
-  final class Coordinator {
+  var models: [AthleteModel]?
+  var partnerName: String?
+
+  @MainActor final class Coordinator {
     let roster: [AthleteModel]
     var motion: [AthleteMotion]
     var game = PracticeEngine(settings: .init())
     var previous: DoublesDrill?
     let partner = UILabel()
-    init() {
+    init(models: [AthleteModel]?, partnerName: String?) {
       let human = AthleteModel.selected
-      roster = [human] + [.bea, .anton, .luca, .zuri].filter { $0 != human }.prefix(3)
+      roster = models ?? ([human] + [.bea, .anton, .luca, .zuri].filter { $0 != human }.prefix(3))
       motion = roster.map { var athlete = AthleteMotion(); athlete.model = $0; return athlete }
       game.phase = .live
       partner.font = .boldSystemFont(ofSize: 11)
-      partner.text = "  PARTNER  "
+      partner.text = partnerName.map { "  PARTNER · "+$0+"  " } ?? "  PARTNER  "
       partner.textColor = .white
       partner.backgroundColor = UIColor(red: 0.03, green: 0.34, blue: 0.28, alpha: 0.9)
       partner.layer.cornerRadius = 5
@@ -96,7 +99,7 @@ struct DoublesCourtCamera {
     }
   }
 
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeCoordinator() -> Coordinator { Coordinator(models: models, partnerName: partnerName) }
   func makeUIView(context: Context) -> CourtReplayView {
     let team = context.coordinator
     let view = CourtReplayView(surface: .hard, venue: .harbor, models: [team.roster[0],team.roster[3]])

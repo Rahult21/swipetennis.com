@@ -100,6 +100,20 @@ export default {
             method: payload === undefined ? 'GET' : 'POST', headers,
             body: payload === undefined ? undefined : JSON.stringify(payload)}));
         };
+        const doubles = path.match(/^\/clubs\/([^/]+)\/(doubles(?:\/[a-f0-9-]{36}(?:\/(?:enter|confirm|withdraw|remove|start|(?:court|concede)\/(?:semi-[12]|final)))?)?)$/i);
+        if (doubles) {
+          const [,clubID,route] = doubles;
+          const isMember = id => env.DB.prepare('SELECT 1 FROM club_members WHERE club_id=? AND user_id=?').bind(clubID,id).first();
+          if (!await isMember(account.id)) throw fail(403,'Club membership required.');
+          if (!['GET','POST'].includes(request.method)) throw fail(405,'Method not allowed.');
+          const payload = request.method === 'POST' ? await body(request) : undefined;
+          if (payload && (route === 'doubles' || route.endsWith('/enter'))) {
+            if (typeof payload.partner !== 'string' || !await isMember(payload.partner)) throw fail(400,'Choose a current club member.');
+          }
+          if (payload) payload.clubID = clubID;
+          if (payload) payload.avatar = typeof payload.avatar === 'string' ? payload.avatar.slice(0,24) : null;
+          return roomRequest('club-doubles:'+clubID,'/'+route,payload);
+        }
         if (path === '/clubs' || path.startsWith('/clubs/')) {
           return json(await clubRoute(env.DB, account, url, request.method, () => body(request), roomRequest));
         }

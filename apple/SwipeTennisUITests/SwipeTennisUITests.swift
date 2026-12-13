@@ -1,6 +1,51 @@
 import XCTest
 
 final class SwipeTennisUITests: XCTestCase {
+  func testClubDoublesEntryAndLiveCourt() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["DOUBLES_USER"], let token = env["DOUBLES_TOKEN"] else {
+      throw XCTSkip("Requires the local four-member doubles fixture.")
+    }
+    let app = XCUIApplication()
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
+                             "SWIPETENNIS_LOCAL_TEST_USER":user,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    XCUIDevice.shared.orientation = .portrait
+    launchReady(app)
+    app.buttons["yourClubs"].tap()
+    let club = app.staticTexts["Doubles Test Club"].firstMatch
+    XCTAssertTrue(club.waitForExistence(timeout:12))
+    club.tap()
+    let doubles = app.buttons["Doubles tournaments"].firstMatch
+    for _ in 0..<5 where !doubles.isHittable { app.swipeUp() }
+    doubles.tap()
+    app.buttons["Create doubles tournament"].tap()
+    app.textFields["Tournament name"].tap()
+    app.textFields["Tournament name"].typeText("Club pairs")
+    app.buttons.containing(NSPredicate(format:"label BEGINSWITH %@", "Partner")).firstMatch.tap()
+    app.buttons["Bea"].firstMatch.tap()
+    app.buttons["Create and invite partner"].tap()
+    let start = app.buttons["Start doubles draw"]
+    XCTAssertTrue(start.waitForExistence(timeout:12))
+    XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"enabled == true"),object:start)],timeout:15),.completed)
+    start.tap()
+    let play = app.buttons["Play doubles"]
+    XCTAssertTrue(play.waitForExistence(timeout:8))
+    play.tap()
+    let score = app.staticTexts.containing(NSPredicate(format:"label BEGINSWITH %@", "Your team ")).firstMatch
+    XCTAssertTrue(score.waitForExistence(timeout:24))
+    app.buttons["Net"].tap()
+    app.buttons["Baseline"].tap()
+    let swing = app.coordinate(withNormalizedOffset:CGVector(dx:0.50,dy:0.62))
+    swing.press(forDuration:0.07,thenDragTo:swing.withOffset(CGVector(dx:12,dy:-105)))
+    let scored = app.staticTexts.matching(NSPredicate(format:"label MATCHES %@", "Your team ([1-9][0-9]* – [0-9]+|0 – [1-9][0-9]*)")).firstMatch
+    XCTAssertTrue(scored.waitForExistence(timeout:15))
+    app.buttons["Back"].tap()
+    app.buttons["Concede match"].tap()
+    app.buttons["Concede"].tap()
+    let champions = app.descendants(matching:.any).matching(NSPredicate(format:"label BEGINSWITH %@", "Champions ·")).firstMatch
+    XCTAssertTrue(champions.waitForExistence(timeout:12))
+  }
+
   func testDoublesNetAndBaselineViews() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()

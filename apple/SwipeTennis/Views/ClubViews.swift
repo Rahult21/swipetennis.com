@@ -308,6 +308,9 @@ private struct ClubView: View {
     }
     Section(today.isEmpty ? "Current tournaments" : "Club tournaments") {
       ForEach(current.filter { draw in !today.contains { $0.id == draw.id } }) { draw in drawButton(draw) }
+      CourtMenuLink { ClubDoublesView(clubID: id, members: detail.members) } label: {
+        Label("Doubles tournaments", systemImage: "person.2.fill")
+      }
       Button("Create tournament", systemImage: "trophy") { tournamentError = nil; tournament = true }
     }
     ClubNameRow(club: detail.club)

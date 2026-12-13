@@ -1,3 +1,4 @@
+import {ClubDoubles} from './club-doubles.mjs';
 import {eliminationTournament, tournamentIdleTime, completedScore, cupError, cheerText, matchSocket, createCup, joinCup, startCup, advanceCup, recordResult, forfeitMatch, publicCup} from './cup-rules.mjs';
 import {writeClubMatches} from './clubs.mjs';
 import {eligibleSTMatch, settleSTMatch, ratingFor} from './st-ratings.mjs';
@@ -15,6 +16,7 @@ const reconnectWindow = 60000;
 // Ratings are settled by the service; the court simulation remains peer-authoritative.
 export class CupRoom {
   constructor(ctx, env) {
+    this.doubles = new ClubDoubles(ctx,env.DB);
     this.ctx = ctx; this.env = env; this.cup = null;
     ctx.blockConcurrencyWhile(async () => { this.cup = await ctx.storage.get('cup') ?? null; });
   }
@@ -193,6 +195,7 @@ export class CupRoom {
         if (!user?.id) throw cupError(401, 'Sign in to play a cup.');
         const path = new URL(request.url).pathname;
         const data = request.method === 'POST' ? await request.json() : {};
+        if (path === '/doubles' || path.startsWith('/doubles/')) return await this.doubles.fetch(path,user.id,data,request);
         if (path === '/create') {
           if (this.cup?.hostID === user.id && this.cup.clubID === data.clubID) {
             await this.settleRatings();
@@ -321,6 +324,7 @@ export class CupRoom {
     });
   }
   async webSocketMessage(ws, raw) {
+    if (ws.deserializeAttachment()?.doubles) return this.ctx.blockConcurrencyWhile(() => this.doubles.message(ws,raw));
     return this.ctx.blockConcurrencyWhile(async () => {
       try {
         const meta = ws.deserializeAttachment(), now = Date.now();
@@ -426,6 +430,7 @@ export class CupRoom {
     });
   }
   async webSocketClose(ws) {
+    if (ws.deserializeAttachment()?.doubles) { this.doubles.close(ws); return; }
     return this.ctx.blockConcurrencyWhile(async () => {
       const meta = ws.deserializeAttachment();
       const game = this.cup?.matches.find(m => m.id === meta?.matchID);

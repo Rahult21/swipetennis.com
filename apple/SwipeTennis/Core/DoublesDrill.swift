@@ -52,7 +52,9 @@ struct DoublesDrill {
     Vec(x: origin.x + (landing.x - origin.x) * progress,
         y: origin.y + (landing.y - origin.y) * progress)
   }
+  private var liveHeight: Double?
   var height: Double {
+    if let liveHeight { return liveHeight }
     let t = progress
     if t <= 1 { return initialHeight * (1-t) + (lob ? 22 : 5.4) * t * (1-t) }
     let bounce = (elapsed-duration) / 0.52
@@ -140,5 +142,41 @@ struct DoublesDrill {
       return
     }
     if elapsed >= duration + 0.52 { winner = incoming ? 1 : 0 }
+  }
+}
+
+/// One server frame, in team A's court coordinates. Every device draws its own player first.
+struct ClubDoublesFrame: Decodable {
+  let players, targets: [Vec]
+  let hitter, server, contacts: Int
+  let time, elapsed, duration, initialHeight, height: Double
+  let origin, landing: Vec
+  let lob, waiting: Bool
+
+  static func order(for seat: Int) -> [Int] {
+    [seat, seat ^ 1, seat < 2 ? 2 : 0, seat < 2 ? 3 : 1]
+  }
+}
+
+extension DoublesDrill {
+  init?(frame f: ClubDoublesFrame, seat: Int, role: DoublesRole) {
+    guard (0..<4).contains(seat), (0..<4).contains(f.hitter), f.players.count == 4,
+          f.targets.count == 4, f.duration > 0 else { return nil }
+    let order = ClubDoublesFrame.order(for: seat)
+    func local(_ p: Vec) -> Vec { seat < 2 ? p : Vec(x: -p.x, y: Self.length-p.y) }
+    self.init(role: role, feed: .drive)
+    players = order.map { local(f.players[$0]) }
+    humanTarget = local(f.targets[seat])
+    partnerTarget = local(f.targets[seat ^ 1])
+    hitter = order.firstIndex(of: f.hitter)!
+    origin = local(f.origin)
+    landing = local(f.landing)
+    elapsed = f.elapsed
+    time = f.time
+    contacts = f.contacts
+    duration = f.duration
+    initialHeight = f.initialHeight
+    liveHeight = f.height
+    lob = f.lob
   }
 }
