@@ -554,6 +554,31 @@ import UIKit
 
   static let accessorySurfaces: Set<String> = ["SatinBow","Headband","Visor","TennisJewelry","VarsityCrew","VarsityKnee"]
 
+  private static func groomColor(_ model: AthleteModel) -> (Int,Int,Int) {
+    let rgb: (Int,Int,Int)
+    switch model {
+    case .woman: rgb = (91,54,37)
+    case .mara: rgb = (35,24,23)
+    case .zuri: rgb = (60,36,25)
+    case .iconPlayer, .sara: rgb = (36,31,33)
+    case .bea: rgb = (116,68,42)
+    case .etta, .nico, .tomas: rgb = (51,40,35)
+    case .lina: rgb = (50,31,23)
+    case .ilan: rgb = (69,48,34)
+    case .remy: rgb = (29,27,30)
+    case .midnightBlue, .raul: rgb = (91,57,36)
+    case .sylvie: rgb = (182,147,92)
+    case .emil: rgb = (129,99,69)
+    case .tessa: rgb = (144,106,75)
+    case .luca: rgb = (66,54,48)
+    case .faye: rgb = (151,60,31)
+    case .finn: rgb = (206,154,80)
+    case .man, .anton: rgb = (62,50,43)
+    case .ellis: rgb = (32,25,23)
+    }
+    return rgb
+  }
+
   static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
     let body = kit.model.isWoman ? "Woman" : "Man"
     var mat = PhysicallyBasedMaterial()
@@ -571,7 +596,15 @@ import UIKit
       mat.specular = .init(floatLiteral:0.20)
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
     case "Brows","Lashes":
-      image = name == "Brows" ? body+"Brows.png" : "CourtLashes.png"
+      image = name == "Brows" ? body+"Brows.png" : (kit.model.isWoman ? "WomenLashes.png" : "CourtLashes.png")
+      if name == "Brows" && kit.model.isWoman {
+        let rgb = groomColor(kit.model)
+        // Retain the individual hairs in the atlas and lift their highlights
+        // in proportion to the athlete's hair colour.
+        image = "WomenBrowFibres.png"
+        color = UIColor(red:CGFloat(rgb.0)*0.82/255,green:CGFloat(rgb.1)*0.76/255,
+                        blue:CGFloat(rgb.2)*0.72/255,alpha:1)
+      }
       mat.faceCulling = .none
       let lashOpacity: Float = kit.model.isWoman ? 0.85 : 0.72
       mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
@@ -588,27 +621,7 @@ import UIKit
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.opacityThreshold = 0.28
     case "GroomBase","PonyCore","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe","Braids":
-      let rgb: (Int,Int,Int)
-      switch kit.model {
-      case .woman: rgb = (91,54,37)
-      case .mara: rgb = (35,24,23)
-      case .zuri: rgb = (60,36,25)
-      case .iconPlayer, .sara: rgb = (36,31,33)
-      case .bea: rgb = (116,68,42)
-      case .etta, .nico, .tomas: rgb = (51,40,35)
-      case .lina: rgb = (50,31,23)
-      case .ilan: rgb = (69,48,34)
-      case .remy: rgb = (29,27,30)
-      case .midnightBlue, .raul: rgb = (91,57,36)
-      case .sylvie: rgb = (182,147,92)
-      case .emil: rgb = (129,99,69)
-      case .tessa: rgb = (144,106,75)
-      case .luca: rgb = (66,54,48)
-      case .faye: rgb = (151,60,31)
-      case .finn: rgb = (206,154,80)
-      case .man, .anton: rgb = (62,50,43)
-      case .ellis: rgb = (32,25,23)
-      }
+      let rgb = groomColor(kit.model)
       let strands = name == "GroomStrands" || name == "LooseFringe"
       hidden = name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas)
       if kit.model == .ellis && ["LooseLayers","LockBody","SweepFibres"].contains(name) {
@@ -622,7 +635,7 @@ import UIKit
       mat.faceCulling = .none
       if name == "LockBody" { image = "GroomUndercoat.png" }
       if name == "GroomStrands" || name == "GroomBase" {
-        image = strands ? "GroomFibres.png" : "GroomUndercoat.png"
+        image = strands ? "GroomFibres.png" : (kit.model.isWoman ? "WomenHairRoots.png" : "GroomUndercoat.png")
         let coverage: Float = name == "GroomBase" && kit.model == .luca ? 0.79 : 1
         mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
         mat.opacityThreshold = strands ? 0.23 : 0.10
@@ -1205,7 +1218,7 @@ import UIKit
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
-    let balancedLobby = plantedPortrait && hairStyle == .sara
+    let balancedLobby = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
@@ -1565,6 +1578,12 @@ import UIKit
         mouth += (pivot-curl.act(pivot))*modelScale
         mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
         cornerFrame = head*curl
+      }
+      if woman && hairStyle != .sara {
+        let quiet = max(0,1-3*jawOpen-p.lipRound-p.portraitSpeech)*max(0,1-1.4*p.focus)
+        let rest = quiet*(1-fistAccent)*(1-cheekSmile)
+        mouth += SIMD3<Float>(sign*0.0014,0.00235,0.00035)*rest*modelScale
+        lift += SIMD3<Float>(sign*0.00032,0.00085,-0.00015)*rest*modelScale
       }
       set(corner,at:headCenter+head.act(mouth),rotation:cornerFrame)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
@@ -2286,7 +2305,7 @@ import UIKit
       set(upper,at:s,rotation:upperRotation)
       set(fore,at:e,rotation:proximal)
       palms[index] = wristPoint-handRotation.act(offset)
-      if !hitting && hairStyle == .sara && plantedPortrait {
+      if !hitting && woman && plantedPortrait {
         cuppedBall = wristPoint + handRotation.act(ballOffset * SIMD3<Float>(right ? -1 : 1,1,1))
       }
       if hitting {

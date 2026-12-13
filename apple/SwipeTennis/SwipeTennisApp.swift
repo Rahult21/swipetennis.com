@@ -132,8 +132,8 @@ import SwiftUI
 
   private static func makeAvatarRally() -> SavedPracticeMatch? {
     guard let name = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_AVATAR_RALLY"],
-          let player = AthleteModel(rawValue:name), !player.isWoman else { return nil }
-    let opponent: AthleteModel = player == .ellis ? .anton : .ellis
+          let player = AthleteModel(rawValue:name) else { return nil }
+    let opponent: AthleteModel = player.isWoman ? (player == .lina ? .tessa : .lina) : (player == .ellis ? .anton : .ellis)
     var game = PracticeEngine(settings:.init(difficulty:.easy,surface:.clay,scoring:.tiebreak,
                                              playerName:player.displayName,opponentName:opponent.displayName))
     game.playerModels = [player,opponent]

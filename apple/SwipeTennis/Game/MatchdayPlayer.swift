@@ -73,7 +73,7 @@ private struct Autograph {
     if let model {
       LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t)
     }
-    if let model, model.usesRefinedCourtModel {
+    if let model, model.isWoman || model == .raul {
       // Eyes arrive on the marker and ball just before the head follows.
       let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
       let watchToss = ramp(4.15,4.57)*(1-ramp(5.08,5.70))
@@ -228,7 +228,7 @@ private enum LobbyPose {
     var shift = (0.028+transfer)*(closeStance ? 0.58 : 1)
     var depthShift: Float = 0
     var torsoShift = 0.70*shift
-    if sara {
+    if closeStance {
       // The autograph clip moves the hips and chest separately. Center
       // each over the space between her shoes, even during the toss.
       shift = -(pose[.leftHip].x+pose[.rightHip].x)*0.5
@@ -253,13 +253,13 @@ private enum LobbyPose {
       pose[.leftShoulder].z -= turn
       pose[.rightShoulder].z += turn
     }
-    let lift: Float = sara ? (move == .interview ? 0.023 : 0.013) : raul ? 0.014 : -0.007
+    let lift: Float = closeStance ? (move == .interview ? 0.023 : 0.013) : raul ? 0.014 : -0.007
     let pelvis = CourtPoint3D(shift,lift,depthShift)
     let chest = CourtPoint3D(torsoShift,lift+0.003*breath,depthShift-0.010)
     for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
-    if sara {
+    if closeStance {
       pose.recoveryBreath = 0.33+0.19*breath
     } else {
       // The relaxed shoulder drops toward the weight-bearing leg.
@@ -271,8 +271,8 @@ private enum LobbyPose {
     if speaking { interviewGesture(&pose,sara:sara,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
-    let width: Float = closeStance ? (sara ? 0.115 : 0.081)*Float(model.heightCM)/173 : 0.146
-    let stagger: Float = sara ? 0 : closeStance ? -0.010 : (raul ? 0.025 : -0.039)
+    let width: Float = closeStance ? 0.115*Float(model.heightCM)/173 : 0.146
+    let stagger: Float = closeStance ? 0 : (raul ? 0.025 : -0.039)
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*width
@@ -282,14 +282,14 @@ private enum LobbyPose {
       if closeStance { guide.x = pose[shoe].x-0.012*sign*Float(model.heightCM)/169 }
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
-    if sara {
+    if closeStance {
       pose.soleHeading = [0.08,-0.08]
     } else if raul {
       // Facing −Z, positive yaw opens the left shoe and negative opens
       // the right. Keep the soles planted as his weight shifts over them.
       pose.soleHeading = [0.13,-0.13]
     } else {
-      pose.shoeYaw = closeStance ? [-0.09,0.09] : [-0.085,0.13]
+      pose.shoeYaw = [-0.085,0.13]
     }
   }
 
@@ -423,21 +423,22 @@ private struct RacketTapSequence {
   }
 }
 
-@MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false, saraDaylight: Bool = false) {
+@MainActor func lightPortrait(_ anchor: AnchorEntity, refinedDaylight: Bool = false, womenDaylight: Bool = false,
+                              shadowFill: Float = 0) {
   let sun = DirectionalLight()
-  sun.light.intensity = saraDaylight ? 2820 : (refinedDaylight ? 2300 : 2080)
-  sun.light.color = saraDaylight ? .init(red:1,green:0.985,blue:0.96,alpha:1)
+  sun.light.intensity = womenDaylight ? 2820 : (refinedDaylight ? 2300 : 2080)
+  sun.light.color = womenDaylight ? .init(red:1,green:0.985,blue:0.96,alpha:1)
     : (refinedDaylight ? .init(red:1,green:0.95,blue:0.89,alpha:1) : .white)
-  let keyPosition: CourtPoint3D = saraDaylight ? [-4.1,3.7,-3.1] : (refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4])
+  let keyPosition: CourtPoint3D = womenDaylight ? [-4.1,3.7,-3.1] : (refinedDaylight ? [-3.4,5.2,-3.8] : [3,5,-4])
   sun.look(at:[0,1,0],from:keyPosition,relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
-  fill.light.intensity = saraDaylight ? 370 : (refinedDaylight ? 610 : 770)
+  fill.light.intensity = womenDaylight ? 370+shadowFill : (refinedDaylight ? 610 : 770)
   if refinedDaylight { fill.light.color = .init(red:0.84,green:0.92,blue:1,alpha:1) }
   fill.look(at:[0,1,0],from:refinedDaylight ? [3,2.5,-2] : [-3,2,-2],relativeTo:nil)
   anchor.addChild(fill)
   let rim = DirectionalLight()
-  rim.light.intensity = saraDaylight ? 910 : (refinedDaylight ? 520 : 610)
+  rim.light.intensity = womenDaylight ? 910 : (refinedDaylight ? 520 : 610)
   rim.light.color = UIColor(red:0.86, green:0.92, blue:1, alpha:1)
   rim.look(at:[0,1.3,0],from:[-2,4,3],relativeTo:nil)
   anchor.addChild(rim)
@@ -489,7 +490,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       let portrait = LobbyPose.portraitSmile(model)
       let warmth = portrait?.peak ?? SIMD2<Float>(0.78,0.71)
       if let portrait {
-        pose.smile = portrait.rest + (portrait.peak-portrait.rest)*LobbyPose.smileBeat(move,time:time)
+        let amplitude = LobbyPose.smileBeat(move,time:time)
+        let rest = portrait.rest * (move == .racketTaps ? 0.48 : 0.68)
+        pose.smile = rest + (portrait.peak-rest)*amplitude
       }
       #if targetEnvironment(simulator)
       if let reviewFace, reviewTime != nil {
@@ -587,7 +590,16 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.addChild(band)
       }
       anchor.addChild(microphone)
-      lightPortrait(anchor,refinedDaylight:refined,saraDaylight:model == .sara)
+      // Keep the far cheek and the eyes legible in the darkest wardrobes.
+      let shadowFill: Float
+      switch kit.skinTone {
+      case .espresso: shadowFill = 260
+      case .umber, .chestnut: shadowFill = 150
+      case .copper: shadowFill = 75
+      default: shadowFill = 0
+      }
+      lightPortrait(anchor,refinedDaylight:refined || model.isWoman,womenDaylight:model.isWoman,
+                    shadowFill:model == .sara ? 0 : shadowFill)
       camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
@@ -629,6 +641,14 @@ struct MatchdayPlayer: UIViewRepresentable {
     override func layoutSubviews() {
       super.layoutSubviews()
       guard !bounds.isEmpty else { return }
+      #if targetEnvironment(simulator)
+      if ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_ROSTER_PORTRAIT"] == "1" {
+        let face = player.eyeCenter ?? CourtPoint3D(0,Float(model.heightCM)*0.0093,0)
+        let target = face + CourtPoint3D(0,-0.025,0)
+        camera.look(at:target,from:target+[0.025,0.025,-0.86],relativeTo:nil)
+        return
+      }
+      #endif
       let leftTap = move == .racketTaps && model.isWoman && model.leftHanded
       let target = CourtPoint3D(leftTap ? -0.095 : 0,0.92,0)
       let aspect = Float(bounds.width/bounds.height)
@@ -684,11 +704,8 @@ struct MatchdayPlayer: UIViewRepresentable {
         }
         if model.isWoman {
           let look = sequence.gaze
-          sequence.eyeTarget = [look.x+0.10,look.y-0.17]
-          if model == .sara {
-            sequence.eyeTarget = [look.x+0.16,look.y-0.24]
-            sequence.smile = [0.24,0.20] + SIMD2<Float>(0.14,0.11)*max(0,cos(t*2 * .pi/5.6))
-          }
+          sequence.eyeTarget = [look.x+0.16,look.y-0.24]
+          sequence.smile = [0.24,0.20] + SIMD2<Float>(0.14,0.11)*max(0,cos(t*2 * .pi/5.6))
           sequence.blink = LobbyPose.blink(t,at:5.12)
         } else if model == .raul {
           // Track the outside bounce, then glance back to the catching
@@ -703,7 +720,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         let pose = draw(sequence, time: time, clip:t, moving: moving)
         let palm = player.palm(right:model.leftHanded,pose:pose)
         ball.isEnabled = true
-        ball.position = taps.ball(contacts:tapContacts,held:(model == .sara ? player.cuppedBall : nil) ?? (palm+[0,0.04,-0.021]))
+        ball.position = taps.ball(contacts:tapContacts,held:(model.isWoman ? player.cuppedBall : nil) ?? (palm+[0,0.04,-0.021]))
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
       } else {
         ball.isEnabled = false
@@ -781,9 +798,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       if model == .sara && !moving { pose.sampleTime = nil }
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
-      let cup: Float = model == .sara && move == .racketTaps
+      let cup: Float = model.isWoman && move == .racketTaps
         ? 1-LobbyPose.ease(clip,0.20,0.37)+LobbyPose.ease(clip,4.92,5.05) : 0
-      let up: Float = model == .sara && move == .racketTaps
+      let up: Float = model.isWoman && move == .racketTaps
         ? 1-LobbyPose.ease(clip,0.24,0.50)+LobbyPose.ease(clip,4.48,4.80) : 0
       player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup,palmUp:up)
       return pose
@@ -798,11 +815,11 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)
-      let cup: Float = model == .sara ? 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release) : 0
+      let cup: Float = model.isWoman ? 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release) : 0
       player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
-      let held = (model == .sara ? player.cuppedBall.map { $0 + CourtPoint3D(0,0.005*cup,0) } : nil) ?? (holding + CourtPoint3D(0,0.026,-0.019))
+      let held = (model.isWoman ? player.cuppedBall.map { $0 + CourtPoint3D(0,0.005*cup,0) } : nil) ?? (holding + CourtPoint3D(0,0.026,-0.019))
       if beat.t < Autograph.release {
         releasePosition = nil
         ball.position = held

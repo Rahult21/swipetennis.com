@@ -165,7 +165,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testCallCoinAndChooseToServeOnTheMatchCourt() {
     let app = XCUIApplication()
-    app.launchArguments = ["-sound","NO"]
+    app.launchArguments = ["-sound","NO","-athleteModel","Bea"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     startConfiguredMatch(app)
@@ -1508,10 +1508,18 @@ final class SwipeTennisUITests: XCTestCase {
   }
 
   func testMensAvatarLiveAndReplay() {
+    checkAvatarLiveAndReplay(player:"Finn",opponent:"Ellis")
+  }
+
+  func testWomensAvatarLiveAndReplay() {
+    checkAvatarLiveAndReplay(player:"Tessa",opponent:"Lina")
+  }
+
+  private func checkAvatarLiveAndReplay(player: String, opponent: String) {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = ["-sound","NO","-showPointResults","YES"]
-    app.launchEnvironment["SWIPETENNIS_TEST_AVATAR_RALLY"] = "Finn"
+    app.launchEnvironment["SWIPETENNIS_TEST_AVATAR_RALLY"] = player
     launchReady(app)
 
     func capture(_ name: String) {
@@ -1524,7 +1532,7 @@ final class SwipeTennisUITests: XCTestCase {
     start.tap()
     let court = app.descendants(matching:.any)["livePracticeCourt"].firstMatch
     XCTAssertTrue(court.waitForExistence(timeout:15))
-    capture("Finn and Ellis in live play")
+    capture("\(player) and \(opponent) in live play")
     playUntilHighlight(app, timeout:35)
     let skip = app.buttons["Skip"]
     if skip.isHittable { skip.tap() }
@@ -1535,12 +1543,12 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(freeze.waitForExistence(timeout:15))
     freeze.tap()
     XCTAssertTrue(app.buttons["Play replay"].exists)
-    capture("Men's swing at replay contact")
+    capture("\(player) at replay contact")
     let loop = app.buttons["loopContact"]
     loop.tap()
     XCTAssertTrue(loop.isSelected)
     XCTAssertTrue(app.buttons["Pause replay"].exists)
-    capture("Men's swing during contact loop")
+    capture("\(player) during contact loop")
   }
 
   func testMensShortsThroughRunAndPlant() {
