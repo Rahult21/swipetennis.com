@@ -121,6 +121,9 @@ extension AthleteModel {
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
            anchorRaulSleeve(&part,chest:chest) { changed = true }
         if athlete == .raul, refineRaulHair(&part) { changed = true }
+        if athlete == .sara, material.contains("DetailBrows_9") {
+          groomBrows(&part)
+        }
         if athlete == .sara, material == "Hair" || material == "SaraHair",
            groomSaraHair(&part) { changed = true }
         if athlete == .sara, material.contains("LidMargin_5") || material.contains("LidMargin_6") || material.contains("LipSeam") || material.hasSuffix("Lips"),
@@ -560,9 +563,51 @@ extension AthleteModel {
     return p+[-0.087*p.x*temple,0.008*fringe-0.009*temple,0.009*front*(1-0.65*part)]
   }
 
-  // The original groom overlays five-column wire tubes on nine-column
-  // locks. Identify them by their atlas pitch, independent of the order
-  // RealityKit imports the vertices. Leave scalp and undercoat intact.
+  @available(iOS 18, *)
+  private static func groomBrows(_ part: inout MeshResource.Part) {
+    guard let skin = part.jointInfluences else { return }
+    let original = Array(part.positions), bindings = Array(skin.influences)
+    guard !original.isEmpty, bindings.count.isMultiple(of:original.count) else { return }
+    let stride = bindings.count/original.count
+    var points = [CourtPoint3D](), normals = [CourtPoint3D](), indices = [UInt32]()
+    var weights = Array(bindings.prefix(0))
+    // Retain the fitted arch and its expression weights. Each tapered ribbon
+    // rises at the inner brow, then sweeps outward into the thinner tail.
+    for sign: Float in [-1,1] {
+      let side = original.indices.filter { original[$0].x*sign > 0 }
+      guard let first = side.map({ abs(original[$0].x) }).min(),
+            let last = side.map({ abs(original[$0].x) }).max() else { return }
+      for n in 0..<150 {
+        let u = (Float(n)+0.5)/150
+        let x = sign*(first+u*(last-first))
+        guard let j = side.min(by:{abs(original[$0].x-x)<abs(original[$1].x-x)}) else { continue }
+        let width = 0.0048*(1-0.72*u)
+        let noise = sin(Float(n)*47.37+sign)
+        let nearby = side.filter { abs(original[$0].x-x) < 0.0012 }
+        let center = nearby.isEmpty ? original[j] : nearby.reduce(CourtPoint3D.zero) { $0+original[$1] }/Float(nearby.count)
+        let root = center+CourtPoint3D(0,width*(0.34*noise-0.47),-0.0013)
+        let run = sign*(0.0021+0.0033*u+0.00055*noise)
+        let rise = width*(0.75+0.28*sin(Float(n)*3.7))
+        let tip = root+CourtPoint3D(run,rise,abs(run)*(0.2+0.65*u))
+        let mid = (root+tip)*0.5+CourtPoint3D(0,0.0005,-0.00035)
+        let edge = simd_normalize(CourtPoint3D(-rise,run,0))*(0.00038+0.00008*noise)
+        let base = UInt32(points.count)
+        points += [root-edge,root+edge,mid-edge,mid+edge,tip]
+        indices += [base,base+1,base+2,base+1,base+3,base+2,base+2,base+3,base+4]
+        for _ in 0..<5 {
+          normals.append(simd_normalize(CourtPoint3D(sign*u*0.7,0.15,-1)))
+          weights.append(contentsOf:bindings[j*stride..<(j+1)*stride])
+        }
+      }
+    }
+    part.positions = .init(points)
+    part.normals = .init(normals)
+    part.textureCoordinates = .init(Array(repeating:SIMD2<Float>.zero,count:points.count))
+    part.tangents = nil
+    part.triangleIndices = .init(indices)
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+  }
+
   private static func groomSaraHair(_ part: inout MeshResource.Part) -> Bool {
     guard let triangles = part.triangleIndices, triangles.count.isMultiple(of:3),
           let texture = part.textureCoordinates, texture.count == part.positions.count,
@@ -629,6 +674,17 @@ extension AthleteModel {
         let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))
         normals[i] = simd_normalize(outward*0.79+normals[i]*0.21)
       }
+    }
+    // All layers share a bind-space hairline, including the scalp undercoat.
+    // The second UV measures distance up from it so animated strands stay registered.
+    if #available(iOS 27, *) {
+      part.textureCoordinates1 = .init(points.map { p in
+        let a = atan2(p.x,-(p.z+0.035))
+        let temple = smoothRamp(abs(a),0.32,1.49)
+        let edge: Float = 1.738 - 0.064*temple + 0.003*sin(a*4.6) - 0.003*cos(a*2.8)
+        let sideburn = smoothRamp(abs(a),0.78,1.34)
+        return SIMD2<Float>(a,(p.y-edge+0.032*sideburn)/0.016 + 3*smoothRamp(abs(a),1.3,1.65))
+      })
     }
     part.triangleIndices = .init(kept)
     part.positions = .init(points)

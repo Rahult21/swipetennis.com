@@ -713,7 +713,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         let pose = draw(sequence, time: time, clip:t, moving: moving)
         let palm = player.palm(right:model.leftHanded,pose:pose)
         ball.isEnabled = true
-        ball.position = taps.ball(contacts:tapContacts,held:palm+[0,0.04,-0.021])
+        ball.position = taps.ball(contacts:tapContacts,held:(model == .sara ? player.cuppedBall : nil) ?? (palm+[0,0.04,-0.021]))
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
       } else {
         ball.isEnabled = false
@@ -791,7 +791,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       if model == .sara && !moving { pose.sampleTime = nil }
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
-      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime)
+      let cup: Float = model == .sara && move == .racketTaps
+        ? 1-LobbyPose.ease(clip,0.20,0.37)+LobbyPose.ease(clip,4.80,4.98) : 0
+      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup)
       return pose
     }
 
@@ -804,10 +806,11 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)
-      player.draw(pose,plantedPortrait:true)
+      let cup: Float = model == .sara ? 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release) : 0
+      player.draw(pose,plantedPortrait:true,ballHold:cup)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
-      let held = holding + CourtPoint3D(0,0.026,-0.019)
+      let held = (model == .sara ? player.cuppedBall : nil) ?? (holding + CourtPoint3D(0,0.026,-0.019))
       if beat.t < Autograph.release {
         releasePosition = nil
         ball.position = held

@@ -44,6 +44,7 @@ import UIKit
     footShadows.forEach { root.addChild($0) }
   }
 
+  var cuppedBall: CourtPoint3D? { athlete?.cuppedBall }
   var eyeCenter: CourtPoint3D? { athlete?.eyeCenter }
   func palm(right: Bool, pose: AthletePose) -> CourtPoint3D {
     athlete?.palms[right ? 1 : 0] ?? pose[right ? .grip : .leftHand]
@@ -61,10 +62,10 @@ import UIKit
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil) {
+            interviewTime: Float? = nil, ballHold: Float = 0) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
-                  plantedPortrait:plantedPortrait,interviewTime:interviewTime)
+                  plantedPortrait:plantedPortrait,interviewTime:interviewTime,ballHold:ballHold)
     showingHandshake = handshake
     fallback?.draw(pose,handshake:handshake)
     racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]

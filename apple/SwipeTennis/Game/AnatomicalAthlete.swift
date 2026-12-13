@@ -39,7 +39,7 @@ import UIKit
     let index, side, digit, segment: Int
     let axis: SIMD3<Float>
     let bend: Float
-    let grip, fist: simd_quatf
+    let grip, fist, cup: simd_quatf
   }
   private var serviceArms = [ServiceArm(),ServiceArm()]
   private typealias GripFrame = (time: Double, rotation: simd_quatf, palm: SIMD3<Float>)
@@ -47,6 +47,8 @@ import UIKit
   private var elbowBends = [LimbBend(),LimbBend()]
   private var kneeBends = [LimbBend(),LimbBend()]
   private let fingers: [Finger]
+  private let ballOffset: SIMD3<Float>
+  private(set) var cuppedBall = SIMD3<Float>.zero
   private let leftPalmNormal: SIMD3<Float>
   private let arms, legs: [LimbGeometry]
   private let shoulderMid, hipMid: SIMD3<Float>
@@ -94,6 +96,9 @@ import UIKit
   private static let saraHairShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraHair",in:$0) }
+  private static let lipShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle:.main) }
+    .map { CustomMaterial.SurfaceShader(named:"saraLips",in:$0) }
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
@@ -228,6 +233,29 @@ import UIKit
         at += direction*length
       }
     }
+    // Place the sphere against the metacarpal pads. Walk each digit around
+    // its own great circle, retaining the fitted lengths of all three bones.
+    ballOffset = knuckles.reduce(.zero,+)*0.25 - along*0.011 + inward*0.037
+    var cupRotations: [Int:simd_quatf] = [:]
+    for digit in 1...5 {
+      var at = digitOffset(digit,1)-ballOffset
+      var parent = simd_quatf(real:1,imag:.zero)
+      let reach = digit == 1 ? across*0.70+along*0.85 : along
+      let axis = simd_normalize(simd_cross(at,reach))
+      for segment in 1...3 {
+        let bone = digitOffset(digit,min(segment+1,3))
+        let length = simd_length(bone)
+        let distance = max(0.001,simd_length(at))
+        let radius: Float = 0.038
+        let cosine = (distance*distance+radius*radius-length*length)/(2*distance*radius)
+        let next = simd_quatf(angle:acos(max(-1,min(1,cosine))),axis:axis).act(at)*(radius/distance)
+        let direction = simd_normalize(next-at)
+        let rotation = simd_quatf(from:simd_normalize(bone),to:direction)
+        cupRotations[digit*10+segment] = parent.inverse*rotation
+        at += length*direction
+        parent = rotation
+      }
+    }
     var fingerRig: [Finger] = []
     for (i,path) in copy.jointNames.enumerated() {
       guard let label = path.split(separator:"/").last, label.hasPrefix("digit") else { continue }
@@ -245,7 +273,7 @@ import UIKit
       }
       let grip = reflected(grips[finger*10+segment]!)
       fingerRig.append(Finger(index:i,side:right ? 1 : 0,digit:finger,segment:segment,axis:simd_normalize(line),
-                              bend:bend*(right ? 1 : -1),grip:grip,fist:reflected(leftFist)))
+                              bend:bend*(right ? 1 : -1),grip:grip,fist:reflected(leftFist),cup:reflected(cupRotations[finger*10+segment]!)))
     }
     fingers = fingerRig
     shoulderMid = (rest[keys[.upperArmL]!] + rest[keys[.upperArmR]!]) * 0.5
@@ -345,10 +373,13 @@ import UIKit
             pbr.roughness = .init(floatLiteral:0.81)
             pbr.specular = .init(floatLiteral:0.09)
           case "Lips", "SaraLips":
-            pbr.roughness = .init(floatLiteral:0.54)
+            if let shader = Self.lipShader, pbr.baseColor.texture != nil,
+               let lip = try? CustomMaterial(from:pbr,surfaceShader:shader) { return lip }
+            pbr.roughness = .init(floatLiteral:0.73)
             pbr.specular = .init(floatLiteral:0.23)
           case "DetailBrows_9", "SaraDetailBrows_9":
-            pbr.baseColor.tint = UIColor(red:0.285,green:0.177,blue:0.135,alpha:1)
+            pbr.faceCulling = .none
+            pbr.baseColor.tint = UIColor(red:0.32,green:0.21,blue:0.16,alpha:1)
             pbr.roughness = .init(floatLiteral:0.86)
             pbr.specular = .init(floatLiteral:0.06)
           case "DetailLidMargin_5", "SaraDetailLidMargin_5":
@@ -362,7 +393,14 @@ import UIKit
             lowerRim = (i,pbr)
           case "Hair", "SaraHair":
             if let shader = Self.saraHairShader, pbr.baseColor.texture != nil,
-               let hair = try? CustomMaterial(from:pbr,surfaceShader:shader) { return hair }
+               var hair = try? CustomMaterial(from:pbr,surfaceShader:shader) {
+              if #available(iOS 27, *) {
+                hair.blending = .transparent(opacity:.init(floatLiteral:1))
+                hair.opacityThreshold = 0.30
+                hair.custom.value.w = 1
+              }
+              return hair
+            }
             pbr.roughness = .init(floatLiteral:0.73)
             pbr.specular = .init(floatLiteral:0.16)
           case "Fabric", "SaraFabric", "Piping", "SaraPiping":
@@ -1121,7 +1159,7 @@ import UIKit
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil) {
+            interviewTime: Float? = nil, ballHold: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
@@ -2142,7 +2180,8 @@ import UIKit
         return (upperRotation,proximal,handRotation)
       }
       let weight = handshake ? 0 : p.serviceArmWeight
-      let upperRotation, proximal, handRotation: simd_quatf
+      let upperRotation, proximal: simd_quatf
+      var handRotation: simd_quatf
       var elbowHalf: simd_quatf?
       if weight > 0 {
         let handle = hitting ? simd_normalize(p[.strings]-p[p.racketHand]) : nil
@@ -2179,11 +2218,22 @@ import UIKit
       } else {
         (upperRotation,proximal,handRotation) = strokeArm()
       }
+      if ballHold > 0 && !hitting {
+        // Turn the open side of the hand toward the ball and the camera.
+        let axis = simd_normalize(proximal.act(anchor(hand)-anchor(fore)))
+        let pad = handRotation.act(leftPalmNormal * SIMD3<Float>(right ? -1 : 1,1,1))
+        let face = CourtPoint3D(0,0.60,-0.80)
+        let twist = atan2(simd_dot(axis,simd_cross(pad,face)),simd_dot(pad,face)-simd_dot(axis,pad)*simd_dot(axis,face))
+        handRotation = simd_quatf(angle:max(-1.10,min(1.10,twist))*ballHold,axis:axis)*handRotation
+      }
       let e = s+upperRotation.act(anchor(fore)-anchor(upper))
       let wristPoint = e+proximal.act(anchor(hand)-anchor(fore))
       set(upper,at:s,rotation:upperRotation)
       set(fore,at:e,rotation:proximal)
       palms[index] = wristPoint-handRotation.act(offset)
+      if !hitting && hairStyle == .sara && plantedPortrait {
+        cuppedBall = wristPoint + handRotation.act(ballOffset * SIMD3<Float>(right ? -1 : 1,1,1))
+      }
       if hitting {
         gripCorrection = palms[index]-palm
         if fittedRacketArm { gripCorrection += palm-targetPalm }
@@ -2348,6 +2398,7 @@ import UIKit
          finger.side == 0, hittingIndex == 1, holding == 0, fist == 0 {
         relaxed = interviewFinger(finger,relaxed:relaxed,time:interviewTime)
       }
+      if ballHold > 0 && finger.side != hittingIndex { relaxed = simd_slerp(relaxed,finger.cup,ballHold) }
       let grasp = simd_slerp(relaxed,finger.grip,holding)
       transforms[finger.index].rotation = simd_slerp(grasp,finger.fist,fist)*bindRotation[finger.index]
     }

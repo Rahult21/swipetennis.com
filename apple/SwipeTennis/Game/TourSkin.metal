@@ -274,6 +274,27 @@ void raulNightPortrait(realitykit::surface_parameters parameters) {
 
 // Sara's atlas stores the face in the upper left quadrant. Tint only
 // the cheekbones, nose and ears so her neck and hands retain their tone.
+static inline float saraGrain(float2 p) {
+    float2 cell = floor(p), f = fract(p);
+    f = f*f*(3.0f-2.0f*f);
+    const float4 x = dot(cell,float2(127.1,311.7)) + float4(0,127.1,311.7,438.8);
+    const float4 h = fract(sin(x)*43758.5453f);
+    return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5f;
+}
+
+[[visible]]
+void saraLips(realitykit::surface_parameters p) {
+    constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    const float2 uv = p.geometry().uv0();
+    const half3 pigment = p.textures().base_color().sample(atlas,float2(uv.x,1-uv.y)).rgb;
+    const float phase = uv.x*900+4*sin(uv.y*17)+2*saraGrain(uv*68);
+    const half crease = half((1-smoothstep(0.3f,2.2f,fwidth(phase)))*powr(0.5f+0.5f*cos(phase),6.0f));
+    auto surface = p.surface();
+    surface.set_base_color(mix(pigment,half3(0.27h,0.133h,0.108h),0.38h)*(1-0.13h*crease));
+    surface.set_roughness(0.73h+0.08h*crease);
+    surface.set_specular(0.12h);
+}
+
 static inline void shadeSaraComplexion(realitykit::surface_parameters parameters, bool nightCourt) {
     constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
                             filter::linear, mip_filter::linear);
@@ -324,7 +345,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     // Its U gradient crosses the mouth and eye in a single triangle.
     const float seam = smoothstep(6.0f,14.0f,fwidth(st.x) / max(0.003f,fwidth(st.y)))
                      * smoothstep(0.52f,0.57f,st.y);
-    color = mix(color,neutral,max(mask*0.94h,half(seam)));
+    color = mix(color,neutral,max(mask*0.60h,half(seam)));
     // UV1 is zero without the optional bind-space masks. The signed
     // first channel distinguishes arm from leg, the second marks joints.
     const float2 regions = parameters.uniforms().custom_parameter().w > 0.5f
@@ -336,6 +357,9 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
                       + joint*half3(0.043h,-0.038h,-0.034h);
     const half3 shade = arm*half3(0.016h,-0.006h,-0.017h)
                       + leg*half3(-0.012h,0.004h,0.014h);
+    const half grain = half(saraGrain(st*110)+0.48f*saraGrain(st*310));
+    const half flushVariation = half(saraGrain(st*31))*faceMask;
+    color *= 1.0h + faceMask*0.077h*grain + flushVariation*half3(0.08h,-0.027h,-0.048h);
     const half3 skinTone = color * complexion * (1.0h + flush + shade);
     surface.set_base_color(skinTone);
     if (nightCourt) {
@@ -348,9 +372,9 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const half fill = 0.074h*slope*lateral + 0.032h*underEye + 0.054h*smile;
         surface.set_emissive_color(skinTone*min(fill,0.085h)*(1.0h-half(seam)));
     }
-    surface.set_roughness(0.67h - 0.20h*moisture - 0.055h*warmth
+    surface.set_roughness(0.67h + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
                           - 0.085h*arm - 0.045h*leg + 0.086h*joint);
-    surface.set_specular(0.19h + 0.105h*moisture + 0.034h*arm + 0.019h*leg);
+    surface.set_specular(0.19h - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg);
     surface.set_metallic(0.0h);
 }
 
@@ -379,7 +403,7 @@ void saraHair(realitykit::surface_parameters parameters) {
     auto surface = parameters.surface();
     // U crosses the sweep and V follows it. Break up the broad sheen
     // with a few curved fibres, fading them before they become subpixel.
-    const float across = st.x + 0.0008f*sin(st.y*14.0f + st.x*87.0f);
+    const float across = st.x + 0.0038f*sin(st.y*10.0f + st.x*37.0f);
     const float phase = across*1690.0f;
     const float detail = 1.0f - smoothstep(0.8f,2.9f,fwidth(phase));
     const half strands = half(detail*powr(0.5f+0.5f*sin(phase),5.0f));
@@ -387,7 +411,20 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
     const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
     const half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
-    surface.set_base_color(body*(1.0h+0.16h*strands));
+    if (parameters.uniforms().custom_parameter().w > 0.5f) {
+        const float2 root = parameters.geometry().uv1();
+        // Individual roots first, overlapping swept groups above, then solid crown.
+        const float depth = root.y + 0.12f*saraGrain(float2(root.x*12,0));
+        const float track = root.x*123.0f + depth*(2.4f*sin(2.8f*root.x+0.55f)+0.65f*depth);
+        const float bundle = saraGrain(float2(track*0.35f,depth*0.8f));
+        const float density = smoothstep(-0.35f,1.0f,depth+bundle*0.26f);
+        const float line = abs(fract(track+0.26f*saraGrain(float2(track,depth)))-0.5f)*2;
+        const float aa = clamp(fwidth(track),0.045f,0.46f);
+        const float strands = smoothstep(line-aa,line+aa,density)*smoothstep(-0.38f,-0.12f,depth);
+        surface.set_opacity(half(mix(strands,1.0f,smoothstep(0.58f,0.94f,depth))));
+    }
+    const half wisp = half(saraGrain(float2(across*940,st.y*7)));
+    surface.set_base_color(body*(1.08h+0.32h*strands+0.49h*wisp));
     surface.set_roughness(0.60h-0.045h*strands-0.035h*ribbon);
     surface.set_specular(0.21h);
     surface.set_metallic(0.0h);
