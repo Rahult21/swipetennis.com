@@ -339,6 +339,15 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     half3 color = pigment.sample(atlas,uv).rgb;
     auto surface = parameters.surface();
     const half3 complexion = half3(parameters.material_constants().base_color_tint());
+    // The pinna tile already contains its complexion and conchal warmth.
+    // Light the cartilage from its sculpted normals in both court rigs.
+    if (st.x > 0.253f && st.x < 0.361f && st.y > 0.503f && st.y < 0.543f) {
+        surface.set_base_color(color*complexion);
+        surface.set_roughness(0.76h);
+        surface.set_specular(0.13h);
+        surface.set_metallic(0.0h);
+        return;
+    }
     const half forehead = portraitZone(st, float2(0.25f, 0.90f), float2(0.087f, 0.062f));
     const half bridge = portraitZone(st, float2(0.25f, 0.775f), float2(0.035f, 0.067f));
     const half chin = portraitZone(face,float2(0.0f,0.601f),float2(0.073f,0.043f));

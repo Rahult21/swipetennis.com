@@ -875,7 +875,7 @@ extension AthleteModel {
         center.y += 0.0012*falloff(u,at:0.59,radius:0.49)-0.40*overhang-0.16*inner
         center.z += 0.95*overhang-0.00165
         for row in 0...2 {
-          let v = Float(row)/2, y = (v-0.5)*0.0094
+          let v = Float(row)/2, y = (v-0.5)*0.01128
           points.append([sign*x,center.y+y,center.z-0.12*y-(row == 1 ? 0.00020 : 0)])
           normals.append(simd_normalize(CourtPoint3D(sign*u*0.8,0.12,-1)))
           uv.append([u,v])
