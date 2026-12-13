@@ -400,14 +400,18 @@ extension AthleteModel {
       case "Eye", "SaraEye": return saraFace
       case "Lips", "SaraLips":
         return { p in
-          // Round the central lower lip below the jaw split. Leave the
-          // shared seam and smile corners fixed as the mouth articulates.
-          let center = falloff(abs(p.x),at:0,radius:0.019)
-          let t = min(1,max(0,(1.6056-p.y)/0.0065))
-          let roll = 4*t*(1-t)
-          let fullness = center*roll*roll
-          let drop = center*t*t*(3-2*t)
-          return saraFace(p)+[0,-0.00064*drop,-0.00082*fullness]
+          // Expand each lip away from its closed seam. Keep the width
+          // and corner anchors so the smile and jaw can still articulate.
+          let lateral = min(1,abs(p.x)/0.0225)
+          let taper = max(0,(lateral-0.34)/0.66)
+          let body = 1-taper*taper*(3-2*taper)
+          let height = p.y-1.6057
+          let upper = height > 0
+          let arch = falloff(abs(p.x),at:0.006,radius:0.006)
+          let stretch: Float = upper ? 1.56+0.24*arch : 0.98+0.35*lateral
+          let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
+          let projection = body*t*(0.0008+0.0044*(1-t))
+          return saraFace(p)+[0,height*stretch*body,-projection]
         }
       case "DetailLidMargin_6", "SaraDetailLidMargin_6":
         return { p in
