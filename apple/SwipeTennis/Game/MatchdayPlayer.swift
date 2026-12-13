@@ -226,17 +226,13 @@ private enum LobbyPose {
     let cycle = 2*phase-0.35
     let breath: Float = (closeStance || raul) ? sin(cycle+0.17*sin(cycle)) : 0
     var shift = (0.028+transfer)*(closeStance ? 0.58 : 1)
-    // Sara stands with her left foot behind her. Settle over that hip
-    // and let the front knee soften. The upper body follows a little
-    // later, with a smaller shift toward the racket during taps.
     var depthShift: Float = 0
     var torsoShift = 0.70*shift
     if sara {
-      let reach: Float = move == .racketTaps ? 0.016 : 0.006
-      let load: Float = -0.057+0.42*transfer
-      shift = load + reach*(1-cos(phase))*0.5 + 0.007*sin(phase)
-      torsoShift = 0.84*(load + reach*(1-cos(phase-0.14))*0.5 + 0.007*sin(phase-0.14))
-      depthShift = -0.38*shift
+      // The autograph clip moves the hips and chest separately. Center
+      // each over the space between her shoes, even during the toss.
+      shift = -(pose[.leftHip].x+pose[.rightHip].x)*0.5
+      torsoShift = -(pose[.leftShoulder].x+pose[.rightShoulder].x)*0.5
     } else if raul {
       // +Z is away from the camera. Both soles stay down, with a
       // small bias toward the rear right foot instead of the lead leg.
@@ -245,16 +241,15 @@ private enum LobbyPose {
       depthShift = 0.023+0.004*cos(phase-0.28)
     }
     let speaking = move == .interview && (sara || raul)
-    if speaking {
-      // Transfer toward the front shoe before the ribs follow. The two
-      // stances have opposite staggers. Both shoes stay on their marks.
+    if move == .interview && raul {
+      // Transfer toward the front shoe before the ribs follow.
       let load = ease(t,0.89,1.71)*(1-ease(t,2.23,2.99))
       let follow = ease(t,1.05,1.89)*(1-ease(t,2.34,3.06))
-      let travel: Float = sara ? 0.030 : -0.006
+      let travel: Float = -0.006
       shift += travel*load
       torsoShift += 0.68*travel*follow
-      depthShift -= (sara ? 0.012 : 0.003)*load
-      let turn = (sara ? Float(0.013) : 0.005)*follow
+      depthShift -= 0.003*load
+      let turn = 0.005*follow
       pose[.leftShoulder].z -= turn
       pose[.rightShoulder].z += turn
     }
@@ -265,26 +260,19 @@ private enum LobbyPose {
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
     if sara {
-      // Turn the rib cage about its own center. Keep the task targets in
-      // front of the body so the marker and the ball stay together.
-      let center = (pose[.leftShoulder]+pose[.rightShoulder])*0.5
-      let twist = 0.082 + 0.049*sin(phase-0.23)
-      let turn = simd_quatf(angle:twist,axis:[0,1,0])
-      for joint in [BodyJoint.leftShoulder,.rightShoulder,.head] {
-        pose[joint] = center + turn.act(pose[joint]-center)
-      }
       pose.recoveryBreath = 0.33+0.19*breath
+    } else {
+      // The relaxed shoulder drops toward the weight-bearing leg.
+      pose[.rightShoulder].y -= 0.32*shift
+      pose[.leftShoulder].y += 0.32*shift
+      pose[.rightHip].y += 0.20*shift
+      pose[.leftHip].y -= 0.20*shift
     }
-    // The relaxed shoulder drops toward the weight-bearing leg.
-    pose[.rightShoulder].y -= 0.32*shift
-    pose[.leftShoulder].y += 0.32*shift
-    pose[.rightHip].y += 0.20*shift
-    pose[.leftHip].y -= 0.20*shift
     if speaking { interviewGesture(&pose,sara:sara,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
-    let width = closeStance ? 0.081*Float(model.heightCM)/173 : 0.146
-    let stagger: Float = sara ? -0.055 : closeStance ? -0.010 : (raul ? 0.025 : -0.039)
+    let width: Float = closeStance ? (sara ? 0.115 : 0.081)*Float(model.heightCM)/173 : 0.146
+    let stagger: Float = sara ? 0 : closeStance ? -0.010 : (raul ? 0.025 : -0.039)
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*width
@@ -294,12 +282,14 @@ private enum LobbyPose {
       if closeStance { guide.x = pose[shoe].x-0.012*sign*Float(model.heightCM)/169 }
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:guide,fallback:[0,0,-1])
     }
-    if raul {
+    if sara {
+      pose.soleHeading = [0.08,-0.08]
+    } else if raul {
       // Facing −Z, positive yaw opens the left shoe and negative opens
       // the right. Keep the soles planted as his weight shifts over them.
       pose.soleHeading = [0.13,-0.13]
     } else {
-      pose.shoeYaw = sara ? [0.15,-0.065] : closeStance ? [-0.09,0.09] : [-0.085,0.13]
+      pose.shoeYaw = closeStance ? [-0.09,0.09] : [-0.085,0.13]
     }
   }
 

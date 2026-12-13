@@ -1183,6 +1183,7 @@ import UIKit
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
+    let balancedLobby = plantedPortrait && hairStyle == .sara
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
@@ -1227,7 +1228,7 @@ import UIKit
     let chestLine = simd_normalize(p[.rightShoulder]-p[.leftShoulder])
     let socketOffset = chestLine*(anchor(p.leftHanded ? .upperArmL : .upperArmR).x-shoulderMid.x)
     let radius = arms[hittingIndex].upper+arms[hittingIndex].lower+simd_distance(anchor(p.leftHanded ? .handL : .handR),anchor(p.leftHanded ? .palmL : .palmR))
-    if usesMeasuredFit && !handshake && p.contactWeight > 0 {
+    if usesMeasuredFit && !handshake && !balancedLobby && p.contactWeight > 0 {
       // A short fitted arm can reach farther by transferring weight over
       // the plant. Move the body before solving both legs against their soles.
       let ray = p[p.racketHand]-capturedShoulder-socketOffset
@@ -1405,7 +1406,9 @@ import UIKit
       }
     }
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,excess))
-    let torso = simd_normalize(capturedShoulder+reachLean-hip)
+    // In Sara’s balanced lobby pose, let the arms follow the props
+    // while the rib cage stays stacked vertically above the pelvis.
+    let torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
     let up = simd_normalize(shoulder-hip)
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
