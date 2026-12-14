@@ -1144,6 +1144,31 @@ struct PointReplay {
     }
     func stepped(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
       var pose = filtered(side,key,at:index)
+      // On a running overhead the last airborne stride can alternate
+      // between two hip turns. Carry the legs into contact on one arc.
+      // Keep both endpoints, the upper body and any planted shoe intact.
+      if models[side] == .raul, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 {
+        for hit in strikes where hit.hitter == side && !hit.serve {
+          let impact = Int((hit.time/Self.tick).rounded())
+          let remaining = impact-index
+          guard remaining > 0, remaining < 10, continuous(impact-10,impact+5,for:key),
+                frames[impact+5][keyPath:key].overheadFollow > 0 else { continue }
+          let start = filtered(side,key,at:impact-10)
+          let end = filtered(side,key,at:impact)
+          guard simd_distance(start[.rightHip],end[.rightHip]) > 0.30 else { continue }
+          let carried = start.blended(to:end,by:1-Float(remaining)/10)
+          for joint: BodyJoint in [.leftHip,.rightHip,.leftKnee,.rightKnee,.leftShoe,.rightShoe] {
+            pose[joint] = carried[joint]
+          }
+          pose.airborneReach = carried.airborneReach
+          pose.shoeYaw = carried.shoeYaw
+          pose.toePivotYaw = carried.toePivotYaw
+          pose.footRoll = carried.footRoll
+          pose.heelPitch = carried.heelPitch
+          pose.soleHeading = carried.soleHeading
+          break
+        }
+      }
       guard models[side].usesSharedCourtRig, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
       var weight: Float = 0
       for hit in strikes where hit.hitter == side {

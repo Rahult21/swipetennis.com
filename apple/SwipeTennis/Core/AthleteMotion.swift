@@ -58,6 +58,7 @@ struct AthletePose {
   var lowBlock = false
   var volleyGuide: Float = 0
   var driveGuide: Float = 0
+  var overheadFollow: Float = 0
   var saraSmash = false
   var approachCarry: Float = 0
   var reachTransfer = CourtPoint3D.zero
@@ -156,6 +157,17 @@ struct AthletePose {
     return outward*(deficit*near*span*approach*driveGuide*(1-contactWeight))
   }
 
+  /// A deep lob can leave the wrist behind the temple. Carry it over
+  /// the crown only while the fitted palm crosses the head after impact.
+  func overheadLift(head: CourtPoint3D, palm: CourtPoint3D) -> Float {
+    guard overheadFollow > 0, contactWeight < 1 else { return 0 }
+    let offset = palm-head
+    let gap = simd_length(SIMD2<Float>(offset.x,offset.z))
+    let near = 1-ramp(gap,0.13,0.33)
+    let high = ramp(offset.y,-0.18,0.04)
+    return max(0,0.29-offset.y)*near*high*overheadFollow
+  }
+
   func reflectedForLeftHand(across centerX: Float = Float(PracticeEngine.width)/2) -> Self {
     var out = self
     for j in BodyJoint.allCases { out[j].x = 2*centerX-self[j].x }
@@ -203,6 +215,7 @@ struct AthletePose {
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
     if plantedFoot != other.plantedFoot { result.plantedFoot = nil }
+    result.overheadFollow += (other.overheadFollow-overheadFollow)*fraction
     result.driveGuide += (other.driveGuide-driveGuide)*fraction
     result.volleyGuide += (other.volleyGuide-volleyGuide)*fraction
     result.approachCarry += (other.approachCarry-approachCarry)*fraction
@@ -773,7 +786,7 @@ struct AthleteMotion {
       }
     }
     result.fitMatchLimbs()
-    if model == .sara || model.usesMensCourtFit, raw.diveWeight > 0, let elapsed = swing.timeAfterContact,
+    if model == .sara || model == .raul || model.usesMensCourtFit, raw.diveWeight > 0, let elapsed = swing.timeAfterContact,
        elapsed > 0.07, elapsed < 0.20 {
       // Settle only the racket arm as the opposite palm takes the landing.
       // Keep the original pose in lastMatchPose so the loaded hand, torso
@@ -1725,6 +1738,9 @@ struct AthleteMotion {
       // Keep the hit locked. Gradually open the arc as the wrists
       // turn over, including on replays sampled between physics ticks.
       pose.driveGuide = 1-ramp(time,-0.16,-0.06)+ramp(time,0.045,0.165)
+    }
+    if fitted && model == .raul && swing.style == .overhead && elapsed != nil {
+      pose.overheadFollow = ramp(time,0,0.062)*(1-ramp(time,0.088,0.18))
     }
     pose.saraSmash = saraSmash
     pose.sampleTime = game.time

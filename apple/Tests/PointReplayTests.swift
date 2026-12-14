@@ -738,6 +738,27 @@ extension PointReplayTests {
     return clip
   }
 
+  func testRaulOverheadClearsOnlyTheCloseFollowThrough() throws {
+    let clip = fittedReplay([.raul,.sara],surface:.grass,seed:21630,through:1,plan:.approach)
+    let hit = try XCTUnwrap(clip.strikes.dropFirst(10).first)
+    XCTAssertEqual(hit.hitter,0)
+    let head = CourtPoint3D(0,1.56,0)
+    let palm = head+CourtPoint3D(-0.015,0.083,-0.052)
+    for delay in [-0.075,0,0.25] {
+      let p = try XCTUnwrap(clip.frame(at:hit.time+delay)).near
+      XCTAssertEqual(p.overheadLift(head:head,palm:palm),0)
+    }
+    var p = try XCTUnwrap(clip.frame(at:hit.time+0.075)).near
+    XCTAssertGreaterThan(p.overheadLift(head:head,palm:palm),0.17)
+    XCTAssertEqual(p.overheadLift(head:head,palm:palm+[0,0,0.5]),0)
+    XCTAssertEqual(p.overheadLift(head:head,palm:palm-[0,0.4,0]),0)
+    p.contactWeight = 1
+    XCTAssertEqual(p.overheadLift(head:head,palm:palm),0)
+    let sara = fittedReplay([.sara,.raul],surface:.grass,seed:21630,through:1,plan:.approach)
+    let other = try XCTUnwrap(sara.strikes.dropFirst(10).first)
+    XCTAssertEqual(sara.frame(at:other.time+0.075)?.near.overheadFollow,0)
+  }
+
   func testMensExtremeReachesKeepContactAndClearTheBody() throws {
     let models = AthleteModel.allCases.filter { !$0.isWoman && $0 != .raul }
     XCTAssertEqual(models.count,11)

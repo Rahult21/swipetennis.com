@@ -1243,7 +1243,11 @@ import UIKit
     let standardMen = !woman && !usesMeasuredFit
     let fittedMan = standardMen && fittedMatch && p.serviceArmWeight == 0
     let fittedWoman = woman && hairStyle != .sara && fittedMatch && p.serviceArmWeight == 0
-    let trackKnees = fittedMan || fittedWoman
+    // The non-airborne slide braces on the free hand. Follow the bend
+    // through that plant without changing the normal stride or stroke.
+    let slide = fittedMatch && (hairStyle == .sara || usesMeasuredFit)
+      && p.floorBrace > 0 && p.diveWeight == 0
+    let trackKnees = fittedMan || fittedWoman || slide
     let rollTime = fittedMan ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
@@ -1466,7 +1470,7 @@ import UIKit
     // In a balanced lobby pose, let the arms follow the props
     // while the rib cage stays stacked vertically above the pelvis.
     var torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
-    if fittedWoman && p.diveWeight > 0 {
+    if fittedMatch && (woman || usesMeasuredFit) && p.serviceArmWeight == 0 && p.diveWeight > 0 {
       torso = LimbGeometry.divePosture(torso,hip:hip,headReach:simd_distance(anchor(.head),hipMid),
                                        grip:p[p.racketHand],weight:p.diveWeight,brace:p.floorBrace)
     }
@@ -2061,6 +2065,9 @@ import UIKit
         // translation through gripCorrection on a two-handed finish.
         palm += p.driveClearance(head:headCenter,palm:palm)
       }
+      if fittedRacketArm && usesMeasuredFit {
+        palm.y += p.overheadLift(head:headCenter,palm:palm)
+      }
       let offset = anchor(hand)-anchor(palmJoint)
       // The free hand follows a high lob past the fitted arm’s reach.
       // Ease toward full extension so the elbow can open and fold back
@@ -2275,7 +2282,8 @@ import UIKit
         let speed: Float = fittedFreeArm ? 15+33*upright : fittedRacketArm ? 15+31*upright : 15
         // Give longer arms a slower bend-plane turn for the same elbow
         // travel. Leave the contact point and the measured wrist intact.
-        let bendSpeed = fittedMan ? min(speed,5.6/arms[index].upper) : speed
+        let overhead = usesMeasuredFit && hitting && p.overheadFollow > 0
+        let bendSpeed = fittedMan || overhead ? min(speed,5.6/arms[index].upper) : speed
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
@@ -2438,7 +2446,7 @@ import UIKit
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
-      } else if (standardMen && fittedMatch) || fittedWoman {
+      } else if (standardMen && fittedMatch) || fittedWoman || slide {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
