@@ -81,6 +81,7 @@ import UIKit
   private let bobLocks: [Int]
   private let groomGuides: [Int?]
   private let seams: [Seam]
+  private let hasSleeves: Bool
   private let hairStyle: AthleteModel
   private let wearsSkort: Bool
   private let skinSlots: [Int]
@@ -171,6 +172,7 @@ import UIKit
     groomGuides = ["groomCrownL","groomCrownR","groomLockL","groomLockR","groomNape"].map {
       paths["root/head/" + $0]
     }
+    hasSleeves = kit.shirt != .sleeveless
     seams = paths.compactMap { path,i in
       guard let slash = path.lastIndex(of:"/"), let parent = paths[String(path[..<slash])] else { return nil }
       let name = path[path.index(after:slash)...]
@@ -469,12 +471,12 @@ import UIKit
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
-        guard kit.model.isWoman, exposedSkin,
+        guard exposedSkin,
               let shader = Self.skinShader,
               let zones = Self.texture(kit.model.meshName+"SkinZones.png"),
               var skin = try? CustomMaterial(from:base,surfaceShader:shader) else { return base }
         skin.custom.texture = .init(zones)
-        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,0,0]
+        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,kit.customFace != nil && !kit.model.isWoman ? 1 : 0,0]
         skinSlots.append(i)
         return skin
       }
@@ -585,7 +587,6 @@ import UIKit
   }
 
   static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
-    let body = kit.model.isWoman ? "Woman" : "Man"
     var mat = PhysicallyBasedMaterial()
     mat.roughness = .init(floatLiteral:0.8)
     var color = UIColor.white
@@ -601,19 +602,19 @@ import UIKit
       mat.specular = .init(floatLiteral:0.20)
       if let pores = texture("SkinPoreNormal.png") { mat.normal = .init(texture:pores) }
     case "Brows","Lashes":
-      image = name == "Brows" ? body+"Brows.png" : (kit.model.isWoman ? "WomenLashes.png" : "CourtLashes.png")
-      if name == "Brows" && kit.model.isWoman {
+      image = "WomenLashes.png"
+      if name == "Brows" {
         let rgb = groomColor(kit.model)
         // Retain the individual hairs in the atlas and lift their highlights
         // in proportion to the athlete's hair colour.
-        image = "WomenBrowFibres.png"
+        image = kit.model.isWoman ? "WomenBrowFibres.png" : "MenBrowFibres.png"
         color = UIColor(red:CGFloat(rgb.0)*0.82/255,green:CGFloat(rgb.1)*0.76/255,
                         blue:CGFloat(rgb.2)*0.72/255,alpha:1)
       }
       mat.faceCulling = .none
-      let lashOpacity: Float = kit.model.isWoman ? 0.85 : 0.72
+      let lashOpacity: Float = kit.model.isWoman ? 0.85 : 0.78
       mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
-      mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.32
+      mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.26
     case "SportsFrames":
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
       mat.roughness = .init(floatLiteral:0.38)
@@ -640,7 +641,7 @@ import UIKit
       mat.faceCulling = .none
       if name == "LockBody" { image = "GroomUndercoat.png" }
       if name == "GroomStrands" || name == "GroomBase" {
-        image = strands ? "GroomFibres.png" : (kit.model.isWoman ? "WomenHairRoots.png" : "GroomUndercoat.png")
+        image = strands ? "GroomFibres.png" : "WomenHairRoots.png"
         let coverage: Float = name == "GroomBase" && kit.model == .luca ? 0.79 : 1
         mat.blending = .transparent(opacity:.init(floatLiteral:coverage))
         mat.opacityThreshold = strands ? 0.23 : 0.10
@@ -1223,7 +1224,7 @@ import UIKit
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
-    let balancedLobby = plantedPortrait && woman
+    let balancedLobby = plantedPortrait && !usesMeasuredFit
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
@@ -1446,7 +1447,7 @@ import UIKit
       }
     }
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,excess))
-    // In Sara’s balanced lobby pose, let the arms follow the props
+    // In a balanced lobby pose, let the arms follow the props
     // while the rib cage stays stacked vertically above the pelvis.
     let torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
@@ -1481,7 +1482,7 @@ import UIKit
     let headCenter = neck+neckFrame.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = (woman ? 0.14 : 0.36) * ease
+    let restingSmile: Float = 0.14 * ease
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     if hairStyle.hasClosedSmile { smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30)) }
     // Open on the effort beat and relax as the fist drops.
@@ -1587,8 +1588,7 @@ import UIKit
         mouth += (pivot-curl.act(pivot))*modelScale
         mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
         cornerFrame = head*curl
-      }
-      if woman && hairStyle != .sara {
+      } else {
         let quiet = max(0,1-3*jawOpen-p.lipRound-p.portraitSpeech)*max(0,1-1.4*p.focus)
         let rest = quiet*(1-fistAccent)*(1-cheekSmile)
         mouth += SIMD3<Float>(sign*0.0014,0.00235,0.00035)*rest*modelScale
@@ -1666,8 +1666,8 @@ import UIKit
     // Eyes can acquire the ball while the heavier head is still turning.
     // Bound rotation within the fitted lids, including abrupt replay cuts.
     let target = p.eyeTarget ?? gaze
-    let eyeYaw = woman ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
-    let eyePitch = woman ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
+    let eyeYaw = woman || plantedPortrait ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
+    let eyePitch = woman || plantedPortrait ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
     let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
       if hairStyle == .sara {
@@ -1881,7 +1881,7 @@ import UIKit
       // The shoulder blade rises with an overhead arm and glides forward on
       // a two-handed drive. The shirt collar follows the collarbone weights.
       let elevation = max(0,simd_dot(arm,up)+0.12)
-      shirtTension[index] = woman ? min(1,elevation*1.35+0.3*p.serviceArmWeight) : 0
+      shirtTension[index] = woman || hasSleeves ? min(1,elevation*1.35+0.3*p.serviceArmWeight) : 0
       let ahead = chest.act([0,0,-1])
       let targetHand = p[right ? .grip : .leftHand]
       let acrossBody = min(1,max(0,-simd_dot(targetHand-shoulder,lateral)*(right ? 1 : -1)/0.32))
@@ -2314,7 +2314,7 @@ import UIKit
       set(upper,at:s,rotation:upperRotation)
       set(fore,at:e,rotation:proximal)
       palms[index] = wristPoint-handRotation.act(offset)
-      if !hitting && woman && plantedPortrait {
+      if !hitting && plantedPortrait {
         cuppedBall = wristPoint + handRotation.act(ballOffset * SIMD3<Float>(right ? -1 : 1,1,1))
       }
       if hitting {

@@ -272,7 +272,7 @@ enum AthleteModel: String, CaseIterable, Codable {
   var hasClosedSmile: Bool {
     switch self {
     case .faye, .zuri, .tessa, .iconPlayer, .mara, .woman: true
-    default: false
+    default: !isWoman
     }
   }
 

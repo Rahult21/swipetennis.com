@@ -76,7 +76,7 @@ import UIKit
       racket.isEnabled = (handshake || !usesNativeRacket) && racketVisible
       raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
                  showRacket:usesNativeRacket && racketVisible && !handshake,plantedPortrait:plantedPortrait,
-                 interviewTime:interviewTime)
+                 interviewTime:interviewTime,ballHold:ballHold)
     }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]

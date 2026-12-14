@@ -45,6 +45,27 @@ def lip_color(source, dest):
         image.save(dest, quality='keep', subsampling='keep')
 
 
+def soften_lip_normals(mesh):
+    # The rolled margin points down at the upper lip and up at the lower
+    # lip. Blend into a shallow muzzle arc so light crosses the pigment
+    # boundary continuously. Keep the crease between the lips legible.
+    p = points(mesh)
+    st = np.asarray(UsdGeom.PrimvarsAPI(mesh).GetPrimvar('st').Get())
+    sideways = (st[:,1]-.48316)/.0204
+    seam_u = .90306+.0047*np.minimum(1,sideways**2)
+    vertical = (st[:,0]-seam_u)/np.where(st[:,0]<seam_u,.0094,.0220)
+    r = np.hypot(sideways,vertical)
+    normal = np.array(mesh.GetNormalsAttr().Get(),dtype=float)
+    surface = np.stack((15*p[:,0], -.08-.12*np.cos(vertical*np.pi), -np.ones(len(p))),axis=1)
+    surface /= np.linalg.norm(surface,axis=1)[:,None]
+    weight = (.68+.18*smooth(.62,.98,r))*(1-smooth(1.05,1.65,r))
+    # Avoid moving the inward-facing mucosa normals through a right angle.
+    weight *= smooth(-.1,.55,-normal[:,2])
+    normal += weight[:,None]*(surface-normal)
+    normal /= np.linalg.norm(normal,axis=1)[:,None]
+    mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normal.astype('f')))
+
+
 def fit_model(player, source, dest):
     stage = Usd.Stage.Open(Usd.Stage.Open(str(source)).Flatten())
     root = stage.GetDefaultPrim()
@@ -105,24 +126,7 @@ def fit_model(player, source, dest):
     for cut in ('CrewSkin','TankSkin'):
         mesh = UsdGeom.Mesh.Get(stage,'/Athlete/'+cut)
         reshape_mesh(mesh,points(mesh),fit)
-        # The rolled margin points down at the upper lip and up at the lower
-        # lip. Blend into a shallow muzzle arc so light crosses the pigment
-        # boundary continuously. Keep the crease between the lips legible.
-        p = points(mesh)
-        st = np.asarray(UsdGeom.PrimvarsAPI(mesh).GetPrimvar('st').Get())
-        sideways = (st[:,1]-.48316)/.0204
-        seam_u = .90306+.0047*np.minimum(1,sideways**2)
-        vertical = (st[:,0]-seam_u)/np.where(st[:,0]<seam_u,.0094,.0220)
-        r = np.hypot(sideways,vertical)
-        normal = np.array(mesh.GetNormalsAttr().Get(),dtype=float)
-        surface = np.stack((15*p[:,0], -.08-.12*np.cos(vertical*np.pi), -np.ones(len(p))),axis=1)
-        surface /= np.linalg.norm(surface,axis=1)[:,None]
-        weight = (.68+.18*smooth(.62,.98,r))*(1-smooth(1.05,1.65,r))
-        # Avoid moving the inward-facing mucosa normals through a right angle.
-        weight *= smooth(-.1,.55,-normal[:,2])
-        normal += weight[:,None]*(surface-normal)
-        normal /= np.linalg.norm(normal,axis=1)[:,None]
-        mesh.GetNormalsAttr().Set(Vt.Vec3fArray.FromNumpy(normal.astype('f')))
+        soften_lip_normals(mesh)
     root.SetCustomDataByKey('womensPortraitRevision',266)
     write_model(stage,dest)
 

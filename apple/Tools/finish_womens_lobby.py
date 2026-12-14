@@ -23,7 +23,7 @@ def points(mesh):
     return np.array(mesh.GetPointsAttr().Get(), dtype=np.float64)
 
 
-def face_fit(joints, mouth, ears):
+def face_fit(joints, mouth, ears, upper_gain=.27, lower_gain=.21, projection=.0019, cheek_gain=1):
     middle, left, right = mouth
     half = (right[0]-left[0])/2
     eye = joints["eyeR"]
@@ -40,13 +40,13 @@ def face_fit(joints, mouth, ears):
         lip = (1-smooth(.72, 1.12, lateral))*(1-smooth(.006, .017, abs(dy)))
         lip *= 1-smooth(.002, .014, z-depth)
         roll = smooth(.0001, .003, abs(dy))
-        out[:, 1] += dy*lip*np.where(dy > 0, .27, .21)
-        out[:, 2] -= .0019*lip*roll
+        out[:, 1] += dy*lip*np.where(dy > 0, upper_gain, lower_gain)
+        out[:, 2] -= projection*lip*roll
         # Carry the upper lip into the philtrum and retain both peaks of the bow.
         philtrum = np.exp(-((dy-.010)/.005)**2-(side/(half*.48))**2)
         out[:, 2] -= .00075*philtrum*(1-smooth(.002, .012, z-depth))
         cheek = np.exp(-((side-1.46*eye[0])/.022)**2-((y-eye[1]+.044)/.022)**2)
-        cheek *= 1-smooth(eye[2]+.005, eye[2]+.041, z)
+        cheek *= cheek_gain * (1-smooth(eye[2]+.005, eye[2]+.041, z))
         out[:, 2] -= .0028*cheek
         out[:, 0] += .0011*np.sign(x)*cheek
         for sign, (ex, ey, ez) in ears.items():
@@ -181,6 +181,27 @@ def join_shoulders(meshes):
         binding.GetJointWeightsPrimvar().Set(Vt.FloatArray.FromNumpy(weights.ravel()))
 
 
+def ear_centers(skin, joints):
+    ears = {}
+    for sign in (-1, 1):
+        side = skin[(sign*skin[:, 0] > .058) & (abs(skin[:, 1]-joints['eyeR'][1]+.015) < .029)
+                    & (abs(skin[:, 2]-joints['head'][2]) < .045)]
+        ear = side[sign*side[:, 0] > np.quantile(sign*side[:, 0], .75)]
+        ears[sign] = [sign*ear[:, 0].mean(), *np.median(ear[:, 1:], axis=0)]
+    return ears
+
+
+def finish_details(meshes, rig):
+    fit_brows(meshes['Brows'])
+    fit_lashes(meshes['Lashes'], rig)
+    calibrate_eyes(meshes['Eyes'], rig)
+    feather_roots(meshes['HairlineFibres'])
+    join_shoulders(meshes)
+    for name in ('Brows','Lashes','HairlineFibres'):
+        p = points(meshes[name])
+        meshes[name].GetExtentAttr().Set(Vt.Vec3fArray.FromNumpy(np.array([p.min(0),p.max(0)], dtype='f')))
+
+
 def finish(source, destination):
     original = Usd.Stage.Open(str(source))
     stage = Usd.Stage.Open(original.Flatten())
@@ -191,23 +212,11 @@ def finish(source, destination):
     meshes = {prim.GetName(): UsdGeom.Mesh(prim) for prim in root.GetChildren() if prim.IsA(UsdGeom.Mesh)}
     joints = joint_positions(rig)
     skin = points(meshes['CrewSkin'])
-    ears = {}
-    for sign in (-1, 1):
-        side = skin[(sign*skin[:, 0] > .058) & (abs(skin[:, 1]-joints['eyeR'][1]+.015) < .029)
-                    & (abs(skin[:, 2]-joints['head'][2]) < .045)]
-        ear = side[sign*side[:, 0] > np.quantile(sign*side[:, 0], .75)]
-        ears[sign] = [sign*ear[:, 0].mean(), *np.median(ear[:, 1:], axis=0)]
+    ears = ear_centers(skin, joints)
     fit = face_fit(joints, mouth_landmarks(meshes['CrewSkin']), ears)
     for name in ('CrewSkin', 'TankSkin'):
         reshape_mesh(meshes[name], points(meshes[name]), fit)
-    fit_brows(meshes['Brows'])
-    fit_lashes(meshes['Lashes'], rig)
-    calibrate_eyes(meshes['Eyes'], rig)
-    feather_roots(meshes['HairlineFibres'])
-    join_shoulders(meshes)
-    for name in ('Brows','Lashes','HairlineFibres'):
-        p = points(meshes[name])
-        meshes[name].GetExtentAttr().Set(Vt.Vec3fArray.FromNumpy(np.array([p.min(0),p.max(0)], dtype='f')))
+    finish_details(meshes, rig)
     root.SetCustomDataByKey('womensPortraitRevision', 265)
     write_model(stage, destination)
 

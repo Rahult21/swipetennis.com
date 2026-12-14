@@ -486,7 +486,16 @@ def tour_court_complexion(model, source, target):
     if model.stem[5:] not in COURT_MAKEUP:
         return
 
-    valid, x, below, angle = coordinates(512)
+    bake_skin_zones(stage, eye_y, center, target.with_name(model.stem+"SkinZones.png"))
+
+
+def bake_skin_zones(stage, eye_y, center, output):
+    xyz = raster_head(stage, 512, eye_y, depth=.210)
+    valid = np.isfinite(xyz[:, :, 1])
+    x, y, z = xyz[valid].T
+    x = np.abs(x)
+    below = eye_y - y
+    angle = np.arctan2(x, center-z)
     zones = np.zeros((*valid.shape,3),dtype=np.uint8)
     cheeks = np.exp(-((x-.049)/.022)**2-((below-.036)/.024)**2)*(1-smooth(.86,1.21,angle))
     ears = np.exp(-((x-.076)/.016)**2-((below-.018)/.039)**2)*smooth(1.22,1.56,angle)*(1-smooth(1.94,2.35,angle))
@@ -495,7 +504,7 @@ def tour_court_complexion(model, source, target):
     glare = np.exp(-((below-.028)/.057)**2)*(1-smooth(.92,1.49,angle))
     zones[valid] = np.uint8(np.rint(255*np.stack([np.minimum(1,cheeks+.82*ears+bridge),visor,glare],axis=1)))
     pad_islands(zones,valid,5)
-    Image.fromarray(zones).save(target.with_name(model.stem+"SkinZones.png"),optimize=True)
+    Image.fromarray(zones).save(output, optimize=True)
 
 
 def expression_complexion(name, model, source, target):

@@ -35,6 +35,10 @@ def fit_lip(mesh):
         return result
 
     reshape_mesh(mesh, p, reduce_pad)
+    soften_upper_border(mesh, p, side, height)
+
+
+def soften_upper_border(mesh, p, side, height):
     # Continue the curved muzzle normal over the upper border, as on Sara.
     # The steep upward-facing strip otherwise picks up a second bright rim.
     normals = np.array(mesh.GetNormalsAttr().Get(), dtype=float)

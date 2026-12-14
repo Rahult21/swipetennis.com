@@ -144,7 +144,9 @@ extension AthleteModel {
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
            anchorRaulSleeve(&part,chest:chest) { changed = true }
-        if athlete == .raul, refineRaulHair(&part) { changed = true }
+        if athlete == .raul, refineRaulHair(&part, strands:material.hasPrefix("Strands")) {
+          changed = true
+        }
         if athlete == .sara, material.contains("DetailBrows_9") {
           groomBrows(&part)
         }
@@ -812,6 +814,13 @@ extension AthleteModel {
   }
 
   private static func raulFace(_ p: CourtPoint3D) -> CourtPoint3D {
+    // The ear, inset and helix are separate surfaces. Shape all three
+    // around the same concha without moving the attachment to the head.
+    if abs(p.x) > 0.077, abs(p.z) < 0.024 {
+      let r = simd_length(SIMD2((p.y-1.681)/0.032,(p.z+0.002)/0.019))
+      let relief = 0.0015*falloff(r,at:0.82,radius:0.23)-0.0016*falloff(r,at:0,radius:0.58)
+      return p+[(p.x < 0 ? -relief : relief)*smoothRamp(abs(p.x),0.077,0.084),0,0]
+    }
     guard p.y > 1.59, p.y < 1.77, p.z > 0.025 else { return p }
     // Head_0 faces +Z. The atlas puts the iris at 1.711 m and the
     // lower lid at 1.705 m. Round the continuous mesh under the painted
@@ -831,7 +840,7 @@ extension AthleteModel {
     let tip = falloff(x,at:0,radius:0.017)*falloff(p.y,at:1.665,radius:0.021)
     let lip = falloff(x,at:0,radius:0.029)*falloff(p.y,at:1.637,radius:0.005)
     let corner = falloff(x,at:0.032,radius:0.018)*falloff(p.y,at:1.637,radius:0.015)
-    let lower = -0.0025*cheek-0.0018*tip-0.0009*lip-0.0016*corner
+    let lower = -0.0013*cheek-0.0018*tip+0.0007*lip-0.0016*corner
     return p+[p.x*0.026*cheek*face,0,(upper+lower)*face]
   }
 
@@ -1036,7 +1045,7 @@ extension AthleteModel {
 
   // HairBase, Waves and Strands can arrive merged with other MFFFFFF
   // surfaces. Only their shared atlas strip above the ears and nape is hair.
-  private static func refineRaulHair(_ part: inout MeshResource.Part) -> Bool {
+  private static func refineRaulHair(_ part: inout MeshResource.Part, strands: Bool) -> Bool {
     guard let texture = part.textureCoordinates, let source = part.normals,
           texture.count == part.positions.count, source.count == part.positions.count,
           part.positions.contains(where: { $0.y > 1.59 }),
@@ -1047,6 +1056,13 @@ extension AthleteModel {
     for (i,uv) in texture.enumerated() where (0.45...0.70).contains(uv.y) {
       var p = points[i]
       guard p.y > 1.59 else { continue }
+      if strands {
+        // Raul's individual hairs are tubes. Taper the temple fibres
+        // along their original radial normals before smoothing the wave.
+        let temple = smoothRamp(abs(p.x),0.040,0.078)*smoothRamp(p.z,0.012,0.066)
+        let hairline = falloff(p.y,at:1.755,radius:0.067)
+        p -= normals[i]*(0.000024*temple*hairline)
+      }
       // Compress the flared ends beyond the undercoat. The same continuous
       // displacement applies to all layers, including each lock's fine fibres.
       let side = max(0,abs(p.x)-0.087)

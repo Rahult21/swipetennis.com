@@ -182,12 +182,18 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
              racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool,
-             interviewTime: Float? = nil) {
-    let glance = max(-5, min(5, ((p.eyeTarget ?? p.gaze).x - p.gaze.x) * 32))
+             interviewTime: Float? = nil, ballHold: Float = 0) {
+    // Pack two signed atlas offsets into the fourth material channel.
+    // Use eighth-pixel increments so the iris follows the toss smoothly.
+    let delta = (p.eyeTarget ?? p.gaze) - p.gaze
+    let horizontal = max(-40, min(40, (delta.x*256).rounded()))
+    let vertical = plantedPortrait ? max(-32, min(32, (-delta.y*176).rounded())) : 0
+    let glance = horizontal + 128*vertical
+    let smile = plantedPortrait ? p.smile*0.78 : p.smile
     // The portrait atlas has four channels. During a spoken vowel,
     // mirror the left smile and use a negative right value for jaw travel.
-    let right = plantedPortrait && p.jawOpen > 0.02 ? -p.jawOpen : p.smile.y
-    let next = (SIMD4(p.blink, p.smile.x, right, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
+    let right = plantedPortrait && p.jawOpen > 0.02 ? -p.jawOpen : smile.y
+    let next = (SIMD4(p.blink, smile.x, right, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,
@@ -253,8 +259,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // then release it for the toss, handshake and open-palm lobby poses.
     let restingCurl = min(0.32,p.fingerCurl[0]*0.52)
     let gripAmount = max(p.supportGrip,p.reactionFist,p.victoryLift)
-    let closure = max(restingCurl,gripAmount)*max(0,1-p.floorBrace)
-    let relaxed = plantedPortrait ? p.relaxedFreeArm*max(0,1-gripAmount) : 0
+    let closure = max(0.46*ballHold,max(restingCurl,gripAmount))*max(0,1-p.floorBrace)
+    let relaxed = plantedPortrait ? p.relaxedFreeArm*max(0,1-gripAmount)*(1-ballHold) : 0
     // Relax the fingers in a cascade, letting the little finger curl most.
     let fan: [Float] = [-0.115,-0.032,0.039,0.112]
     let restingBend: [Float] = [0.24,0.30,0.38,0.47]
