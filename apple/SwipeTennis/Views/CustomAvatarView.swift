@@ -221,6 +221,9 @@ struct CustomAvatarView: View {
 
   private func offer(_ result: PlayerDraft) {
     tone = result.tone
+    if let light = result.man.rig?.head?.hairLight {
+      hair = light < 54 ? .black : (light < 146 ? .brown : .blond)
+    }
     basicFit = result.basic
     options = result
   }

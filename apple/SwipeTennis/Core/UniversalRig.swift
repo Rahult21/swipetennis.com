@@ -9,6 +9,42 @@ struct UniversalRig: Codable, Equatable, Sendable {
   var lipWidth, upperLip, bow: Float
   var shoulders, waist, hips, crown, sweep: Float
 
+  // Optional so existing saved players keep their original geometry.
+  var head: Head?
+
+  struct Head: Codable, Equatable, Sendable {
+    var temple: Float = 0
+    var chinWidth: Float = 0
+    var mouthHeight: Float = 0
+    var eyeSize: Float = 0
+    var hairLight: Float?
+    var beard: Float = 0
+  }
+
+  // Perspective portraits use a different reference than 3D eye anchors.
+  // Ease toward anatomical limits rather than clipping distinct faces to
+  // the same jaw and chin. Inputs are normalized to pupil separation.
+  static func portrait(female: Bool, cheek: Float, jaw: Float, chin: Float,
+                       brow: Float, tilt: Float, noseWidth: Float, noseLength: Float,
+                       mouth: Float, lip: Float, mouthHeight: Float,
+                       eyeSize: Float, temple: Float, chinWidth: Float) -> Self? {
+    guard var rig = fit(female:female,cheek:cheek,jaw:jaw,chin:chin,brow:brow,
+      tilt:tilt,noseWidth:noseWidth,noseLength:noseLength,depth:nil,mouth:mouth,lip:lip),
+      [mouthHeight,eyeSize,temple,chinWidth].allSatisfy(\.isFinite) else { return nil }
+    func ease(_ v: Float,_ span: Float) -> Float { span*tanh(v*62/span) }
+    rig.cheek = ease(cheek-1.12,9)
+    rig.jaw = ease(jaw-1.01,10)
+    rig.chin = ease(chin-1.78,12)
+    rig.brow = ease(brow-0.235,5)
+    rig.noseWidth = ease((noseWidth-0.54)*0.6,5)
+    rig.noseLength = ease(noseLength-0.60,6)
+    rig.lipWidth = ease((mouth-0.86)*0.48,7)
+    rig.upperLip = ease(lip-0.115,2)
+    rig.head = Head(temple:ease(temple-1.10,6),chinWidth:ease(chinWidth-0.61,7),
+                    mouthHeight:ease(mouthHeight-1.13,6),eyeSize:ease(eyeSize-0.14,2))
+    return rig
+  }
+
   // Each input is a distance in units of eye separation, in an upright face.
   // A photo measures width and height only. Never infer nose depth from color.
   static func fit(female: Bool, cheek: Float, jaw: Float, chin: Float, brow: Float,
@@ -39,9 +75,11 @@ struct UniversalRig: Codable, Equatable, Sendable {
           let chin = front.filter({ abs($0.x) < 0.34 }).map({ -$0.y }).max() else { return nil }
     let wings = front.filter { abs($0.x) < 0.4 && abs($0.y-tip.y) < 0.14 && $0.z > tip.z*0.62 }
     let noseWidth = (wings.map { abs($0.x) }.max() ?? 0.28)*2
-    return fit(female:female,cheek:width(0.16...0.64),jaw:width(0.95...1.28),
+    var result = fit(female:female,cheek:width(0.16...0.64),jaw:width(0.95...1.28),
                chin:chin,brow:0.31,tilt:0,noseWidth:noseWidth,noseLength:-tip.y,
                depth:tip.z,mouth:0.82,lip:0.115)
+    result?.head = Head()
+    return result
   }
 
   // The tracked mesh is in face space for every pose. Average its stable
@@ -67,6 +105,10 @@ struct UniversalRig: Codable, Equatable, Sendable {
     lipWidth = portrait.lipWidth
     upperLip = portrait.upperLip
     noseWidth = (noseWidth+portrait.noseWidth)*0.5
+    if let details = portrait.head {
+      head?.eyeSize = details.eyeSize
+      head?.mouthHeight = details.mouthHeight
+    }
   }
 
   mutating func setBuild(_ amount: Float) {
@@ -101,6 +143,39 @@ struct UniversalRig: Codable, Equatable, Sendable {
       d.z = p.z*0.004*(middle+seat)*ramp(x,226,130)
     }
     if y > 1510 && x < 155 {
+      if let head {
+        // Common neutral rest pose in eye-centred millimetres. Transport
+        // all facial parts together, including eyelids and the jaw seam.
+        let front = ramp(-p.z,32,125)
+        let lateral = ramp(x,12,69)*ramp(x,120,80)
+        let band = y-1669
+        let temple = head.temple*bell(band,27,84)
+        let mid = (cheek-2)*bell(band,-31,46)
+        let lower = (jaw-3)*bell(band,-77,42)
+        let chinBand = head.chinWidth*bell(band,-103,30)
+        d.x += sign*lateral*(temple+mid+lower+chinBand)*ramp(-p.z,-26,106)
+        d.y -= chin*ramp(band,-52,-114)*ramp(band,-156,-118)*front
+        let eye = bell(x,32,34)*bell(band,0,21)
+        d.y += front*(eye*(tilt*ramp(x,25,47)+head.eyeSize*band/9)
+          + brow*bell(band,18,15)*bell(x,33,34))
+        let h = y - (female ? 1631 : 1625)
+        let tip = bell(h,0,28)*bell(x,0,25)
+        d.x += front*(p.x/16)*noseWidth*bell(x,12,23)*bell(h,-1,22)
+        d.y -= front*noseLength*tip
+        d.z -= front*noseDepth*(tip+0.36*bell(h,21,26)*bell(x,0,14))
+        let dy = y-(female ? 1598 : 1591)
+        let lips = bell(dy,1,23)*ramp(x,50,26)*front
+        d.x += p.x/30*lipWidth*lips
+        // Remove the resting smile before fitting the lip pads.
+        d.y -= (head.mouthHeight+0.9*bell(x,28,20))*lips
+        let pad = bell(dy,7,8)*ramp(x,30,6)*front
+        d.y += upperLip*pad
+        d.z -= upperLip*pad*0.65
+        let top = ramp(y,1708,1826)*ramp(x,153,100)
+        d.y += crown*top
+        d.x += sweep*top
+        return point + d*0.001
+      }
       // One displacement field across skin, eyelids, lashes, teeth, hair
       // and accessories. The two meshes have different lip and tip landmarks.
       let front = ramp(-p.z,40,145)

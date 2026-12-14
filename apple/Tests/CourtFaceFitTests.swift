@@ -91,6 +91,32 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertGreaterThan(fitted.z,tip.z)
   }
 
+  func testNeutralHeadSeparatesWideFacesAndPreservesLegacyPlayers() throws {
+    for female in [false,true] {
+      func portrait(_ amount: Float) throws -> UniversalRig {
+        try XCTUnwrap(UniversalRig.portrait(female:female,cheek:1.15,jaw:1.02+amount,
+          chin:1.80+amount,brow:0.23,tilt:0,noseWidth:0.54,noseLength:0.60,
+          mouth:0.86,lip:0.115,mouthHeight:1.12+amount,eyeSize:0.14,
+          temple:1.10,chinWidth:0.60+amount))
+      }
+      let a = try portrait(0), b = try portrait(0.09)
+      XCTAssertGreaterThan(b.jaw,a.jaw)
+      XCTAssertGreaterThan(b.chin,a.chin)
+      for p in [CourtPoint3D(0.05,1.592,-0.142),[0,1.566,-0.15],[0,1.596,-0.17]] {
+        XCTAssertNotEqual(a.fitted(p),b.fitted(p))
+      }
+      for p in [CourtPoint3D(0.12,0.04,-0.06),[0.45,1.15,0],[0.2,1.45,0]] {
+        XCTAssertEqual(a.fitted(p),p)
+      }
+      var old = a
+      old.head = nil
+      for rig in [old,b] {
+        let data = try JSONEncoder().encode(rig)
+        XCTAssertEqual(try JSONDecoder().decode(UniversalRig.self,from:data),rig)
+      }
+    }
+  }
+
   func testUniversalRigUsesBoundedMeasurementsAndPreservesContact() throws {
     let points: [CourtPoint3D] = [
       [1.13,-0.44,0],[0.94,-1.14,0],[0,-1.78,0],[0,-0.57,0.70],

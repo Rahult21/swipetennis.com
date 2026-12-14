@@ -120,7 +120,10 @@ final class CustomFaceFitting {
       let contrast = (color-reference)/(reference+32)
       // Preserve detail without baking in the source's colored lighting.
       let luminance = simd_dot(contrast,SIMD3<Float>(0.30,0.59,0.11))
-      let detail = contrast*0.55 + SIMD3<Float>(repeating:luminance*0.30)
+      // The beard layer carries low-frequency jaw shading. Avoid doubling
+      // shadows at the edge of the portrait when baking it.
+      let attenuation = 1-0.80*(rig.head?.beard ?? 0)*FacePigment.smooth(down,0.52,0.98)
+      let detail = (contrast*0.55 + SIMD3<Float>(repeating:luminance*0.30))*attenuation
       let sample = SIMD4(detail*weight,weight)
       if front {
         paint[index] += (sample-paint[index])/Float(portraitCount+1)
@@ -157,12 +160,19 @@ final class CustomFaceFitting {
       let x = min(255,(Int(map.bytes[i])*255+alpha/2)/alpha)
       let y = min(255,(Int(map.bytes[i+1])*255+alpha/2)/alpha)
       let sample = paint[y*256+x]*(Float(alpha)/255)
-      guard sample.w > 0 else { continue }
+      let side = abs(1.5-Float(x)/255*3)
+      let h = Float(y)/255*3.4-1.2
+      let jaw = FacePigment.smooth(h,1.26-1.06*side*side,1.53-0.82*side*side)
+      let upper = (1-FacePigment.smooth(abs(h-1.056),0.01,0.14))*(1-FacePigment.smooth(side,0.21,0.52))
+      let fade = (1-FacePigment.smooth(side,0.94,1.21))*(1-FacePigment.smooth(h,1.72,1.94))
+      let beard = max(jaw,upper*0.55)*fade*(rig.head?.beard ?? 0)*sqrt(Float(alpha)/255)
+      guard sample.w > 0 || beard > 0 else { continue }
+      let grain = Float(((i/4 &* 1103515245) >> 16)&255)/255
       for channel in 0..<3 {
         let base = Float(skin.bytes[i+channel])
         // Suppress the stock cheek markings under the user's own skin
         // detail. The moving eyes, lips and eyelids keep their materials.
-        let value = base + (neutral[channel]-base)*sample.w*0.68
+        let value = (base + (neutral[channel]-base)*sample.w*0.88)*(1-beard*(0.17+0.36*grain))
         skin.bytes[i+channel] = UInt8(clamping:Int((value*(1+min(0.40,max(-0.65,sample[channel])))).rounded()))
       }
     }
@@ -316,6 +326,7 @@ extension CustomFaceFitting {
     var origin, right: SIMD2<Float>
     var rig: UniversalRig
     var basic = false
+    var mouthY: Float
     var down: SIMD2<Float> { SIMD2(-right.y,right.x) }
   }
 
@@ -342,10 +353,11 @@ extension CustomFaceFitting {
     let cheek = width*0.43
     let jawLine = (Float(1-face.boundingBox.minY)*Float(image.height)-origin.y)/spacing
     let chin = (1.15...2.20).contains(jawLine) ? (jawLine+distance+0.58)/2 : distance+0.58
-    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:cheek*0.79,chin:chin,
-      brow:0.31,tilt:0,noseWidth:0.56,noseLength:0.57,depth:nil,mouth:0.82,lip:0.115)
-    else { throw PhotoError.landmarks }
-    return PortraitFit(origin:origin,right:right,rig:rig,basic:true)
+    guard let rig = UniversalRig.portrait(female:female,cheek:cheek,jaw:cheek*0.88,chin:chin,
+      brow:0.235,tilt:0,noseWidth:0.54,noseLength:distance*0.55,mouth:0.86,lip:0.115,
+      mouthHeight:distance,eyeSize:0.14,temple:cheek,chinWidth:cheek*0.54)
+      else { throw PhotoError.angle }
+    return PortraitFit(origin:origin,right:right,rig:rig,basic:true,mouthY:distance)
   }
 
   private static func frontalDetails(_ image: CGImage, female: Bool) throws -> UniversalRig? {
@@ -396,10 +408,16 @@ extension CustomFaceFitting {
     let cheek = width(outline)/2
     let jawWidth = jaw.count >= 2 && width(jaw) > 0.8 ? width(jaw)/2 : 0.8*cheek
     let brow = try center(brows)
-    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:jawWidth,chin:chin,
+    let eyelid = relative(marks.leftEye).map(\.y)
+    let opening = (eyelid.max() ?? 0.14)-(eyelid.min() ?? 0)
+    let temple = width(outline.filter { $0.y < 0.42 })/2
+    let base = width(outline.filter { $0.y > chin*0.84 })/2
+    guard let rig = UniversalRig.portrait(female:female,cheek:cheek,jaw:jawWidth,chin:chin,
       brow:-brow.y,tilt:-outer.y,noseWidth:width(nose),noseLength:bridge-0.12,
-      depth:nil,mouth:width(lips),lip:lipCenter.y-upper) else { throw PhotoError.angle }
-    return PortraitFit(origin:origin,right:right,rig:rig)
+      mouth:width(lips),lip:lipCenter.y-upper,mouthHeight:lipCenter.y,eyeSize:opening,
+      temple:temple > 0.6 ? temple : cheek,chinWidth:base > 0.24 ? base : cheek*0.54)
+      else { throw PhotoError.angle }
+    return PortraitFit(origin:origin,right:right,rig:rig,mouthY:lipCenter.y)
   }
 
   // Both the camera and Photos picker supply encoded data. Apply EXIF rotation
@@ -426,7 +444,8 @@ extension CustomFaceFitting {
     do { geometry = try Self.detailedFit(image,face:face,female:false) }
     catch { geometry = try Self.basicFit(image,face:face,female:false) }
     let w = image.width, h = image.height
-    let origin = geometry.origin, right = geometry.right, down = geometry.down, rig = geometry.rig
+    let origin = geometry.origin, right = geometry.right, down = geometry.down
+    var rig = geometry.rig
     try Task.checkCancellation()
     var bytes = [UInt8](repeating:0,count:w*h*4)
     defer { Self.clear(&bytes) }
@@ -435,6 +454,71 @@ extension CustomFaceFitting {
         bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,
         bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PhotoError.invalid }
       context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+    }
+    // Sample both sides in eye coordinates to reduce directional lighting bias.
+    func light(_ x: Float, _ y: Float, _ radius: Float) -> Float? {
+      var values = [Float]()
+      for row in -4...4 {
+        for col in -4...4 {
+          let p = origin+right*(x+Float(col)*radius/4)+down*(y+Float(row)*radius/4)
+          guard p.x >= 0, p.y >= 0, p.x < Float(w), p.y < Float(h) else { continue }
+          let i = (Int(p.y)*w+Int(p.x))*4
+          values.append(simd_dot(SIMD3(Float(bytes[i]),Float(bytes[i+1]),Float(bytes[i+2])),SIMD3(0.3,0.59,0.11)))
+        }
+      }
+      guard values.count > 40 else { return nil }
+      return values.sorted()[values.count/2]
+    }
+    let sides: [Float] = [-1,1]
+    let shadow = sides.compactMap { side -> Float? in
+      guard let skin = light(side*0.56,0.39,0.13), skin > 36,
+            let jaw = light(side*0.52,geometry.mouthY+0.26,0.13) else { return nil }
+      return 1-jaw/skin
+    }
+    if let bilateral = shadow.min(), shadow.count == 2 {
+      rig.head?.beard = min(1,max(0,(bilateral-0.13)*2.8))
+    }
+    let hairSamples = [-1.10,-1.28,-1.46].compactMap { light(0,Float($0),0.15) }
+    if let hair = hairSamples.min(), let forehead = light(0,-0.55,0.12),
+       hair < forehead*0.86 {
+      rig.head?.hairLight = hair
+      rig.crown = -37+31*max(0,1-hair/forehead)
+      if let left = light(-0.61,-0.94,0.16), let right = light(0.61,-0.94,0.16) {
+        rig.sweep = 19*tanh((right-left)/50)
+      }
+    }
+    if geometry.basic {
+      // Bound the fallback by bilateral evidence. The nostril shadows
+      // locate the alar base and the dark lip seam ends at each corner.
+      func extent(_ y: Float, from: Int, through: Int) -> Float? {
+        let widths = sides.compactMap { side -> Float? in
+          var edge: Float?
+          for i in from...through {
+            let x = side*Float(i)/40
+            guard let above = light(x,y-0.11,0.04),
+                  let below = light(x,y+0.11,0.04) else { continue }
+            let strip = (-2...2).compactMap { light(x,y+Float($0)*0.025,0.02) }
+            if let low = strip.min(), low < (above+below)*0.39 { edge = abs(x) }
+          }
+          return edge
+        }
+        guard widths.count == 2, abs(widths[0]-widths[1]) < 0.13 else { return nil }
+        return widths[0]+widths[1]
+      }
+      if let width = extent(geometry.mouthY*0.60,from:4,through:13) {
+        rig.noseWidth = 3*tanh((width-0.42)*7)
+      }
+      if let width = extent(geometry.mouthY,from:13,through:24) {
+        rig.lipWidth = 6*tanh((width-0.86)*4)
+      }
+      var best: Float = .infinity
+      for step in 3...9 {
+        let height = Float(step)*0.04
+        if let l = light(-0.5,-height,0.05), let r = light(0.5,-height,0.05), l+r < best {
+          best = l+r
+          rig.brow = 3*tanh((height-0.235)*10)
+        }
+      }
     }
     var combined = self.rig ?? rig
     if portraitCount > 0 { combined.includeSide(rig,previousViews:portraitCount) }
