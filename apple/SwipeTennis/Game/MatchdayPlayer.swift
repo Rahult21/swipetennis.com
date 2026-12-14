@@ -233,6 +233,27 @@ private enum LobbyPose {
       torsoShift = 0.78*shift+0.003*sin(phase-0.45)
       depthShift = 0.023+0.004*cos(phase-0.28)
     }
+    if move == .racketTaps && (sara || raul) {
+      // Load the outside foot before opening the hoop. Let the chest
+      // follow the hips and unwind as the free hand comes up to catch.
+      let load = ease(t,1.81,2.62)-ease(t,3.87,4.87)
+      let turn = ease(t,1.98,2.75)-ease(t,4.02,4.96)
+      let travel: Float = sara ? 0.017 : 0.021
+      shift += travel*load
+      torsoShift += travel*turn
+      let twist = 0.013*turn + 0.004*sin(phase*2)
+      pose[.rightShoulder].z += twist
+      pose[.leftShoulder].z -= twist
+      // Lead each stroke with a small shoulder dip, then follow the ball up.
+      for (index,hit) in RacketTapSequence.hits.enumerated() {
+        let down = index < 2
+        let beat = t-hit+(down ? -0.04 : 0.14)
+        let dip = ease(beat,-0.30,0)-ease(beat,0,0.35)
+        pose[.rightShoulder].y -= 0.009*dip
+        depthShift -= 0.008*dip
+        pose.gaze.y -= (down ? 0.041 : 0.026)*dip
+      }
+    }
     let speaking = move == .interview && (sara || raul)
     if move == .interview && raul {
       // Transfer toward the front shoe before the ribs follow.
@@ -252,9 +273,10 @@ private enum LobbyPose {
     for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
-    if !raul {
+    if !raul || move == .racketTaps {
       pose.recoveryBreath = 0.33+0.19*breath
-    } else {
+    }
+    if raul {
       // The relaxed shoulder drops toward the weight-bearing leg.
       pose[.rightShoulder].y -= 0.32*shift
       pose[.leftShoulder].y += 0.32*shift
@@ -691,6 +713,13 @@ struct MatchdayPlayer: UIViewRepresentable {
         if model != .raul {
           let look = sequence.gaze
           sequence.eyeTarget = [look.x+0.16,look.y-0.24]
+          if model == .sara {
+            // Keep the quick rebound in her eyes and let the head follow.
+            let follow = LobbyPose.ease(t,1.86,2.65)-LobbyPose.ease(t,4.10,4.92)
+            let catchBall = LobbyPose.ease(t,4.02,4.70)-LobbyPose.ease(t,4.98,5.55)
+            sequence.gaze = [0.12+0.10*follow-0.15*catchBall,-0.21+0.23*follow]
+            sequence.eyeTarget = look + [0.10-0.28*catchBall,-0.18]
+          }
           sequence.smile = [0.24,0.20] + SIMD2<Float>(0.14,0.11)*max(0,cos(t*2 * .pi/5.6))
           sequence.blink = LobbyPose.blink(t,at:5.12)
         } else {
@@ -769,8 +798,6 @@ struct MatchdayPlayer: UIViewRepresentable {
       // Read the lane before weight transfer or handedness changes the grip.
       if move == .racketTaps {
         pose.lobbyTap = LobbyTapArm(grip:pose[.grip])
-      }
-      if move == .racketTaps && model != .raul {
         // Present the hoop outside the wrist so the shaft crosses the
         // knuckles. Rotate the rim with it to preserve the bounce normal.
         let open = simd_quatf(angle:-0.65,axis:[0,1,0])
