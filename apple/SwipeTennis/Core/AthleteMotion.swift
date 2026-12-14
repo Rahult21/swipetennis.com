@@ -59,6 +59,8 @@ struct AthletePose {
   var volleyGuide: Float = 0
   var driveGuide: Float = 0
   var overheadFollow: Float = 0
+  var forehandPreparation: Float = 0
+  var forehandFinish: Float = 0
   var saraSmash = false
   var approachCarry: Float = 0
   var reachTransfer = CourtPoint3D.zero
@@ -215,6 +217,8 @@ struct AthletePose {
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
     if plantedFoot != other.plantedFoot { result.plantedFoot = nil }
+    result.forehandPreparation += (other.forehandPreparation-forehandPreparation)*fraction
+    result.forehandFinish += (other.forehandFinish-forehandFinish)*fraction
     result.overheadFollow += (other.overheadFollow-overheadFollow)*fraction
     result.driveGuide += (other.driveGuide-driveGuide)*fraction
     result.volleyGuide += (other.volleyGuide-volleyGuide)*fraction
@@ -1741,6 +1745,12 @@ struct AthleteMotion {
     }
     if fitted && model == .raul && swing.style == .overhead && elapsed != nil {
       pose.overheadFollow = ramp(time,0,0.062)*(1-ramp(time,0.088,0.18))
+    }
+    // Keep the free hand ahead of the shoulder on the turn. After the
+    // hit, carry the wrist through pronation without moving contact.
+    if fitted && forehand && (model == .man || model == .tomas || model == .anton) {
+      pose.forehandPreparation = ramp(time,-0.42,-0.25)*(1-ramp(time,-0.13,-0.035))
+      pose.forehandFinish = ramp(time,0,0.09)*(1-ramp(time,0.33,0.48))
     }
     pose.saraSmash = saraSmash
     pose.sampleTime = game.time

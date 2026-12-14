@@ -738,6 +738,25 @@ extension PointReplayTests {
     return clip
   }
 
+  func testForehandGuidesReleaseAtContactAndStayOnTheSelectedRigs() throws {
+    for model: AthleteModel in [.man,.anton,.tomas,.ilan,.sara,.raul] {
+      let clip = fittedReplay([model,.raul],surface:.grass,seed:31061,through:1,plan:.shortAngles)
+      let hit = try XCTUnwrap(clip.strikes.dropFirst(3).first)
+      XCTAssertEqual(hit.rallyDriveStance,.forehand)
+      let active = model == .man || model == .anton || model == .tomas
+      let turn = try XCTUnwrap(clip.frame(at:hit.time-0.18)).near
+      let follow = try XCTUnwrap(clip.frame(at:hit.time+0.16)).near
+      XCTAssertEqual(turn.forehandPreparation > 0,active,model.displayName)
+      XCTAssertEqual(follow.forehandFinish > 0,active,model.displayName)
+      XCTAssertEqual(turn.forehandFinish,0)
+      XCTAssertEqual(follow.forehandPreparation,0)
+      let impact = try XCTUnwrap(clip.frame(at:hit.time)).near
+      XCTAssertEqual(impact.forehandPreparation,0)
+      XCTAssertEqual(impact.forehandFinish,0)
+      XCTAssertLessThan(simd_distance(impact[.strings],hit.point),0.001)
+    }
+  }
+
   func testRaulOverheadClearsOnlyTheCloseFollowThrough() throws {
     let clip = fittedReplay([.raul,.sara],surface:.grass,seed:21630,through:1,plan:.approach)
     let hit = try XCTUnwrap(clip.strikes.dropFirst(10).first)

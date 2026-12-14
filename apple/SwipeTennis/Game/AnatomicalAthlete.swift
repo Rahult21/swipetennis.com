@@ -1248,6 +1248,8 @@ import UIKit
     let slide = fittedMatch && (hairStyle == .sara || usesMeasuredFit)
       && p.floorBrace > 0 && p.diveWeight == 0
     let trackKnees = fittedMan || fittedWoman || slide
+    let diveLanding = fittedMan && p.diveWeight > 0.75 && p.floorBrace > 0
+      && [.remy,.ellis,.finn,.luca,.tomas,.anton,.man].contains(hairStyle)
     let rollTime = fittedMan ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
@@ -2042,6 +2044,12 @@ import UIKit
         elbowGuide -= ahead*(0.25*bias)
       }
       var clearPalm = outsideTorso(targetPalm,right:right,racket:hitting)
+      if fittedFreeArm && p.forehandPreparation > 0 {
+        // Protect the inside of the elbow as the free palm crosses the
+        // shoulder. A hand supporting the handle retains its grip.
+        let gap = 0.26-simd_dot(clearPalm-s,ahead)
+        clearPalm += ahead*(max(0,gap)*p.forehandPreparation*(1-p.supportGrip))
+      }
       if fittedRacketArm && p.supportGrip > 0 {
         // Move both hands around the shirt together. The supporting
         // wrist needs clearance before the handle crosses the torso.
@@ -2128,7 +2136,9 @@ import UIKit
           var held = simd_slerp(open,facing,attachment*attachment*(3-2*attachment))
           // Near parallel, the handle no longer determines a unique
           // wrist roll. Ease toward the forearm before the axis flips.
-          if fittedFreeArm || fittedRacketArm {
+          // During the slide the wrist briefly lines up with the handle.
+          // Keep the forearm guide active until the free hand takes over.
+          if fittedFreeArm || fittedRacketArm || (hitting && diveLanding) {
             let straight = simd_length(simd_cross(alongArm,handle))
             let t = min(1,max(0,(straight-0.24)/0.54))
             held = simd_slerp(open,held,t*t*(3-2*t))
@@ -2172,7 +2182,8 @@ import UIKit
           handRotation = orientHand(elbow:provisional)
           wristPoint = palm+handRotation.act(offset)
         }
-        let carryGrip = hitting ? !fittedRacketArm || p.serviceArmWeight > 0 : fittedMatch && !fittedFreeArm
+        let finishing = fittedRacketArm && p.forehandFinish > 0
+        let carryGrip = hitting ? finishing || !fittedRacketArm || p.serviceArmWeight > 0 : fittedMatch && !fittedFreeArm
         if (hairStyle == .sara || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
@@ -2180,7 +2191,7 @@ import UIKit
           if let last = lastGripFrame[index], let time = p.sampleTime,
              abs(time-last.time) < 0.075, simd_distance(palm,last.palm) < 0.46 {
             let turn = 2*acos(min(1,abs(simd_dot(last.rotation.vector,handRotation.vector))))
-            let limit = 31*Float(abs(time-last.time))
+            let limit = (finishing ? Float(14) : 31)*Float(abs(time-last.time))
             if turn > limit {
               // Release the filter as the arm reaches extension. Retaining
               // an earlier wrist angle must never pull a contact off target.
@@ -2191,7 +2202,9 @@ import UIKit
               // clearance solve lead the wrist into the next support grip.
               let deflection = hitting ? 0 : min(1,simd_distance(clearPalm,targetPalm)/0.032)
               let task = hitting ? p.contactWeight : max(p.supportGrip,p.floorBrace,deflection)
-              let weight = room*room*(3-2*room)*max(0,1-task)
+              // Let the wrist roll through the finish even as the elbow
+              // extends. Contact still overrides the rotation limit.
+              let weight = (finishing ? 1 : room*room*(3-2*room))*max(0,1-task)
               handRotation = simd_slerp(handRotation,limited,weight)
               wristPoint = palm+handRotation.act(offset)
             }
@@ -2283,7 +2296,8 @@ import UIKit
         // Give longer arms a slower bend-plane turn for the same elbow
         // travel. Leave the contact point and the measured wrist intact.
         let overhead = usesMeasuredFit && hitting && p.overheadFollow > 0
-        let bendSpeed = fittedMan || overhead ? min(speed,5.6/arms[index].upper) : speed
+        let travel: Float = finishing ? 2.5 : 5.6
+        let bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
@@ -2403,6 +2417,14 @@ import UIKit
         ankleTarget += SIMD3<Float>(offset.x,0,offset.z)*release
         ankleTarget.y += target.rotation.act(target.toe).y-feet.act(target.toe).y
       }
+      if fittedWoman && (hairStyle == .mara || hairStyle == .tessa) && right
+          && p.diveWeight == 0 && hip.y < 0.64 && p.plantedFoot != index {
+        // Keep the airborne heel away from the hip on low two-handed
+        // saves. Ease out before the sole takes any weight.
+        let air = min(1,max(0,(ankleTarget.y-0.12)/0.12))
+        let low = min(1,(0.64-hip.y)/0.24)
+        ankleTarget.z -= sign*0.13*air*air*(3-2*air)*low*low*(3-2*low)
+      }
       let ankle = legs[index].reachable(from:h,toward:ankleTarget,extensionLimit:legLimit)
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
@@ -2426,7 +2448,10 @@ import UIKit
         // fitted socket instead of steering the knee by the trailing toes.
         let source = p[right ? .rightHip : .leftHip]
         let thigh = p[right ? .rightKnee : .leftKnee]-source
-        let low = min(1,max(0,(0.78-source.y)/0.21))
+        // Start following the trailing thigh before the toe turns back
+        // on the left-handed slide, avoiding a reversal at mid-stride.
+        let early = right && (hairStyle == .remy || hairStyle == .ellis) && p.diveWeight == 0
+        let low = min(1,max(0,((early ? 0.86 : 0.78)-source.y)/0.21))
         kneeGuide += (h+thigh-kneeGuide)*(low*low*(3-2*low))
       }
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
