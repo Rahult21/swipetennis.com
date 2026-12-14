@@ -1,0 +1,109 @@
+/// Local bind-space adjustments for the shared men's skin in build 268.
+/// All landmarks and displacements below are millimetres. The face points toward -Z.
+struct CourtFaceFit {
+  private enum Lip { case full, heart, round, horizontal, thin }
+
+  private let lip: Lip
+  private let seam, halfWidth, tipHeight: Float
+  private let spread, wing, bridge, lift, projection: Float
+
+  // The corner and centre heights come from the skin surface, not the
+  // animation controls, which sit behind the mouth. Wing and bridge are
+  // fractional width changes. Lift and projection move the tip independently.
+  static func profile(for athlete: AthleteModel) -> Self? {
+    switch athlete {
+    case .man:
+      return Self(lip:.full, seam:1589.8, halfWidth:33, tipHeight:1625, spread:-0.09,
+                  wing:-0.12, bridge:0.17, lift:-2.2, projection:3.4)
+    case .nico:
+      return Self(lip:.horizontal, seam:1589.7, halfWidth:34, tipHeight:1625, spread:-0.03,
+                  wing:0.14, bridge:-0.13, lift:2.8, projection:-2.5)
+    case .ellis:
+      return Self(lip:.full, seam:1591.1, halfWidth:34, tipHeight:1625, spread:0.03,
+                  wing:0.24, bridge:0.16, lift:1.2, projection:-4.2)
+    case .finn:
+      return Self(lip:.heart, seam:1591.7, halfWidth:30, tipHeight:1622, spread:-0.10,
+                  wing:-0.17, bridge:-0.16, lift:3.9, projection:1.2)
+    case .midnightBlue:
+      return Self(lip:.round, seam:1591.4, halfWidth:31, tipHeight:1625, spread:-0.08,
+                  wing:0.09, bridge:-0.22, lift:-3.1, projection:4.6)
+    case .remy:
+      return Self(lip:.thin, seam:1590.8, halfWidth:33, tipHeight:1626, spread:0.01,
+                  wing:-0.06, bridge:0.23, lift:3.3, projection:-3.6)
+    case .ilan:
+      return Self(lip:.heart, seam:1589.6, halfWidth:33, tipHeight:1625, spread:-0.04,
+                  wing:-0.19, bridge:-0.07, lift:-3.8, projection:5.0)
+    case .luca:
+      return Self(lip:.horizontal, seam:1590.5, halfWidth:32, tipHeight:1624, spread:0.05,
+                  wing:0.08, bridge:0.22, lift:-2.1, projection:1.7)
+    case .emil:
+      return Self(lip:.thin, seam:1590.1, halfWidth:29, tipHeight:1625, spread:-0.05,
+                  wing:-0.21, bridge:-0.20, lift:0.9, projection:3.0)
+    case .tomas:
+      return Self(lip:.round, seam:1589.8, halfWidth:30, tipHeight:1622, spread:-0.02,
+                  wing:0.21, bridge:0.06, lift:3.5, projection:-1.4)
+    case .anton:
+      return Self(lip:.full, seam:1590, halfWidth:30, tipHeight:1626, spread:-0.04,
+                  wing:0.02, bridge:-0.15, lift:-1.7, projection:-2.8)
+    default: return nil // Raul and the women's rigs use different facial geometry.
+    }
+  }
+
+  private func ramp(_ x: Float, _ start: Float, _ end: Float) -> Float {
+    let t = min(1,max(0,(x-start)/(end-start)))
+    return t*t*(3-2*t)
+  }
+
+  func fitted(_ point: CourtPoint3D) -> CourtPoint3D {
+    guard point.y > 1.57, point.y < 1.68, abs(point.x) < 0.052, point.z < -0.12 else { return point }
+    let p = point*1000
+    let x = abs(p.x)
+    var delta = CourtPoint3D.zero
+    let y = p.y-seam
+    if y > -16 && y < 21 {
+      let side = x/halfWidth
+      let body = ramp(side,1.46,0.87)*ramp(y,-16,-3)*ramp(y,21,9)
+      // Relax the high outer ridges on the shared mouth. Carry both
+      // sides of the closure together so a resting smile stays sealed.
+      let center = ramp(side,0.74,0)
+      let outer = ramp(side,0.28,0.72)*ramp(side,1.13,0.76)
+      let closure = 2.4*center - 1.65*outer
+      let crest = ramp(abs(side-0.27),0.25,0)
+      let upper = ramp(y,0.3,7.5)
+      let arch: Float
+      let roll: Float
+      switch lip {
+      case .full:
+        arch = 2.8*center + 2.5*crest - 1.4*outer
+        roll = 0.9
+      case .heart:
+        arch = 1.1*center + 4.5*crest - 2.6*outer
+        roll = 0.2
+      case .round:
+        arch = 4.2*center + 0.9*crest - 2.2*outer
+        roll = 1.1
+      case .horizontal:
+        arch = 1.4*center + 0.6*crest - 1.5*outer
+        roll = -0.7
+      case .thin:
+        arch = -0.7 + 1.1*crest - 1.8*outer
+        roll = -1.4
+      }
+      let edge = 1.9*outer - roll*center
+      delta = CourtPoint3D(p.x*spread,closure+upper*arch,upper*edge)*body
+    }
+    let h = p.y-tipHeight
+    if h > -18 && h < 51 && x < 36 {
+      // Blend the alae into the cheeks and taper the bridge between the
+      // eyes. Moving the underside with the tip keeps the nostrils attached.
+      let base = ramp(h,-18,-8)*ramp(h,20,2)
+      let ridge = ramp(h,0,18)*ramp(h,51,26)*ramp(x,20,7)
+      let tip = ramp(x,21,3)*ramp(h,-18,-6)*ramp(h,25,3)
+      let width = wing*base*ramp(x,36,15) + bridge*ridge
+      delta.x += p.x*width
+      delta.y += lift*tip
+      delta.z -= projection*tip + 0.5*projection*ridge
+    }
+    return point + delta*(0.001*ramp(-p.z,120,153))
+  }
+}

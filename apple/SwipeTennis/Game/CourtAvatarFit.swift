@@ -705,7 +705,11 @@ extension AthleteModel {
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
         return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
       case "Skin":
-        return { CourtGarmentFit.leanLeg($0,hip:hipHeight,athlete:athlete) }
+        let face = CourtFaceFit.profile(for:athlete)
+        return { p in
+          if p.y > 1.57 { return face?.fitted(p) ?? p }
+          return CourtGarmentFit.leanLeg(p,hip:hipHeight,athlete:athlete)
+        }
       case "CrewSkin" where !athlete.isWoman, "TankSkin" where !athlete.isWoman:
         return { p in
           let fit = CourtGarmentFit.tourTop(p,hip:hipHeight,athlete:athlete)
