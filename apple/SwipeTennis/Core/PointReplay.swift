@@ -962,7 +962,7 @@ struct PointReplay {
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())
         contactDistance = min(contactDistance,abs(index-impact))
-        if models[side].isWoman, abs(index-impact) < 120, frames.indices.contains(impact) {
+        if models[side].usesSharedCourtRig, abs(index-impact) < 120, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
           if strike.saraVolley || strike.saraSmash {
             // The shoes finish recovering after the racket. Keep each
@@ -978,7 +978,7 @@ struct PointReplay {
         // Carry a difficult groundstroke over the loaded leg in advance.
         // Waiting for the grip to reach full extension in the fitted rig
         // concentrates the entire weight shift into the last few frames.
-        if models[side].isWoman, abs(index-impact) < 23, frames.indices.contains(impact) {
+        if models[side].usesSharedCourtRig, abs(index-impact) < 23, frames.indices.contains(impact) {
           let strike = frames[impact][keyPath:key]
           let uninterrupted = continuous(index,impact,for:key)
           if uninterrupted {
@@ -1041,7 +1041,7 @@ struct PointReplay {
         guard let swing = swingPose(at:index,impact:nearest.impact,anchor:nearest.anchor,for:key,
                                     guideDrive:nearest.guideDrive) else { return center }
         var adjusted = swing
-        if models[side].isWoman && !nearest.blocked {
+        if models[side].usesSharedCourtRig && !nearest.blocked {
           carryThroughContact(&adjusted,at:index,impact:nearest.impact,anchor:nearest.anchor,for:key)
         }
         pose = adjusted
@@ -1138,13 +1138,13 @@ struct PointReplay {
       // reflex volley. Give the moving shoe the same clearance.
       let crossover = center.wideServePickup ? Float(1) : netStep
       clearCrossover(&result,at:index,contactDistance:contactDistance,netStep:crossover,for:key)
-      let reaching = models[side].isWoman && nearest.map { $0.blocked && index < $0.impact } == true
+      let reaching = models[side].usesSharedCourtRig && nearest.map { $0.blocked && index < $0.impact } == true
       fitFootwork(&result,at:index,for:key,reaching:reaching)
       return result
     }
     func stepped(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>) -> AthletePose {
       var pose = filtered(side,key,at:index)
-      guard models[side].isWoman, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
+      guard models[side].usesSharedCourtRig, pose.plantedFoot == nil, pose.diveWeight == 0, pose.walkWeight == 0 else { return pose }
       var weight: Float = 0
       for hit in strikes where hit.hitter == side {
         let impact = Int((hit.time/Self.tick).rounded())

@@ -738,6 +738,50 @@ extension PointReplayTests {
     return clip
   }
 
+  func testMensExtremeReachesKeepContactAndClearTheBody() throws {
+    let models = AthleteModel.allCases.filter { !$0.isWoman && $0 != .raul }
+    XCTAssertEqual(models.count,11)
+    // Include a hard-court dive alongside the grass and clay motion fixtures.
+    let cases: [(CourtSurface,Int,Int,Int,RallyPlan)] = [
+      (.grass,31061,1,7,.shortAngles), (.hard,10089,3,2,.balanced),
+      (.clay,20042,2,4,.approach), (.grass,21630,1,10,.approach)
+    ]
+    for model in models {
+      for (surface,seed,point,index,plan) in cases {
+        let clip = fittedReplay([model,.raul],surface:surface,seed:seed,through:point,plan:plan)
+        let label = "\(model) seed \(seed)"
+        let hit = try XCTUnwrap(clip.strikes.dropFirst(index).first,label)
+        XCTAssertEqual(hit.hitter,0,label)
+        let contact = try XCTUnwrap(clip.frame(at:hit.time)).near
+        XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001,label)
+        switch seed {
+        case 31061:
+          XCTAssertTrue(hit.blocked,label)
+          XCTAssertLessThan(max(contact[.leftShoe].y,contact[.rightShoe].y),0.18,label)
+          XCTAssertGreaterThan(min(contact[.leftHip].y,contact[.rightHip].y),0.30,label)
+        case 10089: XCTAssertGreaterThan(contact.diveWeight,0.95,label)
+        case 20042: XCTAssertTrue(contact.saraVolley,label)
+        default: XCTAssertTrue(contact.saraSmash,label)
+        }
+
+        var previous: AthletePose?
+        for offset in -50...65 {
+          let pose = try XCTUnwrap(clip.frame(at:hit.time+Double(offset)*tick)).near
+          let hand = pose[pose.racketHand], blade = pose[.strings]-hand
+          let projection = simd_dot(pose[.head]-hand,blade)/simd_length_squared(blade)
+          let nearest = hand+blade*max(0,min(1,projection))
+          XCTAssertGreaterThan(simd_distance(pose[.head],nearest),0.16,label)
+          if let previous, seed == 31061 {
+            for knee in [BodyJoint.leftKnee,.rightKnee] {
+              XCTAssertLessThan(simd_distance(pose[knee],previous[knee]),0.10,label)
+            }
+          }
+          previous = pose
+        }
+      }
+    }
+  }
+
   func testSaraCarriesTheArmsAndKneesThroughTheReturnToReady() throws {
     // These events are after impact, when the grip returns to the running
     // pose, the leading knee takes weight, or the free hand braces a dive.

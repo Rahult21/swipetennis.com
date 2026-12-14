@@ -1362,7 +1362,7 @@ import UIKit
       } else { settle = max(settle,drop) }
     }
     hip.y -= min(0.21,settle)
-    if fittedMatch && woman && (p.reachTransfer != .zero || (p.saraGroundstroke && p.contactWeight > 0)) {
+    if fittedMatch && !usesMeasuredFit && (p.reachTransfer != .zero || (p.saraGroundstroke && p.contactWeight > 0)) {
       // Fit the reach after the pelvis settles. The shoulder can be
       // lower than the marker even when the target arm looks reachable.
       // Shift through the hips before fitting each leg to its own footprint.
@@ -1383,7 +1383,7 @@ import UIKit
     // off the ground. Each correction preserves the rig's segment lengths.
     // When the hands brace a dive the trailing leg can still be at
     // full reach. Start bending it before the hip crosses that limit.
-    let brace: Float = fittedMatch && woman ? p.diveWeight*p.floorBrace : 0
+    let brace: Float = fittedMatch && !usesMeasuredFit ? p.diveWeight*p.floorBrace : 0
     for pass in 0..<2 {
       for i in 0...1 {
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
@@ -1441,7 +1441,7 @@ import UIKit
     // Ease both ends of the torso lean during takeoff. The contact
     // pose and the fully braced position keep their recorded reach.
     var excess = handDistance-radius+0.015
-    if fittedMatch && woman && p.diveWeight > 0 {
+    if fittedMatch && !usesMeasuredFit && p.diveWeight > 0 {
       let width = min(0.045,0.045*p.diveWeight*60)*(1-p.contactWeight)*(1-p.floorBrace)
       if width > 0 {
         let t = max(0,1-abs(excess)/width)
@@ -1911,7 +1911,7 @@ import UIKit
         let load = min(1,max(0,(span-reachLimit+0.056)/0.056))
         s += reach*(0.024*load*load*(3-2*load)*shoulderLoad/max(0.001,span))
       }
-      if fittedMatch && woman && p.approachCarry > 0 {
+      if fittedMatch && !usesMeasuredFit && p.approachCarry > 0 {
         // The fitted shoulder can sit below the motion marker. Transport
         // the elbow in shoulder space as she runs, or the supporting arm
         // can turn up over her shoulder when it crosses to the throat.
@@ -2206,7 +2206,7 @@ import UIKit
           let t = min(1,max(0,(span-limit+width)/(2*width)))
           s += ray*(width*t*t*p.supportGrip/max(0.001,span))
         }
-        if fittedMatch && woman && hitting && p.diveWeight > 0 {
+        if fittedMatch && !usesMeasuredFit && hitting && p.diveWeight > 0 {
           // Let the elbow open progressively near full reach. A hard stop
           // here locks the elbow for one frame as the hand passes the shoulder.
           let ray = wristPoint-s
@@ -2234,7 +2234,7 @@ import UIKit
           let across = min(1,max(0,(simd_dot(s-palm,racketSide)-0.04)/0.19))
           clear = arms[index].hinge(from:s,to:wristPoint,guide:clear+(guide-clear)*(across*across*(3-2*across)),fallback:bend)
         }
-        if fittedMatch && woman && hitting && p.floorBrace > 0 && p.diveWeight < 0.90 {
+        if fittedMatch && !usesMeasuredFit && hitting && p.floorBrace > 0 && p.diveWeight < 0.90 {
           // As the trunk comes up, carry the racket elbow down and out
           // around the rib cage before releasing the supporting hand.
           let rise = min(1,(0.90-p.diveWeight)/0.23)
