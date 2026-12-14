@@ -5,7 +5,11 @@ import SwiftUI
 
 struct CustomAvatarView: View {
   let onSaved: (AthleteModel) -> Void
-  @State private var model: AthleteModel
+  @State private var female = false
+  @State private var tone = SkinTone.honey
+  @State private var hair = PlayerHair.brown
+  @State private var eyes = PlayerEyes.brown
+  @State private var photos: [PhotosPickerItem] = []
   @State private var photo: PhotosPickerItem?
   @State private var takingSelfie = false
   @State private var processing = false
@@ -18,11 +22,6 @@ struct CustomAvatarView: View {
   @State private var wantsScan = false
   @State private var replace = false
 
-  init(selected: AthleteModel, onSaved: @escaping (AthleteModel) -> Void) {
-    self.onSaved = onSaved
-    _model = State(initialValue:selected.isWoman ? .woman : .man)
-  }
-
   @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
@@ -33,7 +32,8 @@ struct CustomAvatarView: View {
   @State private var count = 0
   @State private var error: String?
   @State private var denied = false
-  @State private var draft: CustomFaceAsset?
+  @State private var options: PlayerDraft?
+  private var draft: CustomFaceAsset? { female ? options?.woman : options?.man }
   @State private var snapshot: (key:String, image:UIImage)?
   @State private var angle = 0
 
@@ -76,7 +76,7 @@ struct CustomAvatarView: View {
             } else { ProgressView() }
             Text(instruction).font(.headline).multilineTextAlignment(.center)
             if count < 3 {
-              Text("Move the white ring on your nose over the green dot and hold still.")
+              Text("Keep your head in the oval. Align the white nose ring with the green dot and hold still until the oval fills.")
                 .font(.subheadline).multilineTextAlignment(.center)
             }
           }
@@ -95,6 +95,10 @@ struct CustomAvatarView: View {
       } else if let draft {
         Section("Your player") {
           preview(adjusted(draft))
+          Picker("Body",selection:$female) {
+            Text("Male").tag(false)
+            Text("Female").tag(true)
+          }.pickerStyle(.segmented).accessibilityIdentifier("playerBody")
           if basicFit {
             Text("Basic fit from your eyes and mouth. Adjust the features below or try a clearer photo for more detail.")
               .font(.footnote)
@@ -110,27 +114,35 @@ struct CustomAvatarView: View {
         }
         Section("Personalize") {
           TextField("Player name (optional)",text:$name).textContentType(.nickname)
+          Picker("Skin tone",selection:$tone) {
+            ForEach(SkinTone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+          }
+          Picker("Hair color",selection:$hair) {
+            ForEach(PlayerHair.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+          }
+          Picker("Eye color",selection:$eyes) {
+            ForEach(PlayerEyes.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+          }
           adjustment("Build",["Lean","Medium","Broad"],$build)
           adjustment("Nose profile",["Flatter","Fitted","Deeper"],$profile)
           adjustment("Upper lip",["Thinner","Fitted","Fuller"],$lips)
-          Text("Change your skin tone, clothing and gear in Avatars after saving.")
+          Text("Change your clothing and gear in Avatar after saving.")
             .font(.footnote)
         }
       } else {
-        Section("Choose your base") {
-          Picker("Body",selection:$model) {
-            Text("Male").tag(AthleteModel.man)
-            Text("Female").tag(AthleteModel.woman)
-          }.pickerStyle(.segmented).accessibilityIdentifier("playerBase")
-        }
-        Section("Add your face") {
+        Section("Create from your face") {
           Button("Take a Selfie",systemImage:"camera") { begin(scan:false) }
             .disabled(!hasCamera).accessibilityIdentifier("takeSelfie")
           PhotosPicker(selection:$photo,matching:.images) {
             Label("Choose a Photo",systemImage:"photo.on.rectangle")
           }.accessibilityIdentifier("choosePlayerPhoto")
+          PhotosPicker(selection:$photos,maxSelectionCount:3,selectionBehavior:.ordered,matching:.images) {
+            Label("Combine up to 3 Photos",systemImage:"photo.stack")
+          }.accessibilityIdentifier("combinePlayerPhotos")
           Button("Start 3D Scan",systemImage:"faceid") { begin(scan:true) }
             .disabled(!supported).accessibilityIdentifier("startFaceScan")
+          CourtMenuLink("How to scan") { FaceScanInstructions() }
+            .accessibilityIdentifier("faceScanGuide")
           if !supported {
             Text("Live 3D capture needs face tracking. You can still choose a photo.")
               .font(.footnote).accessibilityIdentifier("faceCaptureUnavailable")
@@ -140,7 +152,7 @@ struct CustomAvatarView: View {
           }
         }.disabled(requestID != nil)
         Section("For a closer likeness") {
-          Text("Use one well-lit face, looking straight ahead without sunglasses. A photo estimates your features. A 3D scan also measures depth.")
+          Text("Use clear, front-facing photos of just you in even light. Keep the same relaxed expression in each photo. For depth, use the 3D scan. You can adjust your look before saving.")
         }
       }
       if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("faceError") } }
@@ -159,13 +171,18 @@ struct CustomAvatarView: View {
           error = "Couldn’t read the selfie. Try again."
           return
         }
-        fit { data }
+        fit(count:1) { _ in data }
       }.ignoresSafeArea()
     }
     .onChange(of:photo) { _, item in
       guard let item else { return }
       photo = nil
-      fit { try await item.loadTransferable(type:Data.self) }
+      fit(count:1) { _ in try await item.loadTransferable(type:Data.self) }
+    }
+    .onChange(of:photos) { _, items in
+      guard !items.isEmpty else { return }
+      photos = []
+      fit(count:items.count) { index in try await items[index].loadTransferable(type:Data.self) }
     }
     .onChange(of:account.owner) { _, _ in discard(); dismiss() }
     .onChange(of:phase) { _, next in
@@ -194,14 +211,23 @@ struct CustomAvatarView: View {
       rig.upperLip = max(-2,min(2,rig.upperLip+Float(lips)*1.5))
       face.rig = rig
     }
+    face.personalKit = AvatarWardrobe(shirt:.crew,color:.navy,bottoms:.white,skort:female,skinTone:tone)
+    face.hair = hair
+    face.eyes = eyes
     let title = name.trimmingCharacters(in:.whitespacesAndNewlines)
     face.playerName = title.isEmpty ? "My Player" : String(title.prefix(24))
     return face
   }
 
-  private func fit(_ source: @escaping @Sendable () async throws -> Data?) {
+  private func offer(_ result: PlayerDraft) {
+    tone = result.tone
+    basicFit = result.basic
+    options = result
+  }
+
+  private func fit(count: Int, _ source: @escaping @Sendable (Int) async throws -> Data?) {
     discard()
-    let id = UUID(), selected = model, player = account.owner
+    let id = UUID(), player = account.owner
     owner = player
     requestID = id
     processing = true
@@ -210,16 +236,21 @@ struct CustomAvatarView: View {
         if requestID == id { processing = false; requestID = nil; task = nil }
       }
       do {
-        guard let data = try await source() else { throw CustomFaceFitting.PhotoError.invalid }
-        try Task.checkCancellation()
         let worker = Task.detached(priority:.userInitiated) {
-          try CustomFaceFitting.portrait(data,model:selected)
+          let fitting = CustomFaceFitting()
+          for index in 0..<count {
+            try Task.checkCancellation()
+            guard let data = try await source(index) else { throw CustomFaceFitting.PhotoError.invalid }
+            try Task.checkCancellation()
+            try autoreleasepool { try fitting.addPortrait(data) }
+          }
+          try Task.checkCancellation()
+          return try fitting.finish()
         }
         let result = try await withTaskCancellationHandler(operation:{ try await worker.value },
                                                           onCancel:{ worker.cancel() })
         guard requestID == id, account.owner == player else { return }
-        basicFit = result.basic
-        draft = result.asset
+        offer(result)
       } catch {
         guard requestID == id, !Task.isCancelled else { return }
         self.error = (error as? CustomFaceFitting.PhotoError)?.errorDescription
@@ -229,7 +260,7 @@ struct CustomAvatarView: View {
   }
 
   @ViewBuilder private func preview(_ asset: CustomFaceAsset) -> some View {
-    let key = "\(asset.id)-\(build)-\(profile)-\(lips)-\(angle)"
+    let key = "\(asset.id)-\(build)-\(profile)-\(lips)-\(angle)-\(tone)-\(hair)-\(eyes)"
     KitPreview(azimuth:[Float(-0.55),0,0.55,0][angle+1],closeUp:angle != 2,windTime:nil,previewKit:kit(asset)) { image in
       if draft?.id == asset.id { snapshot = (key,image) }
     }
@@ -248,9 +279,7 @@ struct CustomAvatarView: View {
   }
 
   private func kit(_ asset: CustomFaceAsset) -> AthleteKit {
-    var kit = AthleteKit.current(side:0,localSide:0,modelOverride:asset.model)
-    kit.customFace = asset
-    return kit
+    .dressed(asset.model,asset.personalKit ?? .tour(asset.model),face:asset)
   }
 
   private func discard() {
@@ -266,7 +295,7 @@ struct CustomAvatarView: View {
     scanner = nil
     requestID = nil
     owner = nil
-    draft = nil
+    options = nil
     snapshot = nil
     angle = 0
     error = nil
@@ -298,7 +327,7 @@ struct CustomAvatarView: View {
     instruction = "Starting camera…"
     let scan = FaceScanner()
     scanner = scan
-    scan.start(model:model) { [weak scan] event in
+    scan.start { [weak scan] event in
       guard let scan, scanner === scan, owner == account.owner else { return }
       switch event {
       case .progress(let step,let message):
@@ -306,7 +335,7 @@ struct CustomAvatarView: View {
         instruction = message
       case .finished(let asset):
         scanner = nil
-        draft = asset
+        offer(asset)
       case .failed(let message):
         discard()
         error = message
@@ -347,6 +376,52 @@ private struct SelfieCamera: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
 }
 
+private struct FaceScanInstructions: View {
+  @State private var step = 0
+
+  var body: some View {
+    CourtMenu(.form) {
+      Section {
+        Picker("Scan angle",selection:$step) {
+          Text("Front").tag(0)
+          Text("Left").tag(1)
+          Text("Right").tag(2)
+        }.pickerStyle(.segmented)
+        VStack(spacing:12) {
+          ScanExample(step:step)
+            .aspectRatio(1,contentMode:.fit)
+            .frame(maxWidth:320)
+            .clipShape(RoundedRectangle(cornerRadius:18))
+            .accessibilityHidden(true)
+          Label(["Look straight ahead","Turn slightly to your left","Turn slightly to your right"][step],
+                systemImage:["face.smiling","arrow.left","arrow.right"][step])
+            .font(.headline)
+        }.frame(maxWidth:.infinity)
+      }
+      Section {
+        Text("Hold your phone at eye level in even light. Fit your head inside the oval and relax your mouth.")
+        Text("The white ring follows your nose. Line it up with the green dot and hold still until the oval fills.")
+        Text("Keep the phone still as you turn. Capture all three angles for a closer fit.")
+      }
+    }
+    .navigationTitle("How to scan")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+private struct ScanExample: UIViewRepresentable {
+  let step: Int
+  func makeUIView(context: Context) -> FaceViewfinder {
+    let view = FaceViewfinder()
+    view.backgroundColor = UIColor(red:0.10,green:0.23,blue:0.21,alpha:1)
+    return view
+  }
+  func updateUIView(_ view: FaceViewfinder, context: Context) {
+    let guide = FaceScanGuide(step:step)
+    view.show(nil,nose:guide.target,guide:guide,progress:0)
+  }
+}
+
 private struct ScanCamera: UIViewRepresentable {
   let scanner: FaceScanner
   func makeUIView(context: Context) -> FaceViewfinder {
@@ -361,6 +436,11 @@ private struct ScanCamera: UIViewRepresentable {
 
 final class FaceViewfinder: UIView {
   weak var scanner: FaceScanner?
+  private let shade = CAShapeLayer()
+  private let oval = CAShapeLayer()
+  private let hold = CAShapeLayer()
+  private var guide = FaceScanGuide(step:0)
+  private var nose: CGPoint?
   private let targetDot = CALayer()
   private let noseRing = CALayer()
   private var orientation: UIInterfaceOrientation = .unknown
@@ -369,6 +449,17 @@ final class FaceViewfinder: UIView {
     super.init(frame:frame)
     backgroundColor = .black
     clipsToBounds = true
+    shade.fillRule = .evenOdd
+    shade.fillColor = UIColor.black.withAlphaComponent(0.48).cgColor
+    layer.addSublayer(shade)
+    for outline in [oval,hold] {
+      outline.fillColor = nil
+      outline.lineCap = .round
+      outline.lineWidth = outline === hold ? 5 : 2.5
+      outline.strokeColor = outline === hold ? UIColor.systemGreen.cgColor : UIColor.white.cgColor
+      layer.addSublayer(outline)
+    }
+    hold.strokeEnd = 0
     targetDot.backgroundColor = UIColor.systemGreen.cgColor
     targetDot.borderWidth = 2
     noseRing.borderWidth = 3
@@ -391,6 +482,7 @@ final class FaceViewfinder: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    drawGuide()
     guard let scene = window?.windowScene else { return }
     let current: UIInterfaceOrientation
     if #available(iOS 26, *) { current = scene.effectiveGeometry.interfaceOrientation }
@@ -401,21 +493,45 @@ final class FaceViewfinder: UIView {
     }
   }
 
-  func show(_ image: CGImage?, nose: CGPoint?, target: CGPoint) {
-    guard window != nil else { return }
+  func show(_ image: CGImage?, nose: CGPoint?, guide: FaceScanGuide, progress: CGFloat) {
+    let changed = self.guide.step != guide.step
+    self.guide = guide
+    self.nose = nose
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.contents = image
+    hold.strokeEnd = progress
+    if changed { drawGuide() }
+    else { placeMarkers() }
+    CATransaction.commit()
+  }
+
+  private func drawGuide() {
+    guard !bounds.isEmpty else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let box = guide.oval.applying(CGAffineTransform(scaleX:bounds.width,y:bounds.height))
+    let path = UIBezierPath(arcCenter:.zero,radius:1,startAngle:-.pi/2,endAngle:1.5 * .pi,clockwise:true)
+    path.apply(CGAffineTransform(a:box.width/2,b:0,c:0,d:box.height/2,tx:box.midX,ty:box.midY))
+    oval.path = path.cgPath
+    hold.path = path.cgPath
+    let mask = UIBezierPath(rect:bounds)
+    mask.append(path)
+    shade.path = mask.cgPath
+    placeMarkers()
+    CATransaction.commit()
+  }
+
+  private func placeMarkers() {
     func place(_ marker: CALayer, _ point: CGPoint, radius: CGFloat) {
       marker.bounds = CGRect(x:0,y:0,width:2*radius,height:2*radius)
       marker.position = CGPoint(x:bounds.width*point.x,y:bounds.height*point.y)
       marker.cornerRadius = radius
       marker.isHidden = false
     }
-    place(targetDot,target,radius:8)
+    place(targetDot,guide.target,radius:8)
     if let nose { place(noseRing,nose,radius:bounds.width*FaceScanSequence.radius) }
     else { noseRing.isHidden = true }
-    CATransaction.commit()
   }
 
   func clear() {

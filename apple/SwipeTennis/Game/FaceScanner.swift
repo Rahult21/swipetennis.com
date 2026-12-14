@@ -7,7 +7,7 @@ import UIKit
 final class FaceScanner: NSObject, ARSessionDelegate {
   enum Event {
     case progress(Int, String)
-    case finished(CustomFaceAsset)
+    case finished(PlayerDraft)
     case failed(String)
   }
 
@@ -24,11 +24,10 @@ final class FaceScanner: NSObject, ARSessionDelegate {
   private var lastInstruction = ""
   private var send: (@MainActor (Event) -> Void)?
 
-  func start(model: AthleteModel, update: @escaping @MainActor (Event) -> Void) {
+  func start(update: @escaping @MainActor (Event) -> Void) {
     queue.async { [self] in
       send = update
-      do { fit = try CustomFaceFitting(model:model) }
-      catch { fail("Couldn’t prepare this avatar. Try another player."); return }
+      fit = CustomFaceFitting()
       let configuration = ARFaceTrackingConfiguration()
       configuration.maximumNumberOfTrackedFaces = min(2,ARFaceTrackingConfiguration.supportedNumberOfTrackedFaces)
       configuration.isLightEstimationEnabled = false
@@ -107,13 +106,16 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     let faces = frame.anchors.compactMap { $0 as? ARFaceAnchor }.filter(\.isTracked)
     let display = Self.previewTransform(frame,orientation:orientation)
     let pose = faces.count == 1 ? Self.pose(frame,face:faces[0],display:display) : nil
-    let target = sequence.target
     let image = preview(frame,display:display)
-    DispatchQueue.main.async { [weak self, displaySlot] in
-      defer { displaySlot.signal() }
-      self?.viewfinder?.show(image,nose:pose?.nose,target:target)
+    defer {
+      let guide = sequence.guide, progress = sequence.progress
+      DispatchQueue.main.async { [weak self, displaySlot] in
+        defer { displaySlot.signal() }
+        guard guide.step < 3 else { return }
+        self?.viewfinder?.show(image,nose:pose?.nose,guide:guide,progress:progress)
+      }
     }
-    guard image != nil, let pose, let face = faces.first else {
+    guard let image, let pose, let face = faces.first else {
       retryPose(faces.count > 1 ? "Only one face should be in view" : "Bring your face into view")
       return
     }
@@ -135,7 +137,7 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     let yaw = atan2(camera.x,camera.z)
     guard abs(yaw) <= 0.62 else { retryPose("Turn back a little toward the camera"); return }
     let screenYaw = pose.facingLeft ? -abs(yaw) : abs(yaw)
-    guard sequence.accept(yaw:screenYaw,nose:pose.nose,time:frame.timestamp) else {
+    guard sequence.accept(yaw:screenYaw,nose:pose.nose,time:frame.timestamp,eyeSpan:pose.eyeSpan) else {
       guide(sequence.instruction.rawValue)
       return
     }
@@ -144,7 +146,7 @@ final class FaceScanner: NSObject, ARSessionDelegate {
       DispatchQueue.main.async { [weak self] in self?.viewfinder?.clear() }
     }
     do {
-      try fit.add(frame,face:face,yaw:yaw,front:sequence.count == 1)
+      try fit.add(frame,face:face,yaw:yaw,frontalImage:sequence.count == 1 ? image : nil)
       guide(sequence.prompt.rawValue)
       if sequence.count == 3 {
         session.pause()
@@ -177,7 +179,7 @@ final class FaceScanner: NSObject, ARSessionDelegate {
   }
 
   private static func pose(_ frame: ARFrame, face: ARFaceAnchor,
-                           display: CGAffineTransform) -> (nose: CGPoint, facingLeft: Bool)? {
+                           display: CGAffineTransform) -> (nose: CGPoint, facingLeft: Bool, eyeSpan: CGFloat)? {
     let eyes = (face.leftEyeTransform.columns.3 + face.rightEyeTransform.columns.3)*0.5
     let spacing = simd_distance(face.leftEyeTransform.columns.3,face.rightEyeTransform.columns.3)
     guard spacing > 0 else { return nil }
@@ -197,7 +199,9 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     }
     let nose = project(SIMD4(tip,1))
     let behind = project(SIMD4(eyes.x,tip.y,eyes.z,1))
-    return (nose,nose.x < behind.x)
+    let left = project(face.leftEyeTransform.columns.3)
+    let right = project(face.rightEyeTransform.columns.3)
+    return (nose,nose.x < behind.x,hypot(left.x-right.x,left.y-right.y))
   }
 
   private func finish() {

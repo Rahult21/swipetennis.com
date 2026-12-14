@@ -84,11 +84,15 @@ struct AthleteKit {
       } else {
         AvatarLockerState.wardrobe(for:model)
       }
-      let face = LocalPlayerMedia.shared.face
-      return dressed(model,look,face:face?.model == model && face?.enabled == true ? face : nil)
+      if let face = LocalPlayerMedia.shared.face, face.enabled, face.model == model {
+        return dressed(model,face.personalKit ?? look,face:face)
+      }
+      return dressed(model,look)
     }
     var look = AvatarWardrobe.tour(model)
-    let playerColor = matchAppearance?.wardrobe.color ?? AvatarLockerState.wardrobe(for:selected).color
+    let face = LocalPlayerMedia.shared.face
+    let personal = face?.enabled == true && face?.model == selected ? face?.personalKit : nil
+    let playerColor = personal?.color ?? matchAppearance?.wardrobe.color ?? AvatarLockerState.wardrobe(for:selected).color
     if playerColor == look.color {
       look.color = playerColor == .ember ? .navy : .ember
       look.outfit = nil
@@ -117,47 +121,54 @@ struct LockerRoom: View {
   @State private var botProfiles: [AvatarBotProfile] = []
   private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
   private var locker: AvatarLockerState { AvatarLockerState(data:lockerData) }
-  private var currentCustom: SavedAvatar? { locker.active(for:base) }
-  private var name: String { kit.customFace?.playerName ?? currentCustom?.name ?? base.displayName }
+  private var personal: CustomFaceAsset? {
+    guard let face = media.face, face.enabled, face.model == base else { return nil }
+    return face
+  }
+  private var currentCustom: SavedAvatar? { personal == nil ? locker.active(for:base) : nil }
+  private var name: String { personal?.playerName ?? currentCustom?.name ?? base.displayName }
   private var look: AvatarWardrobe {
-    currentCustom?.wardrobe ?? (lockerData.isEmpty ? AvatarLockerState.wardrobe(for:base) : .tour(base))
+    personal?.personalKit ?? currentCustom?.wardrobe ?? (lockerData.isEmpty ? AvatarLockerState.wardrobe(for:base) : .tour(base))
   }
-  private var kit: AthleteKit {
-    let face = media.face?.model == base && media.face?.enabled == true ? media.face : nil
-    return .dressed(base,look,face:face)
-  }
+  private var kit: AthleteKit { .dressed(base,look,face:personal) }
   private var fixedCut: Bool { base == .sara || base == .raul }
   private var previewLabel: String {
     "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
     + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
   }
-  private func roster(_ women: Bool) -> [AthleteModel] {
-    let players = AthleteModel.selectionOrder(women:women)
-    guard let face = media.face, face.enabled, face.playerName != nil,
-          face.model.isWoman == women else { return players }
-    return [face.model] + players.filter { $0 != face.model }
-  }
-  private func rosterName(_ athlete: AthleteModel) -> String {
-    guard let face = media.face, face.enabled, face.model == athlete else { return athlete.displayName }
-    return face.playerName ?? athlete.displayName
-  }
   private var appearance: [String] {
-    [model,lockerData.base64EncodedString(),kit.customFace?.id.uuidString ?? ""]
+    [model,lockerData.base64EncodedString(),personal?.id.uuidString ?? ""]
   }
-  private func selectBase(_ athlete: AthleteModel) {
+  private func enablePersonal(_ enabled: Bool) -> Bool {
+    do {
+      try media.useFace(enabled,owner:account.owner)
+      mediaError = nil
+      return true
+    } catch { mediaError = error.localizedDescription; return false }
+  }
+  private func selectBase(_ athlete: AthleteModel, usePlayer: Bool = false) {
+    guard enablePersonal(usePlayer) else { return }
     var state = locker
     state.activeCustom = nil
     lockerData = state.data
     model = athlete.rawValue
   }
   private func selectCustom(_ avatar: SavedAvatar) {
+    guard enablePersonal(false) else { return }
     var state = locker
     state.activeCustom = avatar.model
     lockerData = state.data
     model = avatar.model.rawValue
   }
   private func store(_ look: AvatarWardrobe, named name: String? = nil) {
+    if var face = personal, face.personalKit != nil {
+      face.personalKit = look
+      if let name { face.playerName = name }
+      do { try media.saveFace(face,owner:account.owner); mediaError = nil }
+      catch { mediaError = error.localizedDescription }
+      return
+    }
     var state = locker
     let alternate = state.slot(women:base.isWoman)?.name ?? account.profile?.displayName ?? "Custom \(base.displayName)"
     state.save(SavedAvatar(model:base,name:name ?? alternate,wardrobe:look))
@@ -172,7 +183,7 @@ struct LockerRoom: View {
     })
   }
   private func migrateWardrobe() {
-    guard lockerData.isEmpty else { return }
+    guard lockerData.isEmpty, personal == nil else { return }
     let defaults = UserDefaults.standard
     if AvatarWardrobe.legacyKeys.contains(where:{ defaults.object(forKey:$0) != nil }) {
       store(look)
@@ -193,12 +204,24 @@ struct LockerRoom: View {
     CourtMenu(.form) {
       Section("Your player") {
         CourtMenuLink("Create My Player") {
-          CustomAvatarView(selected:base) { fitted in
-            if fitted != base { selectBase(fitted) }
+          CustomAvatarView { fitted in
+            selectBase(fitted,usePlayer:true)
             angle = .face
             orbit = 0
           }
         }.accessibilityIdentifier("customAvatarEditor")
+
+        if let face = media.face {
+          Button {
+            selectBase(face.model,usePlayer:true)
+            angle = .face
+            orbit = 0
+          } label: {
+            Label(face.playerName ?? "My Player",systemImage:personal == nil ? "person.crop.circle" : "checkmark.circle.fill")
+          }
+          .accessibilityIdentifier("personalPlayer")
+          .accessibilityAddTraits(personal == nil ? [] : .isSelected)
+        }
 
         ForEach([true,false],id:\.self) { women in
           VStack(alignment:.leading,spacing:6) {
@@ -224,12 +247,12 @@ struct LockerRoom: View {
                       .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
                     }.id(women ? "savedWoman" : "savedMan")
                   }
-                  ForEach(roster(women),id:\.self) { athlete in
-                    Button(rosterName(athlete)) { selectBase(athlete) }
+                  ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { athlete in
+                    Button(athlete.displayName) { selectBase(athlete) }
                       .id(athlete.rawValue)
                       .accessibilityIdentifier(athlete.rawValue)
-                      .buttonStyle(.bordered).tint(currentCustom == nil && model == athlete.rawValue ? .accentColor : .secondary)
-                      .accessibilityAddTraits(currentCustom == nil && model == athlete.rawValue ? .isSelected : [])
+                      .buttonStyle(.bordered).tint(personal == nil && currentCustom == nil && model == athlete.rawValue ? .accentColor : .secondary)
+                      .accessibilityAddTraits(personal == nil && currentCustom == nil && model == athlete.rawValue ? .isSelected : [])
                   }
                 }
               }
@@ -280,20 +303,14 @@ struct LockerRoom: View {
           .onChange(of: angle) { _, _ in orbit = 0 }
       }.listRowInsets(EdgeInsets())
       Section("Custom avatar") {
-        Button(currentCustom == nil ? "Name and save avatar" : "Rename saved avatar") {
-          customName = currentCustom?.name ?? ""
+        Button(personal?.personalKit != nil ? "Rename my player" : currentCustom == nil ? "Name and save avatar" : "Rename saved avatar") {
+          customName = personal?.playerName ?? currentCustom?.name ?? ""
           namingAvatar = true
         }.accessibilityIdentifier("nameSavedAvatar")
         if let face = media.face {
-          if face.model != base && face.enabled {
-            Button("Select \(rosterName(face.model)) with custom face") {
-              selectBase(face.model)
-              angle = .face
-            }
-          }
-          Toggle("Use custom face", isOn: Binding(get: { face.enabled }, set: { enabled in
-            do { try media.useFace(enabled, owner: account.owner); mediaError = nil }
-            catch { mediaError = error.localizedDescription }
+          Toggle("Use custom face",isOn:Binding(get:{ personal != nil },set:{ enabled in
+            if enabled { selectBase(face.model,usePlayer:true) }
+            else { _ = enablePersonal(false) }
           })).accessibilityIdentifier("useCustomFace")
           Button("Remove custom face", role: .destructive) { removingFace = true }
         }

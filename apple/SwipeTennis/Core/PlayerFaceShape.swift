@@ -64,12 +64,25 @@ struct PlayerFaceShape: Codable, Equatable, Sendable {
 }
 
 /// Coordinates are fractions of the mirrored square camera preview.
+struct FaceScanGuide {
+  let step: Int
+  var oval: CGRect {
+    let width: CGFloat = step == 0 ? 0.62 : 0.56
+    return CGRect(x:(1-width)/2,y:0.065,width:width,height:0.84)
+  }
+  var target: CGPoint {
+    CGPoint(x:step == 1 ? 0.405 : step == 2 ? 0.595 : 0.5,y:0.56)
+  }
+}
+
 struct FaceScanSequence {
   enum Prompt: String {
     case center = "Look straight ahead"
     case left = "Turn slightly to your left"
     case right = "Turn slightly to your right"
     case align = "Line up your nose with the green dot"
+    case closer = "Move closer to fill the oval"
+    case farther = "Move back until your head fits the oval"
     case steady = "Hold still"
     case processing = "Creating your avatar…"
   }
@@ -79,8 +92,11 @@ struct FaceScanSequence {
   private var since: Double?
   private var previous: Double?
   var prompt: Prompt { [.center,.left,.right,.processing][count] }
-  var target: CGPoint {
-    CGPoint(x:count == 1 ? 0.405 : count == 2 ? 0.595 : 0.5,y:0.50)
+  var guide: FaceScanGuide { FaceScanGuide(step:count) }
+  var target: CGPoint { guide.target }
+  var progress: CGFloat {
+    guard let since, let previous else { return 0 }
+    return min(1,max(0,(previous-since)/0.38))
   }
   private(set) var instruction: Prompt = .center
 
@@ -90,8 +106,18 @@ struct FaceScanSequence {
     instruction = prompt
   }
 
-  mutating func accept(yaw: Float, nose: CGPoint, time: Double) -> Bool {
+  mutating func accept(yaw: Float, nose: CGPoint, time: Double, eyeSpan: CGFloat? = nil) -> Bool {
     guard count < 3 else { return false }
+    // Check framing in the displayed crop, including on devices with a
+    // different camera field of view. A turn shortens the projected span.
+    if let eyeSpan {
+      let width = eyeSpan / CGFloat(cos(yaw))
+      if !width.isFinite || width < 0.135 || width > 0.30 {
+        resetHold()
+        instruction = width > 0.30 ? .farther : .closer
+        return false
+      }
+    }
     let angled = count == 0 ? abs(yaw) < 0.16 :
       (0.22...0.62).contains(count == 1 ? -yaw : yaw)
     guard angled else { resetHold(); return false }

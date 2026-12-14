@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -85,7 +85,7 @@ extension AthleteModel {
           if closeRaulPalm(&palm) { changed = true }
           return palm
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight) else { return original }
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal) else { return original }
         var part = original
         if athlete == .sara, material == "Fabric" || material == "SaraFabric" {
           // The garment, liner, socks and shoes share a plain ivory atlas
@@ -690,7 +690,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, personal: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
@@ -759,7 +759,7 @@ extension AthleteModel {
       case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
         return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
       case "Skin":
-        let face = CourtFaceFit.profile(for:athlete)
+        let face = personal ? nil : CourtFaceFit.profile(for:athlete)
         return { p in
           if p.y > 1.57 { return face?.fitted(p) ?? p }
           return CourtGarmentFit.leanLeg(p,hip:hipHeight,athlete:athlete)

@@ -136,11 +136,13 @@ import UIKit
     hairStyle = kit.model
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
-    let cacheKey = name as NSString
+    let personal = kit.customFace?.personalKit != nil
+    let cacheKey = (personal ? "Personal-"+name : name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model)
+      if personal { CourtAvatarFit.refine(model,athlete:kit.model,personal:true) }
+      else { CourtAvatarFit.refine(model,athlete:kit.model) }
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -613,7 +615,7 @@ import UIKit
     case "Brows","Lashes":
       image = "WomenLashes.png"
       if name == "Brows" {
-        let rgb = groomColor(kit.model)
+        let rgb = kit.customFace?.hair?.rgb ?? groomColor(kit.model)
         // Retain the individual hairs in the atlas and lift their highlights
         // in proportion to the athlete's hair colour.
         image = kit.model.isWoman ? "WomenBrowFibres.png" : "MenBrowFibres.png"
@@ -636,7 +638,7 @@ import UIKit
       mat.blending = .transparent(opacity:.init(floatLiteral:1))
       mat.opacityThreshold = 0.28
     case "GroomBase","PonyCore","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe","Braids":
-      let rgb = groomColor(kit.model)
+      let rgb = kit.customFace?.hair?.rgb ?? groomColor(kit.model)
       let strands = name == "GroomStrands" || name == "LooseFringe"
       hidden = name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas)
       if kit.model == .ellis && ["LooseLayers","LockBody","SweepFibres"].contains(name) {
@@ -715,6 +717,7 @@ import UIKit
       case .lina, .remy, .ilan: image = "HazelEyes.jpg"
       case .sara, .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue, .raul: image = "UmberEyes.jpg"
       }
+      if let eyes = kit.customFace?.eyes { image = eyes.texture }
       color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.24)
       mat.specular = .init(floatLiteral:0.28)

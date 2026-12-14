@@ -44,6 +44,31 @@ struct UniversalRig: Codable, Equatable, Sendable {
                depth:tip.z,mouth:0.82,lip:0.115)
   }
 
+  // The tracked mesh is in face space for every pose. Average its stable
+  // dimensions across accepted views, keeping expression-sensitive details
+  // from the frontal image. Discard side outliers feature by feature.
+  mutating func includeSide(_ side: Self, previousViews: Int) {
+    guard side.female == female, (1...2).contains(previousViews) else { return }
+    func mean(_ front: Float, _ sample: Float) -> Float {
+      guard abs(front-sample) <= 6 else { return front }
+      return front+(sample-front)/Float(previousViews+1)
+    }
+    cheek = mean(cheek,side.cheek)
+    jaw = mean(jaw,side.jaw)
+    chin = mean(chin,side.chin)
+    noseLength = mean(noseLength,side.noseLength)
+    noseDepth = mean(noseDepth,side.noseDepth)
+  }
+
+  mutating func includeFrontalDetails(_ portrait: Self) {
+    guard portrait.female == female else { return }
+    brow = portrait.brow
+    tilt = portrait.tilt
+    lipWidth = portrait.lipWidth
+    upperLip = portrait.upperLip
+    noseWidth = (noseWidth+portrait.noseWidth)*0.5
+  }
+
   mutating func setBuild(_ amount: Float) {
     let scale = max(-1,min(1,amount))
     shoulders = 11*scale

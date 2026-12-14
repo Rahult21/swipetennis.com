@@ -97,12 +97,52 @@ import Foundation
   }
 }
 
-struct CustomFaceAsset: Identifiable, Codable, Equatable {
+struct CustomFaceAsset: Identifiable, Codable, Equatable, Sendable {
   let id: UUID
   let model: AthleteModel
   let texture: Data
   var shape: PlayerFaceShape?
   var rig: UniversalRig?
   var playerName: String?
+  var personalKit: AvatarWardrobe?
+  var hair: PlayerHair?
+  var eyes: PlayerEyes?
   var enabled = true
+}
+
+struct PlayerDraft: Sendable {
+  let man, woman: CustomFaceAsset
+  let tone: SkinTone
+  let basic: Bool
+
+  // Lighting affects this estimate, so the user can always override it.
+  static func tone(_ brightness: Float) -> SkinTone {
+    let index = max(0,min(SkinTone.allCases.count-1,Int(((220-brightness)/19).rounded())))
+    return SkinTone.allCases[index]
+  }
+}
+
+enum PlayerHair: String, Codable, CaseIterable {
+  case black = "Black", brown = "Brown", auburn = "Auburn", blond = "Blond", silver = "Silver"
+  var rgb: (Int,Int,Int) {
+    switch self {
+    case .black: (32,27,26)
+    case .brown: (72,47,32)
+    case .auburn: (124,64,40)
+    case .blond: (195,159,101)
+    case .silver: (160,156,152)
+    }
+  }
+}
+
+enum PlayerEyes: String, Codable, CaseIterable {
+  case brown = "Brown", hazel = "Hazel", blue = "Blue", green = "Green"
+  var texture: String {
+    switch self {
+    case .brown: "UmberEyes.jpg"
+    case .hazel: "HazelEyes.jpg"
+    case .blue: "SteelEyes.jpg"
+    case .green: "MossEyes.jpg"
+    }
+  }
 }

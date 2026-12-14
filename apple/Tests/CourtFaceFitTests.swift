@@ -124,6 +124,61 @@ final class CourtFaceFitTests: XCTestCase {
       brow:0.30,tilt:0.01,noseWidth:0.68,noseLength:0.54,depth:nil,mouth:0.70,lip:0.15))
   }
 
+  func testGuideTracksThreePosesAndResetsHoldForIncorrectDistance() {
+    var scan = FaceScanSequence()
+    let left = FaceScanGuide(step:1), right = FaceScanGuide(step:2)
+    XCTAssertLessThan(left.oval.width,scan.guide.oval.width)
+    XCTAssertEqual(left.oval,right.oval)
+    XCTAssertEqual(left.target.x+right.target.x,1,accuracy:0.0001)
+    for yaw: Float in [0,-0.42,0.42] {
+      let target = scan.target
+      XCTAssertTrue(scan.guide.oval.contains(target))
+      XCTAssertEqual(scan.guide.oval.midX,0.5,accuracy:0.0001)
+      XCTAssertEqual(scan.progress,0)
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:0,eyeSpan:0.20))
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:0.19,eyeSpan:0.20))
+      XCTAssertEqual(scan.progress,0.5,accuracy:0.001)
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:0.30,eyeSpan:0.10))
+      XCTAssertEqual(scan.instruction,.closer)
+      XCTAssertEqual(scan.progress,0)
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:0.38,eyeSpan:0.34))
+      XCTAssertEqual(scan.instruction,.farther)
+      for i in 0...4 {
+        XCTAssertEqual(scan.accept(yaw:yaw,nose:target,time:1+Double(i)/10,eyeSpan:0.20),i == 4)
+      }
+    }
+    XCTAssertEqual(scan.count,3)
+  }
+
+  func testDepthAndFrontalFeaturesHaveSeparateSources() throws {
+    for female in [false,true] {
+      var rig = try XCTUnwrap(UniversalRig.fit(female:female,cheek:1.08,jaw:0.85,chin:1.65,
+        brow:0.31,tilt:0,noseWidth:0.56,noseLength:0.57,depth:0.61,mouth:0.82,lip:0.115))
+      let original = rig
+      var portrait = rig
+      portrait.lipWidth = -3
+      portrait.upperLip = 2
+      portrait.brow = 2
+      portrait.noseDepth = 0
+      rig.includeFrontalDetails(portrait)
+      XCTAssertEqual(rig.noseDepth,original.noseDepth)
+      var left = original
+      left.jaw = 3
+      left.noseDepth = -5
+      rig.includeSide(left,previousViews:1)
+      XCTAssertEqual(rig.noseDepth,original.noseDepth)
+      XCTAssertEqual(rig.jaw,1.5)
+      var right = original
+      right.noseDepth = 0
+      rig.includeSide(right,previousViews:2)
+      XCTAssertEqual(rig.jaw,1)
+      XCTAssertEqual(rig.noseDepth,2)
+      XCTAssertEqual(rig.lipWidth,-3)
+      XCTAssertEqual(rig.upperLip,2)
+      XCTAssertEqual(rig.brow,2)
+    }
+  }
+
   func testNaturalTurnWithSmallDriftAndLostFrame() {
     var scan = FaceScanSequence()
     for yaw: Float in [0.14,-0.25,0.24] {

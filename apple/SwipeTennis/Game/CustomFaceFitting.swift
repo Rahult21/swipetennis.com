@@ -9,21 +9,16 @@ import Vision
 /// one delegate callback and never encoded, saved, or held between poses.
 final class CustomFaceFitting {
   enum FitError: Error { case missingRig, badCapture }
-  private let model: AthleteModel
-  private let map: Raster
-  private var skin: Raster
+  // An eye-relative field of local color differences, independent of any
+  // player or UV layout. No input photo survives the fitting pass.
+  private var paint = [SIMD4<Float>](repeating:.zero,count:256*256)
   private var rig: UniversalRig?
+  private var measuredViews = 0
+  private var brightness: Float = 0
+  private var portraitCount = 0
+  private var detailCount = 0
 
-  init(model: AthleteModel) throws {
-    self.model = model
-    map = try Raster(model.meshName+"FaceMap.png", mask:true)
-    skin = try Raster(model.meshName+"Skin.jpg", mask:false)
-    guard map.width == skin.width, map.height == skin.height else { throw FitError.missingRig }
-  }
-
-  deinit {
-    Self.clear(&skin.bytes)
-  }
+  deinit { Self.clear(&paint) }
 
   private static func clear<Element>(_ array: inout [Element]) where Element: BitwiseCopyable {
     array.withUnsafeMutableBytes { buffer in
@@ -31,7 +26,8 @@ final class CustomFaceFitting {
     }
   }
 
-  func add(_ frame: ARFrame, face: ARFaceAnchor, yaw: Float, front: Bool) throws {
+  func add(_ frame: ARFrame, face: ARFaceAnchor, yaw: Float, frontalImage: CGImage?) throws {
+    let front = frontalImage != nil
     let left = face.leftEyeTransform.columns.3
     let right = face.rightEyeTransform.columns.3
     let center = (left+right)*0.5
@@ -40,8 +36,17 @@ final class CustomFaceFitting {
     let eyes = SIMD3(center.x,center.y,center.z)
     var vertices = face.geometry.vertices.map { ($0-eyes)/spacing }
     defer { Self.clear(&vertices) }
-    if front { rig = UniversalRig.scan(vertices, female:model.isWoman) }
-    guard let rig else { throw FitError.badCapture }
+    let measurement = UniversalRig.scan(vertices,female:false)
+    guard var candidate = front ? measurement : rig else { throw FitError.badCapture }
+    if let frontalImage {
+      // Reuse the upright viewfinder frame. Missing 2D features should never
+      // discard a valid depth scan or override its measured nose projection.
+      if let details = try? Self.frontalDetails(frontalImage,female:false) {
+        candidate.includeFrontalDetails(details)
+      }
+    } else if let measurement {
+      candidate.includeSide(measurement,previousViews:measuredViews)
+    }
     var surface = DepthGrid(vertices:vertices, indices:face.geometry.triangleIndices)
     defer { Self.clear(&surface.values) }
     let camera = frame.camera
@@ -63,7 +68,9 @@ final class CustomFaceFitting {
       return pixels.color(x:uv.x/uv.z,y:uv.y/uv.z)
     }
 
-    try blend(rig:rig,front:front,yaw:yaw,edge:surface.edgeFade, color:cameraColor)
+    try blend(rig:candidate,front:front,yaw:yaw,edge:surface.edgeFade,color:cameraColor)
+    rig = candidate
+    if measurement != nil { measuredViews += 1 }
   }
 
   private func blend(rig: UniversalRig, front: Bool, yaw: Float,
@@ -93,40 +100,81 @@ final class CustomFaceFitting {
     guard let near = cheek(direction), let far = front ? cheek(-direction) : near else {
       throw FitError.badCapture
     }
+    let light = simd_dot((near+far)*0.5,SIMD3<Float>(0.30,0.59,0.11))
+    if front { brightness += (light-brightness)/Float(portraitCount+1) }
     var samples = 0
-    for index in stride(from:0,to:map.bytes.count,by:4) {
-      let alpha = Float(map.bytes[index+3])
-      guard alpha > 6 else { continue }
-      // The court head points toward -Z. ARKit faces +Z, with +Y up.
-      let x = 1.5-Float(map.bytes[index])/alpha*3
-      let down = Float(map.bytes[index+1])/alpha*3.4-1.2
+    for index in paint.indices {
+      let x = 1.5-Float(index%256)/255*3
+      let down = Float(index/256)/255*3.4-1.2
       let side = x*direction
       let coverage = FacePigment.coverage(x:x,down:down)
-      let viewWeight = front ? 0.92 : 0.78*FacePigment.smooth(side,0.45,0.78)
+      let viewWeight: Float = front ? 1 : 0.78*FacePigment.smooth(side,0.45,0.78)
       guard coverage > 0, viewWeight > 0 else { continue }
       let outer = FacePigment.smooth(abs(x),0.5,1.0)
       let sourceX = x*(1+outer*rig.cheek/62)
       let sourceY = -down*(1+rig.chin/100)
       guard let color = cameraColor(sourceX,sourceY) else { continue }
-      let weight = alpha/255*coverage*viewWeight*edge(sourceX,sourceY)
+      let weight = coverage*viewWeight*edge(sourceX,sourceY)
       guard weight > 0 else { continue }
       let reference = far+(near-far)*FacePigment.smooth(side,-0.5,0.5)
-      // Transfer freckles, stubble and local color variation relative to
-      // cheek skin. The resulting base color still responds to court lighting.
-      let detail = (color-reference)/(reference+32)
-      for channel in 0..<3 {
-        let base = Float(skin.bytes[index+channel])
-        let gain = 1+weight*min(0.36,max(-0.60,detail[channel]))
-        skin.bytes[index+channel] = UInt8(clamping:Int((base*gain).rounded()))
+      let contrast = (color-reference)/(reference+32)
+      // Preserve detail without baking in the source's colored lighting.
+      let luminance = simd_dot(contrast,SIMD3<Float>(0.30,0.59,0.11))
+      let detail = contrast*0.55 + SIMD3<Float>(repeating:luminance*0.30)
+      let sample = SIMD4(detail*weight,weight)
+      if front {
+        paint[index] += (sample-paint[index])/Float(portraitCount+1)
+      } else {
+        paint[index] = paint[index]*(1-weight)+sample
       }
       samples += 1
     }
     guard samples > 100 else { throw FitError.badCapture }
   }
 
-  func finish() throws -> CustomFaceAsset {
+  // Bake both UV layouts only after fitting. Keep one when the user saves.
+  private func bake(_ model: AthleteModel, rig: UniversalRig) throws -> CustomFaceAsset {
+    let map = try Raster(model.meshName+"FaceMap.png",mask:true)
+    var skin = try Raster(model.meshName+"Skin.jpg",mask:false)
+    defer { Self.clear(&skin.bytes) }
+    guard map.width == skin.width, map.height == skin.height else { throw FitError.missingRig }
+    var total = SIMD3<Float>.zero
+    var count: Float = 0
+    for i in stride(from:0,to:map.bytes.count,by:16) where map.bytes[i+3] > 240 {
+      // Estimate unmarked skin from the cheeks only. Hairline, brows and
+      // lip pigments would otherwise darken the whole face unevenly.
+      let x = abs(Int(map.bytes[i])-128), y = Int(map.bytes[i+1])
+      guard (37...57).contains(x), (115...138).contains(y) else { continue }
+      total += SIMD3(Float(skin.bytes[i]),Float(skin.bytes[i+1]),Float(skin.bytes[i+2]))
+      count += 1
+    }
+    guard count > 0 else { throw FitError.missingRig }
+    let neutral = total/count
+    for i in stride(from:0,to:map.bytes.count,by:4) {
+      if i%65536 == 0 { try Task.checkCancellation() }
+      let alpha = Int(map.bytes[i+3])
+      guard alpha > 6 else { continue }
+      let x = min(255,(Int(map.bytes[i])*255+alpha/2)/alpha)
+      let y = min(255,(Int(map.bytes[i+1])*255+alpha/2)/alpha)
+      let sample = paint[y*256+x]*(Float(alpha)/255)
+      guard sample.w > 0 else { continue }
+      for channel in 0..<3 {
+        let base = Float(skin.bytes[i+channel])
+        // Suppress the stock cheek markings under the user's own skin
+        // detail. The moving eyes, lips and eyelids keep their materials.
+        let value = base + (neutral[channel]-base)*sample.w*0.68
+        skin.bytes[i+channel] = UInt8(clamping:Int((value*(1+min(0.40,max(-0.65,sample[channel])))).rounded()))
+      }
+    }
+    var fitted = rig
+    fitted.female = model.isWoman
+    return CustomFaceAsset(id:UUID(),model:model,texture:try skin.png(),rig:fitted)
+  }
+
+  func finish() throws -> PlayerDraft {
     guard let rig else { throw FitError.badCapture }
-    return CustomFaceAsset(id:UUID(),model:model,texture:try skin.png(),rig:rig)
+    return try PlayerDraft(man:bake(.man,rig:rig),woman:bake(.woman,rig:rig),
+                           tone:PlayerDraft.tone(brightness),basic:portraitCount > 0 && detailCount == 0)
   }
 
   /// Rasterize the visible front of the AR mesh in eye-relative coordinates.
@@ -292,10 +340,20 @@ extension CustomFaceFitting {
           (0.62...1.50).contains(distance) else { throw PhotoError.angle }
     // This pass only locates three points. Keep unobserved features neutral.
     let cheek = width*0.43
-    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:cheek*0.79,chin:distance+0.58,
+    let jawLine = (Float(1-face.boundingBox.minY)*Float(image.height)-origin.y)/spacing
+    let chin = (1.15...2.20).contains(jawLine) ? (jawLine+distance+0.58)/2 : distance+0.58
+    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:cheek*0.79,chin:chin,
       brow:0.31,tilt:0,noseWidth:0.56,noseLength:0.57,depth:nil,mouth:0.82,lip:0.115)
     else { throw PhotoError.landmarks }
     return PortraitFit(origin:origin,right:right,rig:rig,basic:true)
+  }
+
+  private static func frontalDetails(_ image: CGImage, female: Bool) throws -> UniversalRig? {
+    let request = VNDetectFaceLandmarksRequest()
+    try VNImageRequestHandler(cgImage:image).perform([request])
+    guard let faces = request.results, faces.count == 1, let face = faces.first,
+          abs(face.yaw?.floatValue ?? 0) < 0.30 else { return nil }
+    return try detailedFit(image,face:face,female:female).rig
   }
 
   private static func detailedFit(_ image: CGImage, face: VNFaceObservation, female: Bool) throws -> PortraitFit {
@@ -346,7 +404,7 @@ extension CustomFaceFitting {
 
   // Both the camera and Photos picker supply encoded data. Apply EXIF rotation
   // before detection and sample the same upright image for the skin atlas.
-  static func portrait(_ data: Data, model: AthleteModel) throws -> (asset:CustomFaceAsset,basic:Bool) {
+  func addPortrait(_ data: Data) throws {
     let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
       kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1600]
     guard let source = CGImageSourceCreateWithData(data as CFData,nil),
@@ -365,23 +423,28 @@ extension CustomFaceFitting {
     guard let face = faces.first else { throw PhotoError.landmarks }
     guard abs(face.yaw?.floatValue ?? 0) < 0.42 else { throw PhotoError.angle }
     let geometry: PortraitFit
-    do { geometry = try detailedFit(image,face:face,female:model.isWoman) }
-    catch { geometry = try basicFit(image,face:face,female:model.isWoman) }
+    do { geometry = try Self.detailedFit(image,face:face,female:false) }
+    catch { geometry = try Self.basicFit(image,face:face,female:false) }
     let w = image.width, h = image.height
     let origin = geometry.origin, right = geometry.right, down = geometry.down, rig = geometry.rig
     try Task.checkCancellation()
     var bytes = [UInt8](repeating:0,count:w*h*4)
-    defer { clear(&bytes) }
+    defer { Self.clear(&bytes) }
     try bytes.withUnsafeMutableBytes { buffer in
       guard let context = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,
         bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,
         bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PhotoError.invalid }
       context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
     }
-    let fit = try CustomFaceFitting(model:model)
-    fit.rig = rig
+    var combined = self.rig ?? rig
+    if portraitCount > 0 { combined.includeSide(rig,previousViews:portraitCount) }
+    if !geometry.basic {
+      combined.includeFrontalDetails(rig)
+      detailCount += 1
+    }
+    self.rig = combined
     // blend already reverses the -Z facing court atlas into viewer space.
-    try fit.blend(rig:rig,front:true,yaw:0,edge:{ _,_ in 1 }) { x,y in
+    try blend(rig:rig,front:true,yaw:0,edge:{ _,_ in 1 }) { x,y in
       // Avatar Y points up. Raster rows increase down the image.
       let p = origin+right*x-down*y
       guard p.x >= 0, p.y >= 0, p.x < Float(w), p.y < Float(h) else { return nil }
@@ -389,6 +452,6 @@ extension CustomFaceFitting {
       return SIMD3(Float(bytes[i]),Float(bytes[i+1]),Float(bytes[i+2]))
     }
     try Task.checkCancellation()
-    return (try fit.finish(),geometry.basic)
+    portraitCount += 1
   }
 }
