@@ -943,12 +943,11 @@ struct PointReplay {
 
   private func playbackFrame(_ index: Int) -> RallyFrame {
     let frame = frames[index]
-    guard let models = playerModels, models.contains(where: \.usesFittedMatchMotion) else { return frame }
+    guard let models = playerModels else { return frame }
     func filtered(_ side: Int, _ key: KeyPath<RallyFrame,AthletePose>, at index: Int) -> AthletePose {
       let frame = frames[index]
       let center = frame[keyPath:key]
-      guard models[side].usesFittedMatchMotion,
-            center.walkWeight == 0, center.diveWeight < 0.90 else { return center }
+      guard center.walkWeight == 0, center.diveWeight < 0.90 else { return center }
       // A desperate return can be called just 70 ms before impact. Use
       // the recorded approach to give that last stride time to develop.
       let lungeTicks = 34

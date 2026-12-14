@@ -180,7 +180,7 @@ struct ReplayStrokeCamera {
     let netSide: Float = abs(hip.z-Float(PracticeEngine.net)) < 2.3 ? 0.44 : -0.77
     // From the tossing-arm side, the raised hitting arm clears the face and
     // the racket drop and landing remain visible in the same shot.
-    fitted = replay.playerModels?[hit.hitter].usesFittedMatchMotion == true
+    fitted = replay.playerModels?[hit.hitter].usesFittedReplayPresentation == true
     if body.diveWeight > 0.5, fitted {
       // Look across the dive. Looking along the spine hides the trailing
       // legs behind the torso and the racket in front of the face.

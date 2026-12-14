@@ -309,7 +309,8 @@ private func hinge(_ start: CourtPoint3D, _ end: CourtPoint3D, length: Float, be
 
 
 extension AthleteModel {
-  var usesFittedMatchMotion: Bool { isWoman || self == .raul }
+  // Keep the existing camera framing and speed controls independent of limb fitting.
+  var usesFittedReplayPresentation: Bool { isWoman || self == .raul }
 }
 
 extension AthletePose {
@@ -511,7 +512,7 @@ struct AthleteMotion {
       netRelease = hit && model == .sara && (raw.saraVolley || raw.saraSmash)
         ? (game.time,swing.recoveryDuration) : nil
     }
-    guard model.usesFittedMatchMotion, !reduceMotion, game.demo == nil, dt > 0, dt <= 0.05,
+    guard !reduceMotion, game.demo == nil, dt > 0, dt <= 0.05,
           game.phase == .live || game.isResolvingPoint || game.servePreparation?.isTossing == true else {
       lastMatchPose = nil
       return raw
@@ -834,8 +835,7 @@ struct AthleteMotion {
   private mutating func sampleMotion(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool,
                                      pickup earlyPickup: NetEffort?, lateralPass: Bool) -> AthletePose {
     let player = game.players[side]
-    let fullMotion = game.demo == nil && !reduceMotion
-    let fitted = model.usesFittedMatchMotion && fullMotion
+    let fitted = game.demo == nil && !reduceMotion
     var centre = position(player.pos.world())
     let velocity = vector(player.velocity.world())
     if let prior = lastVelocity, dt > 0 {
@@ -864,13 +864,6 @@ struct AthleteMotion {
       flight.power == nil,
       !(side == 1 && (flight.opponentError == .unreachable || flight.dropReachable == false)) {
       var window = game.contactWindow(side)
-      // A receiver can meet the service rebound before reaching the mark.
-      // Read that moving window as the last braking step begins.
-      if fullMotion, !fitted, style == .groundstroke, flight.serve, flight.fault == nil,
-         player.netEffort == nil, flight.progress > 0.75, player.velocity.length > 0.5,
-         let phase = movingInterception(game,flight:flight,side:side,ticks:14) {
-        window = BallContactWindow(entry:phase,exit:phase,volley:false)
-      }
       // On a running slice the moving receiver can intercept the serve
       // before the ball reaches the end of its flight. Read that tick
       // now so the wrist does not overshoot and snap back at impact.
@@ -992,16 +985,13 @@ struct AthleteMotion {
         && !flight.defendedAttack && flight.fault == nil && flight.progress >= 0.8
         && flight.rallyDive == nil && player.netEffort == nil && player.receiveFlight == nil
         && player.velocity.y < 0 && player.velocity.length > 1.8 && player.destination == flight.contact
-      // On the standard rigs a deep crosscourt drive can first enter
-      // reach on the hit tick. Reuse the moving-foot read below so the
-      // racket starts across while the last stride is still in progress.
       let readBackhand = model == .raul && window == nil && !flight.defendedAttack && !lateralPass
-      let movingDrive = (!fitted || readBackhand) && !model.isWoman && side == 1 && !game.settings.local
-        && (flight.stroke == .groundstroke || (readBackhand && flight.stroke == .volley))
+      let movingDrive = readBackhand && side == 1 && !game.settings.local
+        && (flight.stroke == .groundstroke || flight.stroke == .volley)
         && flight.progress >= 0.8 && flight.fault == nil
         && style == .groundstroke && player.netEffort == nil && flight.rallyDive == nil
         && player.velocity.length > 1.8 && player.destination == flight.contact
-      if fullMotion, retreat || lateralPass || movingDrive, window?.volley != true {
+      if fitted, retreat || lateralPass || movingDrive, window?.volley != true {
         var runner = game
         var ball = flight
         for step in 1...(retreat ? 20 : 10) {
@@ -1010,7 +1000,7 @@ struct AthleteMotion {
           ball.elapsed += PointReplay.tick
           if let moving = BallContactWindow.groundstroke(flight:flight,player:runner.players[side].pos),
              ball.progress + 0.000001 >= moving.entry {
-            if movingDrive && readBackhand {
+            if movingDrive {
               // On a deep two-handed return the runner can enter the
               // receive circle on the impact tick. Begin lowering both
               // hands toward that actual intercept before the final step.
@@ -1068,7 +1058,7 @@ struct AthleteMotion {
           }
         }
         if window?.volley == true { style = window?.overhead == true ? .overhead : .volley }
-        let timedDrive = style == .groundstroke && fullMotion && (fitted || player.netEffort == nil)
+        let timedDrive = style == .groundstroke && fitted
         if let window, (style == .volley || style == .slice || timedDrive), dt > 0 {
           // The match tests the contact window once per tick. Aim at the
           // same sample as the outgoing ball to avoid pulling the racket
@@ -1683,9 +1673,7 @@ struct AthleteMotion {
     let recoveryRun = returningFromShot && abs(player.velocity.x) > 0.9
     let captured = capture.step(speed:speed,remaining:player.pos.distance(to:player.destination),recovering:recoveryRun,dt:Float(dt))
     var pose = AthletePose()
-    // The rendered rig can use its native limb lengths for every athlete.
-    // The fitted capture timing and replay corrections are selected separately.
-    pose.fittedMatch = fullMotion
+    pose.fittedMatch = fitted
     pose.saraForehand = saraDrive
     pose.saraGroundstroke = saraGroundstroke
     pose.saraLob = fitted && model.isWoman && swing.style == .lob && effort?.stroke != .dive
@@ -1941,7 +1929,7 @@ struct AthleteMotion {
     let stepPressure = stepIn*(0.045*stepTransfer-0.095*kneeLoad)
     let sliceTransfer = slice ? ramp(time,-0.075,0.15)*(1-ramp(time,0.25,0.54)) : 0
     // Keep the weight on the back foot through a retreating groundstroke.
-    let fadeAway: Float = fullMotion && swing.style == .groundstroke && player.netEffort == nil && activePower == nil
+    let fadeAway: Float = fitted && swing.style == .groundstroke && player.netEffort == nil && activePower == nil
       ? ramp(-simd_dot(velocity,forward),0.55,2.6) : 0
     let driveShift: Float = (0.08 + 0.14 * volleyStep - 0.13*fadeAway) * drive
     let weightForward = forward * (driveShift + serviceRock + stepPressure + 0.13*sliceTransfer)
@@ -1951,7 +1939,7 @@ struct AthleteMotion {
     var pelvis = centre + support * 0.72 + weight + weightForward + up * (0.99 - bend - 0.046*stepIn*kneeLoad + 0.022 * pushOff + hop + leap)
     // Keep the weight transfer out of blocks, runarounds and defensive
     // pickups, which already have their own plant and reach.
-    let transferDrive = (!model.isWoman || model == .sara) && fullMotion && game.phase == .live
+    let transferDrive = (!model.isWoman || model == .sara) && fitted && game.phase == .live
       && swing.style == .groundstroke && !blocked && !insideOut && activePower == nil
       && player.netEffort == nil && game.flight?.rallyDive == nil && (arrival != nil || elapsed != nil)
     // A pusher redirects the forehand with a compact turn and keeps
@@ -1976,11 +1964,14 @@ struct AthleteMotion {
       case .sara: (width,depth) = (backhand ? 0.062 : 0.072,0.036)
       case .raul: (width,depth) = (0.055,0.027)
       default:
-        width = 0.040
+        width = backhand ? 0.040 : 0.050
         depth = 0.026 - 0.4*model.readyDrop
       }
       let room = max(0,min(width,simd_dot(shoe-pelvis,outside)-0.14))
-      pelvis += (outside*room - forward*(backhand ? 0.046 : 0.034) - up*(depth*(1-lowBall)))*(press*commitment)
+      // Let the outside leg take the load even on a compact forehand.
+      // Keep the shorter forward transfer and follow-through for pushers.
+      let lateralLoad: Float = commitment < 1 ? 0.80 : 1
+      pelvis += (outside*(room*lateralLoad) - (forward*(backhand ? 0.046 : 0.034) + up*(depth*(1-lowBall)))*commitment)*press
 
       // Follow actual recovery travel. A player holding the finish
       // should not tip toward centre before starting the first step.
@@ -3032,8 +3023,8 @@ struct AthleteMotion {
     // Blocked preparations may open into a normal drive on the final
     // stride. Let the hoop trail the predicted ball by a short, shrinking
     // distance on both paths. A swing already moving through is untouched.
-    let guideDrive = !fitted || movingBackhand || (lateralPass && backhand && blocked)
-    if swing.style == .groundstroke, dive == 0, guideDrive, fullMotion,
+    let guideDrive = movingBackhand || (lateralPass && backhand && blocked)
+    if swing.style == .groundstroke, dive == 0, guideDrive, fitted,
        let arrival, arrival < 0.080, activePower == nil, player.netEffort == nil {
       let remaining = Float(arrival)
       let close = 1-ramp(remaining,0.014,0.080)

@@ -197,7 +197,7 @@ private struct ReplayPlayback: View {
               if editing { resumeAfterScrub = anchor != nil; pause() }
               else if resumeAfterScrub { resumeAfterScrub = false; play() }
             }.accessibilityLabel("Point timeline").accessibilityValue(timeText(time))
-            if clip.playerModels?.allSatisfy(\.usesFittedMatchMotion) == true {
+            if clip.playerModels?.allSatisfy(\.usesFittedReplayPresentation) == true {
               Button {
                 // Rebase the clock at the visible frame without seeking,
                 // restarting the loop or triggering the strike sound twice.

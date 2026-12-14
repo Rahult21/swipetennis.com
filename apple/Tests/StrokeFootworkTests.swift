@@ -206,6 +206,21 @@ final class StrokeFootworkTests: XCTestCase {
         XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.001)
         if recover {
           XCTAssertLessThan(simd_distance(contact[.strings],hit.point),0.0001)
+          if let model = models?[side], !model.isWoman && model != .raul {
+            // Bound each visible step at 60 fps during quarter-speed playback.
+            // Contact alone misses snapping through preparation and recovery.
+            var previous = ready
+            var gripStep: Float = 0, headStep: Float = 0
+            for frame in 1...192 {
+              let current = try pose(-0.40 + Double(frame)*tick/2)
+              gripStep = max(gripStep,simd_distance(previous[previous.racketHand],current[current.racketHand]))
+              headStep = max(headStep,simd_distance(previous[.head],current[.head]))
+              previous = current
+            }
+            let label = "\(model.displayName) at end \(side), backhand \(backhand)"
+            XCTAssertLessThan(gripStep,0.065,label)
+            XCTAssertLessThan(headStep,0.04,label)
+          }
           let press = try pose(-0.20), carry = try pose(0.17), step = try pose(0.35)
           let outside = facing*(onLeft ? -1 : 1)
           // The incoming ball crosses the geometric window between ticks.
