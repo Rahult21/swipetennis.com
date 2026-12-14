@@ -1,7 +1,9 @@
 import ARKit
+import CoreImage
+import UIKit
 
-/// One disposable session per scan. Only progress and a finished avatar can
-/// cross from the serial camera queue to the interface.
+/// A disposable session with one transient, mirrored viewfinder. The only
+/// image returned to the editor for saving is the fitted skin.
 final class FaceScanner: NSObject, ARSessionDelegate {
   enum Event {
     case progress(Int, String)
@@ -11,6 +13,11 @@ final class FaceScanner: NSObject, ARSessionDelegate {
 
   private let queue = DispatchQueue(label:"com.swipetennis.face",qos:.userInitiated)
   private let session = ARSession()
+  private let renderer = CIContext(options:[.cacheIntermediates:false])
+  private let displaySlot = DispatchSemaphore(value:1)
+  private var lastPreview = -Double.infinity
+  private var orientation: UIInterfaceOrientation = .unknown
+  @MainActor weak var viewfinder: FaceViewfinder?
   private var fit: CustomFaceFitting?
   private var sequence = FaceScanSequence()
   private var trackedID: UUID?
@@ -34,6 +41,14 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     }
   }
 
+  func orient(_ newOrientation: UIInterfaceOrientation) {
+    queue.async { [self] in
+      guard orientation != newOrientation else { return }
+      orientation = newOrientation
+      sequence.resetHold()
+    }
+  }
+
   func cancel() {
     queue.async { [self] in stop() }
   }
@@ -41,6 +56,7 @@ final class FaceScanner: NSObject, ARSessionDelegate {
   private func stop() {
     session.delegate = nil
     session.pause()
+    renderer.clearCaches()
     fit = nil
     send = nil
   }
@@ -76,10 +92,20 @@ final class FaceScanner: NSObject, ARSessionDelegate {
   }
 
   func session(_ session: ARSession, didUpdate frame: ARFrame) {
-    guard let fit else { return }
+    guard let fit, sequence.count < 3, orientation != .unknown,
+          frame.timestamp-lastPreview >= 1.0/20, displaySlot.wait(timeout:.now()) == .success else { return }
+    lastPreview = frame.timestamp
     let faces = frame.anchors.compactMap { $0 as? ARFaceAnchor }.filter(\.isTracked)
-    guard faces.count == 1, let face = faces.first else {
-      retryPose(faces.isEmpty ? "Bring your face into view" : "Only one face should be in view")
+    let display = Self.previewTransform(frame,orientation:orientation)
+    let pose = faces.count == 1 ? Self.pose(frame,face:faces[0],display:display) : nil
+    let target = sequence.target
+    let image = preview(frame,display:display)
+    DispatchQueue.main.async { [weak self, displaySlot] in
+      defer { displaySlot.signal() }
+      self?.viewfinder?.show(image,nose:pose?.nose,target:target)
+    }
+    guard image != nil, let pose, let face = faces.first else {
+      retryPose(faces.count > 1 ? "Only one face should be in view" : "Bring your face into view")
       return
     }
     guard trackedID == nil || trackedID == face.identifier else {
@@ -99,11 +125,15 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     }
     let yaw = atan2(camera.x,camera.z)
     guard abs(yaw) <= 0.62 else { retryPose("Turn back a little toward the camera"); return }
-    guard sequence.accept(yaw:yaw,time:frame.timestamp) else {
+    let screenYaw = pose.facingLeft ? -abs(yaw) : abs(yaw)
+    guard sequence.accept(yaw:screenYaw,nose:pose.nose,time:frame.timestamp) else {
       guide(sequence.instruction.rawValue)
       return
     }
     trackedID = face.identifier
+    if sequence.count == 3 {
+      DispatchQueue.main.async { [weak self] in self?.viewfinder?.clear() }
+    }
     guide(sequence.prompt.rawValue)
     do {
       try fit.add(frame,face:face,yaw:yaw,front:sequence.count == 1)
@@ -114,6 +144,47 @@ final class FaceScanner: NSObject, ARSessionDelegate {
         queue.async { [weak self] in self?.finish() }
       }
     } catch { fail("Couldn’t fit your face. Try again in even light with your whole face visible.") }
+  }
+
+  // Use the same crop, orientation and reflection for the camera pixels
+  // and the projected nose. ARKit can already mirror the front camera.
+  private static func previewTransform(_ frame: ARFrame, orientation: UIInterfaceOrientation) -> CGAffineTransform {
+    let display = frame.displayTransform(for:orientation,viewportSize:CGSize(width:512,height:512))
+    if display.a*display.d-display.b*display.c < 0 { return display }
+    return display.concatenating(CGAffineTransform(a:-1,b:0,c:0,d:1,tx:1,ty:0))
+  }
+
+  private func preview(_ frame: ARFrame, display: CGAffineTransform) -> CGImage? {
+    let image = CIImage(cvPixelBuffer:frame.capturedImage)
+    // Core Image's origin is at the lower left. ARKit uses the upper left.
+    let normalize = CGAffineTransform(a:1/image.extent.width,b:0,c:0,d:-1/image.extent.height,tx:0,ty:1)
+    let output = CGAffineTransform(a:512,b:0,c:0,d:-512,tx:0,ty:512)
+    let crop = image.transformed(by:normalize.concatenating(display).concatenating(output))
+    return renderer.createCGImage(crop,from:CGRect(x:0,y:0,width:512,height:512))
+  }
+
+  private static func pose(_ frame: ARFrame, face: ARFaceAnchor,
+                           display: CGAffineTransform) -> (nose: CGPoint, facingLeft: Bool)? {
+    let eyes = (face.leftEyeTransform.columns.3 + face.rightEyeTransform.columns.3)*0.5
+    let spacing = simd_distance(face.leftEyeTransform.columns.3,face.rightEyeTransform.columns.3)
+    guard spacing > 0 else { return nil }
+    var tip: SIMD3<Float>?
+    for p in face.geometry.vertices where abs(p.x-eyes.x) < 0.16*spacing {
+      let down = (eyes.y-p.y)/spacing
+      if (0.18...0.80).contains(down), p.z > (tip?.z ?? -.infinity) { tip = p }
+    }
+    guard let tip else { return nil }
+    let camera = frame.camera
+    let transform = camera.transform.inverse * face.transform
+    func project(_ position: SIMD4<Float>) -> CGPoint {
+      let p = transform*position
+      let uv = camera.intrinsics * SIMD3(p.x,-p.y,-p.z)
+      return CGPoint(x:CGFloat(uv.x/uv.z)/camera.imageResolution.width,
+                     y:CGFloat(uv.y/uv.z)/camera.imageResolution.height).applying(display)
+    }
+    let nose = project(SIMD4(tip,1))
+    let behind = project(SIMD4(eyes.x,tip.y,eyes.z,1))
+    return (nose,nose.x < behind.x)
   }
 
   private func finish() {

@@ -55,15 +55,34 @@ struct CustomAvatarView: View {
         if !supported {
           Text("3D capture requires a device with ARKit face tracking.")
             .accessibilityIdentifier("faceCaptureUnavailable")
-        } else if scanner != nil {
-          VStack(spacing:16) {
-            Image(systemName:count == 3 ? "checkmark.circle" : "faceid")
-              .font(.system(size:60,weight:.light)).accessibilityHidden(true)
+        } else if let scanner {
+          VStack(spacing:12) {
+            HStack {
+              ForEach(Array(["Front","Left","Right"].enumerated()),id:\.offset) { index, label in
+                HStack(spacing:4) {
+                  if index < count { Image(systemName:"checkmark.circle.fill") }
+                  Text(label)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(index <= count ? TennisTheme.ball : .secondary)
+                .frame(maxWidth:.infinity)
+              }
+            }
+            if count < 3 {
+              ScanCamera(scanner:scanner)
+                .aspectRatio(1,contentMode:.fit)
+                .frame(maxWidth:340)
+                .clipShape(RoundedRectangle(cornerRadius:18))
+                .privacySensitive()
+                .accessibilityHidden(true)
+            } else { ProgressView() }
             Text(instruction).font(.headline).multilineTextAlignment(.center)
-            ProgressView(value:Double(count),total:3)
-            Text("\(count) of 3 views captured").font(.subheadline)
+            if count < 3 {
+              Text("Move the white ring on your nose over the green dot and hold still.")
+                .font(.subheadline).multilineTextAlignment(.center)
+            }
           }
-          .frame(maxWidth:.infinity).padding(.vertical).accessibilityElement(children:.combine)
+          .padding(.vertical,6)
           Button("Cancel scan",role:.cancel) { discard() }
         } else if let draft {
           preview(draft)
@@ -72,7 +91,7 @@ struct CustomAvatarView: View {
           Button("Scan again",systemImage:"arrow.clockwise") { begin() }
           Button("Discard preview",role:.destructive) { discard() }
         } else {
-          Text("Hold your phone at eye level in even light. Look straight ahead, then turn slightly to each side. Hold each pose until the prompt changes.")
+          Text("Hold your phone at eye level in even light. Line your nose up with the green dot for each view. The camera captures automatically.")
           if denied {
             Link("Open Camera Settings",destination:URL(string:UIApplication.openSettingsURLString)!)
           }
@@ -122,6 +141,7 @@ struct CustomAvatarView: View {
   }
 
   private func discard() {
+    scanner?.viewfinder?.clear()
     scanner?.cancel()
     scanner = nil
     requestID = nil
@@ -179,5 +199,84 @@ struct CustomAvatarView: View {
       onSaved(asset.model)
       dismiss()
     } catch { self.error = error.localizedDescription }
+  }
+}
+
+private struct ScanCamera: UIViewRepresentable {
+  let scanner: FaceScanner
+  func makeUIView(context: Context) -> FaceViewfinder {
+    let view = FaceViewfinder()
+    view.scanner = scanner
+    scanner.viewfinder = view
+    return view
+  }
+  func updateUIView(_ view: FaceViewfinder, context: Context) {}
+  static func dismantleUIView(_ view: FaceViewfinder, coordinator: ()) { view.clear() }
+}
+
+final class FaceViewfinder: UIView {
+  weak var scanner: FaceScanner?
+  private let targetDot = CALayer()
+  private let noseRing = CALayer()
+  private var orientation: UIInterfaceOrientation = .unknown
+
+  override init(frame: CGRect) {
+    super.init(frame:frame)
+    backgroundColor = .black
+    clipsToBounds = true
+    targetDot.backgroundColor = UIColor.systemGreen.cgColor
+    targetDot.borderWidth = 2
+    noseRing.borderWidth = 3
+    for marker in [targetDot,noseRing] {
+      marker.borderColor = UIColor.white.cgColor
+      marker.shadowOpacity = 0.85
+      marker.shadowOffset = .zero
+      marker.shadowRadius = 3
+      marker.isHidden = true
+      layer.addSublayer(marker)
+    }
+  }
+
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    setNeedsLayout()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    guard let scene = window?.windowScene else { return }
+    let current: UIInterfaceOrientation
+    if #available(iOS 26, *) { current = scene.effectiveGeometry.interfaceOrientation }
+    else { current = scene.interfaceOrientation }
+    if orientation != current {
+      orientation = current
+      scanner?.orient(current)
+    }
+  }
+
+  func show(_ image: CGImage?, nose: CGPoint?, target: CGPoint) {
+    guard window != nil else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.contents = image
+    func place(_ marker: CALayer, _ point: CGPoint, radius: CGFloat) {
+      marker.bounds = CGRect(x:0,y:0,width:2*radius,height:2*radius)
+      marker.position = CGPoint(x:bounds.width*point.x,y:bounds.height*point.y)
+      marker.cornerRadius = radius
+      marker.isHidden = false
+    }
+    place(targetDot,target,radius:8)
+    if let nose { place(noseRing,nose,radius:bounds.width*0.047) }
+    else { noseRing.isHidden = true }
+    CATransaction.commit()
+  }
+
+  func clear() {
+    layer.contents = nil
+    targetDot.isHidden = true
+    noseRing.isHidden = true
+    scanner?.viewfinder = nil
   }
 }

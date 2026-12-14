@@ -13,18 +13,28 @@ extension AthleteModel {
                           left: CourtPoint3D, right: CourtPoint3D) {
     guard let component = model.model else { return }
     let names = model.children.map(\.name).filter { $0 != "Rig" }
-    let skin = component.materials.indices.first { index in
-      if #available(iOS 18, *), let name = component.materials[index].name { return name == "Skin" }
-      return names.indices.contains(index) && names[index] == "Skin"
+    // The women's heads are part of both shirt variants. Their "Skin"
+    // part only contains the lower body.
+    let skin = component.materials.indices.filter { index in
+      let name: String
+      if #available(iOS 18, *), let label = component.materials[index].name { name = label }
+      else if names.indices.contains(index) { name = names[index] }
+      else { return false }
+      return ["Skin","TankSkin","CrewSkin"].contains(name)
     }
-    guard let skin else { return }
+    guard !skin.isEmpty else { return }
     let eyes = (left+right)*0.5, spacing = simd_distance(left,right)
     var contents = component.mesh.contents
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
-        guard original.materialIndex == skin else { return original }
+        guard skin.contains(original.materialIndex) else { return original }
+        let tip = original.positions.lazy.filter { point in
+          let down = eyes.y-point.y
+          return abs(point.x-eyes.x) < spacing*0.16 && down > spacing*0.20 && down < spacing*0.84
+        }.min { $0.z < $1.z }
+        guard let tip, tip.z < eyes.z else { return original }
         var part = original
-        _ = reshape(&part) { shape.fitted($0,eyes:eyes,spacing:spacing) }
+        _ = reshape(&part) { shape.fitted($0,eyes:eyes,spacing:spacing,tip:tip) }
         return part
       }
       return MeshResource.Model(id:mesh.id,parts:parts)

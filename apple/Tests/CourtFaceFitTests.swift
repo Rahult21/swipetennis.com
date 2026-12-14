@@ -40,26 +40,32 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
-  func testScanRequiresStableFrontAndOppositeCheeks() {
-    for turn: Float in [-0.4,0.4] {
-      var scan = FaceScanSequence()
-      XCTAssertFalse(scan.accept(yaw:turn,time:0))
-      XCTAssertFalse(scan.accept(yaw:0,time:0.5))
-      scan.resetHold()
-      XCTAssertFalse(scan.accept(yaw:0,time:1))
-      XCTAssertTrue(scan.accept(yaw:0,time:1.5))
-      XCTAssertFalse(scan.accept(yaw:0,time:2))
-      XCTAssertFalse(scan.accept(yaw:-turn,time:2.5))
-      XCTAssertFalse(scan.accept(yaw:turn,time:3))
-      XCTAssertTrue(scan.accept(yaw:turn,time:3.5))
-      XCTAssertFalse(scan.accept(yaw:turn,time:4))
-      XCTAssertFalse(scan.accept(yaw:turn,time:5))
-      XCTAssertFalse(scan.accept(yaw:-turn,time:5.5))
-      XCTAssertTrue(scan.accept(yaw:-turn,time:6))
-      XCTAssertEqual(scan.count,3)
-      XCTAssertFalse(scan.accept(yaw:turn,time:7))
-      XCTAssertEqual(FaceScanSequence().count,0)
+  func testScanRequiresNoseAlignmentAndSustainedCorrectTurn() {
+    var scan = FaceScanSequence()
+    for (index,yaw) in [Float(0),-0.42,0.42].enumerated() {
+      let start = Double(index)*3
+      let target = scan.target
+      XCTAssertEqual(scan.count,index)
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:start))
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:target,time:start+0.6))
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:.zero,time:start+0.7))
+      XCTAssertFalse(scan.accept(yaw:index == 0 ? 0.4 : -yaw,nose:target,time:start+0.8))
+      for frame in 0...4 {
+        XCTAssertEqual(scan.accept(yaw:yaw,nose:target,time:start+1+Double(frame)*0.1),frame == 4)
+      }
     }
+    XCTAssertEqual(scan.count,3)
+    XCTAssertFalse(scan.accept(yaw:0,nose:scan.target,time:11))
+    XCTAssertEqual(FaceScanSequence().count,0)
+  }
+
+  func testCameraPigmentFadesAtJawAndProtectsMovingFeatures() {
+    for (x,down): (Float,Float) in [(0.50,0),(0.14,0.64),(0.25,1.0),(0,1.20),(0.5,1.54),(1,0.4)] {
+      XCTAssertEqual(FacePigment.coverage(x:x,down:down),0)
+      XCTAssertEqual(FacePigment.coverage(x:-x,down:down),0)
+    }
+    XCTAssertEqual(FacePigment.coverage(x:0.56,down:0.5),1)
+    XCTAssertGreaterThan(FacePigment.coverage(x:0.72,down:0.5),FacePigment.coverage(x:0.86,down:0.5))
   }
 
   func testPersonalShapePreservesEyesMouthAndBody() throws {
@@ -78,5 +84,10 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertGreaterThan(adjusted([0.064,-0.03,0]).x,0)
     XCTAssertLessThan(adjusted([-0.06,-0.072,0]).x,0)
     XCTAssertLessThan(adjusted([0,-0.097,0]).y,0)
+    let tip = eyes + SIMD3<Float>(0,-0.044,-0.045)
+    let fitted = shape.fitted(tip,eyes:eyes,spacing:0.067,tip:tip)
+    XCTAssertGreaterThan(fitted.y,tip.y)
+    XCTAssertLessThanOrEqual(fitted.y-tip.y,0.0041)
+    XCTAssertGreaterThan(fitted.z,tip.z)
   }
 }

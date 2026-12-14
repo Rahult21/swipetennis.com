@@ -49,28 +49,64 @@ final class CustomFaceFitting {
     defer { CVPixelBufferUnlockBaseAddress(buffer,.readOnly) }
     guard let pixels = CameraPixels(buffer) else { throw FitError.badCapture }
     let intrinsics = camera.intrinsics
+    func cameraColor(_ x: Float, _ y: Float) -> SIMD3<Float>? {
+      guard let z = surface.depth(x:x,y:y) else { return nil }
+      let position = eyes + SIMD3(x,y,z)*spacing
+      let local = transform * SIMD4(position,1)
+      guard local.z < -0.05 else { return nil }
+      let uv = intrinsics * SIMD3(local.x,-local.y,-local.z)
+      return pixels.color(x:uv.x/uv.z,y:uv.y/uv.z)
+    }
+
+    // Normalize each cheek separately. A side frame can have very different
+    // exposure from the front and the kit already applies its own skin tint.
+    func cheek(_ sign: Float) -> SIMD3<Float>? {
+      var sum = SIMD3<Float>.zero
+      var count: Float = 0
+      for row in 0..<6 {
+        for column in 0..<6 {
+          if let sample = cameraColor(sign*(0.43+Float(column)*0.045),-0.33-Float(row)*0.043) {
+            sum += sample
+            count += 1
+          }
+        }
+      }
+      guard count >= 18 else { return nil }
+      let mean = sum/count
+      let brightness = simd_dot(mean,SIMD3(0.30,0.59,0.11))
+      guard brightness > 24, brightness < 248 else { return nil }
+      return mean
+    }
+
+    let direction: Float = yaw > 0 ? 1 : -1
+    guard let near = cheek(direction), let far = front ? cheek(-direction) : near else {
+      throw FitError.badCapture
+    }
     var samples = 0
     for index in stride(from:0,to:map.bytes.count,by:4) {
       let alpha = Float(map.bytes[index+3])
       guard alpha > 6 else { continue }
       // The court head points toward -Z. ARKit faces +Z, with +Y up.
-      var x = 1.5-Float(map.bytes[index])/alpha*3
-      var y = 1.2-Float(map.bytes[index+1])/alpha*3.4
-      let side = x * (yaw > 0 ? 1 : -1)
-      if !front && side < 0.40 { continue }
-      let outer = min(1,max(0,(abs(x)-0.55)/0.45))
-      x *= 1 + outer*Float(shape.cheekWidth)/62
-      y *= 1 + Float(shape.chinLength)/100
-      guard let z = surface.depth(x:x,y:y) else { continue }
-      let position = eyes + SIMD3(x,y,z)*spacing
-      let local = transform * SIMD4(position,1)
-      guard local.z < -0.05 else { continue }
-      let uv = intrinsics * SIMD3(local.x,-local.y,-local.z)
-      guard let pigment = pixels.color(x:uv.x/uv.z,y:uv.y/uv.z) else { continue }
-      let weight = alpha/255 * (front ? 0.92 : 0.78*min(1,(side-0.40)/0.45))
+      let x = 1.5-Float(map.bytes[index])/alpha*3
+      let down = Float(map.bytes[index+1])/alpha*3.4-1.2
+      let side = x*direction
+      let coverage = FacePigment.coverage(x:x,down:down)
+      let viewWeight = front ? 0.92 : 0.78*FacePigment.smooth(side,0.45,0.78)
+      guard coverage > 0, viewWeight > 0 else { continue }
+      let outer = FacePigment.smooth(abs(x),0.5,1.0)
+      let sourceX = x*(1+outer*Float(shape.cheekWidth)/62)
+      let sourceY = -down*(1+Float(shape.chinLength)/100)
+      guard let color = cameraColor(sourceX,sourceY) else { continue }
+      let weight = alpha/255*coverage*viewWeight*surface.edgeFade(x:sourceX,y:sourceY)
+      guard weight > 0 else { continue }
+      let reference = far+(near-far)*FacePigment.smooth(side,-0.5,0.5)
+      // Transfer freckles, stubble and local color variation relative to
+      // cheek skin. The resulting base color still responds to court lighting.
+      let detail = (color-reference)/(reference+32)
       for channel in 0..<3 {
         let base = Float(skin.bytes[index+channel])
-        skin.bytes[index+channel] = UInt8(clamping:Int((base+(pigment[channel]-base)*weight).rounded()))
+        let gain = 1+weight*min(0.36,max(-0.60,detail[channel]))
+        skin.bytes[index+channel] = UInt8(clamping:Int((base*gain).rounded()))
       }
       samples += 1
     }
@@ -109,6 +145,17 @@ final class CustomFaceFitting {
           }
         }
       }
+    }
+
+    func edgeFade(x: Float, y: Float) -> Float {
+      for step in 1...4 {
+        let radius = Float(step)*0.025
+        if depth(x:x-radius,y:y) == nil || depth(x:x+radius,y:y) == nil ||
+           depth(x:x,y:y-radius) == nil || depth(x:x,y:y+radius) == nil {
+          return Float(step-1)/4
+        }
+      }
+      return 1
     }
 
     func depth(x: Float, y: Float) -> Float? {
