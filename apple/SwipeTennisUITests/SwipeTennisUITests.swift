@@ -530,8 +530,36 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
+  func testFaceScanStaysVisibleForFixedFaces() {
+    XCUIDevice.shared.orientation = .portrait
+    for (model, alternative) in [("Sara","Ria"), ("Raul","Theo")] {
+      let app = XCUIApplication()
+      app.launchArguments = ["-athleteModel",model,"-sound","NO"]
+      launchReady(app)
+      let avatars = app.buttons["playerOutfits"]
+      waitForHitTarget(avatars)
+      avatars.tap()
+      let editor = app.buttons["customAvatarEditor"]
+      waitForHitTarget(editor)
+      XCTAssertEqual(editor.label,"Fit a new face")
+      editor.tap()
+      let picker = app.buttons["faceScanPlayer"]
+      waitForHitTarget(picker)
+      picker.tap()
+      let player = app.buttons[alternative]
+      waitForHitTarget(player)
+      player.tap()
+      XCTAssertEqual(picker.value as? String,alternative)
+      app.navigationBars["Custom avatar"].buttons.element(boundBy:0).tap()
+      waitForHitTarget(editor)
+      XCTAssertTrue(app.buttons[model].isSelected)
+      app.terminate()
+    }
+  }
+
   func testProfileMediaAndFaceScanControls() {
     let app = XCUIApplication()
+    app.launchArguments = ["-athleteModel","Icon player"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     let profile = app.buttons["lobbyProfile"]

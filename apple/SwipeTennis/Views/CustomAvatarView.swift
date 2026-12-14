@@ -3,8 +3,10 @@ import AVFoundation
 import SwiftUI
 
 struct CustomAvatarView: View {
-  let model: AthleteModel
-  let onSaved: () -> Void
+  let selected: AthleteModel
+  let onSaved: (AthleteModel) -> Void
+  @State private var alternative: AthleteModel?
+  private var model: AthleteModel? { selected.usesRefinedCourtModel ? alternative : selected }
   @EnvironmentObject private var account: CoachAccountStore
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
@@ -30,7 +32,26 @@ struct CustomAvatarView: View {
   var body: some View {
     CourtMenu(.form) {
       Section {
-        LabeledContent("Body",value:model.displayName)
+        if selected.usesRefinedCourtModel, scanner == nil, draft == nil {
+          Text("\(selected.displayName) has a fixed face. Choose another player for your scan. Your player changes only when you save.")
+          Picker("Player",selection:$alternative) {
+            Text("Choose a player").tag(AthleteModel?.none)
+            ForEach([selected.isWoman, !selected.isWoman],id:\.self) { women in
+              Section(women ? "Women" : "Men") {
+                ForEach(AthleteModel.selectionOrder(women:women).filter { !$0.usesRefinedCourtModel },id:\.self) { player in
+                  Text(player.displayName).tag(Optional(player))
+                }
+              }
+            }
+          }
+          .pickerStyle(.menu)
+          .disabled(requestID != nil)
+          .accessibilityLabel("Player")
+          .accessibilityValue(alternative?.displayName ?? "Choose a player")
+          .accessibilityIdentifier("faceScanPlayer")
+        } else if let model {
+          LabeledContent("Body",value:model.displayName)
+        }
         if !supported {
           Text("3D capture requires a device with ARKit face tracking.")
             .accessibilityIdentifier("faceCaptureUnavailable")
@@ -56,7 +77,7 @@ struct CustomAvatarView: View {
             Link("Open Camera Settings",destination:URL(string:UIApplication.openSettingsURLString)!)
           }
           Button("Start 3D scan",systemImage:"faceid") { begin() }
-            .disabled(requestID != nil).accessibilityIdentifier("startFaceScan")
+            .disabled(model == nil || requestID != nil).accessibilityIdentifier("startFaceScan")
         }
         if let error { Text(error).foregroundStyle(.red) }
       }
@@ -95,7 +116,7 @@ struct CustomAvatarView: View {
   }
 
   private func kit(_ asset: CustomFaceAsset) -> AthleteKit {
-    var kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
+    var kit = AthleteKit.current(side:0,localSide:0,modelOverride:asset.model)
     kit.customFace = asset
     return kit
   }
@@ -129,7 +150,7 @@ struct CustomAvatarView: View {
   }
 
   private func startIfReady(_ id: UUID) {
-    guard requestID == id, phase == .active, owner == account.owner else { return }
+    guard let model, requestID == id, phase == .active, owner == account.owner else { return }
     requestID = nil
     count = 0
     instruction = "Starting camera…"
@@ -155,7 +176,7 @@ struct CustomAvatarView: View {
     guard let owner, owner == account.owner else { discard(); return }
     do {
       try LocalPlayerMedia.shared.saveFace(asset,owner:owner)
-      onSaved()
+      onSaved(asset.model)
       dismiss()
     } catch { self.error = error.localizedDescription }
   }

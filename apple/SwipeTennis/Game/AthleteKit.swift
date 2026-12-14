@@ -222,6 +222,13 @@ struct LockerRoom: View {
             }
           }
         }
+        CourtMenuLink("Fit a new face") {
+          CustomAvatarView(selected:base) { fitted in
+            if fitted != base { selectBase(fitted) }
+            angle = .face
+            orbit = 0
+          }
+        }.accessibilityIdentifier("customAvatarEditor")
       }
       Section {
         LabeledContent("Bot specialty", value: base.specialty).accessibilityIdentifier("avatarSpecialty")
@@ -266,11 +273,6 @@ struct LockerRoom: View {
           customName = currentCustom?.name ?? ""
           namingAvatar = true
         }.accessibilityIdentifier("nameSavedAvatar")
-        if !fixedCut {
-          CourtMenuLink("Fit a new face") {
-            CustomAvatarView(model:base) { angle = .face; orbit = 0 }
-          }.accessibilityIdentifier("customAvatarEditor")
-        }
         if let face = media.face {
           if face.model != base {
             Button("Select \(face.model.displayName) with custom face") {
