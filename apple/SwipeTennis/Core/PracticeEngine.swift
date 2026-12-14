@@ -389,7 +389,7 @@ struct PracticeEngine: Codable {
   // The saved match contains simulation state. Guided lessons have a separate progress store.
   private enum CodingKeys: String, CodingKey {
     case baseModels = "playerModels", tourModels, diveRotation, avatarAppearance
-    case settings, players, scoring, phase, flight, pointResolution, servePreparation, serveLanding
+    case settings, players, scoring, phase, flight, lastGesture, pointResolution, servePreparation, serveLanding
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
     case splitStarted, splitTimed, tactics, opponentErrors, lastLobPlacement, coach, dropGestureEpoch, dropReturns
@@ -421,6 +421,7 @@ struct PracticeEngine: Codable {
   var phase: PracticePhase = .ready
   var flight: BallFlight?
   var diveRotation: DiveRotation?
+  private var lastGesture: WinnerCelebration?
   var pointResolution: PointResolution?
   var servePreparation: ServePreparation?
   var legacyGuestServe: Bool?
@@ -1127,7 +1128,7 @@ struct PracticeEngine: Codable {
     assist = nil
     if winner == 0 { awardPowerIfDue(random: random) }
     pointResolution = PointResolution(impact: flight.flatMap(FaultImpact.init), reaction: reaction,
-      celebration: WinnerCelebration.select(winner:winner,flight:flight,random:random))
+      celebration: WinnerCelebration.select(winner:winner,flight:flight,previous:lastGesture,random:random))
     if flight?.serve == true, flight?.serveNumber == 2, flight?.fault != nil { pointResolution?.doubleFault = true }
     pointResolution?.longRally = (flight?.rallyReturns ?? max(0,rally-1)) > 8 ? true : nil
     pointResolution?.wasMatchPoint = scoring.isMatchPoint
@@ -1140,6 +1141,15 @@ struct PracticeEngine: Codable {
     if !settings.local && scoring.lastAward != .point { momentum.completedOpponentGame() }
     coach.finishPoint(award: scoring.lastAward, winner: winner, format: scoring.format, time: time)
     phase = scoring.winner == nil ? .point : .finished
+    // Net exchanges never consumed a gameplay draw. Keep future rallies
+    // deterministic by using a separate byte of the shared point ID.
+    if presentsNetOvation, let point = coach.records.last {
+      pointResolution?.netGesture = WinnerCelebration.draw(
+        from:[.saluteCrowd,.doublePump,.chestTap,.cupEar,.racketSalute],avoiding:lastGesture,
+        random:{ Double(point.id.uuid.1)/256 })
+    }
+    if presentsNetOvation || qualifiesForReplay(viewer:winner),
+       let gesture = pointResolution?.netGesture ?? pointResolution?.celebration { lastGesture = gesture }
     var explanation = reason
     if winner == 1, let f = flight {
       if f.hitter == 0, f.fault != nil {

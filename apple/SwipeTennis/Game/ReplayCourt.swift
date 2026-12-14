@@ -17,6 +17,7 @@ enum ReplayAngle: String, CaseIterable {
   let playbackID: Int
   let playbackStart: Double
   let reduceMotion: Bool
+  var automatic = false
   var reactionTime: Double?
   var celebration: WinnerCelebration?
   var winner = 0
@@ -31,10 +32,13 @@ enum ReplayAngle: String, CaseIterable {
     private(set) var strokeCamera: PlayerCamera?
     var redraw: ((Stage) -> Void)?
 
-    func fitCamera() {
+    private(set) var flight: ReplayFlightCameras?
+
+    func fitCamera(_ replay: PointReplay) {
       let aspect = Float(stadium.bounds.width/max(1,stadium.bounds.height))
       guard aspect > 0, aspect != cameraAspect else { return }
       strokeCamera = stroke?.frame(aspect:aspect)
+      flight = ReplayFlightCameras(replay,aspect:aspect)
       cameraAspect = aspect
     }
 
@@ -65,18 +69,7 @@ enum ReplayAngle: String, CaseIterable {
   func makeUIView(context: Context) -> Stage {
     let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance), ownsSurface:liveStadium == nil, replay:replay)
     if let celebration {
-      let model = replay.playerModels?.indices.contains(winner) == true ? replay.playerModels?[winner] : nil
-      let gesture: WinnerCelebration
-      if celebration == .fistPump || celebration == .risingFist {
-        switch model {
-        case .raul: gesture = .fistPump
-        case .sara: gesture = .risingFist
-        default: gesture = celebration
-        }
-      } else {
-        gesture = celebration
-      }
-      stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:gesture)
+      stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration)
     }
     return stage
   }
@@ -108,8 +101,13 @@ enum ReplayAngle: String, CaseIterable {
     let ceremony = replay.ceremonyStart.flatMap { seconds >= $0 ? seconds-$0 : nil }
     Immersion.shared.updateOvation(at:ceremony,playing:playing)
     let handshake = ceremony != nil
-    stage.fitCamera()
-    let strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stage.strokeCamera : nil
+    stage.fitCamera(replay)
+    let strokeCamera: PlayerCamera?
+    if automatic, !reduceMotion, let flight = stage.flight {
+      strokeCamera = flight.camera(at:seconds,stroke:stage.strokeCamera)
+    } else {
+      strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stage.strokeCamera : nil
+    }
     view.draw(frame, angle: angle, reduceMotion: reduceMotion, powerBeat: beat, handshake:handshake,
       strokeCamera: strokeCamera, time: seconds, ceremony:ceremony,
       handshakeCamera: ceremony.flatMap { replay.handshake?.camera(at:$0,

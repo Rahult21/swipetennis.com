@@ -18,6 +18,50 @@ final class PointBroadcastTests: XCTestCase {
     }
     return clip
   }
+  func testGesturesAvoidRepeatsAndHaveDistinctPoses() {
+    for gesture in WinnerCelebration.gestures {
+      for i in 0...100 {
+        XCTAssertNotEqual(gesture,WinnerCelebration.draw(from:WinnerCelebration.gestures,
+          avoiding:gesture,random:{ Double(i)/100 }))
+      }
+    }
+    let pump = AthletePose.winnerReaction(at:0.49,celebration:.doublePump)
+    let tap = AthletePose.winnerReaction(at:0.89,celebration:.chestTap)
+    let ear = AthletePose.winnerReaction(at:0.8,celebration:.cupEar)
+    let salute = AthletePose.winnerReaction(at:0.8,celebration:.racketSalute)
+    XCTAssertLessThan(pump[.leftHand].y,tap[.leftHand].y-0.08)
+    XCTAssertLessThan(simd_distance(ear[.leftHand],ear[.head]),0.30)
+    XCTAssertGreaterThan(salute[.strings].y,salute[.head].y+0.35)
+  }
+
+  func testFlightCutsKeepCrosscourtBallInBothOrientations() throws {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.phase = .live
+      game.launch(side,aim:Vec(x:7,y:3),kind:.cross)
+      var clip = PointReplay()
+      for i in 0...210 {
+        let u = Float(i-66)/108
+        let z = side == 0 ? 22-19*u : 2+19*u
+        let ball = CourtPoint3D(1+6*u,abs(1-u)*(1+2*u),z)
+        var frame = RallyFrame(near:.init(),far:.init(),ball:ball)
+        if i == 174 { frame.bounce = .init(serial:1,position:ball.courtPosition,direction:0,surface:.hard,age:0) }
+        clip.record(frame,game:game,hit:i == 66)
+      }
+      for aspect: Float in [0.46,2.17] {
+        let cameras = try XCTUnwrap(ReplayFlightCameras(clip,aspect:aspect))
+        XCTAssertNil(cameras.camera(at:0.55,stroke:nil))
+        XCTAssertGreaterThan(cameras.finish,cameras.cut)
+        XCTAssertNotEqual(cameras.flight.eye,cameras.landing.eye)
+        for t in stride(from:cameras.cut,through:1.5,by:PointReplay.tick) {
+          let lens = try XCTUnwrap(cameras.camera(at:t,stroke:nil))
+          let screen = lens.projected(try XCTUnwrap(clip.ball(at:t)),aspect:aspect)
+          XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),0.8)
+        }
+      }
+    }
+  }
+
   func testOnlyInsideWinnersBelongToTheLocalViewer() {
     for side in 0...1 {
       func scored(_ y: Double, x: Double = 4, serve: Bool = false, fault: String? = nil) -> PracticeEngine {
@@ -140,7 +184,7 @@ final class PointBroadcastTests: XCTestCase {
       previous = t
     }
   }
-  func testOnlyAnUnreturnedLegalWinnerCanSelectEitherCelebration() throws {
+  func testOnlyAnUnreturnedLegalWinnerCanSelectAPointCelebration() throws {
     for side in 0...1 {
       var game = PracticeEngine(settings:.init(local:true))
       game.phase = .live
@@ -151,7 +195,7 @@ final class PointBroadcastTests: XCTestCase {
         point.end(side,reason:"Winner",tip:"",random:roll)
         let resolution = try XCTUnwrap(point.pointResolution)
         let saved = try JSONDecoder().decode(PointResolution.self,from:JSONEncoder().encode(resolution))
-        XCTAssertEqual(saved.celebration,bucket == 0 ? .fistPump : bucket == 1 ? .risingFist : nil)
+        XCTAssertEqual(saved.celebration,WinnerCelebration.gestures[bucket])
         XCTAssertNil(WinnerCelebration.select(winner:1-side,flight:game.flight,random:roll))
       }
       for fault in ["net","wide","long"] {
@@ -180,9 +224,9 @@ final class PointBroadcastTests: XCTestCase {
     XCTAssertEqual(classic.jawOpen,0)
   }
 
-  func testWalkBackPlantsEachFootAndPreservesFormThroughoutBothGestures() throws {
+  func testWalkBackPlantsEachFootAndPreservesFormThroughoutAllGestures() throws {
     for side in 0...1 {
-      for gesture in [WinnerCelebration.fistPump,.risingFist] {
+      for gesture in WinnerCelebration.gestures {
         var game = PracticeEngine(settings:.init(local:true))
         game.phase = .live
         game.launch(side,aim:Vec(x:4,y:12),kind:.cross)

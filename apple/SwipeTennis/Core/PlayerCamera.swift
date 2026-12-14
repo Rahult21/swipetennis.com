@@ -330,3 +330,46 @@ enum MatchCeremony {
                         target:target,verticalFOV:43+13*expand)
   }
 }
+
+/// Two fixed lenses after impact. Fit each to its whole section of recorded
+/// flight so a fast crosscourt ball never forces the lens to zoom mid-shot.
+struct ReplayFlightCameras {
+  let cut, finish: Double
+  let flight, landing: PlayerCamera
+
+  init?(_ clip: PointReplay, aspect: Float) {
+    guard let hit = clip.strikes.last, !hit.fault else { return nil }
+    let plan = PointBroadcast(clip,celebration:nil)
+    let end = plan.end
+    let bounce = min(clip.lastShotBounceTime ?? end,end)
+    let start = hit.time + min(0.085,(bounce-hit.time)*0.22)
+    guard bounce-start > 0.10, let target = clip.ball(at:bounce) else { return nil }
+    let split = min(bounce-0.12,plan.sourceTime(at:2.20))
+    // Skip a fleeting middle view on short putaways.
+    let last = split-start >= 0.26 ? split : start
+    cut = start
+    finish = last
+    let sign: Float = hit.hitter == 0 ? 1 : -1
+    let side: Float = target.x > Float(PracticeEngine.width/2) ? -1 : 1
+    func fit(_ focus: CourtPoint3D, offset: CourtPoint3D, from: Double, to: Double) -> PlayerCamera {
+      var lens = PlayerCamera(eye:focus+offset,target:focus,verticalFOV:43)
+      let first = max(0,Int(floor(from/PointReplay.tick)))
+      let final = min(clip.frames.count-1,Int(ceil(to/PointReplay.tick)))
+      for i in first...final {
+        lens = lens.including(clip.frames[i].ball,aspect:aspect,margin:1.32)
+      }
+      return lens
+    }
+    let center = (hit.point+target)*0.5
+    let depth = abs(hit.point.z-target.z)*0.5+3
+    flight = fit(center,offset:[-side*2.1,depth*0.60,sign*depth],from:start,to:last)
+    // Look down the incoming line from the opposite diagonal. Leave enough
+    // surface below the ball to read its first bounce against the court lines.
+    let focus = target + CourtPoint3D(0,0.51,sign*0.65)
+    landing = fit(focus,offset:[side*2.8,1.62,sign*4.6],from:last,to:end)
+  }
+
+  func camera(at seconds: Double, stroke: PlayerCamera?) -> PlayerCamera? {
+    seconds < cut ? stroke : seconds < finish ? flight : landing
+  }
+}

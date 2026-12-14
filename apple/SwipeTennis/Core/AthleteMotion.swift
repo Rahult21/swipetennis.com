@@ -3588,7 +3588,7 @@ struct AthleteMotion {
     }
     if let resolution = game.pointResolution, let walk = resolution.baselineWalk, walk.side == side {
       let walkingPath = model.leftHanded ? BaselineWalk(side:side,origin:position(walk.origin.world()).courtPosition) : walk
-      var walking = walkingPath.pose(at:resolution.elapsed,reduceMotion:reduceMotion)
+      var walking = walkingPath.pose(at:resolution.elapsed,reduceMotion:reduceMotion,gesture:resolution.netGesture ?? .saluteCrowd)
       walking.sampleTime = pose.sampleTime
       walking.hairWind = pose.hairWind
       walking.hairTipWind = pose.hairTipWind
@@ -3759,7 +3759,7 @@ extension AthletePose {
     let victory = matchWin ? beat(0.12,0.78,1.11,1.96) : 0
     let pump = celebration == .saluteCrowd || matchWin ? 0 : beat(0.18,0.48,0.91,1.46)
     let rising = celebration == .risingFist
-    let raise = rising ? beat(0.26,0.72,0.93,1.47) : pump
+    let raise: Float = celebration != .fistPump && !rising ? 0 : rising ? beat(0.26,0.72,0.93,1.47) : pump
     var p = Self()
     let hips = simd_quatf(angle:-0.14+raise*0.14,axis:[0,1,0])
     let turn = -0.18+0.40*raise
@@ -3802,6 +3802,46 @@ extension AthletePose {
     p.blink = beat(1.13,1.19,1.21,1.30)
     p.reactionFist = beat(0.09,0.31,1.03,1.42)
     p.smile = SIMD2(repeating: 0.84 * ramp(t,0.18,0.54))
+    // Rotate each segment independently so the wrist follows an arc and
+    // the racket stays rigid even between the key poses.
+    func arm(_ from: CourtPoint3D,_ to: CourtPoint3D,_ weight: Float) -> CourtPoint3D {
+      let q = simd_quatf(from:simd_normalize(from),to:simd_normalize(to))
+      return simd_slerp(simd_quatf(real:1,imag:.zero),q,weight).act(from)
+    }
+    let hold = beat(0.12,0.52,1.06,1.58)
+    switch celebration {
+    case .doublePump, .chestTap, .cupEar:
+      let accent = beat(0.32,0.49,0.52,0.71)+beat(0.72,0.89,0.94,1.20)
+      let upper, fore: CourtPoint3D
+      switch celebration {
+      case .doublePump:
+        upper = arm([-0.10,-0.14,-0.20],[-0.09,-0.24,0.05],accent)
+        fore = arm([0.01,0.18,-0.16],[0.01,0.045,-0.23],accent)
+        p.jawOpen = 0.76*accent
+      case .chestTap:
+        upper = arm([-0.08,-0.16,-0.19],[-0.06,-0.23,-0.10],accent)
+        fore = arm([0.16,0.17,-0.04],[0.16,0.145,-0.055],accent)
+      default:
+        upper = [-0.23,0.015,-0.12]
+        fore = [0.19,0.15,0.055]
+        p.reactionFist = 0
+        p.fingerCurl.x = 0.36-0.22*hold
+      }
+      p[.leftElbow] = p[.leftShoulder]+chest.act(arm(upperStart,upper,hold))
+      p[.leftHand] = p[.leftElbow]+chest.act(arm(foreStart,fore,hold))
+      p.gaze = celebration == .cupEar ? [-0.81,0.14]*hold : [-0.24,-0.18*accent]*hold
+    case .racketSalute:
+      let wave = reduceMotion ? 0 : sin((t-0.52)*10)*0.15*hold
+      p[.rightElbow] = p[.rightShoulder]+chest.act(arm([0.07,-0.23,0.055],[0.21,0.08,-0.09],hold))
+      p[.grip] = p[.rightElbow]+chest.act(arm([0.02,-0.225,-0.145],[0.08,0.25,-0.06],hold))
+      let lift = simd_quatf(angle:2.38*hold+wave,axis:chest.act([0,0,1]))
+      p[.strings] = p[.grip]+lift.act(shaft)*0.49
+      p[.racketEdge] = p[.strings]+lift.act(edge)*0.132
+      p.reactionFist = 0
+      p.fingerCurl.x = 0.36
+      p.gaze = [0.64,0.16]*hold
+    default: break
+    }
     if matchWin {
       // Lift from the shoulders and keep the racket pointing away from the head.
       p[.leftElbow] += chest.act([-0.20,0.42,-0.06])*victory

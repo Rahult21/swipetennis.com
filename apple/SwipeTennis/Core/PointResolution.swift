@@ -1,17 +1,21 @@
 import Foundation
 
 enum WinnerCelebration: String, Codable {
-  case fistPump, risingFist, saluteCrowd, matchWin
+  case fistPump, risingFist, doublePump, chestTap, cupEar, racketSalute, saluteCrowd, matchWin
+
+  static let gestures: [Self] = [.fistPump,.risingFist,.doublePump,.chestTap,.cupEar,.racketSalute]
+
+  static func draw(from choices: [Self], avoiding previous: Self?, random: () -> Double) -> Self {
+    let pool = choices.filter { $0 != previous }
+    return pool[Int(clamp(random(),0,0.999999)*Double(pool.count))]
+  }
 
   static let netOvationDuration = 3.0
 
-  static func select(winner: Int, flight: BallFlight?, random: () -> Double) -> Self? {
+  static func select(winner: Int, flight: BallFlight?, previous: Self? = nil, random: () -> Double) -> Self? {
     if (flight?.netExchange?.attacks ?? 0) >= 2 { return .saluteCrowd }
     guard let flight, flight.hitter == winner, flight.fault == nil else { return nil }
-    let roll = random()
-    if roll < 1.0/6 { return .fistPump }
-    if roll < 1.0/3 { return .risingFist }
-    return nil
+    return draw(from:gestures,avoiding:previous,random:random)
   }
 }
 
@@ -27,7 +31,7 @@ struct BaselineWalk: Codable {
     let u = progress(time)
     return Vec(x:origin.x+(target.x-origin.x)*u,y:origin.y+(target.y-origin.y)*u)
   }
-  func pose(at time: Double, reduceMotion: Bool) -> AthletePose {
+  func pose(at time: Double, reduceMotion: Bool, gesture: WinnerCelebration = .saluteCrowd) -> AthletePose {
     let startYaw: Float = side == 0 ? 0 : .pi
     let distance = origin.distance(to:target), u = progress(time)
     let direction = distance > 0.01 ? Float(atan2(origin.x-target.x,origin.y-target.y)) : startYaw
@@ -36,7 +40,23 @@ struct BaselineWalk: Codable {
                               side:side,at:position(at:time).world()) { mark in
       startYaw+turn*Float(StrokeAnimation.ease(Double(mark)/0.64))
     }
-    pose.saluteCrowd(at:time,reduceMotion:reduceMotion)
+    if gesture == .saluteCrowd {
+      pose.saluteCrowd(at:time,reduceMotion:reduceMotion)
+    } else if time < 2 {
+      let reaction = AthletePose.winnerReaction(at:time,celebration:gesture,reduceMotion:reduceMotion)
+      let sign: Float = side == 0 ? 1 : -1
+      let blend = Float(StrokeAnimation.ease(time/0.28)*StrokeAnimation.ease((2-time)/0.45))
+      for joint: BodyJoint in [.leftElbow,.leftHand,.rightElbow,.grip,.strings,.racketEdge] {
+        let shoulder: BodyJoint = joint == .leftElbow || joint == .leftHand ? .leftShoulder : .rightShoulder
+        let offset = (reaction[joint]-reaction[shoulder])*CourtPoint3D(sign,1,sign)
+        pose[joint] += (pose[shoulder]+offset-pose[joint])*blend
+      }
+      pose.gaze = reaction.gaze
+      pose.smile = reaction.smile*blend
+      pose.fingerCurl += (reaction.fingerCurl-pose.fingerCurl)*blend
+      pose.reactionFist = reaction.reactionFist
+      pose.jawOpen = reaction.jawOpen
+    }
     return pose
   }
 }
@@ -52,6 +72,7 @@ struct PointResolution: Codable {
   let reaction: PointReaction?
 
   let celebration: WinnerCelebration?
+  var netGesture: WinnerCelebration?
   var baselineWalk: BaselineWalk?
   var wasMatchPoint: Bool?
   var longRally: Bool?

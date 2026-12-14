@@ -28,9 +28,9 @@ struct ReplayReview: Identifiable {
     additionalSmash = recording.additionalSmash(for:winner)
     var shot = recording.winningShot(for:winner)
     let hit = recording.strikes.last
-    let localWinner = automatic && side == winner && hit?.hitter == winner && hit?.fault == false
+    let cleanWinner = automatic && hit?.hitter == winner && hit?.fault == false
     let matchVictory = automatic && game.phase == .finished && models[winner].isWoman
-    broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : localWinner ? game.pointResolution?.celebration : nil)
+    broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : cleanWinner ? game.pointResolution?.celebration : nil)
     if game.phase == .finished, let matchWinner = game.scoring.winner {
       let greeting = Immersion.shared.handshake(for:game.coach.sessionID,automatic:automatic)
       speaksHandshake = greeting.speaks
@@ -129,11 +129,13 @@ private struct ReplayPlayback: View {
       let reacting = review.automatic && elapsed < broadcast.reactionDuration
       let time = sourceTime(elapsed)
       ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-        playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
+        playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, automatic:review.automatic, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .overlay(alignment: highContact ? .bottomTrailing : .top) {
-          PointScoreboard(score:review.score, names:review.names, round:review.round)
-            .scaleEffect(highContact ? 0.8 : 1,anchor:.bottomTrailing).padding(8)
+          if !review.automatic {
+            PointScoreboard(score:review.score, names:review.names, round:review.round)
+              .scaleEffect(highContact ? 0.8 : 1,anchor:.bottomTrailing).padding(8)
+          }
         }
         .overlay(alignment: .bottom) {
           if (!sound || !matchVoice), let start = clip.ceremonyStart, let handshake = clip.handshake,
@@ -240,7 +242,13 @@ private struct ReplayPlayback: View {
     GeometryReader { bounds in
       let sideBySide = !review.automatic && bounds.size.width > bounds.size.height
       VStack(spacing:0) {
-        header
+        if review.automatic {
+          VStack(spacing:0) {
+            header
+            replayScore
+          }.background(Color(red:0.035,green:0.11,blue:0.12))
+            .environment(\.colorScheme,.dark).tint(.mint)
+        } else { header }
         GeometryReader { area in
           let layout = sideBySide ? AnyLayout(HStackLayout(spacing:0)) : AnyLayout(VStackLayout(spacing:0))
           layout {
@@ -305,6 +313,27 @@ private struct ReplayPlayback: View {
       close()
     }
   }
+  // Reserve a strip outside the image so a high contact or racket salute
+  // can use the full height of the camera frame.
+  private var replayScore: some View {
+    HStack(spacing:10) {
+      ForEach(0..<2) { side in
+        if side == 1 {
+          Text(review.round ?? (review.score.format == .tennis ? "Games · Points" : "Tiebreak"))
+            .font(.caption2.bold()).foregroundStyle(.secondary)
+        }
+        HStack(spacing:6) {
+          Text(review.names[side]).lineLimit(1)
+          if review.score.format == .tennis { Text(String(review.score.games[side])).foregroundStyle(.secondary) }
+          Text(review.score.pointLabel(side)).bold().foregroundStyle(side == review.winner ? Color.mint : .white)
+        }.frame(maxWidth:.infinity,alignment:side == 0 ? .leading : .trailing)
+          .accessibilityElement(children:.combine)
+      }
+    }.font(.subheadline.monospacedDigit()).foregroundStyle(.white)
+      .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal,16).padding(.bottom,9)
+      .accessibilityElement(children:.contain).accessibilityIdentifier("pointScoreboard")
+  }
+
   private var header: some View {
     HStack(spacing:12) {
       if review.automatic {
@@ -328,7 +357,7 @@ private struct ReplayPlayback: View {
         if review.automatic, clip.handshake != nil, cursor < shotDuration { seek(shotDuration) }
         else { close() }
       }.frame(minHeight:44)
-    }.padding(.horizontal,16).background(.regularMaterial)
+    }.padding(.horizontal,16).background { if !review.automatic { Rectangle().fill(.regularMaterial) } }
   }
 
 }
