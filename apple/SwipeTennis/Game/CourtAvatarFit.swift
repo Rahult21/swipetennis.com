@@ -8,8 +8,32 @@ extension AthleteModel {
 /// Fit Court models in bind space, preserving the imported material slots
 /// and skeleton. Sara also has local cloth UVs and separate facial controls.
 @MainActor enum CourtAvatarFit {
+  /// Reshape the cloned skin in bind space, before the jaw and eyes animate.
+  static func personalize(_ model: ModelEntity, shape: PlayerFaceShape,
+                          left: CourtPoint3D, right: CourtPoint3D) {
+    guard let component = model.model else { return }
+    let names = model.children.map(\.name).filter { $0 != "Rig" }
+    let skin = component.materials.indices.first { index in
+      if #available(iOS 18, *), let name = component.materials[index].name { return name == "Skin" }
+      return names.indices.contains(index) && names[index] == "Skin"
+    }
+    guard let skin else { return }
+    let eyes = (left+right)*0.5, spacing = simd_distance(left,right)
+    var contents = component.mesh.contents
+    contents.models = .init(contents.models.map { mesh in
+      let parts = mesh.parts.map { original in
+        guard original.materialIndex == skin else { return original }
+        var part = original
+        _ = reshape(&part) { shape.fitted($0,eyes:eyes,spacing:spacing) }
+        return part
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
+    })
+    install(contents,on:model)
+  }
+
   static func refine(_ model: ModelEntity, athlete: AthleteModel) {
-    guard #available(iOS 18, *), var component = model.model else { return }
+    guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
     let thigh = model.jointNames.firstIndex { $0.split(separator:"/").last == "thighR" }
@@ -180,7 +204,11 @@ extension AthleteModel {
         return MeshResource.Model(id:mesh.id,parts:parts)
       })
     }
-    guard changed, let fitted = try? MeshResource.generate(from:contents) else { return }
+    if changed { install(contents,on:model) }
+  }
+
+  private static func install(_ contents: MeshResource.Contents, on model: ModelEntity) {
+    guard var component = model.model, let fitted = try? MeshResource.generate(from:contents) else { return }
     let original = component
     let joints = model.jointNames
     let transforms = model.jointTransforms

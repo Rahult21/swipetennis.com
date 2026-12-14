@@ -149,6 +149,9 @@ import UIKit
     guard keys.count == Joint.allCases.count else { return nil }
     transforms = copy.jointTransforms
     let bindPoints = transforms.map(\.translation)
+    if let shape = kit.customFace?.shape {
+      CourtAvatarFit.personalize(copy,shape:shape,left:bindPoints[keys[.eyeL]!],right:bindPoints[keys[.eyeR]!])
+    }
     // The baked rigs measure 1.80 m from the outsole to the scalp.
     modelScale = Float(kit.model.heightCM) / 180
     let scale = modelScale
@@ -331,6 +334,8 @@ import UIKit
     var teeth: (Int, PhysicallyBasedMaterial)?
     var eyeSlot: Int?
     var probes: [ClothProbe] = []
+    // Keep personal materials on this instance only, outside the shared roster cache.
+    let personalSkin = kit.customFace.flatMap(Self.customTexture)
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
@@ -466,7 +471,7 @@ import UIKit
           }
           return pbr
         }
-        let base = Self.material(name,kit:kit)
+        let base = Self.material(name,kit:kit,personalSkin:personalSkin)
         if name == "Teeth" && kit.model.hasClosedSmile { teeth = (i,base) }
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
         let exposedSkin = name == "Skin" || name == "HairRoots"
@@ -543,11 +548,8 @@ import UIKit
   }
 
   private static func customTexture(_ asset: CustomFaceAsset) -> MaterialParameters.Texture? {
-    let key = asset.id.uuidString as NSString
-    if let existing = maps.object(forKey: key) { return .init(existing) }
     guard let image = UIImage(data: asset.texture)?.cgImage,
           let resource = try? TextureResource.generate(from: image, options: .init(semantic: .color)) else { return nil }
-    maps.setObject(resource, forKey: key, cost: resource.width * resource.height * 4)
     return .init(resource)
   }
 
@@ -586,7 +588,8 @@ import UIKit
     return rgb
   }
 
-  static func material(_ name: String, kit: AthleteKit) -> PhysicallyBasedMaterial {
+  static func material(_ name: String, kit: AthleteKit,
+                       personalSkin: MaterialParameters.Texture? = nil) -> PhysicallyBasedMaterial {
     var mat = PhysicallyBasedMaterial()
     mat.roughness = .init(floatLiteral:0.8)
     var color = UIColor.white
@@ -781,7 +784,7 @@ import UIKit
     }
     if let outfit = kit.outfit, ["Tank","Shirt","Skort"].contains(name) { image = "Knit-"+outfit.rawValue+".jpg" }
     let skinAtlas = ["Skin", "TankSkin", "CrewSkin", "HairRoots"].contains(surface)
-      ? kit.customFace.flatMap(customTexture) : nil
+      ? personalSkin : nil
     mat.baseColor = .init(tint:color,texture:skinAtlas ?? image.flatMap(texture))
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Liner","Skort","Sock","Collar","CollarEdge","Placket"].contains(name) { mat.faceCulling = .none }
     if ["Tank","TankBinding","Shirt","SidePanel","Sleeves","Shorts","Skort","Liner"].contains(name),

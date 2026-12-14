@@ -530,7 +530,7 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
-  func testProfileMediaAndPhotoFittingControls() {
+  func testProfileMediaAndFaceScanControls() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
@@ -553,10 +553,13 @@ final class SwipeTennisUITests: XCTestCase {
     waitForHitTarget(fitter)
     fitter.tap()
     XCTAssertTrue(app.navigationBars["Custom avatar"].waitForExistence(timeout: 8))
-    for id in ["photoFront", "photoSide", "photoLooking up"] {
-      XCTAssertTrue(app.buttons[id].exists)
-    }
-    XCTAssertFalse(app.buttons["applyCustomAvatar"].isEnabled)
+    XCTAssertFalse(app.buttons["photoFront"].exists)
+    XCTAssertFalse(app.buttons["saveCustomAvatar"].exists)
+    #if targetEnvironment(simulator)
+    XCTAssertTrue(app.staticTexts["faceCaptureUnavailable"].waitForExistence(timeout:5))
+    #else
+    XCTAssertTrue(app.buttons["startFaceScan"].waitForExistence(timeout:5))
+    #endif
   }
 
   func testAvatarSelectionPortraitAndHomePersistence() {

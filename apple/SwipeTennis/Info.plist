@@ -28,7 +28,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>269</string>
+	<string>270</string>
 	<key>CoachAPIURL</key>
 	<string>https://swipetennis.com/api/</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
@@ -38,6 +38,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan your face to create a 3D tennis avatar on this device. Camera images are discarded after fitting or cancellation.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record how your name is pronounced for score announcements. The recording stays on this iPhone.</string>
 	<key>NSMotionUsageDescription</key>
