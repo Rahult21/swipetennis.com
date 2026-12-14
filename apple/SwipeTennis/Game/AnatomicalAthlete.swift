@@ -2053,6 +2053,11 @@ import UIKit
         clearPalm += ahead*(need*overlap*overlap*(3-2*overlap)*p.supportGrip)
       }
       var palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
+      if fittedRacketArm && hairStyle.needsDriveClearance && !usesMeasuredFit && p.diveWeight == 0 {
+        // Correct before wrist IK. The support hand inherits the same
+        // translation through gripCorrection on a two-handed finish.
+        palm += p.driveClearance(head:headCenter,palm:palm)
+      }
       let offset = anchor(hand)-anchor(palmJoint)
       // The free hand follows a high lob past the fitted arm’s reach.
       // Ease toward full extension so the elbow can open and fold back

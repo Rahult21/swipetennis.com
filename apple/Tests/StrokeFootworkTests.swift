@@ -365,6 +365,32 @@ final class StrokeFootworkTests: XCTestCase {
     }
   }
 
+  func testDriveClearanceKeepsContactAndMirrorsBothHands() {
+    XCTAssertEqual(AthleteModel.allCases.filter(\.needsDriveClearance).count,17)
+    XCTAssertFalse(AthleteModel.sara.needsDriveClearance)
+    XCTAssertFalse(AthleteModel.raul.needsDriveClearance)
+    for support: Float in [0,0.5,1] {
+      var p = AthletePose()
+      p.supportGrip = support
+      p[.grip] = [0.1,1.5,0]
+      p[.strings] = p[.grip]+[0,0.49,0]
+      p[.racketEdge] = p[.strings]+[0.132,0,0]
+      let head = p[.grip]+[0,0.3,0]
+      XCTAssertEqual(p.driveClearance(head:head,palm:p[.grip]),.zero)
+      p.driveGuide = 1
+      let correction = p.driveClearance(head:head,palm:p[.grip])
+      XCTAssertGreaterThan(simd_length(correction),0.15)
+      XCTAssertEqual(correction.y,0,accuracy:0.00001)
+      XCTAssertEqual(p.driveClearance(head:head+[0,1,0],palm:p[.grip]),.zero)
+      let mirror = SIMD3<Float>(-1,1,1)
+      let left = p.reflectedForLeftHand(across:0)
+      let mirrored = left.driveClearance(head:head*mirror,palm:left[.leftHand])
+      XCTAssertLessThan(simd_distance(mirrored,correction*mirror),0.00001)
+      p.contactWeight = 1
+      XCTAssertEqual(p.driveClearance(head:head,palm:p[.grip]),.zero)
+    }
+  }
+
   func testLowStretchCarriesTheKneeAcrossAReversingGuide() {
     for length: Float in [0.39,0.43,0.46] {
       let leg = LimbGeometry(upper:length,lower:length)

@@ -57,6 +57,7 @@ struct AthletePose {
   var saraVolley = false
   var lowBlock = false
   var volleyGuide: Float = 0
+  var driveGuide: Float = 0
   var saraSmash = false
   var approachCarry: Float = 0
   var reachTransfer = CourtPoint3D.zero
@@ -128,6 +129,33 @@ struct AthletePose {
     return simd_slerp(simd_quatf(real:1,imag:.zero),turn,contactWeight)*frame
   }
 
+  /// Move the whole grip in the plane perpendicular to the shaft. In this
+  /// frame a forehand sweeps along the rim, while a two-handed backhand
+  /// crosses diagonally through the fork. Choose the passing side before
+  /// the sweep so the response cannot reverse as the head crosses the face.
+  func driveClearance(head: CourtPoint3D, palm: CourtPoint3D) -> CourtPoint3D {
+    guard driveGuide > 0, contactWeight < 1 else { return .zero }
+    let frame = racketOrientation(at:palm)
+    let edge = frame.act([1,0,0])
+    let normal = frame.act([0,0,leftHanded ? -1 : 1])
+    let shaft = frame.act([0,1,0])
+    let offset = head-palm
+    let along = simd_dot(offset,shaft)
+    let across = 0.78*supportGrip
+    let depth = sqrt(max(0,1-across*across))
+    let outward = normal*depth-edge*across
+    let sweep = edge*depth+normal*across
+    let separation = -simd_dot(offset,outward)
+    // Allow for the wider fork on the diagonal. Start easing before the
+    // frame reaches the temple, then release past the butt or hoop.
+    let deficit = min(0.18,0.169+0.06*across-separation)
+    guard deficit > 0 else { return .zero }
+    let near = 1-ramp(abs(simd_dot(offset,sweep)),0.16,0.59)
+    let span = ramp(along,-0.34,0.125)*(1-ramp(along,0.66,0.84))
+    let approach = ramp(separation,-0.19,-0.03)
+    return outward*(deficit*near*span*approach*driveGuide*(1-contactWeight))
+  }
+
   func reflectedForLeftHand(across centerX: Float = Float(PracticeEngine.width)/2) -> Self {
     var out = self
     for j in BodyJoint.allCases { out[j].x = 2*centerX-self[j].x }
@@ -175,6 +203,7 @@ struct AthletePose {
   private func blendAligned(to other: Self, by fraction: Float) -> Self {
     var result = self
     if plantedFoot != other.plantedFoot { result.plantedFoot = nil }
+    result.driveGuide += (other.driveGuide-driveGuide)*fraction
     result.volleyGuide += (other.volleyGuide-volleyGuide)*fraction
     result.approachCarry += (other.approachCarry-approachCarry)*fraction
     result.reachTransfer += (other.reachTransfer-reachTransfer)*fraction
@@ -314,6 +343,10 @@ extension AthleteModel {
 
   // Raul has his own measured shoulder, grip and leg anchors.
   var usesSharedCourtRig: Bool { self != .raul }
+  // Court fits whose frame enters the head clearance zone on a drive.
+  var needsDriveClearance: Bool {
+    usesMensCourtFit || [.mara,.iconPlayer,.zuri,.lina,.tessa,.faye].contains(self)
+  }
   var usesMensCourtFit: Bool { usesSharedCourtRig && !isWoman }
 }
 
@@ -1688,6 +1721,11 @@ struct AthleteMotion {
     pose.saraVolley = saraVolley
     // Release the high cross-body elbow guide as the volley unwinds.
     pose.volleyGuide = saraVolley ? finish : 0
+    if fitted && swing.style == .groundstroke && model.needsDriveClearance {
+      // Keep the hit locked. Gradually open the arc as the wrists
+      // turn over, including on replays sampled between physics ticks.
+      pose.driveGuide = 1-ramp(time,-0.16,-0.06)+ramp(time,0.045,0.165)
+    }
     pose.saraSmash = saraSmash
     pose.sampleTime = game.time
     pose.serviceArmWeight = serviceWeight
