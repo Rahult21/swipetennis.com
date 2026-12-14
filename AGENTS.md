@@ -1,5 +1,18 @@
+# Working with other SwipeTennis workers
+
+1. Confirm the remote is `Rahult21/swipetennis.com`. Fetch `origin/main`, read its current `AGENTS.md`, and start from that commit. Use a separate worktree for concurrent work. Preserve other workers’ edits and stage only your own changes.
+2. Before publishing, fetch again. If `main` advanced, review the intervening changes, integrate them into your work, resolve conflicts while preserving both changes, and rerun the relevant checks. For iOS releases, choose a build number higher than the latest published build and recheck it after integrating changes.
+3. Publish to `main` by fast-forward only. Never force-push. For GitHub API updates, set the expected branch head to the exact commit you integrated and disable force. If the update is rejected because the branch moved, repeat step 2 before retrying.
+4. Verify the published commit on GitHub and compare its Git tree with the tested tree. Use the published commit SHA for the release, including when GitHub creates a different commit with the same contents.
+
 # Native iOS releases
 
 For each commit that changes the SwipeTennis iOS app under `apple/`, run the relevant checks and push the commit to GitHub `main`. Install the signed build from that commit over Wi-Fi on both iPhone16pro-RT (iPhone 16 Pro) and Ruchi 17 Pro Max (iPhone 17 Pro Max).
 
-Verify the remote commit and the installed build on both devices. Launch the app on each unlocked target. If a target is unavailable or locked, report its installation and launch status separately.
+Build from a clean checkout of the verified published commit. Set `SOURCE_REVISION` to its full SHA. Verify the signature, `SwipeTennisSourceRevision`, and `CFBundleVersion` in the signed app before installing.
+
+Serialize installs across worktrees on this Mac. Run the installation and verification steps for both phones under one exclusive advisory lock on `/Users/rahulthakur/Documents/SWIPETENNIS/.ios-install.lock`. Use Python’s `fcntl.flock` with `LOCK_EX`, keep the file open for the entire operation, and leave the lock file in place. The system releases the lock when the process exits.
+
+While holding the lock, fetch `origin/main` before each install and check the device’s installed build. If a newer app revision has landed or the device already has a higher build, stop the stale install. Reconcile with the latest published app, verify it includes your changes, and build and verify that revision before proceeding. Never downgrade a device or reuse a build number for different app changes.
+
+Verify the installed build number on each device against the signed app. Launch the app on each unlocked target. Report the published SHA, build number, and each device’s installation and launch status, including any signing, connectivity, or lock blocker.
