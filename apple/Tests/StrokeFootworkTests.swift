@@ -336,6 +336,58 @@ final class StrokeFootworkTests: XCTestCase {
     }
   }
 
+  func testRollLimitPreservesTheBoneThroughExtensionAndReversal() {
+    let root = SIMD3<Float>(0,1.1,0)
+    let bind = SIMD3<Float>(0,-1,0)
+    for hz in [24.0,60,96,120] {
+      var roll = LimbRoll()
+      for i in 0...Int(hz) {
+        let t = Double(i)/hz
+        let swing = simd_quatf(angle:Float(t)*1.6,axis:[1,0,0])
+        let direction = swing.act(bind)
+        let desired = simd_quatf(angle:i == 0 ? 0 : 2.4,axis:direction)*swing
+        let end = root+direction*0.42
+        let result = roll.follow(desired,from:root,to:end,time:t,speed:9)
+        XCTAssertLessThan(simd_distance(root+result.act(bind)*0.42,end),0.00001)
+        let expected = simd_quatf(angle:min(2.4,Float(t)*9),axis:direction)*swing
+        XCTAssertEqual(abs(simd_dot(expected.vector,result.vector)),1,accuracy:0.00001)
+        // A repeated frame must neither advance the roll nor depend on the
+        // arbitrary sign used to encode the same rotation.
+        let held = roll.follow(simd_quatf(vector:-desired.vector),from:root,to:end,time:t,speed:9)
+        XCTAssertEqual(abs(simd_dot(held.vector,result.vector)),1,accuracy:0.00001)
+      }
+      let end = root+simd_quatf(angle:1.6,axis:[1,0,0]).act(bind)*0.42
+      let neutral = simd_quatf(angle:1.6,axis:[1,0,0])
+      let reversed = roll.follow(neutral,from:root,to:end,time:1-1/hz,speed:9)
+      XCTAssertEqual((reversed*neutral.inverse).angle,2.4-Float(9/hz),accuracy:0.0001)
+      let seek = roll.follow(neutral,from:root,to:end,time:0,speed:9)
+      XCTAssertEqual(seek.vector,neutral.vector)
+    }
+  }
+
+  func testKneeStartsClearingTheFloorBeforeADeepSlide() {
+    for length: Float in [0.39,0.44,0.47] {
+      let chain = LimbGeometry(upper:length,lower:length)
+      let floor: Float = 0.106
+      var bend = LimbBend()
+      var previous: SIMD3<Float>?
+      let radius = sqrt(length*length-0.30*0.30)
+      for tick in 0...40 {
+        let y = floor+radius+0.10-Float(tick)*0.005
+        let hip = SIMD3<Float>(0,y,0), ankle = hip+[0.60,0,0]
+        let reference = chain.hinge(from:hip,to:ankle,guide:hip+[0,-1,0],fallback:[0,0,1])
+        let knee = bend.follow(reference,shoulder:hip,wrist:ankle,time:Double(tick)/120,
+                               floor:floor,outward:[0,0,1],floorEase:0.16*length)
+        XCTAssertGreaterThanOrEqual(knee.y,floor-0.00001)
+        XCTAssertEqual(simd_distance(knee,hip),length,accuracy:0.00001)
+        XCTAssertEqual(simd_distance(knee,ankle),length,accuracy:0.00001)
+        if tick == 18 { XCTAssertGreaterThan(abs(knee.z),0.04) }
+        if let previous { XCTAssertLessThan(simd_distance(knee,previous),0.016) }
+        previous = knee
+      }
+    }
+  }
+
   func testBentElbowKeepsItsPlaneWhenTheWristPassesTheBody() {
     let chain = LimbGeometry(upper:0.32,lower:0.28)
     let shoulder = SIMD3<Float>(0,1.35,0)

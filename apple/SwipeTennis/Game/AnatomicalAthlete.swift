@@ -46,6 +46,10 @@ import UIKit
   private var lastGripFrame = [GripFrame?](repeating:nil,count:2)
   private var elbowBends = [LimbBend(),LimbBend()]
   private var kneeBends = [LimbBend(),LimbBend()]
+  private var upperRoll = [LimbRoll(),LimbRoll()]
+  private var forearmRoll = [LimbRoll(),LimbRoll()]
+  private var wristRoll = [LimbRoll(),LimbRoll()]
+  private var thighRoll = [LimbRoll(),LimbRoll()]
   private let fingers: [Finger]
   private let ballOffset: SIMD3<Float>
   private(set) var cuppedBall = SIMD3<Float>.zero
@@ -1232,6 +1236,8 @@ import UIKit
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
     let standardMen = !woman && !usesMeasuredFit
+    let fittedMan = standardMen && fittedMatch && p.serviceArmWeight == 0
+    let rollTime = fittedMan ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -1952,7 +1958,10 @@ import UIKit
         // Returning from a wide volley, the straight path to the throat
         // can pass through the fitted shoulder. Round that corner in chest
         // space before solving either joint. Leave task contacts anchored.
-        let fold = min(1,max(0,(0.43-simd_distance(s,targetPalm))/0.35))
+        // Start rounding the free hand's path sooner on a long arm.
+        // A short turn close to the shoulder whips the elbow around the ribs.
+        let arc: Float = fittedMan ? 0.84*(arms[index].upper+arms[index].lower) : 0.43
+        let fold = min(1,max(0,(arc-simd_distance(s,targetPalm))/0.35))
         // The ordinary arm solve runs during the serve blend too. Bring
         // its recovery guide in before the last service sample so the
         // elbow never changes bend planes at zero service weight.
@@ -2248,8 +2257,11 @@ import UIKit
         // Carry the cleared bend plane forward. A second collision solve
         // after this filter can switch sides of the shirt within one frame.
         let speed: Float = fittedFreeArm ? 15+33*upright : fittedRacketArm ? 15+31*upright : 15
+        // Give longer arms a slower bend-plane turn for the same elbow
+        // travel. Leave the contact point and the measured wrist intact.
+        let bendSpeed = fittedMan ? min(speed,5.6/arms[index].upper) : speed
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
-          time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:speed)
+          time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)
@@ -2314,8 +2326,10 @@ import UIKit
       }
       let e = s+upperRotation.act(anchor(fore)-anchor(upper))
       let wristPoint = e+proximal.act(anchor(hand)-anchor(fore))
-      set(upper,at:s,rotation:upperRotation)
-      set(fore,at:e,rotation:proximal)
+      let armFrame = upperRoll[index].follow(upperRotation,from:s,to:e,time:rollTime,speed:12)
+      let foreFrame = forearmRoll[index].follow(proximal,from:e,to:wristPoint,time:rollTime,speed:16)
+      set(upper,at:s,rotation:armFrame)
+      set(fore,at:e,rotation:foreFrame)
       palms[index] = wristPoint-handRotation.act(offset)
       if !hitting && plantedPortrait {
         cuppedBall = wristPoint + handRotation.act(ballOffset * SIMD3<Float>(right ? -1 : 1,1,1))
@@ -2325,23 +2339,24 @@ import UIKit
         if fittedRacketArm { gripCorrection += palm-targetPalm }
       }
       setBendArc(right ? (.deltoidInnerR,.deltoidR,.deltoidOuterR) : (.deltoidInnerL,.deltoidL,.deltoidOuterL),
-           at:s,from:clavRotation,to:upperRotation)
+           at:s,from:clavRotation,to:armFrame)
       setBendArc(right ? (.elbowCapInnerR,.elbowCapR,.elbowCapOuterR) : (.elbowCapInnerL,.elbowCapL,.elbowCapOuterL),
-           at:e,from:upperRotation,to:proximal,midpoint:elbowHalf)
+           at:e,from:armFrame,to:foreFrame,midpoint:elbowHalf)
       let twist: Joint = right ? .twistR : .twistL
       let t = min(1,simd_distance(anchor(twist),anchor(fore))/simd_distance(anchor(hand),anchor(fore)))
       let axis = simd_normalize(wristPoint-e)
       let squeeze: Float = woman ? (hitting ? p.fingerCurl[index]*0.42 : max(fistAccent,p.victoryLift)) : 0
       let forearmFlex = squeeze*(0.035+0.025*max(0,simd_dot(-arm,axis)))
       transforms[self.index[fore]!].scale = [1+forearmFlex,1,1+0.55*forearmFlex]
-      let delta = handRotation*proximal.inverse
+      let delta = handRotation*foreFrame.inverse
       // Resolve only the wrist's twist about the long bones of the forearm.
       let signedRoll = atan2(simd_dot(delta.imag,axis),delta.real)*2
       // Beyond anatomical pronation the wrist supplies no reliable roll
       // sign. Ease to neutral through that seam during a frame-by-frame seek.
       let roll = atan2(sin(signedRoll),max(0.18,cos(signedRoll)))
-      let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*t,axis:axis)*proximal
-      set(twist,at:e+(wristPoint-e)*t,rotation:sleeve)
+      let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*t,axis:axis)*foreFrame
+      let wristFrame = wristRoll[index].follow(sleeve,from:e,to:wristPoint,time:rollTime,speed:19)
+      set(twist,at:e+(wristPoint-e)*t,rotation:wristFrame)
       set(hand,at:wristPoint,rotation:handRotation)
       var hipOffset = anchor(thigh)-hipMid
       hipOffset.x *= socketWidth
@@ -2381,6 +2396,15 @@ import UIKit
         let pole = toe*0.72+lead*0.28
         kneeGuide += (h+pole*0.34+radial*0.52-kneeGuide)*min(1,athletic*3)
       }
+      if fittedMan {
+        // A sliding or airborne foot points behind the player. As the
+        // pelvis drops, transfer the recorded thigh direction to the
+        // fitted socket instead of steering the knee by the trailing toes.
+        let source = p[right ? .rightHip : .leftHip]
+        let thigh = p[right ? .rightKnee : .leftKnee]-source
+        let low = min(1,max(0,(0.78-source.y)/0.21))
+        kneeGuide += (h+thigh-kneeGuide)*(low*low*(3-2*low))
+      }
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
       if handshake && woman && p.walking {
         // Bend along the sole while it carries weight. A second hinge
@@ -2390,23 +2414,28 @@ import UIKit
       }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee,extensionLimit:legLimit)
       let k: SIMD3<Float>
+      let floorEase: Float = fittedMan ? 0.16*legs[index].upper : 0
       if p.diveWeight > 0 {
         // Slow the knee's turn toward the shoe while the hand still
         // carries the trunk. Restore the running speed as it lifts.
         let rise = min(1,max(0,(0.90-p.diveWeight)/0.15))
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
-                                      floor:0.106*modelScale,outward:outside,speed:kneeSpeed)
+                                      floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
       } else if standardMen && fittedMatch {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
-                                    floor:0.106*modelScale,outward:forwardKnee,speed:18)
+                                    floor:0.106*modelScale,outward:forwardKnee,
+                                    speed:fittedMan ? 5.4/legs[index].upper : 18,floorEase:floorEase)
       } else {
         kneeBends[index] = LimbBend()
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)
       }
-      let femur = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
+      let aimed = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
+      // A deep bend can reverse the apparent knee pole while the foot
+      // stays planted. Carry the thigh and its shorts panel together.
+      let femur = thighRoll[index].follow(aimed,from:h,to:k,time:rollTime,speed:9)
       let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
       set(thigh,at:h,rotation:femur)
       let downLeg = simd_normalize(k-h)

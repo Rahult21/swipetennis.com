@@ -65,7 +65,7 @@ struct LimbBend {
 
   mutating func follow(_ target: SIMD3<Float>, shoulder: SIMD3<Float>, wrist: SIMD3<Float>,
                        time: Double?, floor: Float? = nil, outward: SIMD3<Float> = [1,0,0],
-                       speed: Float = 15) -> SIMD3<Float> {
+                       speed: Float = 15, floorEase: Float = 0) -> SIMD3<Float> {
     let along = wrist-shoulder
     guard simd_length_squared(along) > 0.000001 else { last = nil; return target }
     let axis = simd_normalize(along)
@@ -82,9 +82,14 @@ struct LimbBend {
       limit = Float(abs(time-previous.time))*(speed+0.35/radius)
     }
     var direction = radial
-    if let floor, lift>0.0001, centre.y-radius*lift<floor {
+    // At first contact the legal arc shrinks as a square root. Start
+    // turning the knee before that point, easing into the same hard floor.
+    let low = centre.y-radius*lift
+    if let floor, lift>0.0001, low<floor+floorEase {
+      let lead = max(0,low+floorEase-floor)
+      let clearance = floorEase > 0 ? floor+lead*lead/(4*floorEase) : floor
       let up = vertical/lift, side = simd_cross(axis,up)
-      let halfArc = acos(max(-1,min(1,(floor-centre.y)/(radius*lift))))
+      let halfArc = acos(max(-1,min(1,(clearance-centre.y)/(radius*lift))))
       func angle(_ vector: SIMD3<Float>) -> Float {
         let x = simd_dot(vector,up), y = simd_dot(vector,side)
         let signed = abs(y)<0.001 && x<0 ? (simd_dot(outward,side)<0 ? -Float.pi : .pi) : atan2(y,x)
@@ -102,6 +107,34 @@ struct LimbBend {
     }
     last = time.map { (axis,direction,shoulder,$0) }
     return centre+direction*radius
+  }
+}
+
+/// A straight limb gives an unreliable twist direction. Transport the last
+/// frame along the new bone, then limit only the roll around that bone.
+/// The elbow, wrist, knee and shoe targets are independent of this filter.
+struct LimbRoll {
+  private var last: (rotation: simd_quatf, axis: SIMD3<Float>, root: SIMD3<Float>, time: Double)?
+
+  mutating func follow(_ target: simd_quatf, from root: SIMD3<Float>, to end: SIMD3<Float>,
+                       time: Double?, speed: Float) -> simd_quatf {
+    guard let time, simd_distance_squared(root,end) > 0.000001 else { last = nil; return target }
+    let axis = simd_normalize(end-root)
+    var result = target
+    if let prior = last, abs(time-prior.time) <= 0.085, simd_distance(root,prior.root) < 0.62,
+       simd_dot(prior.axis,axis) > 0 {
+      let carried = simd_quatf(from:prior.axis,to:axis)*prior.rotation
+      let turn = target*carried.inverse
+      let angle = 2*atan2(simd_dot(turn.imag,axis)*(turn.real < 0 ? -1 : 1),abs(turn.real))
+      let limit = Float(abs(time-prior.time))*speed
+      if abs(angle) > limit {
+        // Apply the correction to the current frame to avoid accumulating
+        // any drift in the bone direction, even during a long rally.
+        result = simd_quatf(angle:(angle < 0 ? -limit : limit)-angle,axis:axis)*target
+      }
+    }
+    last = (result,axis,root,time)
+    return result
   }
 }
 
