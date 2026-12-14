@@ -269,6 +269,13 @@ enum AthleteModel: String, CaseIterable, Codable {
 
   case midnightBlue = "MidnightBlue", raul = "Raul"
 
+  var hasClosedSmile: Bool {
+    switch self {
+    case .faye, .zuri, .tessa, .iconPlayer, .mara, .woman: true
+    default: false
+    }
+  }
+
   var displayName: String {
     switch self {
     case .midnightBlue: "Paes"

@@ -209,6 +209,10 @@ def finish(source, destination):
         p = points(meshes[name])
         meshes[name].GetExtentAttr().Set(Vt.Vec3fArray.FromNumpy(np.array([p.min(0),p.max(0)], dtype='f')))
     root.SetCustomDataByKey('womensPortraitRevision', 265)
+    write_model(stage, destination)
+
+
+def write_model(stage, destination):
     with TemporaryDirectory() as temp:
         folder = Path(temp)
         stage.GetRootLayer().Export(str(folder/'athlete.usda'))

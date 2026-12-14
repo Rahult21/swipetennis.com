@@ -85,6 +85,8 @@ import UIKit
   private let wearsSkort: Bool
   private let skinSlots: [Int]
   private let saraLowerRim: (slot: Int, material: PhysicallyBasedMaterial)?
+  private let smileTeeth: (slot: Int, material: PhysicallyBasedMaterial)?
+  private var teethVisible = true
   private let saraEyeSlot: Int?
   private var shownEyeOffset = SIMD2<Float>.zero
   private var shownRimOpacity: Float = 1
@@ -324,6 +326,7 @@ import UIKit
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
     var skinSlots: [Int] = []
     var lowerRim: (Int, PhysicallyBasedMaterial)?
+    var teeth: (Int, PhysicallyBasedMaterial)?
     var eyeSlot: Int?
     var probes: [ClothProbe] = []
     if var component = copy.model {
@@ -462,6 +465,7 @@ import UIKit
           return pbr
         }
         let base = Self.material(name,kit:kit)
+        if name == "Teeth" && kit.model.hasClosedSmile { teeth = (i,base) }
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
@@ -494,6 +498,7 @@ import UIKit
     }
     clothProbes = probes
     skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
+    self.smileTeeth = teeth
     self.skinSlots = skinSlots
     saraLowerRim = lowerRim
     saraEyeSlot = eyeSlot
@@ -1477,7 +1482,8 @@ import UIKit
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
     let restingSmile: Float = (woman ? 0.14 : 0.36) * ease
-    let smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
+    var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
+    if hairStyle.hasClosedSmile { smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30)) }
     // Open on the effort beat and relax as the fist drops.
     let jawOpen = max(1.12*fistAccent,p.jawOpen)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
@@ -1489,7 +1495,10 @@ import UIKit
     }
     let portraitSpread = jawLedPortrait ? modelScale*(1-p.portraitSpeech) : 0
     var lip = anchor(.upperLip)-anchor(.head)
-    if jawLedPortrait {
+    if hairStyle.hasClosedSmile {
+      // Let the upper margin meet the lower one at rest. The jaw still opens for speech.
+      lip += SIMD3<Float>(0,-0.0024 + 0.0014*min(1,jawOpen),-0.0009)*modelScale
+    } else if jawLedPortrait {
       // In a silent smile the center lifts and retracts less than the corners.
       // During a line the jaw carries the syllables beneath a settled upper lip.
       let center = portraitSpread*max(0,((smile.x+smile.y)*0.5-0.24)/0.76)
@@ -2502,6 +2511,17 @@ import UIKit
         }
         entity.model = component
         shownEyeOffset = step
+      }
+    }
+    if renderMesh, let teeth = smileTeeth {
+      // Occlude the dental arch behind the closed lips. Show it during open vowels and exertion.
+      let visible = jawOpen > (teethVisible ? 0.19 : 0.25)
+      if visible != teethVisible, var component = entity.model {
+        var material = teeth.material
+        if !visible { Self.hide(&material) }
+        component.materials[teeth.slot] = material
+        entity.model = component
+        teethVisible = visible
       }
     }
     if renderMesh, let rim = saraLowerRim {
