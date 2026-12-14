@@ -765,6 +765,71 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing *= 1.0f-belt;
         roughness -= .065f*belt;
     }
+    // Tomas's polo uses unscaled bind coordinates for the seam shadows.
+    // Fade fine folds at match distance, leaving the mesh silhouette intact.
+    if ((layout & 16384) != 0) {
+        const float x = abs(original.x);
+        const float y = original.y;
+        const float front = 1.0f - smoothstep(.43f,.55f,u);
+        const float detail = 1.0f-smoothstep(.004f,.019f,fwidth(y));
+        if (piece == 0 || piece == 2) {
+            // Folds under the arm run down and in toward the ribs.
+            const float ribs = smoothstep(.055f,.14f,x) * (1.0f-smoothstep(.175f,.21f,x));
+            const float d = y-1.206f-.64f*x-.026f*sin(19.f*original.x);
+            const float pull = ribs * detail * exp(-75.f*d*d);
+            const float t = 114.f*d+1.4f*sin(33.f*x);
+            slope += float2(sign(original.x)*.13f,-.19f)*pull*cos(t);
+            color *= half(1.f + .115f*pull*sin(t));
+            const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
+            const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
+            color *= half(1.f-front*(.42f*shade+.24f*edge));
+        } else if (piece == 1) {
+            facing = smoothstep(.126f,.129f,y);
+            stitch = apparelLine(y-.125f,.0011f);
+            color *= half(1.f-.2f*apparelLine(y-.127f,.002f));
+        } else if (piece == 4) {
+            color *= half(.72f+.24f*sin(2.85f*original.y)+.035f*cos(740.f*original.x)*detail);
+            stitch = apparelLine(original.y-.936f,.009f);
+            slope.y += .22f*smoothstep(.88f,1.f,original.y);
+        } else if (piece == 5) {
+            if (original.y < 0.f) {
+                facing = .75f;
+                color *= half(.68f+.32f*smoothstep(-2.f,-1.8f,original.y));
+                stitch = apparelLine(original.y+1.84f,.035f);
+            } else {
+                const float edge = min(min(original.x,1.f-original.x),original.y*3.8f);
+                const float opening = smoothstep(.66f,1.f,original.y)
+                    * (1.f-smoothstep(.0f,.38f,abs(original.x-.5f)));
+                color *= half(1.f-.8f*opening);
+                color *= half(.65f+.25f*smoothstep(.0f,.18f,edge));
+                stitch = apparelLine(edge-.11f,.022f);
+                slope.x += .21f*(u-.5f);
+            }
+        } else if (piece == 7) {
+            // Three tapered compression folds. Offset the two legs and
+            // leave the lower panels smooth below the pocket openings.
+            const float dx = x-.091f;
+            const float bias = .009f*sin(37.f*original.x+1.f)+.003f*sin(72.f*x+.8f);
+            const float rear = smoothstep(.51f,.60f,u)*(1.f-smoothstep(.90f,.97f,u));
+            const float curve = y-.918f-2.97f*dx*dx+.52f*bias+.026f*original.x;
+            const float r = (curve-.043f+.18f*dx-.0025f*cos(86.f*original.x))/.016f;
+            const float s = (curve+.012f-.13f*dx+.003f*sin(original.x*42.f))/.012f;
+            const float t = (curve+.068f-.32f*dx+.007f*sin(original.x*38.f))/.019f;
+            const float mask = detail*(1.f-.70f*rear)*smoothstep(.002f,.034f,x)*(1.f-smoothstep(.12f,.197f,x));
+            const float3 q = float3(r,s,t);
+            const float3 ridges = float3(.96f,.81f,.39f)*exp(-q*q);
+            const float folds = dot(q,ridges);
+            color *= half(1.f + .43f*mask*folds);
+            slope.y += .42f*mask*dot(1.f-2.f*q*q,ridges);
+            slope.x += .25f*mask*sign(original.x)*folds;
+            const float contact = smoothstep(.986f,1.036f,y+.044f*original.x);
+            const float seam = (1.f-smoothstep(.0f,.040f,x))*smoothstep(.799f,.910f,y);
+            const float gather = smoothstep(.72f,.78f,y)*(1.f-smoothstep(.78f,.90f,y));
+            color *= half(1.f+.052f*gather*sin(49.f*y+72.f*original.x));
+            color *= half(1.f-.52f*contact-.28f*seam);
+            roughness = .79f;
+        }
+    }
     const half3 dyed = mix(color, accent, half(facing));
     // Tonal thread follows the finished yoke, including its dark panels.
     const half3 stitchTint = (layout & (4096 | 8192)) != 0 ? dyed : color;
@@ -776,6 +841,10 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const bool badge = mark == 5 && !rear;
         float2 center = float2(.33f,pattern == 1 ? .654f : .731f);
         float2 size = float2(.151f,.074f);
+        if ((layout & 16384) != 0 && piece == 0) {
+            center.x += .016f;
+            size *= .86f;
+        }
         if (badge) size = float2(.046f,.083f);
         if (rear) { center = float2(.75f,.745f); size = float2(.184f,.114f); }
         if (mark == 4 && piece == 7) {

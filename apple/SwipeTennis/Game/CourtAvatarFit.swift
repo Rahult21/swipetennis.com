@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tailored: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -84,6 +84,12 @@ extension AthleteModel {
           var palm = original
           if closeRaulPalm(&palm) { changed = true }
           return palm
+        }
+        if tailored, let rig = contents.skeletons.first,
+           ["Collar","Placket","PoloButtons","Shorts"].contains(material),
+           let panel = TomasPolo.panel(original,material:material,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
+          changed = true
+          return panel
         }
         guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal) else { return original }
         var part = original
@@ -179,6 +185,9 @@ extension AthleteModel {
               : weight * 0.68
             return simd_normalize(n*(1-blend)+target*blend)
           })
+        }
+        if tailored {
+          TomasPolo.drape(&part,material:material,arms:arms)
         }
         if material == "Skort", athlete.isWoman,
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
@@ -1427,5 +1436,228 @@ extension AthleteModel {
     let center = p.x < 0 ? Float(-0.116) : 0.116
     let outside = falloff(abs(p.x),at:0.165,radius:0.126)
     return [p.x-(p.x-center)*0.19*cuff*outside,p.y,p.z*(1-0.058*cuff)]
+  }
+}
+
+// These dimensions follow Tomas's unscaled bind pose. Fit once, before
+// caching, so the folds and trim travel with the same skeleton as the kit.
+@available(iOS 18, *)
+private enum TomasPolo {
+  typealias Point = SIMD3<Float>
+  typealias UV = SIMD2<Float>
+
+  static func ease(_ x: Float,_ a: Float,_ b: Float) -> Float {
+    let t = min(1,max(0,(x-a)/(b-a)))
+    return t*t*(3-2*t)
+  }
+
+  // A small bias across the front, with a longer tail at the back.
+  static func lower(_ angle: Float, rise: Float) -> Point {
+    let x = cos(angle), z = sin(angle)
+    let wave = 0.009*x + 0.003*sin(3*angle+0.6) + 0.006*max(z,0)
+    let flare = ease(rise,0.23,-0.022)
+    let ripple = (0.0028*sin(angle*9+rise*10)+0.0017*cos(angle*15-rise*14))*flare
+    let width = 0.176+0.029*flare+ripple
+    let depth = 0.123+0.023*flare+ripple
+    return [width*x,1.029+rise-wave*flare,depth*z-0.018]
+  }
+
+  static func drape(_ part: inout MeshResource.Part, material: String, arms: [(Point,Point)]) {
+    guard ["Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material),
+          let normals = part.normals else { return }
+    var points = Array(part.positions), surface = Array(normals)
+    var coords = [UV]()
+    for i in points.indices {
+      let p = points[i]
+      var uv = UV(p.x,p.y)
+      if material == "Shirt" || material == "SidePanel" {
+        let blend = ease(p.y,1.29,1.16)
+        if blend > 0 {
+          let angle = atan2((p.z+0.018)*1.40,p.x)
+          let rise = (p.y-1.0567)*1.10
+          let q = lower(angle,rise:rise)
+          let tangent = lower(angle+0.002,rise:rise)-lower(angle-0.002,rise:rise)
+          let up = lower(angle,rise:rise+0.001)-lower(angle,rise:rise-0.001)
+          let n = simd_normalize(simd_cross(up,tangent))
+          points[i] += blend*(q-p)
+          surface[i] = simd_normalize(surface[i]*(1-blend)+n*blend)
+        }
+      } else if arms.count == 2 {
+        let (socket, elbow) = arms[p.x < 0 ? 0 : 1]
+        let axis = simd_normalize(elbow-socket)
+        let distance = simd_dot(p-socket,axis)
+        let radius = p-socket-axis*distance
+        let length = simd_length(radius)
+        let blend = ease(distance,0.066,0.129)
+        if length > 0.001, blend > 0 {
+          let direction = radius/length
+          let band: Float = material == "SleeveEdge" ? 0.001 : 0
+          points[i] += direction*((0.067+band-length)*blend)
+          surface[i] = simd_normalize(surface[i]*(1-blend)+direction*blend)
+        }
+        uv.y = distance
+      }
+      coords.append(uv)
+    }
+    part.positions = .init(points)
+    part.normals = .init(surface)
+    // Preserve UV1 artwork. UV0 carries metric coordinates for local
+    // creases, independent of the split UV islands at the inseam.
+    part.textureCoordinates = .init(coords)
+  }
+
+  // Cut each leg from the same hip ring. The inner half of the first
+  // course is shared at the saddle, then opens towards the leg hem.
+  static func shorts(_ source: MeshResource.Part, joints: [String]) -> MeshResource.Part? {
+    guard let pelvis = joints.firstIndex(of:"pelvis"), let left = joints.firstIndex(of:"hemL"),
+          let right = joints.firstIndex(of:"hemR") else { return nil }
+    var part = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
+    part.skeletonID = source.skeletonID
+    var points = [Point](), normals = [Point](), coords = [UV](), atlas = [UV]()
+    var indices = [UInt32](), weights = [MeshJointInfluence]()
+    let count = 56
+    for side: Float in [-1,1] {
+      let base = points.count
+      for row in -16...25 {
+        let f = min(1,Float(max(0,row))/24)
+        let rise = Float(max(0,-row))/16
+        let lip: Float = row == 25 ? 0.005 : 0
+        for i in 0...count {
+          let u = Float(i)/Float(count)
+          let angle = u*2*Float.pi
+          let s: Float = i == count || i == count/2 ? 0 : sin(angle)
+          let c = cos(angle)
+          let outside = max(0,s)
+          let saddle = 0.913-0.047*max(0,-s)
+          let bottom = 0.734+0.006*pow(outside,12)+0.003*sin(3*angle+side)+0.005*max(0,-s)
+          let y = saddle+(bottom-saddle)*f+(1.095-saddle)*rise+lip
+          let hip = (0.211-0.032*ease(rise,0.14,0.90))*outside
+          let leg = 0.124+(0.095-lip)*s
+          let inner = max(0,-s)
+          let x = side*(hip+(leg-hip)*f+0.010*inner*sin(f*Float.pi))
+          let zCenter = -0.024-0.011*f
+          let radius = 0.132-0.010*rise-0.009*f-lip
+          let front = max(0,c)
+          var z = zCenter-radius*c
+          // Round the inner front and let a small amount of slack collect
+          // above the thigh. The stripe stays straight at the outer seam.
+          let d = y-0.946-1.8*(abs(x)-0.105)*(abs(x)-0.105)+0.03*x
+          let slack = 0.004*sin(92*d)*exp(-105*d*d)*ease(abs(x),0,0.064)
+          z -= front*front*(0.007*sin(f*Float.pi)+slack)
+          points.append([x,y,z])
+          let normal = Point(side*(outside*(1-f)+s*sqrt(f)),0,-c)
+          let n = simd_length_squared(normal) < 0.0001 ? Point(0,-1,0) : simd_normalize(normal)
+          normals.append(n)
+          coords.append([x,y])
+          atlas.append([0.25-side*u,(y-0.732)/0.363])
+          let follow = min(1,0.18*(1-rise)+1.24*f)
+          let shared = 0.5*(1-outside)*ease(f,0.32,0)
+          weights.append(.init(jointIndex:pelvis,weight:1-follow))
+          weights.append(.init(jointIndex:side > 0 ? right : left,weight:follow*(1-shared)))
+          weights.append(.init(jointIndex:side > 0 ? left : right,weight:follow*shared))
+          if row == 25 || i == count || (row < 0 && i >= count/2) { continue }
+          let a = UInt32(base+(row+16)*(count+1)+i), b = a+UInt32(count+1)
+          indices += side > 0 ? [a,a+1,b,a+1,b+1,b] : [a,b,a+1,a+1,b,b+1]
+        }
+      }
+    }
+    part.positions = .init(points)
+    part.normals = .init(normals)
+    part.textureCoordinates = .init(coords)
+    if #available(iOS 27, *) { part.textureCoordinates1 = .init(atlas) }
+    part.triangleIndices = .init(indices)
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:3)
+    return part
+  }
+
+  static func facing(_ y: Float) -> Float {
+    -0.143 + 0.035*ease(y,1.45,1.515)
+  }
+
+  static func panel(_ source: MeshResource.Part, material: String, joints: [String]) -> MeshResource.Part? {
+    if material == "Shorts" { return shorts(source,joints:joints) }
+    guard let chest = joints.firstIndex(of:"chest"), let neck = joints.firstIndex(of:"neck"),
+          let pelvis = joints.firstIndex(of:"pelvis") else { return nil }
+    var part = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
+    part.skeletonID = source.skeletonID
+    var points = [Point](), normals = [Point](), uv = [UV]()
+    var weights = [MeshJointInfluence](), indices = [UInt32]()
+    func grid(_ columns: Int,_ rows: Int, reverse: Bool = false, hem: Bool = false,
+              point: (Float,Float) -> Point) {
+      let base = points.count, stride = columns+1
+      for j in 0...rows {
+        for i in 0...columns {
+          let u = Float(i)/Float(columns), v = Float(j)/Float(rows)
+          let p = point(u,v)
+          points.append(p)
+          uv.append([u,hem ? v-2 : v])
+          let lift: Float = hem ? 0 : 0.32*ease(p.y,1.47,1.537)
+          weights.append(.init(jointIndex:hem ? pelvis : chest,weight:1-lift))
+          weights.append(.init(jointIndex:neck,weight:lift))
+        }
+      }
+      for j in 0...rows {
+        for i in 0...columns {
+          let k = base+j*stride+i
+          let dx = points[k+(i<columns ? 1 : 0)]-points[k-(i>0 ? 1 : 0)]
+          let dy = points[k+(j<rows ? stride : 0)]-points[k-(j>0 ? stride : 0)]
+          let n = simd_cross(dx,dy)
+          normals.append(simd_length_squared(n) > 1e-18 ? simd_normalize(reverse ? -n : n) : [0,0,-1])
+          if i < columns && j < rows {
+            let a = UInt32(k), b = a+UInt32(stride)
+            indices += reverse ? [a,b,a+1,a+1,b,b+1] : [a,a+1,b,a+1,b+1,b]
+          }
+        }
+      }
+    }
+    switch material {
+    case "Collar":
+      // Loft each leaf from the roll at the neck to a pointed front and
+      // sweep the back edge around the nape.
+      for side: Float in [-1,1] {
+        grid(40,10,reverse:side < 0) { u,v in
+          let a = 0.20+u*(Float.pi-0.20)
+          let b = 0.66+u*(Float.pi-0.66)
+          let inner = Point(0.071*sin(a),1.552-0.053*pow(max(0,cos(a)),3),-0.017-0.077*cos(a))
+          let tip = pow(max(0,1-u*4.3),1.65)
+          let outer = Point(0.103*sin(b)+0.019*tip,1.513-0.029*tip-0.009*cos(b),-0.018-0.107*cos(b)-0.024*tip)
+          var p = inner+(outer-inner)*v
+          let roll = sin(v*Float.pi)
+          p.y += 0.006*roll
+          p.z -= 0.006*roll*cos(b)
+          p.x = side*(p.x+0.004*roll*sin(b)-0.004*roll*tip)
+          return p
+        }
+      }
+    case "Placket":
+      grid(8,24,reverse:true) { u,v in
+        let y: Float = 1.412+0.093*v
+        let width: Float = 0.013+0.003*ease(v,0.75,1)
+        return [(2*u-1)*width,y,facing(y)-0.002*sin(u*Float.pi)]
+      }
+      // The lip turns under the lower course, hiding the cut edge from
+      // low replay angles. Both it and the jersey edge follow the pelvis.
+      grid(96,10,hem:true) { u,v in
+        let a = u*(2*Float.pi)
+        let r = 0.005*sin(v*Float.pi)-0.004*ease(v,0.68,1)
+        let rise = 0.010-0.013*sin(v*1.95)
+        return lower(a,rise:rise)+Point(cos(a)*r,0,sin(a)*r)
+      }
+    default:
+      for y: Float in [1.437,1.472] {
+        grid(20,6) { u,v in
+          let a = u*2*Float.pi, r = 0.0049*(0.01+v)
+          let h = y+r*sin(a)
+          return [r*cos(a),h,facing(h)-0.0035-0.002*(1-v*v)]
+        }
+      }
+    }
+    part.positions = .init(points)
+    part.normals = .init(normals)
+    part.textureCoordinates = .init(uv)
+    if #available(iOS 27, *) { part.textureCoordinates1 = .init(uv) }
+    part.triangleIndices = .init(indices)
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:2)
+    return part
   }
 }

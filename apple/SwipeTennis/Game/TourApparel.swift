@@ -184,7 +184,7 @@ enum TourApparel {
     let yoke = continuousYoke ? (kit.model == .raul ? 8192 : 4096) : 0
     let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10) | ((backMark ? 1 : 0) << 11) | yoke
     let accent = components(trim)
-    garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout))
+    garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout | (kit.usesTomasPolo ? 16384 : 0)))
     return garment
   }
 

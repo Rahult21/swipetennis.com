@@ -137,12 +137,12 @@ import UIKit
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
-    let cacheKey = (personal ? "Personal-"+name : name) as NSString
+    let tailored = kit.usesTomasPolo
+    let cacheKey = ((personal ? "Personal-" : "") + (tailored ? "Polo-" : "") + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      if personal { CourtAvatarFit.refine(model,athlete:kit.model,personal:true) }
-      else { CourtAvatarFit.refine(model,athlete:kit.model) }
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,tailored:tailored)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }

@@ -57,6 +57,10 @@ struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
   var outfit: MatchOutfit?
+  var usesTomasPolo: Bool {
+    if #available(iOS 18, *) { return model == .tomas && shirt == .polo }
+    return false
+  }
   var usesMidnightBlueTrim: Bool { model == .midnightBlue && shirt == .crew && color == .navy && outfit == nil }
   var customFace: CustomFaceAsset?
   var accessories = KitAccessories()
