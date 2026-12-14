@@ -90,4 +90,50 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertLessThanOrEqual(fitted.y-tip.y,0.0041)
     XCTAssertGreaterThan(fitted.z,tip.z)
   }
+
+  func testUniversalRigUsesBoundedMeasurementsAndPreservesContact() throws {
+    let points: [CourtPoint3D] = [
+      [1.13,-0.44,0],[0.94,-1.14,0],[0,-1.78,0],[0,-0.57,0.70],
+      [-0.26,-0.6,0.54],[0.26,-0.6,0.54],[.nan,0,0]
+    ]
+    XCTAssertNil(UniversalRig.scan([],female:false))
+    for female in [true,false] {
+      var rig = try XCTUnwrap(UniversalRig.scan(points,female:female))
+      XCTAssertEqual(rig.noseDepth,5)
+      XCTAssertEqual(rig.chin,7)
+      rig.setBuild(2)
+      XCTAssertEqual(rig.shoulders,11)
+      for p in [CourtPoint3D(0.48,1.13,-0.22),[-0.50,1.12,-0.21],[0.12,0.04,0]] {
+        XCTAssertEqual(rig.fitted(p),p)
+      }
+      let cheek = CourtPoint3D(0.045,1.640,-0.152)
+      XCTAssertNotEqual(rig.fitted(cheek),cheek)
+      let saved = try JSONEncoder().encode(rig)
+      XCTAssertEqual(try JSONDecoder().decode(UniversalRig.self,from:saved),rig)
+    }
+  }
+
+  func testPhotoHasNeutralDepthAndSeparateMouthAndNoseWidths() throws {
+    let fit = try XCTUnwrap(UniversalRig.fit(female:true,cheek:1.07,jaw:0.84,chin:1.63,
+      brow:0.30,tilt:0.01,noseWidth:0.68,noseLength:0.54,depth:nil,mouth:0.70,lip:0.15))
+    XCTAssertEqual(fit.noseDepth,0)
+    XCTAssertGreaterThan(fit.noseWidth,0)
+    XCTAssertLessThan(fit.lipWidth,0)
+    XCTAssertGreaterThan(fit.upperLip,0)
+    XCTAssertNil(UniversalRig.fit(female:true,cheek:.nan,jaw:0.84,chin:1.63,
+      brow:0.30,tilt:0.01,noseWidth:0.68,noseLength:0.54,depth:nil,mouth:0.70,lip:0.15))
+  }
+
+  func testNaturalTurnWithSmallDriftAndLostFrame() {
+    var scan = FaceScanSequence()
+    for yaw: Float in [0.14,-0.25,0.24] {
+      var nose = scan.target
+      nose.x += 0.055
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:nose,time:0))
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:nose,time:0.4))
+      XCTAssertFalse(scan.accept(yaw:yaw,nose:nose,time:0.6))
+      XCTAssertTrue(scan.accept(yaw:yaw,nose:nose,time:0.80))
+    }
+    XCTAssertEqual(scan.count,3)
+  }
 }

@@ -530,9 +530,76 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
+  // On a fresh simulator, seed Photos with the bundled TourRaul portrait.
+  // Opt in explicitly to keep this test out of personal photo libraries.
+  func testCreatePlayerPhotoRoundTrip() throws {
+    #if targetEnvironment(simulator)
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Create My Player QA")
+    let app = XCUIApplication()
+    app.launchArguments = ["-sound","NO"]
+    launchReady(app)
+    let avatars = app.buttons["playerOutfits"]
+    waitForHitTarget(avatars)
+    avatars.tap()
+    let editor = app.buttons["customAvatarEditor"]
+    waitForHitTarget(editor)
+    editor.tap()
+    let choose = app.buttons["choosePlayerPhoto"]
+    waitForHitTarget(choose)
+    func capture(_ title: String) {
+      let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+      shot.name = title
+      shot.lifetime = .keepAlways
+      add(shot)
+    }
+    app.segmentedControls.firstMatch.buttons["Male"].tap()
+    capture("Create")
+    func pick(_ x: CGFloat) {
+      choose.tap()
+      let photos = app.buttons["Photos"].firstMatch
+      _ = photos.waitForExistence(timeout:10)
+      Thread.sleep(forTimeInterval:3)
+      // The remote Photos sheet sits above the app’s own collection view.
+      app.coordinate(withNormalizedOffset:CGVector(dx:x,dy:0.402)).tap()
+    }
+    pick(0.50)  // simulator landscape
+    XCTAssertTrue(app.staticTexts["faceError"].firstMatch.waitForExistence(timeout:12))
+    waitForHitTarget(choose)
+    pick(0.15)
+    let save = app.buttons["saveCustomAvatar"]
+    guard save.waitForExistence(timeout:35) else {
+      capture("Fit failed")
+      let error = app.staticTexts["faceError"].firstMatch
+      XCTFail(error.exists ? error.label : "Player preview did not appear")
+      return
+    }
+    Thread.sleep(forTimeInterval:3)
+    capture("Preview")
+    app.buttons["Body"].firstMatch.tap()
+    Thread.sleep(forTimeInterval:2)
+    capture("Player")
+    save.tap()
+    waitForHitTarget(editor)
+    app.terminate()
+    launchReady(app)
+    waitForHitTarget(avatars)
+    avatars.tap()
+    let selected = app.scrollViews["menRoster"].buttons["Man"]
+    waitForHitTarget(selected)
+    XCTAssertTrue(selected.isSelected)
+    XCTAssertEqual(selected.label,"My Player")
+    let active = app.switches["useCustomFace"].firstMatch
+    scrollToLockerRow(active,in:app)
+    XCTAssertTrue(active.exists)
+    capture("Saved")
+    app.terminate()
+    checkAvatarLiveAndReplay(player:"Man",opponent:"Ellis")
+    #endif
+  }
+
   func testFaceScanStaysVisibleForFixedFaces() {
     XCUIDevice.shared.orientation = .portrait
-    for (model, alternative) in [("Sara","Ria"), ("Raul","Theo")] {
+    for (model, alternative) in [("Sara","Male"), ("Raul","Female")] {
       let app = XCUIApplication()
       app.launchArguments = ["-athleteModel",model,"-sound","NO"]
       launchReady(app)
@@ -541,16 +608,15 @@ final class SwipeTennisUITests: XCTestCase {
       avatars.tap()
       let editor = app.buttons["customAvatarEditor"]
       waitForHitTarget(editor)
-      XCTAssertEqual(editor.label,"Fit a new face")
+      XCTAssertEqual(editor.label,"Create My Player")
       editor.tap()
-      let picker = app.buttons["faceScanPlayer"]
-      waitForHitTarget(picker)
-      picker.tap()
-      let player = app.buttons[alternative]
+      let picker = app.segmentedControls.firstMatch
+      let player = picker.buttons[alternative]
       waitForHitTarget(player)
       player.tap()
-      XCTAssertEqual(picker.value as? String,alternative)
-      app.navigationBars["Custom avatar"].buttons.element(boundBy:0).tap()
+      XCTAssertTrue(player.isSelected)
+      XCTAssertTrue(app.buttons["choosePlayerPhoto"].exists)
+      app.navigationBars["Create My Player"].buttons.element(boundBy:0).tap()
       waitForHitTarget(editor)
       XCTAssertTrue(app.buttons[model].isSelected)
       app.terminate()
@@ -580,8 +646,9 @@ final class SwipeTennisUITests: XCTestCase {
     for _ in 0..<4 where !fitter.isHittable { app.swipeUp() }
     waitForHitTarget(fitter)
     fitter.tap()
-    XCTAssertTrue(app.navigationBars["Custom avatar"].waitForExistence(timeout: 8))
-    XCTAssertFalse(app.buttons["photoFront"].exists)
+    XCTAssertTrue(app.navigationBars["Create My Player"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["choosePlayerPhoto"].exists)
+    XCTAssertTrue(app.buttons["takeSelfie"].exists)
     XCTAssertFalse(app.buttons["saveCustomAvatar"].exists)
     #if targetEnvironment(simulator)
     XCTAssertTrue(app.staticTexts["faceCaptureUnavailable"].waitForExistence(timeout:5))

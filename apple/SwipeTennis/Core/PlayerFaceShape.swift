@@ -74,6 +74,7 @@ struct FaceScanSequence {
     case processing = "Creating your avatar…"
   }
 
+  static let radius: CGFloat = 0.076
   private(set) var count = 0
   private var since: Double?
   private var previous: Double?
@@ -91,10 +92,10 @@ struct FaceScanSequence {
 
   mutating func accept(yaw: Float, nose: CGPoint, time: Double) -> Bool {
     guard count < 3 else { return false }
-    let angled = count == 0 ? abs(yaw) < 0.115 :
-      (0.29...0.60).contains(count == 1 ? -yaw : yaw)
+    let angled = count == 0 ? abs(yaw) < 0.16 :
+      (0.22...0.62).contains(count == 1 ? -yaw : yaw)
     guard angled else { resetHold(); return false }
-    guard hypot(nose.x-target.x,nose.y-target.y) <= 0.047 else {
+    guard hypot(nose.x-target.x,nose.y-target.y) <= Self.radius else {
       resetHold()
       instruction = .align
       return false

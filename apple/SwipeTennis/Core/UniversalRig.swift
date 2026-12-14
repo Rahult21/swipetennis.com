@@ -1,0 +1,126 @@
+import Foundation
+
+/// Shared bind-space controls. Only derived distances are saved, never a point cloud.
+/// The two reference meshes have different facial landmarks and the same motion solver.
+struct UniversalRig: Codable, Equatable, Sendable {
+  var female: Bool
+  var cheek, jaw, chin, brow, tilt: Float
+  var noseWidth, noseLength, noseDepth: Float
+  var lipWidth, upperLip, bow: Float
+  var shoulders, waist, hips, crown, sweep: Float
+
+  // Each input is a distance in units of eye separation, in an upright face.
+  // A photo measures width and height only. Never infer nose depth from color.
+  static func fit(female: Bool, cheek: Float, jaw: Float, chin: Float, brow: Float,
+                  tilt: Float, noseWidth: Float, noseLength: Float, depth: Float?,
+                  mouth: Float, lip: Float) -> Self? {
+    guard [cheek,jaw,chin,brow,tilt,noseWidth,noseLength,depth ?? 0,mouth,lip].allSatisfy(\.isFinite),
+          (0.66...1.7).contains(cheek), (0.42...1.6).contains(jaw),
+          (1.05...2.45).contains(chin), (0.16...1.02).contains(noseLength) else { return nil }
+    func mm(_ delta: Float, _ limit: Float) -> Float {
+      max(-limit,min(limit,(delta*62).rounded()))
+    }
+    return Self(female:female,cheek:mm(cheek-1.08,6),jaw:mm(jaw-0.85,7),
+                chin:mm(chin-1.65,7),brow:mm(brow-0.31,3),tilt:mm(tilt,2),
+                noseWidth:mm((noseWidth-0.56)*0.5,4),noseLength:mm(noseLength-0.57,4),
+                noseDepth:mm((depth ?? 0.56)-0.56,5),lipWidth:mm((mouth-0.82)*0.5,4),
+                upperLip:mm(lip-0.115,2),bow:0,shoulders:0,waist:0,hips:0,crown:-12,sweep:0)
+  }
+
+  static func scan(_ points: [SIMD3<Float>], female: Bool) -> Self? {
+    // Reject invalid tracking instead of letting a single outlier dominate
+    // a measurement. Anchor all distances to the captured eye separation.
+    let front = points.filter { $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.z > -0.85 }
+    func width(_ range: ClosedRange<Float>) -> Float {
+      front.lazy.filter { range.contains(-$0.y) }.map { abs($0.x) }.max() ?? 0
+    }
+    let nose = front.filter { abs($0.x) < 0.16 && (0.18...0.82).contains(-$0.y) }
+    guard let tip = nose.max(by:{ $0.z < $1.z }), (0.12...1.1).contains(tip.z),
+          let chin = front.filter({ abs($0.x) < 0.34 }).map({ -$0.y }).max() else { return nil }
+    let wings = front.filter { abs($0.x) < 0.4 && abs($0.y-tip.y) < 0.14 && $0.z > tip.z*0.62 }
+    let noseWidth = (wings.map { abs($0.x) }.max() ?? 0.28)*2
+    return fit(female:female,cheek:width(0.16...0.64),jaw:width(0.95...1.28),
+               chin:chin,brow:0.31,tilt:0,noseWidth:noseWidth,noseLength:-tip.y,
+               depth:tip.z,mouth:0.82,lip:0.115)
+  }
+
+  mutating func setBuild(_ amount: Float) {
+    let scale = max(-1,min(1,amount))
+    shoulders = 11*scale
+    waist = 9*scale
+    hips = 7*scale
+  }
+
+  func fitted(_ point: CourtPoint3D) -> CourtPoint3D {
+    guard point.y > 0.58, abs(point.x) < 0.36 else { return point }
+    let p = point*1000
+    let x = abs(p.x), y = p.y
+    let sign: Float = p.x < 0 ? -1 : 1
+    func ramp(_ v: Float, _ a: Float, _ b: Float) -> Float {
+      let t = min(1,max(0,(v-a)/(b-a)))
+      return t*t*(3-2*t)
+    }
+    func bell(_ v: Float, _ center: Float, _ width: Float) -> Float {
+      ramp(abs(v-center),width,0)
+    }
+
+    // Fit body and kit together. The hands, grip, shoes and elbow stay at
+    // their bind coordinates so the common stroke solver owns contact.
+    var d = CourtPoint3D.zero
+    if y < 1550 {
+      let lateral = ramp(x,0,148)*ramp(x,345,204)
+      let shoulder = shoulders*bell(y,1430,120)
+      let middle = waist*bell(y,1160,225)
+      let seat = hips*bell(y,925,250)
+      d.x = sign*lateral*(shoulder+middle+seat)
+      d.z = p.z*0.004*(middle+seat)*ramp(x,226,130)
+    }
+    if y > 1510 && x < 155 {
+      // One displacement field across skin, eyelids, lashes, teeth, hair
+      // and accessories. The two meshes have different lip and tip landmarks.
+      let front = ramp(-p.z,40,145)
+      let side = ramp(x,18,65)*ramp(x,120,82)
+      let cheekBand = bell(y,1636,45)
+      let jawBand = bell(y,1592,56)
+      d.x += sign*side*front*(cheek*cheekBand + jaw*jawBand)
+      // Soften the sharp corner below the temples and continue the cheek
+      // surface to the corners of the mouth, including on the shirt split.
+      let hollow = bell(x,44,34)*bell(y,1607,38)
+      d.z += front*((female ? 7 : 3)*bell(x,59,32)*cheekBand - 4*hollow)
+      d.x -= sign*front*(female ? 3.2 : 1.8)*side*cheekBand
+      if female {
+        d.y -= (y-1670)*0.17*bell(y,1670,25)*bell(x,33,33)*front
+        d.z += 2.8*bell(x,14,40)*bell(y,1600,33)*front
+      } else {
+        d.x -= sign*front*4*side*bell(y,1570,32)
+      }
+      d.y -= chin*bell(y,1560,45)*bell(x,0,60)*front
+      let orbit = bell(y,1669,21)
+      d.y += front*(tilt*orbit*ramp(x,29,54)*ramp(x,78,53)
+        + brow*bell(y,1690,18)*bell(x,35,36))
+      let h = y - (female ? 1631 : 1625)
+      let tip = ramp(h,-17,-7)*ramp(h,24,2)*ramp(x,24,3)
+      d.x += (p.x/16)*noseWidth*ramp(x,36,15)*bell(h,-2,20)*front
+      d.y -= noseLength*tip*front
+      d.z -= noseDepth*(tip+0.42*bell(h,21,24)*bell(x,0,15))*front
+      let dy = y - (female ? 1598 : 1592)
+      let span: Float = female ? 26 : 30
+      let mouth = ramp(x,span+17,span-3)*bell(dy,1,19)*front
+      let pad = bell(dy,8,8)*ramp(x,span,6)*front
+      d.x += p.x/span*lipWidth*mouth
+      d.y += (upperLip+bow*bell(x,7,6))*pad
+      d.z -= 0.62*upperLip*pad
+      let corner = bell(x,span,span*0.72)*bell(dy,2,21)
+      d.y += (female ? 1.5 : 2.8)*corner*front
+      // Round the squared-off crown and bend the ponytail behind the neck.
+      let top = ramp(y,1706,1828)*ramp(x,150,100)
+      if female {
+        d.x += sweep*2*ramp(p.z,55,111)*ramp(y,1780,1570)*ramp(y,1370,1490)*ramp(x,142,94)
+        d.y -= 12*top*ramp(x,12,79)
+      }
+      d.x += sweep*top
+      d.y += crown*top
+    }
+    return point + d*0.001
+  }
+}

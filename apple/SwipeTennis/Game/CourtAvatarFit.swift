@@ -8,6 +8,22 @@ extension AthleteModel {
 /// Fit Court models in bind space, preserving the imported material slots
 /// and skeleton. Sara also has local cloth UVs and separate facial controls.
 @MainActor enum CourtAvatarFit {
+  static func apply(_ model: ModelEntity, rig: UniversalRig) {
+    guard let component = model.model else { return }
+    var contents = component.mesh.contents
+    var moved = 0
+    contents.models = .init(contents.models.map { mesh in
+      let parts = mesh.parts.map { original in
+        var part = original
+        if reshape(&part,using:rig.fitted) { moved += 1 }
+        return part
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
+    })
+    guard moved > 0 else { return }
+    install(contents,on:model)
+  }
+
   /// Reshape the cloned skin in bind space, before the jaw and eyes animate.
   static func personalize(_ model: ModelEntity, shape: PlayerFaceShape,
                           left: CourtPoint3D, right: CourtPoint3D) {

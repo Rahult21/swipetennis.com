@@ -118,7 +118,7 @@ struct LockerRoom: View {
   private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
   private var locker: AvatarLockerState { AvatarLockerState(data:lockerData) }
   private var currentCustom: SavedAvatar? { locker.active(for:base) }
-  private var name: String { currentCustom?.name ?? base.displayName }
+  private var name: String { kit.customFace?.playerName ?? currentCustom?.name ?? base.displayName }
   private var look: AvatarWardrobe {
     currentCustom?.wardrobe ?? (lockerData.isEmpty ? AvatarLockerState.wardrobe(for:base) : .tour(base))
   }
@@ -131,6 +131,16 @@ struct LockerRoom: View {
     "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
     + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
+  }
+  private func roster(_ women: Bool) -> [AthleteModel] {
+    let players = AthleteModel.selectionOrder(women:women)
+    guard let face = media.face, face.enabled, face.playerName != nil,
+          face.model.isWoman == women else { return players }
+    return [face.model] + players.filter { $0 != face.model }
+  }
+  private func rosterName(_ athlete: AthleteModel) -> String {
+    guard let face = media.face, face.enabled, face.model == athlete else { return athlete.displayName }
+    return face.playerName ?? athlete.displayName
   }
   private var appearance: [String] {
     [model,lockerData.base64EncodedString(),kit.customFace?.id.uuidString ?? ""]
@@ -182,6 +192,14 @@ struct LockerRoom: View {
     let selection = appearance + [angle.rawValue]
     CourtMenu(.form) {
       Section("Your player") {
+        CourtMenuLink("Create My Player") {
+          CustomAvatarView(selected:base) { fitted in
+            if fitted != base { selectBase(fitted) }
+            angle = .face
+            orbit = 0
+          }
+        }.accessibilityIdentifier("customAvatarEditor")
+
         ForEach([true,false],id:\.self) { women in
           VStack(alignment:.leading,spacing:6) {
             Text(women ? "Women" : "Men").font(.subheadline)
@@ -206,8 +224,8 @@ struct LockerRoom: View {
                       .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
                     }.id(women ? "savedWoman" : "savedMan")
                   }
-                  ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { athlete in
-                    Button(athlete.displayName) { selectBase(athlete) }
+                  ForEach(roster(women),id:\.self) { athlete in
+                    Button(rosterName(athlete)) { selectBase(athlete) }
                       .id(athlete.rawValue)
                       .accessibilityIdentifier(athlete.rawValue)
                       .buttonStyle(.bordered).tint(currentCustom == nil && model == athlete.rawValue ? .accentColor : .secondary)
@@ -222,13 +240,6 @@ struct LockerRoom: View {
             }
           }
         }
-        CourtMenuLink("Fit a new face") {
-          CustomAvatarView(selected:base) { fitted in
-            if fitted != base { selectBase(fitted) }
-            angle = .face
-            orbit = 0
-          }
-        }.accessibilityIdentifier("customAvatarEditor")
       }
       Section {
         LabeledContent("Bot specialty", value: base.specialty).accessibilityIdentifier("avatarSpecialty")
@@ -274,8 +285,8 @@ struct LockerRoom: View {
           namingAvatar = true
         }.accessibilityIdentifier("nameSavedAvatar")
         if let face = media.face {
-          if face.model != base {
-            Button("Select \(face.model.displayName) with custom face") {
+          if face.model != base && face.enabled {
+            Button("Select \(rosterName(face.model)) with custom face") {
               selectBase(face.model)
               angle = .face
             }

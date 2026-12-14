@@ -36,7 +36,9 @@ final class FaceScanner: NSObject, ARSessionDelegate {
       session.delegate = self
       session.run(configuration)
       queue.asyncAfter(deadline:.now()+60) { [weak self] in
-        self?.fail("Scan timed out. Start again in even light.")
+        guard let self, send != nil else { return }
+        if sequence.count > 0 { finish() }
+        else { fail("Scan timed out. Try a selfie or restart in even light.") }
       }
     }
   }
@@ -46,6 +48,13 @@ final class FaceScanner: NSObject, ARSessionDelegate {
       guard orientation != newOrientation else { return }
       orientation = newOrientation
       sequence.resetHold()
+    }
+  }
+
+  func useFrontScan() {
+    queue.async { [weak self] in
+      guard let self, sequence.count > 0, send != nil else { return }
+      finish()
     }
   }
 
@@ -134,16 +143,20 @@ final class FaceScanner: NSObject, ARSessionDelegate {
     if sequence.count == 3 {
       DispatchQueue.main.async { [weak self] in self?.viewfinder?.clear() }
     }
-    guide(sequence.prompt.rawValue)
     do {
       try fit.add(frame,face:face,yaw:yaw,front:sequence.count == 1)
+      guide(sequence.prompt.rawValue)
       if sequence.count == 3 {
         session.pause()
         session.delegate = nil
         // Let the final ARFrame go before compressing the avatar.
         queue.async { [weak self] in self?.finish() }
       }
-    } catch { fail("Couldn’t fit your face. Try again in even light with your whole face visible.") }
+    } catch {
+      // A failed side pass must not throw away an already usable front.
+      if sequence.count > 1 { finish() }
+      else { fail("Couldn’t fit the scan. Try a selfie or choose a clear photo instead.") }
+    }
   }
 
   // Use the same crop, orientation and reflection for the camera pixels

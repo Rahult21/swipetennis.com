@@ -102,5 +102,7 @@ struct CustomFaceAsset: Identifiable, Codable, Equatable {
   let model: AthleteModel
   let texture: Data
   var shape: PlayerFaceShape?
+  var rig: UniversalRig?
+  var playerName: String?
   var enabled = true
 }

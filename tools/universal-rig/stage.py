@@ -42,7 +42,7 @@ patch("let name = kit.model.meshName", """let name = kit.model.meshName
     let sourceModel = profile?.base ?? kit.model""")
 patch('forResource:name,withExtension:"usdz"', 'forResource:sourceModel.meshName,withExtension:"usdz"')
 patch("CourtAvatarFit.refine(model,athlete:kit.model)", """CourtAvatarFit.refine(model,athlete:sourceModel)
-      if let profile { CourtAvatarFit.rigLab(model,profile:profile) }""")
+      if let profile { CourtAvatarFit.apply(model,rig:profile.rig) }""")
 # For geometry comparisons use identical base materials for a whole row.
 kit = app / "Game/AthleteKit.swift"
 kit.write_text(kit.read_text().replace("struct AthleteKit {", "struct AthleteKit {\n  var rigNeutral = false", 1))

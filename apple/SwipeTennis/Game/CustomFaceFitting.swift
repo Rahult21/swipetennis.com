@@ -1,6 +1,9 @@
 import ARKit
 import CoreGraphics
+import CoreImage
+import CoreML
 import ImageIO
+import Vision
 
 /// Accumulate only the selected model's skin. Camera buffers are borrowed for
 /// one delegate callback and never encoded, saved, or held between poses.
@@ -9,7 +12,7 @@ final class CustomFaceFitting {
   private let model: AthleteModel
   private let map: Raster
   private var skin: Raster
-  private var shape: PlayerFaceShape?
+  private var rig: UniversalRig?
 
   init(model: AthleteModel) throws {
     self.model = model
@@ -37,14 +40,16 @@ final class CustomFaceFitting {
     let eyes = SIMD3(center.x,center.y,center.z)
     var vertices = face.geometry.vertices.map { ($0-eyes)/spacing }
     defer { Self.clear(&vertices) }
-    if front { shape = PlayerFaceShape(vertices:vertices) }
-    guard let shape else { throw FitError.badCapture }
+    if front { rig = UniversalRig.scan(vertices, female:model.isWoman) }
+    guard let rig else { throw FitError.badCapture }
     var surface = DepthGrid(vertices:vertices, indices:face.geometry.triangleIndices)
     defer { Self.clear(&surface.values) }
     let camera = frame.camera
     let transform = camera.transform.inverse * face.transform
     let buffer = frame.capturedImage
-    guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    guard CVPixelBufferGetPlaneCount(buffer) == 2,
+          [kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            .contains(CVPixelBufferGetPixelFormatType(buffer)),
           CVPixelBufferLockBaseAddress(buffer,.readOnly) == kCVReturnSuccess else { throw FitError.badCapture }
     defer { CVPixelBufferUnlockBaseAddress(buffer,.readOnly) }
     guard let pixels = CameraPixels(buffer) else { throw FitError.badCapture }
@@ -58,6 +63,12 @@ final class CustomFaceFitting {
       return pixels.color(x:uv.x/uv.z,y:uv.y/uv.z)
     }
 
+    try blend(rig:rig,front:front,yaw:yaw,edge:surface.edgeFade, color:cameraColor)
+  }
+
+  private func blend(rig: UniversalRig, front: Bool, yaw: Float,
+                     edge: (Float, Float) -> Float,
+                     color cameraColor: (Float, Float) -> SIMD3<Float>?) throws {
     // Normalize each cheek separately. A side frame can have very different
     // exposure from the front and the kit already applies its own skin tint.
     func cheek(_ sign: Float) -> SIMD3<Float>? {
@@ -71,7 +82,7 @@ final class CustomFaceFitting {
           }
         }
       }
-      guard count >= 18 else { return nil }
+      guard count >= 12 else { return nil }
       let mean = sum/count
       let brightness = simd_dot(mean,SIMD3(0.30,0.59,0.11))
       guard brightness > 24, brightness < 248 else { return nil }
@@ -94,10 +105,10 @@ final class CustomFaceFitting {
       let viewWeight = front ? 0.92 : 0.78*FacePigment.smooth(side,0.45,0.78)
       guard coverage > 0, viewWeight > 0 else { continue }
       let outer = FacePigment.smooth(abs(x),0.5,1.0)
-      let sourceX = x*(1+outer*Float(shape.cheekWidth)/62)
-      let sourceY = -down*(1+Float(shape.chinLength)/100)
+      let sourceX = x*(1+outer*rig.cheek/62)
+      let sourceY = -down*(1+rig.chin/100)
       guard let color = cameraColor(sourceX,sourceY) else { continue }
-      let weight = alpha/255*coverage*viewWeight*surface.edgeFade(x:sourceX,y:sourceY)
+      let weight = alpha/255*coverage*viewWeight*edge(sourceX,sourceY)
       guard weight > 0 else { continue }
       let reference = far+(near-far)*FacePigment.smooth(side,-0.5,0.5)
       // Transfer freckles, stubble and local color variation relative to
@@ -114,8 +125,8 @@ final class CustomFaceFitting {
   }
 
   func finish() throws -> CustomFaceAsset {
-    guard let shape else { throw FitError.badCapture }
-    return CustomFaceAsset(id:UUID(),model:model,texture:try skin.png(),shape:shape)
+    guard let rig else { throw FitError.badCapture }
+    return CustomFaceAsset(id:UUID(),model:model,texture:try skin.png(),rig:rig)
   }
 
   /// Rasterize the visible front of the AR mesh in eye-relative coordinates.
@@ -169,10 +180,12 @@ final class CustomFaceFitting {
   private struct CameraPixels {
     let luma, chroma: UnsafePointer<UInt8>
     let width, height, yStride, uvStride: Int
+    let limited: Bool
 
     init?(_ buffer: CVPixelBuffer) {
       guard let y = CVPixelBufferGetBaseAddressOfPlane(buffer,0),
             let uv = CVPixelBufferGetBaseAddressOfPlane(buffer,1) else { return nil }
+      limited = CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       luma = UnsafePointer(y.assumingMemoryBound(to:UInt8.self))
       chroma = UnsafePointer(uv.assumingMemoryBound(to:UInt8.self))
       width = CVPixelBufferGetWidth(buffer)
@@ -191,6 +204,10 @@ final class CustomFaceFitting {
       let brightness = top*(1-dy)+bottom*dy
       let uv = row/2*uvStride+col/2*2
       let cb = Float(chroma[uv])-128, cr = Float(chroma[uv+1])-128
+      if limited {
+        let y = (brightness-16)*1.164
+        return SIMD3(y+1.596*cr,y-0.392*cb-0.813*cr,y+2.017*cb)
+      }
       return SIMD3(brightness+1.402*cr,brightness-0.344136*cb-0.714136*cr,brightness+1.772*cb)
     }
   }
@@ -230,5 +247,148 @@ final class CustomFaceFitting {
       guard CGImageDestinationFinalize(dest) else { throw FitError.missingRig }
       return data as Data
     }
+  }
+}
+
+extension CustomFaceFitting {
+  enum PhotoError: LocalizedError {
+    case invalid, multiple, tooSmall, angle, landmarks
+    var errorDescription: String? {
+      switch self {
+      case .invalid: "Couldn’t read that image. Choose a different photo."
+      case .multiple: "Choose a photo with only you in the frame."
+      case .tooSmall: "Use a closer photo with your full face visible."
+      case .angle: "Look straight at the camera with both eyes visible."
+      case .landmarks: "Couldn’t find a clear face. Try a brighter, front-facing portrait."
+      }
+    }
+  }
+
+  private struct PortraitFit {
+    var origin, right: SIMD2<Float>
+    var rig: UniversalRig
+    var basic = false
+    var down: SIMD2<Float> { SIMD2(-right.y,right.x) }
+  }
+
+  // Some devices can return an accurate face box but unusable landmarks
+  // (including overlapping eyes). Recheck the eyes and mouth independently.
+  private static func basicFit(_ image: CGImage, face: VNFaceObservation, female: Bool) throws -> PortraitFit {
+    let detector = CIDetector(ofType:CIDetectorTypeFace,context:CIContext(options:[.useSoftwareRenderer:true]),
+                              options:[CIDetectorAccuracy:CIDetectorAccuracyHigh])
+    let faces = detector?.features(in:CIImage(cgImage:image)) ?? []
+    guard faces.count <= 1 else { throw PhotoError.multiple }
+    guard let f = faces.first as? CIFaceFeature, f.hasLeftEyePosition, f.hasRightEyePosition,
+          f.hasMouthPosition else { throw PhotoError.landmarks }
+    func raster(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float(p.x),Float(image.height)-Float(p.y)) }
+    let a = raster(f.leftEyePosition), b = raster(f.rightEyePosition)
+    let origin = (a+b)*0.5, right = a.x < b.x ? b-a : a-b
+    let spacing = simd_length(right)
+    guard spacing >= 40 else { throw PhotoError.tooSmall }
+    let width = Float(face.boundingBox.width)*Float(image.width)/spacing
+    let lips = (raster(f.mouthPosition)-origin)/(spacing*spacing)
+    let distance = simd_dot(lips,SIMD2(-right.y,right.x))
+    guard (1.65...3.4).contains(width), abs(simd_dot(lips,right)) < 0.28,
+          (0.62...1.50).contains(distance) else { throw PhotoError.angle }
+    // This pass only locates three points. Keep unobserved features neutral.
+    let cheek = width*0.43
+    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:cheek*0.79,chin:distance+0.58,
+      brow:0.31,tilt:0,noseWidth:0.56,noseLength:0.57,depth:nil,mouth:0.82,lip:0.115)
+    else { throw PhotoError.landmarks }
+    return PortraitFit(origin:origin,right:right,rig:rig,basic:true)
+  }
+
+  private static func detailedFit(_ image: CGImage, face: VNFaceObservation, female: Bool) throws -> PortraitFit {
+    guard let marks = face.landmarks else { throw PhotoError.landmarks }
+    let w = image.width, h = image.height
+    func pixels(_ region: VNFaceLandmarkRegion2D?) -> [SIMD2<Float>] {
+      let box = face.boundingBox
+      return (region?.normalizedPoints ?? []).map { p in
+        SIMD2(Float((box.minX+p.x*box.width)*CGFloat(w)),Float((1-box.minY-p.y*box.height)*CGFloat(h)))
+      }
+    }
+    func center(_ points: [SIMD2<Float>]) throws -> SIMD2<Float> {
+      guard !points.isEmpty else { throw PhotoError.landmarks }
+      return points.reduce(.zero,+)/Float(points.count)
+    }
+    let a = try center(pixels(marks.leftEye)), b = try center(pixels(marks.rightEye))
+    let origin = (a+b)*0.5, right = a.x < b.x ? b-a : a-b
+    let spacing = simd_length(right)
+    guard (0.28...0.57).contains(spacing/(Float(face.boundingBox.width)*Float(w)))
+    else { throw PhotoError.landmarks }
+    guard spacing >= 40 else { throw PhotoError.tooSmall }
+    let down = SIMD2(-right.y,right.x)
+    func relative(_ region: VNFaceLandmarkRegion2D?) -> [SIMD2<Float>] {
+      pixels(region).map { p in
+        let v = (p-origin)/(spacing*spacing)
+        return SIMD2(simd_dot(v,right),simd_dot(v,down))
+      }
+    }
+    let outline = relative(marks.faceContour), lips = relative(marks.outerLips)
+    let nose = relative(marks.nose), brows = relative(marks.leftEyebrow)+relative(marks.rightEyebrow)
+    let eyes = relative(marks.leftEye)+relative(marks.rightEye)
+    func width(_ group: [SIMD2<Float>]) -> Float {
+      (group.map(\.x).max() ?? 0)-(group.map(\.x).min() ?? 0)
+    }
+    let lipCenter = try center(lips)
+    guard let chin = outline.map(\.y).max(), let bridge = nose.map(\.y).max(),
+          let upper = lips.map(\.y).min(), !brows.isEmpty, width(lips) > 0.30,
+          let outer = eyes.max(by:{ abs($0.x) < abs($1.x) }) else { throw PhotoError.landmarks }
+    let jaw = outline.filter { $0.y >= 0.84 && $0.y < 1.35 }
+    let cheek = width(outline)/2
+    let jawWidth = jaw.count >= 2 && width(jaw) > 0.8 ? width(jaw)/2 : 0.8*cheek
+    let brow = try center(brows)
+    guard let rig = UniversalRig.fit(female:female,cheek:cheek,jaw:jawWidth,chin:chin,
+      brow:-brow.y,tilt:-outer.y,noseWidth:width(nose),noseLength:bridge-0.12,
+      depth:nil,mouth:width(lips),lip:lipCenter.y-upper) else { throw PhotoError.angle }
+    return PortraitFit(origin:origin,right:right,rig:rig)
+  }
+
+  // Both the camera and Photos picker supply encoded data. Apply EXIF rotation
+  // before detection and sample the same upright image for the skin atlas.
+  static func portrait(_ data: Data, model: AthleteModel) throws -> (asset:CustomFaceAsset,basic:Bool) {
+    let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
+      kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:1600]
+    guard let source = CGImageSourceCreateWithData(data as CFData,nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary)
+    else { throw PhotoError.invalid }
+    let request = VNDetectFaceLandmarksRequest()
+    #if targetEnvironment(simulator)
+    if let cpu = try request.supportedComputeStageDevices[.main]?.first(where:{
+      if case .cpu = $0 { return true }
+      return false
+    }) { request.setComputeDevice(cpu,for:.main) }
+    #endif
+    try VNImageRequestHandler(cgImage:image).perform([request])
+    let faces = request.results ?? []
+    guard faces.count <= 1 else { throw PhotoError.multiple }
+    guard let face = faces.first else { throw PhotoError.landmarks }
+    guard abs(face.yaw?.floatValue ?? 0) < 0.42 else { throw PhotoError.angle }
+    let geometry: PortraitFit
+    do { geometry = try detailedFit(image,face:face,female:model.isWoman) }
+    catch { geometry = try basicFit(image,face:face,female:model.isWoman) }
+    let w = image.width, h = image.height
+    let origin = geometry.origin, right = geometry.right, down = geometry.down, rig = geometry.rig
+    try Task.checkCancellation()
+    var bytes = [UInt8](repeating:0,count:w*h*4)
+    defer { clear(&bytes) }
+    try bytes.withUnsafeMutableBytes { buffer in
+      guard let context = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,
+        bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,
+        bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PhotoError.invalid }
+      context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+    }
+    let fit = try CustomFaceFitting(model:model)
+    fit.rig = rig
+    // blend already reverses the -Z facing court atlas into viewer space.
+    try fit.blend(rig:rig,front:true,yaw:0,edge:{ _,_ in 1 }) { x,y in
+      // Avatar Y points up. Raster rows increase down the image.
+      let p = origin+right*x-down*y
+      guard p.x >= 0, p.y >= 0, p.x < Float(w), p.y < Float(h) else { return nil }
+      let i = (Int(p.y)*w+Int(p.x))*4
+      return SIMD3(Float(bytes[i]),Float(bytes[i+1]),Float(bytes[i+2]))
+    }
+    try Task.checkCancellation()
+    return (try fit.finish(),geometry.basic)
   }
 }

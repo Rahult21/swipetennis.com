@@ -153,7 +153,9 @@ import UIKit
     guard keys.count == Joint.allCases.count else { return nil }
     transforms = copy.jointTransforms
     let bindPoints = transforms.map(\.translation)
-    if let shape = kit.customFace?.shape {
+    if let rig = kit.customFace?.rig, kit.model == (rig.female ? .woman : .man) {
+      CourtAvatarFit.apply(copy,rig:rig)
+    } else if let shape = kit.customFace?.shape {
       CourtAvatarFit.personalize(copy,shape:shape,left:bindPoints[keys[.eyeL]!],right:bindPoints[keys[.eyeR]!])
     }
     // The baked rigs measure 1.80 m from the outsole to the scalp.
