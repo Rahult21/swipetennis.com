@@ -645,10 +645,13 @@ void tourApparel(realitykit::surface_parameters parameters) {
         // survive the match camera, while the adjacent seam filters away.
         // The short sleeve covers the upper 45% of the jersey atlas.
         // Match the stripe height at both armholes, including the back.
-        const bool yoke = (layout & 4096) != 0;
+        const bool nativeSleeve = (layout & 8192) != 0;
+        const bool yoke = (layout & (4096 | 8192)) != 0;
+        // Raul's cuff begins 56% up the jersey and spans 41% of its height.
+        const float sleeveHeight = nativeSleeve ? .56f + .41f*v : .50f + .446f*v;
         const float arc = .045f*cos(6.2831853f*u);
         const float upper = yoke
-            ? (piece == 1 ? .50f + .446f*v - .78f : v - .78f - arc*smoothstep(.025f,.162f,side))
+            ? (piece == 1 ? sleeveHeight - .78f : v - .78f - arc*smoothstep(.025f,.162f,side))
             : v - (piece == 1 ? .54f : .78f + arc);
         const float flank = side - .055f;
         if (pattern == 1) {
@@ -764,7 +767,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
     }
     const half3 dyed = mix(color, accent, half(facing));
     // Tonal thread follows the finished yoke, including its dark panels.
-    const half3 stitchTint = (layout & 4096) != 0 ? dyed : color;
+    const half3 stitchTint = (layout & (4096 | 8192)) != 0 ? dyed : color;
     const half3 seam = mix(stitchTint * .70h, stitchTint * 1.16h, half(smoothstep(.1f,.3f,side)));
     color = dyed;
     color = mix(color, seam, half(stitch*.56f));

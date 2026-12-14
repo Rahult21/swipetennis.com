@@ -1916,10 +1916,6 @@ import UIKit
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
       var s = pivot+clavRotation.act(anchor(upper)-anchor(clav))
-      // Seat Sara's sleeve against the jersey. The cap needs more tuck
-      // than the arm so the elbow still clears her waist on the lift.
-      let tuck = tap != nil && hairStyle == .sara ? lateral * (right ? 0.032 : -0.032) : .zero
-      s -= tuck
       // Follow the handle throughout a two-handed stroke. Waiting for
       // impact would retract the support shoulder during the follow-through.
       let twoHandedStroke = !hitting && (p.saraGroundstroke || p.saraTouch || (!woman && fittedMatch))
@@ -2384,7 +2380,7 @@ import UIKit
         if fittedRacketArm { gripCorrection += palm-targetPalm }
       }
       setBendArc(right ? (.deltoidInnerR,.deltoidR,.deltoidOuterR) : (.deltoidInnerL,.deltoidL,.deltoidOuterL),
-           at:s-tuck*0.85,from:clavRotation,to:armFrame)
+           at:s,from:clavRotation,to:armFrame)
       setBendArc(right ? (.elbowCapInnerR,.elbowCapR,.elbowCapOuterR) : (.elbowCapInnerL,.elbowCapL,.elbowCapOuterL),
            at:e,from:armFrame,to:foreFrame,midpoint:elbowHalf)
       let twist: Joint = right ? .twistR : .twistL

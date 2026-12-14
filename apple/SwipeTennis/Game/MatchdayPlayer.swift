@@ -233,12 +233,12 @@ private enum LobbyPose {
       torsoShift = 0.78*shift+0.003*sin(phase-0.45)
       depthShift = 0.023+0.004*cos(phase-0.28)
     }
-    if move == .racketTaps && (sara || raul) {
+    if move == .racketTaps && raul {
       // Load the outside foot before opening the hoop. Let the chest
       // follow the hips and unwind as the free hand comes up to catch.
       let load = ease(t,1.81,2.62)-ease(t,3.87,4.87)
       let turn = ease(t,1.98,2.75)-ease(t,4.02,4.96)
-      let travel: Float = sara ? 0.017 : 0.021
+      let travel: Float = 0.021
       shift += travel*load
       torsoShift += travel*turn
       let twist = 0.013*turn + 0.004*sin(phase*2)
@@ -713,13 +713,6 @@ struct MatchdayPlayer: UIViewRepresentable {
         if model != .raul {
           let look = sequence.gaze
           sequence.eyeTarget = [look.x+0.16,look.y-0.24]
-          if model == .sara {
-            // Keep the quick rebound in her eyes and let the head follow.
-            let follow = LobbyPose.ease(t,1.86,2.65)-LobbyPose.ease(t,4.10,4.92)
-            let catchBall = LobbyPose.ease(t,4.02,4.70)-LobbyPose.ease(t,4.98,5.55)
-            sequence.gaze = [0.12+0.10*follow-0.15*catchBall,-0.21+0.23*follow]
-            sequence.eyeTarget = look + [0.10-0.28*catchBall,-0.18]
-          }
           sequence.smile = [0.24,0.20] + SIMD2<Float>(0.14,0.11)*max(0,cos(t*2 * .pi/5.6))
           sequence.blink = LobbyPose.blink(t,at:5.12)
         } else {

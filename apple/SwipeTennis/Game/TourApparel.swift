@@ -180,8 +180,9 @@ enum TourApparel {
     let pique = kit.shirt == .polo || piece == .dress
     let backMark = piece == .jersey && (design.placement == .back ||
       (design.placement == .sleeve && kit.shirt == .sleeveless))
-    let continuousYoke = !kit.model.isWoman && kit.model != .raul && kit.shirt != .sleeveless
-    let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10) | ((backMark ? 1 : 0) << 11) | (continuousYoke ? 4096 : 0)
+    let continuousYoke = !kit.model.isWoman && kit.shirt != .sleeveless
+    let yoke = continuousYoke ? (kit.model == .raul ? 8192 : 4096) : 0
+    let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10) | ((backMark ? 1 : 0) << 11) | yoke
     let accent = components(trim)
     garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout))
     return garment

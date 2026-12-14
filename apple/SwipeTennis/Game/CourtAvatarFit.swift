@@ -190,6 +190,22 @@ extension AthleteModel {
           softenShortsRise(&part,hip:hipHeight)
           bindShorts(&part,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") })
         }
+        if athlete == .raul, material.hasPrefix("Jersey") || material.hasPrefix("Sleeves"),
+           let normals = part.normals {
+          // The shirt and sleeve overlap. Shade both sides of the join
+          // along one shoulder curve instead of two rounded edges.
+          part.normals = .init(zip(part.positions,normals).map { p,n in
+            let side = abs(p.x)
+            let mix = smoothRamp(side,0.106,0.166)*(1-smoothRamp(side,0.239,0.290))
+              * smoothRamp(p.y,1.340,1.396)
+            guard mix > 0 else { return n }
+            let across = 0.13*p.x + (p.x < 0 ? -1 : 1)*max(0,side-0.222)
+            let depth = 0.085*(2*smoothRamp(p.z,-0.049,0.049)-1)
+            let arc = simd_normalize(CourtPoint3D(across,max(0,p.y-1.406),depth))
+            return simd_normalize(n*(1-mix)+arc*mix)
+          })
+          changed = true
+        }
         if athlete == .raul, material.hasPrefix("Sleeves"),
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
@@ -1323,6 +1339,17 @@ extension AthleteModel {
   }
 
   private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {
+    // Ease the two curved panels onto a common front surface where
+    // the sleeve passes under the yoke, keeping the outside silhouette.
+    if p.y > 1.340 && p.z > 0.025 {
+      let fitted = raulTorso(p)
+      let side = abs(fitted.x)
+      let across = smoothRamp(side,0.125,0.174)*(1-smoothRamp(side,0.219,0.263))
+      let along = smoothRamp(p.y,1.340,1.411)*(1-smoothRamp(p.y,1.480,1.525))
+      let blend = 0.90*across*along*smoothRamp(p.z,0.025,0.065)
+      let surface = 0.086-0.24*(side-0.18)-0.18*(p.y-1.430)
+      return fitted+[0,0,(surface-fitted.z)*blend]
+    }
     let front = falloff(p.z,at:0.103,radius:0.074)
     let waist = falloff(p.y,at:1.171,radius:0.124)
     let fold = sin((p.y-0.10*p.x)*57)+0.45*sin((p.y+0.25*p.x)*95)
@@ -1330,6 +1357,13 @@ extension AthleteModel {
   }
 
   private static func saraFabric(_ p: CourtPoint3D) -> CourtPoint3D {
+    // Ease the right side seam into the underside of the sleeve.
+    // Leave the outer sleeve, shoulder cap and the arm itself untouched.
+    if p.y > 1.275 && p.x > 0.110 {
+      let side = falloff(p.x,at:0.159,radius:0.040) * falloff(p.y,at:1.344,radius:0.050)
+      let seam = falloff(p.x,at:0.170,radius:0.036) * falloff(p.y,at:1.360,radius:0.047)
+      return p+CourtPoint3D(0.025*side,-0.020*seam,0)*falloff(p.z,at:-0.031,radius:0.068)
+    }
     let waist = falloff(p.y,at:1.145,radius:0.129)
     let cloth = falloff(p.z,at:-0.087,radius:0.114)
     let fold = sin((p.y+0.14*p.x)*67)+0.44*sin((p.y-0.21*p.x)*97)
