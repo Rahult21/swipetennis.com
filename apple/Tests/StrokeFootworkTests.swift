@@ -365,6 +365,49 @@ final class StrokeFootworkTests: XCTestCase {
     }
   }
 
+  func testLowStretchCarriesTheKneeAcrossAReversingGuide() {
+    for length: Float in [0.39,0.43,0.46] {
+      let leg = LimbGeometry(upper:length,lower:length)
+      let hip = SIMD3<Float>(0,0.32,0), ankle = SIMD3<Float>(0.36,0.12,0)
+      for hz in [30.0,60.0,80.0,120.0] {
+        var bend = LimbBend()
+        var last: SIMD3<Float>?
+        for tick in 0...12 {
+          let pole = SIMD3<Float>(0,0,tick < 6 ? -1 : 1)
+          let target = leg.hinge(from:hip,to:ankle,guide:hip+pole,fallback:pole)
+          let knee = bend.follow(target,shoulder:hip,wrist:ankle,time:Double(tick)/hz,
+                                 floor:0.106,outward:pole,speed:5.4/length,floorEase:0.16*length)
+          if let last { XCTAssertLessThan(simd_distance(knee,last),6/Float(hz)) }
+          XCTAssertGreaterThanOrEqual(knee.y,0.10599)
+          XCTAssertEqual(simd_distance(hip,knee),length,accuracy:0.00001)
+          XCTAssertEqual(simd_distance(ankle,knee),length,accuracy:0.00001)
+          last = knee
+        }
+      }
+    }
+  }
+
+  func testDiveClearancePreservesReachAndReleasesBeforeTheBrace() {
+    for sign: Float in [-1,1] {
+      let torso = simd_normalize(SIMD3<Float>(0.8*sign,0.10,-0.6))
+      let hip = SIMD3<Float>(2,0.43,4)
+      let reach: Float = 0.69
+      let head = hip+torso*reach
+      func adjusted(_ grip: SIMD3<Float>, _ weight: Float, _ brace: Float) -> SIMD3<Float> {
+        LimbGeometry.divePosture(torso,hip:hip,headReach:reach,grip:grip,weight:weight,brace:brace)
+      }
+      XCTAssertEqual(adjusted(head,0,0),torso)
+      XCTAssertEqual(adjusted(head,1,1),torso)
+      XCTAssertEqual(adjusted(head+torso,1,0),torso)
+      for lateral: Float in [-0.08,0,0.08] {
+        let grip = head+SIMD3<Float>(lateral,0.04,0)
+        let lifted = adjusted(grip,1,0.1)
+        XCTAssertEqual(simd_length(lifted),1,accuracy:0.00001)
+        XCTAssertGreaterThan(simd_distance(hip+lifted*reach,grip),0.17)
+      }
+    }
+  }
+
   func testKneeStartsClearingTheFloorBeforeADeepSlide() {
     for length: Float in [0.39,0.44,0.47] {
       let chain = LimbGeometry(upper:length,lower:length)

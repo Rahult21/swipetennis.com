@@ -1237,6 +1237,8 @@ import UIKit
     // Use the rendered athlete's lengths and anatomical bend guides.
     let standardMen = !woman && !usesMeasuredFit
     let fittedMan = standardMen && fittedMatch && p.serviceArmWeight == 0
+    let fittedWoman = woman && hairStyle != .sara && fittedMatch && p.serviceArmWeight == 0
+    let trackKnees = fittedMan || fittedWoman
     let rollTime = fittedMan ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
@@ -1458,7 +1460,11 @@ import UIKit
     let reachLean = handRay/max(handDistance,0.001)*min(0.10,max(0,excess))
     // In a balanced lobby pose, let the arms follow the props
     // while the rib cage stays stacked vertically above the pelvis.
-    let torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
+    var torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
+    if fittedWoman && p.diveWeight > 0 {
+      torso = LimbGeometry.divePosture(torso,hip:hip,headReach:simd_distance(anchor(.head),hipMid),
+                                       grip:p[p.racketHand],weight:p.diveWeight,brace:p.floorBrace)
+    }
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
     let up = simd_normalize(shoulder-hip)
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
@@ -2396,7 +2402,7 @@ import UIKit
         let pole = toe*0.72+lead*0.28
         kneeGuide += (h+pole*0.34+radial*0.52-kneeGuide)*min(1,athletic*3)
       }
-      if fittedMan {
+      if trackKnees {
         // A sliding or airborne foot points behind the player. As the
         // pelvis drops, transfer the recorded thigh direction to the
         // fitted socket instead of steering the knee by the trailing toes.
@@ -2414,7 +2420,7 @@ import UIKit
       }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee,extensionLimit:legLimit)
       let k: SIMD3<Float>
-      let floorEase: Float = fittedMan ? 0.16*legs[index].upper : 0
+      let floorEase: Float = trackKnees ? 0.16*legs[index].upper : 0
       if p.diveWeight > 0 {
         // Slow the knee's turn toward the shoe while the hand still
         // carries the trunk. Restore the running speed as it lifts.
@@ -2422,12 +2428,12 @@ import UIKit
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
-      } else if standardMen && fittedMatch {
+      } else if (standardMen && fittedMatch) || fittedWoman {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                     floor:0.106*modelScale,outward:forwardKnee,
-                                    speed:fittedMan ? 5.4/legs[index].upper : 18,floorEase:floorEase)
+                                    speed:trackKnees ? 5.4/legs[index].upper : 18,floorEase:floorEase)
       } else {
         kneeBends[index] = LimbBend()
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)

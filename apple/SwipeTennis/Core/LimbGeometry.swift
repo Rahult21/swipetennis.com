@@ -5,6 +5,24 @@ struct LimbGeometry {
   let upper: Float
   let lower: Float
 
+  /// In a horizontal dive the racket can sweep back under the chin. Lift
+  /// the chest about the pelvis before solving the arms, leaving the
+  /// contact target and the length of the spine unchanged.
+  static func divePosture(_ direction: SIMD3<Float>, hip: SIMD3<Float>, headReach: Float,
+                          grip: SIMD3<Float>, weight: Float, brace: Float) -> SIMD3<Float> {
+    let head = hip+direction*headReach
+    let delta = grip-head
+    // Blend out as the free hand takes the load. Use one easing curve
+    // so the retreating racket and the brace cannot double the drop.
+    let range = (simd_length(delta)-0.19)/0.64
+    let release = min(1,max(0,max(range,(brace-0.12)/0.88)))
+    let prone = min(1,max(0,(0.68-abs(direction.y))/0.38))
+    let lift = weight*prone*prone*(3-2*prone)*(1-release*release*(3-2*release))
+    guard lift > 0 else { return direction }
+    let axis = simd_normalize(simd_cross(direction,SIMD3<Float>(0,1,0)))
+    return simd_quatf(angle:0.345*lift,axis:axis).act(direction)
+  }
+
   /// Socket-to-ankle span on this rig for the bend in a reference pose.
   func span(matching upperRay: SIMD3<Float>, lowerRay: SIMD3<Float>) -> Float {
     let product = simd_length(upperRay)*simd_length(lowerRay)
