@@ -2300,7 +2300,10 @@ import UIKit
         // Give longer arms a slower bend-plane turn for the same elbow
         // travel. Leave the contact point and the measured wrist intact.
         let overhead = usesMeasuredFit && hitting && p.overheadFollow > 0
-        let travel: Float = finishing ? 2.5 : 5.6
+        // Theo's forearm changes direction quickly as the racket crosses
+        // his chest. Slow only the elbow turn after forehand contact.
+        let finishTravel: Float = hairStyle == .man ? 1.32 : 2.5
+        let travel: Float = finishing ? finishTravel : 5.6
         let bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
