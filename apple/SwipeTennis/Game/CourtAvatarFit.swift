@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew, speakingSara: Bool = false) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -347,6 +347,9 @@ extension AthleteModel {
         return MeshResource.Model(id:mesh.id,parts:parts)
       })
     }
+    if fitHair(&contents,athlete:athlete,headwear:headwear,labels:component.materials.map { $0.name ?? "" },joints:joints) {
+      changed = true
+    }
     if changed { install(contents,on:model) }
   }
 
@@ -426,6 +429,77 @@ extension AthleteModel {
       }
     }
     model.jointTransforms = transforms
+  }
+
+  /// Replace only complete fitted grooms. Missing charts, joints or slots
+  /// leave the original skinned parts intact, including the original tail.
+  @available(iOS 18, *)
+  private static func fitHair(_ contents: inout MeshResource.Contents, athlete: AthleteModel,
+                              headwear: KitProp, labels: [String], joints: [String]) -> Bool {
+    guard !athlete.usesRefinedCourtModel,
+          let head = joints.firstIndex(of:"head"), let tie = joints.firstIndex(of:"tailBase"),
+          let slot = labels.firstIndex(of:"GroomBase") else { return false }
+    let parts = contents.models.flatMap { $0.parts }
+    guard let scalp = parts.first(where:{ $0.materialIndex == slot }),
+          let uv = scalp.textureCoordinates,
+          let hair = TourHair(athlete,points:Array(scalp.positions),uv:Array(uv)) else { return false }
+    let bones = Dictionary(uniqueKeysWithValues:joints.enumerated().compactMap { i,key in
+      key.hasPrefix("groom") || key == "tailTip" || key == "head" ? (key,i) : nil
+    })
+    var surfaces = ["GroomBase":hair.foundation(), "GroomStrands":hair.sweep()]
+    if labels.contains("LooseFringe") { surfaces["LooseFringe"] = hair.fringe() }
+    if labels.contains("LooseLayers") { surfaces["LooseLayers"] = hair.nape() }
+    if let pony = labels.firstIndex(of:"PonyCore") {
+      guard let part = parts.first(where:{ $0.materialIndex == pony }),
+            let chart = part.textureCoordinates,
+            let tail = hair.pony(points:Array(part.positions),uv:Array(chart)) else { return false }
+      surfaces["PonyCore"] = tail
+    }
+    let band: TourHair.Band?
+    if headwear != .plain, let slot = labels.firstIndex(of:"Headband"),
+       let strip = parts.first(where:{ $0.materialIndex == slot }) {
+      band = TourHair.Band(Array(strip.positions))
+    } else { band = nil }
+    var replacements = [Int:MeshResource.Part]()
+    for (name,surface) in surfaces where !surface.vertices.isEmpty {
+      guard let index = labels.firstIndex(of:name),
+            let source = parts.first(where:{ $0.materialIndex == index }) else { return false }
+      var part = MeshResource.Part(id:source.id+"-tour-hair",materialIndex:index)
+      part.skeletonID = source.skeletonID
+      if let band, name != "PonyCore" {
+        part.positions = .init(surface.vertices.map { band.tuck($0.point) })
+      } else { part.positions = .init(surface.vertices.map(\.point)) }
+      part.normals = .init(surface.vertices.map(\.normal))
+      part.textureCoordinates = .init(surface.vertices.map(\.uv))
+      part.triangleIndices = .init(surface.indices)
+      var weights = [MeshJointInfluence]()
+      weights.reserveCapacity(surface.vertices.count*2)
+      let anchor = name == "PonyCore" ? tie : head
+      for v in surface.vertices {
+        guard let guide = bones[v.bone] else { return false }
+        weights.append(.init(jointIndex:anchor,weight:1-v.weight))
+        weights.append(.init(jointIndex:guide,weight:v.weight))
+      }
+      part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:2)
+      replacements[index] = part
+    }
+    // The new sweep carries the old undercoat and flyaways in a single
+    // layer. Keep Zuri's three-strand plaits and every elastic and bow.
+    let retired = ["HairlineFibres","LockBody","SweepFibres","GroomStrands"]
+    contents.models = .init(contents.models.compactMap { mesh -> MeshResource.Model? in
+      let fitted = mesh.parts.compactMap { original -> MeshResource.Part? in
+        let index = original.materialIndex
+        if let part = replacements.removeValue(forKey:index) { return part }
+        guard labels.indices.contains(index) else { return original }
+        let name = labels[index]
+        if retired.contains(name) || surfaces[name] != nil { return nil }
+        return original
+      }
+      return fitted.isEmpty ? nil : MeshResource.Model(id:mesh.id,parts:fitted)
+    })
+    let models = Set(contents.models.map(\.id))
+    contents.instances = .init(contents.instances.filter { models.contains($0.model) })
+    return true
   }
 
   private static func install(_ contents: MeshResource.Contents, on model: ModelEntity) {

@@ -718,6 +718,52 @@ void saraHair(realitykit::surface_parameters parameters) {
     surface.set_metallic(0.0h);
 }
 
+// U crosses a fitted lock, V follows it. Keep the broad folds as individual
+// fibres fall below a pixel. The pigment comes from the player's own palette.
+[[visible]]
+void tourHair(realitykit::surface_parameters p) {
+    constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
+                            filter::linear, mip_filter::linear);
+    const float2 st = p.geometry().uv0();
+    const float4 control = p.uniforms().custom_parameter();
+    const bool cap = control.x < 0.5f;
+    const bool braid = control.x > 2.5f;
+    const half3 tint = half3(p.material_constants().base_color_tint());
+    const bool lock = control.x > .5f && control.x < 1.5f;
+    const float width = cap ? 27.f : (braid ? .56f : 1.f);
+    const float arc = st.x*width + (cap ? .13f : .042f)*sin(6.283185f*(st.y+st.x));
+    const float phase = arc*6.283185f;
+    const float fibre = arc*31.f;
+    const float detail = 1.f-smoothstep(.16f,.55f,fwidth(fibre));
+    const float fold = sin(phase)*(1.f-smoothstep(.7f,3.f,fwidth(phase)));
+    const float grain = saraGrain(float2(fibre,st.y*3.f))*detail;
+    const float streaks = saraGrain(float2(arc*6.f,st.y*1.6f))
+                        * (1.f-smoothstep(.3f,1.5f,fwidth(arc)*6.f));
+    const half3 undercoat = p.textures().base_color().sample(atlas,float2(st.x,1.f-st.y),bias(1.f)).rgb;
+    const float center = cap || braid ? 0.f : sin(st.x*3.141593f);
+    const float mass = .88f+.075f*fold+.17f*center+.39f*grain+.36f*streaks;
+    half3 color = tint*half(mass)*mix(half3(1.h),undercoat,.32h);
+    auto surface = p.surface();
+    if (cap) {
+        // A graduated edge follows the individual forehead and temples.
+        // Vary root length in material space so it stays fixed on a turn.
+        const float depth = 1.f-st.y;
+        const float end = .007f+.006f*fold+.020f*grain+.012f*streaks;
+        const float roots = smoothstep(end,end+.061f,depth);
+        surface.set_opacity(half(roots*control.y));
+        color *= half(.77f+.23f*smoothstep(.0f,.17f,depth));
+    } else if (lock) {
+        const float side = min(st.x,1.f-st.x);
+        const float tip = smoothstep(.0f,.23f,st.y+.08f*grain+.05f*streaks);
+        const float coverage = smoothstep(.0f,.12f,side)*smoothstep(.0f,.15f,1.f-st.y);
+        surface.set_opacity(half(tip*coverage));
+    }
+    surface.set_base_color(color);
+    surface.set_roughness(half(.66f-.04f*fold-.025f*center));
+    surface.set_specular(half((braid ? .105f : .145f)+.023f*center));
+    surface.set_metallic(0.h);
+}
+
 // The one eye surface samples a single photographed iris and pupil.
 // Keep gaze in texture space while the curved rim stays in the socket.
 [[visible]]

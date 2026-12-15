@@ -105,6 +105,12 @@ import UIKit
       (standard: CustomMaterial.SurfaceShader(named:"saraComplexion",in:library),
        night: CustomMaterial.SurfaceShader(named:"saraNightComplexion",in:library))
     }
+  private static let hairSurfaces: [String:Float] = [
+    "GroomBase":0,"GroomStrands":1,"LooseLayers":1,"LooseFringe":1,"PonyCore":2,"Braids":3
+  ]
+  private static let tourHairShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"tourHair",in:$0) }
   private static let saraHairShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraHair",in:$0) }
@@ -147,11 +153,12 @@ import UIKit
     // The shared forearm edge is fitted to the selected upper-arm panel.
     let speakingSara = lobby && kit.model == .sara
     let prefix = speakingSara ? "Lobby-" : (personal ? "Personal-" : "")
-    let cacheKey = (prefix + kit.shirt.rawValue + "-" + name) as NSString
+    let wrap = kit.headwear == .plain ? "" : "Band-"
+    let cacheKey = (prefix + wrap + kit.shirt.rawValue + "-" + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt,speakingSara:speakingSara)
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt,speakingSara:speakingSara,headwear:kit.headwear)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -379,6 +386,9 @@ import UIKit
             bindNames:copy.jointNames,standardJoints:keys,hip:bindHip,garment:true)
         }
       }
+      let fittedHair = component.mesh.contents.models.contains { mesh in
+        mesh.parts.contains { $0.id.hasSuffix("-tour-hair") }
+      }
       let fittedBrows = kit.model == .sara && component.mesh.contents.models.contains { mesh in
         mesh.parts.contains { $0.id.hasSuffix("-brow-groom") }
       }
@@ -497,11 +507,17 @@ import UIKit
           }
           return pbr
         }
-        var base = Self.material(name,kit:kit,personalSkin:personalSkin)
+        var base = Self.material(name,kit:kit,personalSkin:personalSkin,fittedHair:fittedHair)
         if kit.customFace?.croppedHair == true && kit.model == .man &&
            ["GroomBase","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe"].contains(name) {
           Self.hide(&base)
           return base
+        }
+        if fittedHair, let kind = Self.hairSurfaces[name], Self.showsHair(name,kit:kit),
+           kit.customFace?.rig?.illustrated != true, let shader = Self.tourHairShader,
+           var hair = try? CustomMaterial(from:base,surfaceShader:shader) {
+          hair.custom.value = [kind,kit.model == .luca ? 0.84 : 1,0,0]
+          return hair
         }
         if name == "Teeth" { teeth = (i,base) }
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) {
@@ -511,10 +527,10 @@ import UIKit
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
         if kit.customFace?.rig?.illustrated == true,
-           exposedSkin || ["Eyes","GroomBase","GroomStrands","PonyCore"].contains(name),
+           exposedSkin || name == "Eyes" || Self.hairSurfaces[name] != nil && Self.showsHair(name,kit:kit),
            let shader = Self.illustrationShader,
            var paint = try? CustomMaterial(from:base,surfaceShader:shader) {
-          let kind: Float = exposedSkin ? 0 : name == "Eyes" ? 1 : name == "PonyCore" ? 3 : 2
+          let kind: Float = exposedSkin ? 0 : name == "Eyes" ? 1 : name == "PonyCore" || name == "Braids" ? 3 : 2
           let beard = kit.model.isWoman ? -1 : kit.customFace?.rig?.head?.beard ?? 0
           paint.custom.value = [0,kind,beard,nightCourt ? 1 : 0]
           if exposedSkin {
@@ -646,8 +662,17 @@ import UIKit
     return rgb
   }
 
+  private static func showsHair(_ name: String, kit: AthleteKit) -> Bool {
+    if name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas) {
+      return false
+    }
+    if kit.customFace?.rig?.head?.registeredPortrait == true && kit.model == .man &&
+       ["LooseFringe","LooseLayers","LockBody"].contains(name) { return false }
+    return kit.model != .ellis || !["LooseLayers","LockBody","SweepFibres"].contains(name)
+  }
+
   static func material(_ name: String, kit: AthleteKit,
-                       personalSkin: MaterialParameters.Texture? = nil) -> PhysicallyBasedMaterial {
+                       personalSkin: MaterialParameters.Texture? = nil, fittedHair: Bool = false) -> PhysicallyBasedMaterial {
     var mat = PhysicallyBasedMaterial()
     mat.roughness = .init(floatLiteral:0.8)
     var color = UIColor.white
@@ -692,11 +717,17 @@ import UIKit
     case "GroomBase","PonyCore","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe","Braids":
       let rgb = kit.customFace?.hair?.rgb ?? groomColor(kit.model)
       let strands = name == "GroomStrands" || name == "LooseFringe"
-      hidden = name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas)
-      if kit.customFace?.rig?.head?.registeredPortrait == true && kit.model == .man &&
-         ["LooseFringe","LooseLayers","LockBody"].contains(name) { hidden = true }
-      if kit.model == .ellis && ["LooseLayers","LockBody","SweepFibres"].contains(name) {
-        hidden = true
+      hidden = !showsHair(name,kit:kit)
+      if fittedHair, let kind = hairSurfaces[name] {
+        color = UIColor(red:CGFloat(rgb.0)/255,green:CGFloat(rgb.1)/255,blue:CGFloat(rgb.2)/255,alpha:1)
+        image = name == "GroomBase" ? "WomenHairRoots.png" : "GroomUndercoat.png"
+        mat.roughness = .init(floatLiteral:0.66)
+        mat.specular = .init(floatLiteral:0.15)
+        mat.faceCulling = .none
+        if kind < 1.5 {
+          mat.blending = .transparent(opacity:.init(floatLiteral:1))
+        }
+        break
       }
       let brightness: CGFloat = name == "SweepFibres" ? 1.08 : strands ? 1.18 : (name == "GroomBase" ? 1.11 : 0.95)
       color = UIColor(red:CGFloat(rgb.0)*brightness/255,green:CGFloat(rgb.1)*brightness/255,

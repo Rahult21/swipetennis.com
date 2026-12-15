@@ -1,0 +1,394 @@
+import simd
+
+/// Rebuild the shared tour groom once, in bind metres, from the athlete's own
+/// cap and tie. Keep the imported skeleton, facial fit and wardrobe slots.
+struct TourHair {
+  typealias Point = SIMD3<Float>
+  typealias UV = SIMD2<Float>
+  struct Vertex {
+    let point, normal: Point
+    let uv: UV
+    let bone: String
+    let weight: Float
+    init(_ p: Point, _ n: Point, _ u: Float, _ v: Float, _ bone: String = "head", _ weight: Float = 0) {
+      point = p
+      normal = n
+      uv = [u,v]
+      self.bone = bone
+      self.weight = weight
+    }
+  }
+
+  struct Surface {
+    var vertices = [Vertex]()
+    var indices = [UInt32]()
+    mutating func sheet(columns: Int, rows: Int, vertex: (Int,Int) -> Vertex) {
+      let start = UInt32(vertices.count), stride = UInt32(columns+1)
+      for r in 0...rows {
+        for c in 0...columns {
+          vertices.append(vertex(c,r))
+          guard r > 0, c > 0 else { continue }
+          let i = start + UInt32(r-1)*stride + UInt32(c-1)
+          indices += [i,i+1,i+1+stride,i,i+1+stride,i+stride]
+        }
+      }
+    }
+  }
+
+  private static let tau = 2*Float.pi
+  private let athlete: AthleteModel
+  private let part, hand, lift, curl: Float
+  private var cap: [Point]
+  private let cols = 96, rows = 22
+
+  // Read by UV rather than vertex order. RealityKit may reorder or split
+  // vertices at import. Reject incomplete charts and keep the authored mesh.
+  private static func grid(_ points: [Point], _ uv: [UV], columns: Int, rows: Int) -> [Point]? {
+    guard points.count == uv.count, points.count >= columns*(rows+1) else { return nil }
+    var grid = [Point](repeating:.init(repeating:.nan),count:columns*(rows+1))
+    for (p,t) in zip(points,uv) {
+      guard (0...1).contains(t.x), (0...1).contains(t.y) else { return nil }
+      let c = Int((t.x*Float(columns)).rounded()) % columns
+      let r = Int((t.y*Float(rows)).rounded())
+      grid[r*columns+c] = p
+    }
+    guard grid.allSatisfy({ simd_length_squared($0).isFinite }) else { return nil }
+    if grid[0].y < grid[columns*rows].y {
+      return (0...rows).reversed().flatMap { grid[($0*columns)..<(($0+1)*columns)] }
+    }
+    return grid
+  }
+
+  init?(_ athlete: AthleteModel, points: [Point], uv: [UV]) {
+    guard let grid = Self.grid(points,uv,columns:cols,rows:rows) else { return nil }
+    self.athlete = athlete
+    // Part angle, comb direction, lift in mm and degree of curl.
+    switch athlete {
+    case .woman:        (part,hand,lift,curl) = (0.22,1,3,0.16)
+    case .iconPlayer:   (part,hand,lift,curl) = (-0.13,1,4,0.28)
+    case .mara:         (part,hand,lift,curl) = (-0.60,-1,4,0.67)
+    case .zuri:         (part,hand,lift,curl) = (0,1,0,0)
+    case .lina:         (part,hand,lift,curl) = (-0.36,-1,3,0.18)
+    case .bea:          (part,hand,lift,curl) = (-0.18,-1,3,0.37)
+    case .sylvie:       (part,hand,lift,curl) = (0.07,1,3,0.12)
+    case .tessa:        (part,hand,lift,curl) = (0.58,1,4,0.52)
+    case .etta:         (part,hand,lift,curl) = (-0.22,-1,5,0.94)
+    case .faye:         (part,hand,lift,curl) = (-0.58,-1,5,0.76)
+    case .man:          (part,hand,lift,curl) = (-0.56,-1,5,0.20)
+    case .ilan:         (part,hand,lift,curl) = (0.60,1,7,0.38)
+    case .nico:         (part,hand,lift,curl) = (-0.24,-1,7,0.96)
+    case .emil:         (part,hand,lift,curl) = (0.54,1,6,0.48)
+    case .anton:        (part,hand,lift,curl) = (-0.41,-1,4,0.12)
+    case .luca:         (part,hand,lift,curl) = (0.06,1,0,0)
+    case .finn:         (part,hand,lift,curl) = (0.47,1,7,0.88)
+    case .remy:         (part,hand,lift,curl) = (-0.30,-1,4,0.12)
+    case .tomas:        (part,hand,lift,curl) = (0.19,1,6,0.83)
+    case .ellis:        (part,hand,lift,curl) = (-0.41,-1,3,0.35)
+    case .midnightBlue: (part,hand,lift,curl) = (0.47,1,6,0.44)
+    case .sara,.raul: return nil
+    }
+    cap = grid
+    // Several baked cuts converge at different heights at the crown.
+    // Close the pole and relax the abrupt ridges without moving the temples.
+    var pole = grid.prefix(cols).reduce(.zero,+)/Float(cols)
+    pole.y = max(pole.y,1.804)
+    for _ in 0..<3 {
+      let before = cap
+      for i in cap.indices {
+        let c = i%cols, row = i/cols
+        if row == 0 { cap[i] = pole; continue }
+        let left = i-c+(c+cols-1)%cols, right = i-c+(c+1)%cols
+        let across = (before[left]+before[right])*0.5
+        let along = row == rows ? before[i] : (before[i-cols]+before[i+cols])*0.5
+        cap[i] += (across-before[i])*(row == rows ? 0.26 : 0.45) + (along-before[i])*0.32
+      }
+    }
+    for i in cap.indices {
+      let t = Float(i/cols)/Float(rows), a = Float(i%cols)*Self.tau/Float(cols)
+      let crest = sin(10*a + hand*4*t + curl*sin(16*t)) + 0.6*sin(6*a-7*t)
+      let depth = (0.45+0.26*crest)*lift*0.001
+      var p = cap[i]
+      let n = outward(p)
+      // Roll the high outer corners back toward the dome. Only remove
+      // excess volume, keeping the underlying skull covered on close cuts.
+      if lift > 0 {
+        let dz = p.z+0.045
+        let crestHeight: Float = athlete.isWoman ? 1.816 : 1.819+0.001*lift
+        let roof = crestHeight-4.9*p.x*p.x-3.15*dz*dz
+        let high = min(1,max(0,(p.y-1.726)/0.065))
+        let excess = min(0.040,max(0,p.y-roof))*high
+        p.y -= 0.73*excess
+        p.x *= 1-2.7*excess
+      }
+      // Keep the low side of Remy's tilted part above the skull.
+      var clearance: Float = athlete == .luca ? 0.0015 : 0.0007
+      if athlete == .remy {
+        let side = min(1,max(0,(0.025-p.x)/0.052))
+        clearance += 0.009*side*min(1,max(0,(p.y-1.725)/0.065))
+      }
+      if athlete == .etta || athlete == .faye || athlete == .iconPlayer {
+        let high = min(1,max(0,(p.y-1.724)/0.082))
+        let corner = min(1,max(0,(abs(p.x)-0.052)/0.039))
+        p.x *= 1-0.15*high*corner
+      }
+      cap[i] = p+n*(depth*sin(.pi*t)+clearance)
+    }
+  }
+
+  private func outward(_ p: Point) -> Point {
+    simd_normalize(Point(1.42*p.x,p.y-1.692,p.z+0.046))
+  }
+
+  private func sample(_ angle: Float, _ t: Float) -> Point {
+    let x = (angle/Self.tau - floor(angle/Self.tau))*Float(cols)
+    let y = min(Float(rows),max(0,t*Float(rows)))
+    let c = Int(x)%cols, r = min(rows-1,Int(y)), d = (c+1)%cols
+    let l = cap[r*cols+c], h = cap[(r+1)*cols+c]
+    let a = l + (cap[r*cols+d]-l)*(x-floor(x))
+    let b = h + (cap[(r+1)*cols+d]-h)*(x-floor(x))
+    return a + (b-a)*(y-Float(r))
+  }
+
+  func foundation() -> Surface {
+    var body = Surface()
+    body.sheet(columns:cols,rows:rows) { c,r in
+      let p = cap[r*cols+c%cols]
+      let u = Float(c)/Float(cols), v = Float(r)/Float(rows)
+      let angle = u*Self.tau
+      let fold = 0.064*sin(10*angle+hand*4*v+curl*sin(16*v))*sin(.pi*v)
+      let normal = simd_normalize(outward(p)+Point(cos(angle),0,sin(angle))*fold)
+      return Vertex(p,normal,u,v)
+    }
+    return body
+  }
+
+  /// Build broad, overlapping locks. Each starts inside the dense layer.
+  /// The two edges tuck in and the centre catches a continuous highlight.
+  func sweep() -> Surface {
+    var locks = Surface()
+    guard lift > 0 else { return locks }
+    let coiled = curl > 0.80
+    let count = coiled ? 36 : athlete.isWoman ? 31 : 27
+    for j in 0..<count {
+      let phase = Float(j)*2.399963
+      let a = part+Self.tau*(Float(j)+0.5+0.13*sin(phase))/Float(count)
+      let sign: Float = sin(a-part) < 0 ? -1 : 1
+      let turn = coiled ? 0.26*sign : athlete.isWoman ? 0.38*sign : -0.79*hand
+      let start = 0.95 - 0.035*sin(phase)
+      let end = 0.10 + 0.075*cos(phase)
+      let bone = cos(a) < -0.57 ? "groomNape" : sin(a) < 0 ? "groomCrownL" : "groomCrownR"
+      locks.sheet(columns:6,rows:18) { c,r in
+        let u = Float(6-c)/6, t = Float(r)/18
+        let arc = sin(.pi*t), side = 2*u-1
+        let loop = phase+t*(coiled ? 16 : 11)
+        let wave = (coiled ? 0.16 : 0.09)*curl*sin(loop)*arc + 0.062*sin(phase+t*5)*arc
+        let angle = a+turn*t+wave + side*(0.21+0.05*sin(phase))*(1-0.68*t*t)
+        let v = min(0.986,start+(end-start)*t+(coiled ? 0.039*cos(loop)*arc : 0))
+        let p = sample(angle,v), n = outward(p)
+        let across = Point(cos(angle),0,sin(angle))
+        let roll = (1-side*side)*(0.75+0.25*sin(phase+5*t))
+        let coil = coiled ? 0.28+0.45*cos(loop) : 0.20*curl*sin(phase+15*t)
+        let height = lift*0.001*arc*(roll+coil*(1-side*side))-0.001
+        let ridge = side*arc*(0.075+0.14*curl)
+        let normal = simd_normalize(n+across*(ridge+(coiled ? 0.13*sin(loop)*arc : 0)))
+        return Vertex(p+n*height,normal,u,1-t,bone,0.12*arc*arc)
+      }
+    }
+    return locks
+  }
+
+  /// Round the front into the part, with a swept edge above the brow.
+  /// This stays in a separate slot so a band or visor can tuck it away.
+  func fringe() -> Surface {
+    var fringe = Surface()
+    let long = athlete == .ilan || athlete == .emil || athlete == .midnightBlue
+    let depth: Float = long ? 0.012 : 0.0045
+    let coiled = curl > 0.80
+    // Flow away from the off-centre part. Bring adjacent arcs together
+    // near the sides and stagger their tips instead of cutting a straight bang.
+    for j in 0..<17 {
+      let phase = Float(j)*2.399963
+      let edge = -1.18 + Float(j)*0.148
+      let direction: Float = edge < part ? -1 : 1
+      let span = min(1,abs(edge-part))
+      let fullness = sin(span*2.8)
+      let drop = depth*(0.27+0.62*fullness+0.25*cos(phase))
+      let bone = edge < 0 ? "groomLockL" : "groomLockR"
+      fringe.sheet(columns:8,rows:21) { c,r in
+        let u = Float(c)/8, t = Float(r)/21, side = 2*u-1
+        let tip = max(0,(t-0.47)/0.53)
+        let arc = sin(.pi*t)
+        let wave = curl*0.066*sin(phase+10*t)*arc
+        let turn = direction*span*(0.49*(t-1)+0.22*tip*tip)*(coiled ? 0.45 : 1)+wave
+        let width = (0.135+0.022*sin(phase))*(1-0.985*tip*tip)
+        let angle = edge+turn+width*side
+        let v = 0.46+0.54*sin(t*1.55)+(0.016*sin(phase)+0.015*curl*cos(10*t+phase))*tip
+        let p = sample(angle,v), n = outward(p)
+        let across = Point(cos(angle),0,sin(angle))
+        let roll = (1-side*side)*arc
+        let height = (long ? Float(0.008) : 0.005)*roll + 0.002*t - 0.001
+        let bounce = coiled ? 0.004*arc*cos(phase+12*t) : 0
+        let point = p+n*(height+bounce)-Point(0,drop*tip*tip,0)
+        let normal = simd_normalize(n+across*(0.10*side)-Point(0,0.08*tip,0))
+        return Vertex(point,normal,u,1-t,bone,0.12*t*t)
+      }
+    }
+    return fringe
+  }
+
+  /// Soft lower layers with a common wave carried across neighbouring locks.
+  func nape() -> Surface {
+    var layers = Surface()
+    let length: Float
+    switch athlete {
+    case .sylvie: length = 0.103
+    case .lina: length = 0.066
+    case .emil: length = 0.074
+    case .tomas,.finn: length = 0.041
+    case .ilan,.midnightBlue: length = 0.033
+    default: length = 0.020
+    }
+    let edge: Float = athlete.isWoman ? 1.58 : length > 0.05 ? 1.54 : 1.85
+    let count = 24, columns = 6, rows = 16
+    let spacing = (Self.tau-2*edge)/Float(count-1)
+    for j in 0..<count {
+      let a = edge+(Float(j)+0.14*sin(3.8*Float(j)))*spacing
+      let phase = 3*a+0.28*sin(Float(j)*2.4)
+      let reach = length*(0.84+0.12*sin(phase)+0.11*cos(Float(j)*2.4))
+      let bone = cos(a) < -0.45 ? "groomNape" : sin(a) < 0 ? "groomLockL" : "groomLockR"
+      layers.sheet(columns:columns,rows:rows) { c,r in
+        let u = Float(c)/Float(columns), t = Float(r)/Float(rows), side = 2*u-1
+        let angle = a+side*spacing*1.08*(1-0.94*pow(t,7))
+        let p = sample(angle,0.76+0.19*t)
+        let out = Point(sin(angle),0,-cos(angle))
+        let across = Point(cos(angle),0,sin(angle))
+        let wave = (0.002+curl*0.004)*t*sin((4+curl*6)*t+phase)
+        let shape = min(1,reach/0.09)
+        let fullness = (0.003+0.006*shape+0.003*(1-side*side))*sin(.pi*t)+0.003*t
+        let point = p + out*(fullness+0.46*wave-0.0025) + across*wave
+        let end = out+across*(0.16*side)+Point(0,0.08-0.29*t,0)
+        let normal = simd_normalize(outward(p)*(1-t)+end*t)
+        // Turn the ends back toward the nape below the occiput.
+        let inward = min(0.024,0.24*reach)*t*t
+        let bend = Point(0,-reach*t,-inward)
+        return Vertex(point+bend,normal,u,1-t,bone,t*t*(3-2*t))
+      }
+    }
+    // Bridge neighbouring lock centres behind the moving panels. Match
+    // their weights all the way down, letting just the last few rows part.
+    let guides = layers.vertices
+    layers.sheet(columns:count-1,rows:rows-2) { c,r in
+      let guide = guides[(c*(rows+1)+r)*(columns+1)+columns/2]
+      let p = guide.point-guide.normal*0.0026
+      return Vertex(p,guide.normal,Float(c)/Float(count-1),1-Float(r)/Float(rows),guide.bone,guide.weight)
+    }
+    return layers
+  }
+
+  /// Reuse each baked centreline, including the athlete's asymmetry and
+  /// elastic placement. The solid tail and free locks share a moving frame
+  /// and the same two bones so they cannot peel apart in a replay.
+  func pony(points: [Point], uv: [UV]) -> Surface? {
+    guard let rings = Self.grid(points,uv,columns:28,rows:19) else { return nil }
+    var path = (0..<20).map { r in
+      rings[(r*28)..<(r*28+28)].reduce(.zero,+)/28
+    }
+    for _ in 0..<3 {
+      let source = path
+      for i in 2..<19 {
+        path[i] = source[i]*0.50 + (source[i-1]+source[i+1])*0.25
+      }
+    }
+    var axes = [Point](), depths = [Point]()
+    var side = Point(1,0,0)
+    for i in path.indices {
+      let tangent = simd_normalize(path[min(19,i+1)]-path[max(0,i-1)])
+      side = simd_normalize(side-tangent*simd_dot(side,tangent))
+      guard simd_length_squared(side).isFinite else { return nil }
+      axes.append(side)
+      depths.append(simd_cross(tangent,side))
+    }
+    var tail = Surface()
+    // One continuous underlayer, with overlapping fans that separate only
+    // as they lose density near the tips. Keep the first rings under the tie.
+    for j in -1..<15 {
+      let core = j < 0, columns = core ? 36 : 6
+      let phase = Float(j)*2.399963
+      let reach: Float = core ? 0.963 : 0.985+0.056*sin(phase)
+      tail.sheet(columns:columns,rows:30) { c,r in
+        let u = Float(c)/Float(columns), v = Float(r)/30
+        let t = v*reach, level = t*19, i = min(18,Int(level))
+        let f = level-Float(i)
+        let center = path[i]+(path[i+1]-path[i])*f
+        let join = 1-min(1,t*14)
+        let bridge = Point(0,-0.001,-0.010)*join
+        let x = axes[i]+(axes[i+1]-axes[i])*f
+        let z = depths[i]+(depths[i+1]-depths[i])*f
+        let open = min(1,max(0,(t-0.06)*5))
+        let roll = sin(.pi*u)
+        let spread = (u-0.5)*0.62*(1-0.98*pow(v,9))
+        let wave = 0.26*sin(t*5+hand)+curl*0.11*sin(t*12+phase)*open
+        let angle = (core ? Self.tau*u : Self.tau*Float(j)/15+spread)+wave+0.09*sin(phase)*v
+        let arch = sin(.pi*min(1,t))
+        let volume = (0.011+arch*(0.015+0.008*curl))*(1-0.87*v*v*v*v)
+        let relief = core ? 0 : open*(0.006*roll+0.004*curl*sin(phase+9*t))
+        let radius = volume + relief*(1-v*v*v) - (core ? 0 : 0.001)
+        let radial = x*cos(angle)+z*(0.80*sin(angle))
+        let fan = core ? 0 : (0.004+0.003*curl)*v*v*v
+        let offset = radial*(radius+fan)+bridge
+        let tilt: Float = core ? 0 : 0.18*(2*u-1)
+        let n = simd_normalize(x*(0.80*cos(angle+tilt))+z*sin(angle+tilt))
+        // The shortest lock ends at 92.9% of the guide. Complete the
+        // handoff before then so every free end follows the tip joint.
+        let k = min(1,max(0,(t-0.28)/0.64))
+        return Vertex(center+offset,n,u,1-v,"tailTip",k*k*(3-2*k))
+      }
+    }
+    return tail
+  }
+
+  /// Both the visor and the sweatband wrap the same 48-section strip.
+  /// Compress just the hair under the fabric, leaving room for guide motion.
+  struct Band {
+    private let radii: [Float]
+    private let heights: [Float]
+    private static func sector(_ p: Point) -> Float {
+      let a = atan2(p.x,-p.z-0.045)/TourHair.tau
+      return (a-floor(a))*48
+    }
+
+    init?(_ points: [Point]) {
+      var radii = [Float](repeating:0,count:48)
+      var heights = radii, counts = radii
+      // The band is elliptical. Its evenly spaced UV columns aren't
+      // evenly spaced in azimuth. Distribute each sample to both neighbours.
+      for p in points {
+        let f = Self.sector(p)
+        let radius = simd_length(UV(p.x,p.z+0.045))
+        for c in Int(f)...Int(f)+1 {
+          let i = c%48, w = 1-abs(Float(c)-f)
+          radii[i] += radius*w
+          heights[i] += p.y*w
+          counts[i] += w
+        }
+      }
+      guard counts.allSatisfy({ $0 > 0.01 }) else { return nil }
+      self.radii = zip(radii,counts).map { $0/$1 }
+      self.heights = zip(heights,counts).map { $0/$1 }
+    }
+
+    func tuck(_ p: Point) -> Point {
+      guard p.y > 1.64, p.y < 1.78 else { return p }
+      let f = Self.sector(p), i = Int(f)%48, j = (i+1)%48
+      let t = f-floor(f)
+      let y = heights[i]+(heights[j]-heights[i])*t
+      let blend = min(1,max(0,(0.040-abs(p.y-y))/0.021))
+      guard blend > 0 else { return p }
+      let rim = radii[i]+(radii[j]-radii[i])*t-0.004
+      let radial = Point(p.x,0,p.z+0.045)
+      let radius = simd_length(radial)
+      guard radius > rim else { return p }
+      return p-radial*((1-rim/radius)*blend)
+    }
+  }
+}
