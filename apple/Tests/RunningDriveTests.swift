@@ -38,7 +38,7 @@ final class RunningDriveTests: XCTestCase {
       }
       let frame = try XCTUnwrap(performance.frame)
       poses.append(side == 0 ? frame.near : frame.far)
-      if let impact, i == impact+54 { break }
+      if let impact, i == impact+66 { break }
     }
     let hit = try XCTUnwrap(impact)
     let strike = try XCTUnwrap(performance.replay.strikes.last)
@@ -95,6 +95,38 @@ extension RunningDriveTests {
             }
           }
         }
+      }
+    }
+  }
+}
+
+extension RunningDriveTests {
+  func testRecoveryKeepsSupportThroughTheFirstStep() throws {
+    for model in AthleteModel.allCases where !model.isWoman {
+      for backhand in [false,true] {
+        let shot = try chase(model,backhand:backhand)
+        let label = "\(model) backhand \(backhand)"
+        let left = backhand != model.leftHanded
+        let outside: BodyJoint = left ? .leftShoe : .rightShoe
+        let inside: BodyJoint = left ? .rightShoe : .leftShoe
+        let inward: Float = left ? 1 : -1
+        var lift: Float = 0
+        for tick in 18...38 {
+          let p = shot[tick]
+          lift = max(lift,p[inside].y-0.06-0.14*sin(p.heelPitch))
+          let shift = p[outside]-shot[0][outside]
+          XCTAssertLessThan(hypot(shift.x,shift.z),0.02,label)
+          XCTAssertLessThan(p[outside].y-0.06-0.14*sin(p.heelPitch),0.012,label)
+        }
+        // On a diagonal retreat, crossing while the hips trail the feet
+        // can pull the pelvis into a deep squat after a clean contact.
+        for tick in 18...66 {
+          let p = shot[tick]
+          let belt = (p[.leftHip]+p[.rightHip])*0.5
+          XCTAssertGreaterThan(belt.y,0.79,label)
+        }
+        XCTAssertGreaterThan(lift,0.04,label)
+        XCTAssertGreaterThan((shot[40][inside].x-shot[18][inside].x)*inward,0.16,label)
       }
     }
   }

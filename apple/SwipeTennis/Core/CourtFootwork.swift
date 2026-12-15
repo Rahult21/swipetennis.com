@@ -257,6 +257,7 @@ struct CourtFootwork {
     var gather: Float = 0
   }
   private var landing: Landing?
+  private var recoveringRun = false
   var brakingDrive: Bool { landing != nil }
 
   private mutating func closeStride(wing: Float, time: Float, centre: CourtPoint3D,
@@ -275,9 +276,19 @@ struct CourtFootwork {
       approachSide = 0; lateralDirection = wing
     }
     guard var step = landing else { return false }
-    if step.wing != wing || time > 0.085 || time < step.start-0.08 ||
-       (time >= 0 && simd_dot(centre-step.mark,outward) > 0.12) {
+    let overrun = time >= 0 && simd_dot(centre-step.mark,outward) > 0.12
+    if step.wing != wing || time < step.start-0.08 || overrun {
       landing = nil; plantedSide = 0; leftSwings = wing > 0
+      return false
+    }
+    if time > 0.14 {
+      // Hand both settled shoes to strokeStep. Preserve the outside mark
+      // until the inside foot has opened toward the recovery target.
+      landing = nil
+      plantedSide = step.phase == 1 && step.gather == 1 ? wing : 0
+      recoveringRun = plantedSide != 0
+      collecting = 1; firstStep = 0; push = 0; crossing = nil
+      leftSwings = wing > 0
       return false
     }
     // Track the projected belt only until touchdown. Keep the mark fixed
@@ -322,6 +333,7 @@ struct CourtFootwork {
             simd_length(toTarget) < 0.63 else { return false }
       let shoe = approachSide > 0 ? right : left
       guard shoe.y < 0.022, (shoe.x-centre.x)*facing*approachSide > 0.20 else { return false }
+      recoveringRun = false
       plantedSide = approachSide
       if plantedSide > 0 { right.y = 0 } else { left.y = 0 }
       insideStart = plantedSide > 0 ? left : right
@@ -370,10 +382,18 @@ struct CourtFootwork {
         insideStart = inside
         let distance = simd_length(toTarget)
         insideGoal = centre + CourtPoint3D(0.22*inward,0,0) + toTarget/distance*min(0.44,distance)
-        // From a wide base the inside shoe is already near this target.
-        // Open a full first step from the actual sole before releasing the plant.
-        let step = (insideGoal.x-insideStart.x)*inward
-        insideGoal.x += inward*max(0,min(0.25,distance)-step)
+        if recoveringRun {
+          // The recovery target can reverse before the runner has stopped.
+          // Open from the gathered stance without reaching past the hips.
+          let opening = max(0.17,min(0.22,0.58-(insideStart.x-centre.x)*inward))
+          insideGoal = insideStart + CourtPoint3D(inward*min(opening,distance),0,
+            max(-0.16,min(0.16,insideGoal.z-insideStart.z)))
+          insideGoal.y = 0
+        } else {
+          // On a wide base the inside shoe may already be near the target.
+          let step = (insideGoal.x-insideStart.x)*inward
+          insideGoal.x += inward*max(0,min(0.25,distance)-step)
+        }
       }
       firstStep = min(1,firstStep+dt/0.185)
       let u = firstStep*firstStep*(3-2*firstStep)
@@ -394,7 +414,11 @@ struct CourtFootwork {
     footPitch[1-outsideIndex] *= max(0,1-dt*26)
     if outsideRight { left = inside } else { right = inside }
     if firstStep == 1 {
-      if toTarget.x*inward > 1.05 && returning {
+      // If the belt is still over the outside leg, gather with a shuffle
+      // instead of crossing both feet in front of a trailing pelvis.
+      let balanced = !recoveringRun || ((inside.x-centre.x)*inward < 0.39
+        && toTarget.z*facing < 0.22*abs(toTarget.x))
+      if toTarget.x*inward > 1.05 && returning && balanced {
         // The long recovery uses a crossover once the inside step has landed.
         // Pass on the courtward side of the support shoe and let it stay put.
         crossStart = outside
