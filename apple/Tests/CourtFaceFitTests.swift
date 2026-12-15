@@ -355,3 +355,44 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertEqual(scan.count,3)
   }
 }
+
+final class CourtLimbSkinTests: XCTestCase {
+  func testEveryTourManHasArmAndLegHairOnly() {
+    for player in AthleteModel.allCases {
+      XCTAssertTrue((0...1).contains(player.limbHair))
+      XCTAssertEqual(player.limbHair > 0,!player.isWoman,player.displayName)
+    }
+  }
+
+  func testDirectionalCoordinatesForBothBindPoses() {
+    for side: Float in [-1,1] {
+      let shoulder = CourtPoint3D(0.206*side,1.44,-0.020)
+      let elbow = CourtPoint3D(0.379*side,1.249,-0.016)
+      let wrist = CourtPoint3D(0.520*side,1.12,-0.217)
+      let knee = CourtPoint3D(0.156*side,0.549,-0.028)
+      let map = CourtLimbMap(shoulder:shoulder,elbow:elbow,wrist:wrist,knee:knee)
+      XCTAssertEqual(map.coordinates(elbow).x,1,accuracy:0.00001)
+      XCTAssertEqual(map.coordinates(wrist).x,1.27,accuracy:0.00001)
+      XCTAssertEqual(map.coordinates(knee).x,-1,accuracy:0.00001)
+      XCTAssertEqual(map.coordinates(knee-[0,0.16,0]).x,-1.16,accuracy:0.00001)
+      XCTAssertEqual(map.coordinates([0.045,1.61,-0.146]),.zero)
+      XCTAssertEqual(map.coordinates([0.082,1.43,-0.056]),.zero)
+      checkForearm(map,from:elbow,to:wrist)
+    }
+    let elbow = CourtPoint3D(-0.255,1.25,0)
+    let wrist = CourtPoint3D(-0.317,1.03,0.036)
+    let raul = CourtLimbMap(shoulder:[-0.191,1.46,0],elbow:elbow,wrist:wrist,knee:[-0.139,0.52,0.013])
+    checkForearm(raul,from:elbow,to:wrist)
+  }
+
+  private func checkForearm(_ map: CourtLimbMap, from elbow: CourtPoint3D, to wrist: CourtPoint3D) {
+    var last = map.coordinates(elbow)
+    for i in 1...30 {
+      let uv = map.coordinates(elbow+(wrist-elbow)*(Float(i)/30))
+      XCTAssertGreaterThan(uv.x,last.x)
+      XCTAssertLessThan(uv.x-last.x,0.015)
+      XCTAssertTrue(uv.y.isFinite)
+      last = uv
+    }
+  }
+}

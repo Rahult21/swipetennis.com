@@ -19,6 +19,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { library in
       (standard: CustomMaterial.SurfaceShader(named:"raulPortrait",in:library),
+       limbs: CustomMaterial.SurfaceShader(named:"raulLimbs",in:library),
        night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library),
        lobby: CustomMaterial.SurfaceShader(named:"raulLobbyPortrait",in:library))
     }
@@ -81,6 +82,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               base.baseColor.tint = kit.skinTone.pigment
             }
             component.materials[slot] = base
+            if part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
+               base.baseColor.texture != nil,
+               var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
+              limb.custom.value = [part == "Arms" ? 1 : -1,kit.model.limbHair,0,0]
+              if #available(iOS 27, *) { limb.custom.value.w = 1 }
+              component.materials[slot] = limb
+              continue
+            }
             let head = part == "Head"
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
                var face = (head && (nightCourt || portrait) ? try? CustomMaterial(from:base,surfaceShader:portrait ? shaders.lobby : shaders.night) : nil)

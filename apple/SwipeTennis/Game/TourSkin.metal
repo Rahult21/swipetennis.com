@@ -7,6 +7,83 @@ static half portraitZone(float2 point, float2 center, float2 radii) {
     return half(1.0f - smoothstep(0.0f, 1.0f, length((point - center) / radii)));
 }
 
+// The earlier RealityKit mesh API exposes only the pigment UV. Stay inside
+// the shared limb islands and fade before the adjacent hand and face tiles.
+static float2 tourAtlasLimb(float2 st) {
+    const float u = min(st.x,0.765f-st.x);
+    if (st.y > .787f && st.y < .892f && u > .042f && u < .176f)
+        return float2(1.f+(.110f-u)*3.95f, (st.y-.82f)*1.96f);
+    if (st.y > .204f && st.y < .450f && u > .129f && u < .37f)
+        return float2(-1.f+(st.y-.285f)*3.55f, (u-.21f)*1.7f);
+    return float2(0);
+}
+
+// A sparse layer of curved, tapered strands. Jitter the roots and direction
+// in material space. Integrate the width over a pixel as the camera recedes.
+static float fineStrands(float2 mm, float pixel) {
+    float2 cell = mm / float2(5.4f,13.f);
+    // Stagger adjacent columns before picking the strand in each cell.
+    cell.y += fract(floor(cell.x)*.618034f)*4.31f;
+    float3 r = fract(floor(cell).xyx*float3(.1031f,.1030f,.0973f));
+    r += dot(r,r.yzx+33.33f);
+    r = fract((r.xxy+r.yzz)*r.zyx);
+    const float2 local = fract(cell);
+    const float t = (local.y-.04f-.24f*r.x)/(.53f+.18f*r.y);
+    const float curve = (r.z-.5f)*.59f*(t-.5f)+(.58f*r.x-.13f)*t*(1.f-t);
+    const float distance = abs(local.x-.22f-.52f*r.y-curve)*5.4f;
+    const float width = (.14f+.11f*r.x)*(1.f-.7f*saturate(t));
+    const float coverage = saturate((width-distance)/pixel+.5f)*min(1.f,2.f*width/pixel);
+    return coverage*smoothstep(0.f,.10f,t)*(1.f-smoothstep(.62f,1.f,t))*(.25f+.75f*r.z);
+}
+
+struct LimbFinish {
+    half3 color;
+    half gloss;
+    half joint;
+};
+
+static LimbFinish finishLimb(float2 local, half3 skin, float hair) {
+    const float d = abs(local.x)-1.f;
+    const bool arm = local.x > 0;
+    const float mask = arm ? smoothstep(-.26f,-.135f,d)*(1.f-smoothstep(.207f,.268f,d))
+                           : smoothstep(-.39f,-.235f,d)*(1.f-smoothstep(.315f,.425f,d));
+    const float2 dx = dfdx(local)*1000.f, dy = dfdy(local)*1000.f;
+    const float2 footprint = abs(dx)+abs(dy);
+    const float pixel = max(.16f,max(footprint.x,footprint.y));
+    if (mask <= 0.f) return { skin,0.h,0.h };
+    // Preserve the base hue. Broaden reflected light on the forearm and
+    // shin, with less sheen and a little warmth over flexing joints.
+    const half deep = 1.h-smoothstep(.042h,.235h,skin.g);
+    const half joint = half(1.f-smoothstep(.006f,arm ? .074f : .089f,abs(d)));
+    const half distal = half(smoothstep(.022f,.132f,d));
+    const half gleam = half(mask)*(.46h+.54h*distal)*(1.h-.79h*joint);
+    half3 grade = arm ? half3(.048h,.016h,-.009h) : half3(.005h,.046h,.069h);
+    grade += distal*half3(.025h,.047h,.045h);
+    grade += joint*half3(.022h,-.101h,-.122h);
+    grade += deep*(.052h+.08h*distal)*half3(.88h,1.h,1.08h);
+    // Soft longitudinal variation along the shin. The change is tint
+    // relative and ends at the kneecap and above the ankle.
+    const float center = abs(local.y)-.21f-.095f*d;
+    const half shin = arm ? 0.h : distal*half(1.f-smoothstep(.003f,.058f,abs(center)));
+    grade += shin*(.076h+.096h*deep)*half3(.92h,1.h,1.04h);
+    grade += joint*deep*half3(.029h,-.036h,-.048h);
+    half3 tone = skin*(1.h+half(mask)*grade);
+    if (hair > 0.f && pixel < 2.45f) {
+        const float reach = arm ? smoothstep(-.155f,.06f,d)*(1.f-smoothstep(.19f,.246f,d))
+                                : .47f+.53f*smoothstep(.015f,.105f,d);
+        float2 mm = float2(local.y,d)*1000.f;
+        // Suppress stretched marks where the limb turns edge-on.
+        const float area = abs(dx.x*dy.y-dx.y*dy.x);
+        const float facing = smoothstep(.08f,.34f,area/(pixel*pixel));
+        mm.x += .105f*mm.y+3.5f*sin(mm.y*.052f+mm.x*.039f);
+        mm.y += 3.1f*sin(mm.x*.097f+mm.y*.017f);
+        const float strands = fineStrands(mm,pixel)+.73f*fineStrands(mm*float2(-.94f,1.13f)+float2(23,41),pixel);
+        const half density = half(facing*mask*reach*hair*(1.f-smoothstep(.85f,2.45f,pixel))*min(1.f,strands));
+        tone *= 1.h-density*half3(.68h,.74h,.76h);
+    }
+    return { tone,gleam*(1.h+.33h*deep),joint*half(mask) };
+}
+
 [[visible]]
 void tourSkin(realitykit::surface_parameters parameters) {
     constexpr sampler textureSampler(coord::normalized, address::clamp_to_edge,
@@ -36,16 +113,56 @@ void tourSkin(realitykit::surface_parameters parameters) {
     }
     const half3 skin = pigment * half3(parameters.material_constants().base_color_tint());
     // Multiply the underlying pigment so the flush follows the selected complexion.
-    surface.set_base_color(skin * (1.0h + flush * half3(0.17h, -0.15h, -0.12h)));
+    const float2 region = motion.w > 0.f ? parameters.geometry().uv1()
+                        : motion.w < 0.f ? tourAtlasLimb(st) : float2(0);
+    const LimbFinish limb = finishLimb(region,skin,max(0.f,abs(motion.w)-1.f));
+    const half deep = 1.h-smoothstep(.042h,.235h,skin.g);
+    const half cheek = zones.r*(.58h+.42h*deep);
+    surface.set_base_color(limb.color * (1.h + flush * half3(.17h,-.15h,-.12h)
+                                         + cheek * half3(.066h,.012h,-.011h)));
+    // A small amount of warm bounce makes the shadow-side cheek
+    // readable on low-reflectance complexions without tinting the eyes.
+    surface.set_emissive_color(skin*deep*cheek*half3(.074h,.060h,.049h));
     const half visorShade = half(motion.y) * zones.g;
     surface.set_ambient_occlusion(1.0h - 0.26h * visorShade);
     // The cheek and forehead masks follow each athlete’s own skin atlas.
     const half face = max(zones.r, zones.g);
-    surface.set_specular(0.20h * (1.0h - 0.28h * zones.b) - 0.075h * face);
-    surface.set_roughness(0.68h + 0.12h * face);
+    const half sheen = zones.g*(.52h+.48h*deep);
+    surface.set_specular(.20h*(1.h-.28h*zones.b)-.075h*face+.085h*sheen+.068h*limb.gloss);
+    surface.set_roughness(.68h+.12h*face-.15h*sheen-.124h*limb.gloss+.036h*limb.joint);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
     surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.39f)));
     surface.set_metallic(0.0h);
+}
+
+// Raúl uses a separate photographic atlas. Limb materials never receive
+// the expression uniforms used by the head, even during a blink or smile.
+[[visible]]
+void raulLimbs(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv = float2(st.x,1.f-st.y);
+    const float4 control = parameters.uniforms().custom_parameter();
+    const bool arm = control.x > 0.f;
+    const auto map = parameters.textures().base_color();
+    half3 source = map.sample(atlas,uv).rgb;
+    const float row = uv.y*3584.f;
+    if (!arm) {
+        const half3 local = map.sample(atlas,uv,level(3.f)).rgb;
+        const half detail = clamp((source.g-local.g)*.42h,-.026h,.026h);
+        const half shade = half(.86f+.14f*smoothstep(2999.f,3035.f,row));
+        source = (half3(.54h,.247h,.126h)+detail)*shade;
+    }
+    const float2 fallback = arm ? float2(1.f+(.281f-st.y)*5.3f,st.x*5.f)
+                                : float2(-1.f-(row-3076.f)*.00183f,st.x*6.f);
+    const float2 region = control.w > .5f ? parameters.geometry().uv1() : fallback;
+    const half3 skin = source*half3(parameters.material_constants().base_color_tint());
+    const LimbFinish limb = finishLimb(region,skin,control.y);
+    auto surface = parameters.surface();
+    surface.set_base_color(limb.color);
+    surface.set_roughness(.70h-.13h*limb.gloss+.03h*limb.joint);
+    surface.set_specular(.17h+.064h*limb.gloss);
+    surface.set_metallic(0.h);
 }
 
 // Raul's face is painted into the upper panel of his 1536 x 3584 atlas.
@@ -78,21 +195,6 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         sock.set_base_color(half3(0.016h,0.019h,0.039h));
         sock.set_roughness(0.86h);
         sock.set_specular(0.10h);
-        return;
-    }
-    // Use a common albedo and keep only the fine texture. Let the moving
-    // normals and the court lights shape both sides of the body.
-    if (pixel.y > 2980.0f && pixel.y < 3300.0f) {
-        auto skin = parameters.surface();
-        const half3 source = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
-        const half3 local = parameters.textures().base_color().sample(linearAtlas, pixel / size, level(3.0f)).rgb;
-        const half detail = clamp((source.g-local.g)*0.42h,-0.026h,0.026h);
-        const half knee = half(1.0f-smoothstep(0.0f,24.0f,abs(pixel.y-3076.0f)));
-        const half shade = half(0.86f + 0.14f*smoothstep(2999.0f,3035.0f,pixel.y));
-        skin.set_base_color((half3(0.54h,0.247h,0.126h)+detail-knee*half3(0.01h,0.016h,0.010h))*shade*complexion);
-        skin.set_roughness(0.73h);
-        skin.set_specular(0.16h);
-        skin.set_metallic(0.0h);
         return;
     }
     const float4 expression = parameters.uniforms().custom_parameter();
@@ -475,9 +577,9 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const half leg = half(saturate(-regions.x));
     const half joint = half(saturate(regions.y)) * max(arm,leg);
     const half3 flush = warmth*half3(0.042h,-0.038h,-0.022h)
-                      + joint*half3(0.043h,-0.038h,-0.034h);
+                      + joint*half3(0.043h,-0.080h,-0.074h);
     const half3 shade = arm*half3(0.016h,-0.006h,-0.017h)
-                      + leg*half3(-0.012h,0.004h,0.014h);
+                      + leg*half3(0.012h,0.044h,0.057h);
     const half grain = half(saraGrain(st*110)+0.48f*saraGrain(st*310));
     const half flushVariation = half(saraGrain(st*31))*faceMask;
     color *= 1.0h + faceMask*0.077h*grain + flushVariation*half3(0.08h,-0.027h,-0.048h);
@@ -514,7 +616,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         surface.set_emissive_color(skinTone*min(fill,0.085h)*(1.0h-half(seam)));
     }
     const half skinRoughness = 0.67h + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
-                             - 0.085h*arm - 0.045h*leg + 0.086h*joint;
+                             - 0.085h*arm - 0.092h*leg + 0.086h*joint;
     const half skinSpecular = 0.19h - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg;
     surface.set_roughness(mix(skinRoughness,0.79h,scalpCover));
     surface.set_specular(mix(skinSpecular,0.09h,scalpCover));

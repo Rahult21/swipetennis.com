@@ -490,6 +490,12 @@ import UIKit
               var skin = try? CustomMaterial(from:base,surfaceShader:shader) else { return base }
         skin.custom.texture = .init(zones)
         skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,kit.customFace != nil && !kit.model.isWoman ? 1 : 0,0]
+        if name != "HairRoots" {
+          // Negative values select the UV0 atlas on older systems.
+          let detail = 1+kit.model.limbHair
+          if #available(iOS 27, *) { skin.custom.value.w = detail }
+          else { skin.custom.value.w = -detail }
+        }
         skinSlots.append(i)
         return skin
       }

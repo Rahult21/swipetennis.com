@@ -72,6 +72,11 @@ extension AthleteModel {
       guard let shoulder = bind("upperArm"+suffix), let elbow = bind("forearm"+suffix) else { return nil }
       return (shoulder,elbow)
     }
+    let limbs = ["L","R"].compactMap { side -> CourtLimbMap? in
+      guard let shoulder = bind("upperArm"+side), let elbow = bind("forearm"+side),
+            let wrist = bind("hand"+side), let knee = bind("shin"+side) else { return nil }
+      return CourtLimbMap(shoulder:shoulder,elbow:elbow,wrist:wrist,knee:knee)
+    }
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
@@ -115,6 +120,17 @@ extension AthleteModel {
         }
         guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal) else { return original }
         var part = original
+        // Project both sleeve variants before tailoring so the pattern stays
+        // attached to the limb even as the silhouette or pose changes.
+        if #available(iOS 27, *), athlete != .sara, limbs.count == 2,
+           let source = material.split(separator:"_").first,
+           ["Skin","TankSkin","CrewSkin","Arms","Legs"].contains(source) {
+          let rightSide: Float = athlete == .raul ? -1 : 1
+          part.textureCoordinates1 = .init(original.positions.map { p in
+            limbs[p.x*rightSide > 0 ? 1 : 0].coordinates(p)
+          })
+          changed = true
+        }
         if material == "CrewSkin", !bareArms.isEmpty, let uv = original.textureCoordinates,
            uv.count == original.positions.count {
           part.positions = .init(zip(uv,original.positions).map { key,p in

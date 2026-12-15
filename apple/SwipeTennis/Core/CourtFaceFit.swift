@@ -1,3 +1,5 @@
+import simd
+
 /// Local bind-space adjustments for the shared men's skin in build 268.
 /// All landmarks and displacements below are millimetres. The face points toward -Z.
 struct CourtFaceFit {
@@ -146,5 +148,50 @@ struct WomensCheekFit {
     let smile = smooth(p.y,1583,1614)
     let forward = (3.6+gain*0.76)*smooth(x,76,52)*(0.45+0.55*smile)
     return point+CourtPoint3D(p.x < 0 ? -lateral : lateral,0,-forward)*(0.001*volume*soft)
+  }
+}
+
+/// Coordinates in the unposed mesh, in metres. The first component is
+/// positive for arms, negative for legs. Its magnitude is 1 at the joint
+/// and increases towards the wrist or ankle. Zero excludes the face.
+struct CourtLimbMap {
+  private let elbow, upper, lower, across: CourtPoint3D
+  private let knee: CourtPoint3D
+  private let wristScale: Float
+
+  init(shoulder: CourtPoint3D, elbow: CourtPoint3D, wrist: CourtPoint3D, knee: CourtPoint3D) {
+    self.elbow = elbow
+    self.knee = knee
+    upper = simd_normalize(elbow-shoulder)
+    lower = simd_normalize(wrist-elbow)
+    wristScale = 0.27/max(0.18,simd_length(wrist-elbow))
+    let axis = simd_cross(upper,lower)
+    across = simd_normalize(simd_length_squared(axis) > 0.08 ? axis : simd_cross(lower,[0,0,1]))
+  }
+
+  func coordinates(_ point: CourtPoint3D) -> SIMD2<Float> {
+    let offset: Float = point.x < 0 ? -0.21 : 0.21
+    if point.y < 0.92 && abs(point.x) < 0.29 {
+      let d = point-knee
+      return [-1+d.y,offset+d.x+0.35*d.z]
+    }
+    guard point.y < 1.52, abs(point.x) > 0.145 else { return .zero }
+    let d = point-elbow
+    let a = simd_dot(d,upper), b = simd_dot(d,lower)*wristScale
+    let t = min(1,max(0,0.5+4*(a+b)))
+    return [1+a+(b-a)*t,offset+simd_dot(d,across)]
+  }
+}
+
+extension AthleteModel {
+  // Strand contrast is a grooming choice, independent of the selected skin tint.
+  var limbHair: Float {
+    switch self {
+    case .emil, .finn: 0.49
+    case .anton, .remy, .ilan: 0.68
+    case .luca, .tomas, .raul, .ellis: 0.95
+    case .midnightBlue, .nico, .man: 0.82
+    default: 0
+    }
   }
 }
