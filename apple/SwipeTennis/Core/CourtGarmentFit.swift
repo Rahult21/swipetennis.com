@@ -362,3 +362,34 @@ enum CourtGarmentFit {
     return [p.x*(1+0.046*band),p.y,(p.z+0.024)*(1+0.034*band)-0.024]
   }
 }
+
+/// Rounded patella and paired calf bellies around each rig's own shin axis.
+/// The tendon tapers back into the original sock line. All units are metres.
+struct CourtLowerLeg {
+  let knee, ankle: CourtPoint3D
+  let forward: Float
+
+  func fitted(_ p: CourtPoint3D) -> CourtPoint3D {
+    let length = knee.y-ankle.y
+    guard length > 0.2 else { return p }
+    let t = (knee.y-p.y)/length
+    guard t > -0.20, t < 0.73 else { return p }
+    let axis = knee+(ankle-knee)*max(0,t)
+    let dx = p.x-axis.x, z = forward*(p.z-axis.z)
+    guard abs(dx) < 0.12, abs(z) < 0.15 else { return p }
+    func bell(_ x: Float, _ width: Float) -> Float {
+      let k = max(0,1-x*x/(width*width))
+      return k*k
+    }
+    let cap = bell(t+0.002,0.158)*bell(dx,0.054)*bell(z-0.065,0.063)
+    let outer = dx*(p.x < 0 ? -1 : 1)
+    let calf = bell(t-0.32+0.03*min(1,max(-1,outer/0.044)),0.247)
+    let tendon = bell(t-0.60,0.13)
+    let side = bell(z+0.018,0.108)*bell(dx,0.117)
+    let back = bell(z+0.062,0.086)*bell(dx,0.095)
+    let shin = bell(t-0.33,0.31)*bell(dx,0.035)*bell(z-0.052,0.049)
+    let lateral = dx*side*(0.107*calf-0.095*tendon-0.044*bell(t-0.095,0.09))
+    let depth = 0.0058*cap-0.006*back*calf+0.002*shin+0.002*back*tendon
+    return p+[lateral,0,forward*depth]
+  }
+}

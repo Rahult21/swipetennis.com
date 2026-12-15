@@ -90,6 +90,8 @@ import UIKit
   private let illustrated: Bool
   private let wearsSkort: Bool
   private let skinSlots: [Int]
+  private let fabricSlots: [Int]
+  private var shownLoad: CourtFabricLoad?
   private let saraLowerRim: (slot: Int, material: PhysicallyBasedMaterial)?
   private let smileTeeth: (slot: Int, material: PhysicallyBasedMaterial)?
   private var teethVisible = true
@@ -342,7 +344,7 @@ import UIKit
     }
     let feet = [joints[keys[.footL]!],joints[keys[.footR]!]]
     var heels = [joints[keys[.heelL]!]-feet[0],joints[keys[.heelR]!]-feet[1]]
-    var skinSlots: [Int] = []
+    var skinSlots: [Int] = [], fabricSlots: [Int] = []
     var lowerRim: (Int, PhysicallyBasedMaterial)?
     var teeth: (Int, PhysicallyBasedMaterial)?
     var eyeSlot: Int?
@@ -463,6 +465,7 @@ import UIKit
             pbr.roughness = .init(floatLiteral:0.73)
             pbr.specular = .init(floatLiteral:0.16)
           case "Fabric", "SaraFabric", "Piping", "SaraPiping":
+            if TourApparel.followsPose(name) { fabricSlots.append(i) }
             return Self.apparelMaterial(name,kit:kit,base:pbr) ?? pbr
           case "Skin", "SaraSkin":
             if kit.skinTone != AvatarWardrobe.tour(.sara).skinTone { pbr.baseColor.tint = kit.skinTone.pigment }
@@ -476,6 +479,7 @@ import UIKit
                   skin.custom.value.w = 2
                 }
               }
+              skinSlots.append(i)
               return skin
             }
             pbr.roughness = .init(floatLiteral:0.64)
@@ -491,7 +495,10 @@ import UIKit
           return base
         }
         if name == "Teeth" && kit.model.hasClosedSmile { teeth = (i,base) }
-        if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
+        if let apparel = Self.apparelMaterial(name,kit:kit,base:base) {
+          if TourApparel.followsPose(name) { fabricSlots.append(i) }
+          return apparel
+        }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
         if kit.customFace?.rig?.illustrated == true,
@@ -545,6 +552,7 @@ import UIKit
     skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
     self.smileTeeth = teeth
     self.skinSlots = skinSlots
+    self.fabricSlots = fabricSlots
     saraLowerRim = lowerRim
     saraEyeSlot = eyeSlot
     if fittedAnchors.isEmpty {
@@ -1732,8 +1740,8 @@ import UIKit
     // Eyes can acquire the ball while the heavier head is still turning.
     // Bound rotation within the fitted lids, including abrupt replay cuts.
     let target = p.eyeTarget ?? gaze
-    let eyeYaw = woman || plantedPortrait ? max(-0.42,min(0.42,target.x-headYaw)) : gaze.x*0.16
-    let eyePitch = woman || plantedPortrait ? max(-0.27,min(0.27,target.y-headPitch)) : gaze.y*0.12
+    let eyeYaw = max(-0.42,min(0.42,target.x-headYaw))
+    let eyePitch = max(-0.27,min(0.27,target.y-headPitch))
     let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
       if hairStyle == .sara {
@@ -2668,10 +2676,16 @@ import UIKit
     }
     // Quantize the slowly changing skin tint so the material array can stay
     // resident between frames, including during replay and steady idle shots.
+    guard renderMesh else { return }
     let flush = (p.exertion*32).rounded()/32
-    if flush != shownFlush, !skinSlots.isEmpty, var component = entity.model {
+    let load = CourtFabricLoad(p)
+    if flush != shownFlush || load != shownLoad, var component = entity.model {
       var materials = component.materials
-      for slot in skinSlots {
+      if load != shownLoad {
+        for slot in fabricSlots { TourApparel.apply(load,to:&materials[slot]) }
+        shownLoad = load
+      }
+      for slot in skinSlots where flush != shownFlush {
         guard var skin = materials[slot] as? CustomMaterial else { continue }
         skin.custom.value.x = flush
         materials[slot] = skin

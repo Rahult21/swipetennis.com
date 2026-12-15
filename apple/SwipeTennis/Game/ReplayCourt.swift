@@ -210,7 +210,7 @@ enum ReplayAngle: String, CaseIterable {
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,
                            kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting,
-                           portrait:previewKit != nil)
+                           portrait:previewKit != nil,projectShadow:studio)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])
@@ -227,35 +227,35 @@ enum ReplayAngle: String, CaseIterable {
     switch studio ? .harbor : selected {
     case .lawn:
       sun.light.color = UIColor(red:1,green:0.94,blue:0.81,alpha:1)
-      sun.light.intensity = 2500; lightPosition = [-9,14,19]
+      sun.light.intensity = 3090; lightPosition = [-5.5,18,19]
     case .mesa:
       sun.light.color = UIColor(red:1,green:0.86,blue:0.71,alpha:1)
-      sun.light.intensity = 2650; lightPosition = [18,16,4]
+      sun.light.intensity = 3380; lightPosition = [12.5,18,1]
     case .harbor:
       sun.light.color = UIColor(red:0.95,green:0.98,blue:1,alpha:1)
-      sun.light.intensity = 2450; lightPosition = [-6,16,16]
+      sun.light.intensity = 2980; lightPosition = [-5,19,8]
     case .night:
       sun.light.color = UIColor(red:0.84,green:0.90,blue:1,alpha:1)
-      sun.light.intensity = 1840; lightPosition = [-13,16,29]
+      sun.light.intensity = 1940; lightPosition = [-8,22,26]
       let rim = DirectionalLight()
-      rim.light.intensity = 980
+      rim.light.intensity = 1420
       rim.light.color = UIColor(red:1,green:0.91,blue:0.80,alpha:1)
-      rim.look(at:[4,0,12],from:[19,15,-7],relativeTo:nil)
+      rim.look(at:[4,0,12],from:[16,11,-7],relativeTo:nil)
       court.addChild(rim)
     }
     if !studio {
       if #available(iOS 18, *) {
         // Fit the shadow map to the playable court. The portrait uses the
         // diffuse skylight and the fitted face normals at much closer range.
-        sun.shadow = .init(shadowProjection:.fixed(zNear:0.1,zFar:65,orthographicScale:39),
-                           depthBias:0.9)
+        sun.shadow = .init(shadowProjection:.fixed(zNear:0.1,zFar:65,orthographicScale:36),
+                           depthBias:0.64)
       } else { sun.shadow = .init(maximumDistance:38,depthBias:0.9) }
     }
     if studio {
-      sun.light.intensity = 2230
+      sun.light.intensity = 2510
       sun.light.color = UIColor(red:1,green:0.96,blue:0.91,alpha:1)
     }
-    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [-2.8,6.8,18.2] : lightPosition, relativeTo: nil)
+    sun.look(at: studio ? [4,1.5,24] : [4,0,12], from: studio ? [4,1.5,24]+ReplayAthlete.portraitKey : lightPosition, relativeTo: nil)
     court.addChild(sun)
     if studio {
       court.addChild(scenery)
@@ -276,8 +276,10 @@ enum ReplayAngle: String, CaseIterable {
       let fill = DirectionalLight()
       fill.light.color = selected == .mesa ? UIColor(red:0.81,green:0.90,blue:1,alpha:1)
         : UIColor(red:1,green:0.94,blue:0.86,alpha:1)
-      fill.light.intensity = selected == .night ? 320 : 560
-      fill.look(at:[4,1,12],from:[12,7,25],relativeTo:nil)
+      // Keep the near baseline readable when the key is behind the player.
+      let backlit = selected == .night || selected == .lawn
+      fill.light.intensity = selected == .night ? 420 : 560
+      fill.look(at:[4,1,12],from:backlit ? [-6,6,-4] : [12,7,25],relativeTo:nil)
       court.addChild(fill)
       if selected != .night {
         let rim = DirectionalLight()
@@ -300,7 +302,7 @@ enum ReplayAngle: String, CaseIterable {
         if let resource = Self.skies[sky] {
           environment.background = .skybox(resource)
           environment.lighting.resource = resource
-          environment.lighting.intensityExponent = selected == .night ? 0.2 : selected == .mesa ? 0.42 : 0.46
+          environment.lighting.intensityExponent = selected == .night ? 0.2 : selected == .mesa ? 0.22 : 0.30
         }
       }
       // Reuse immutable meshes and materials when a point cuts to the replay camera.
@@ -401,6 +403,7 @@ enum ReplayAngle: String, CaseIterable {
       mat.color = .init(tint: .white, texture: .init(texture))
     } else { mat.color = .init(tint: .black.withAlphaComponent(0.18)) }
     mat.blending = .transparent(opacity: .init(floatLiteral: 1))
+    if #available(iOS 18, *) { mat.writesDepth = false }
     let stamp = ModelEntity(mesh:.generatePlane(width:1,depth:1),materials:[mat])
     // This translucent contact shadow sits on the floor. Its rectangular
     // carrier must not cast another, hard-edged shadow beside the shoes.

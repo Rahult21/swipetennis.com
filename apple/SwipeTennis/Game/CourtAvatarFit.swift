@@ -77,6 +77,10 @@ extension AthleteModel {
             let wrist = bind("hand"+side), let knee = bind("shin"+side) else { return nil }
       return CourtLimbMap(shoulder:shoulder,elbow:elbow,wrist:wrist,knee:knee)
     }
+    let legs = ["L","R"].compactMap { side -> CourtLowerLeg? in
+      guard let knee = bind("shin"+side), let ankle = bind("foot"+side) else { return nil }
+      return CourtLowerLeg(knee:knee,ankle:ankle,forward:athlete == .raul ? 1 : -1)
+    }
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
@@ -174,7 +178,13 @@ extension AthleteModel {
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
         let exposedArm = material == "TankSkin" || material == "CrewSkin"
         let biceps = armPanel && shirt != .sleeveless && (material == "CrewSkin" || material == "Skin")
+        let lowerLeg = legs.count == 2 && (material == "Skin" || material == "SaraSkin" ||
+          material.split(separator:"_").first == "Legs")
         if reshape(&part, using:{ p in
+          if lowerLeg, p.y < 0.72 {
+            let right = athlete == .raul ? p.x < 0 : p.x > 0
+            return legs[right ? 1 : 0].fitted(fit(p))
+          }
           guard armPanel, abs(p.x) > 0.134, p.y > 1.06 else { return fit(p) }
           let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
           let fitted = fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
@@ -953,7 +963,7 @@ extension AthleteModel {
         return p+[0,0,0.004*front*fold]
       }
     case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
-    case "Legs": return { leg($0, forward:1, knee:0.52) }
+    case "Legs": return { $0 }
     case "Neck": return { raulFace(raulNeckline($0)) }
     case "Head", "Ears", "EarInset", "Helix": return raulFace
     case "MFFFFFF", "MC37D4E":
@@ -984,14 +994,7 @@ extension AthleteModel {
     let delta = CourtPoint3D(p.x*0.037*shoulder,0,-0.0035*collar*falloff(p.z,at:-0.060,radius:0.086))
     let hip = falloff(p.y,at:0.850,radius:0.138)*falloff(abs(p.x),at:0.194,radius:0.100)
     let skirtClearance = p.x*0.174*hip
-    return leg(p+delta-[skirtClearance,0,0],forward:-1,knee:0.531)
-  }
-
-  private static func leg(_ p: CourtPoint3D, forward: Float, knee: Float) -> CourtPoint3D {
-    let front = forward*p.z
-    let kneecap = falloff(p.y,at:knee,radius:0.069)*falloff(front,at:0.096,radius:0.091)
-    let calf = falloff(p.y,at:knee-0.143,radius:0.116)*falloff(front,at:-0.028,radius:0.095)
-    return p+[0,0,forward*(0.0072*kneecap-0.0054*calf)]
+    return p+delta-[skirtClearance,0,0]
   }
 
   private static func saraFace(_ p: CourtPoint3D) -> CourtPoint3D {

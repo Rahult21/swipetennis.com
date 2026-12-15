@@ -128,8 +128,12 @@ void tourSkin(realitykit::surface_parameters parameters) {
     // The cheek and forehead masks follow each athlete’s own skin atlas.
     const half face = max(zones.r, zones.g);
     const half sheen = zones.g*(.52h+.48h*deep);
-    surface.set_specular(.20h*(1.h-.28h*zones.b)-.075h*face+.085h*sheen+.068h*limb.gloss);
-    surface.set_roughness(.68h+.12h*face-.15h*sheen-.124h*limb.gloss+.036h*limb.joint);
+    // Sweat collects first on the brow and upper cheeks. A broader,
+    // weaker highlight follows the forearms as the rally continues.
+    const half damp = smoothstep(.14h,.94h,half(motion.x)) *
+                      max(.44h*limb.gloss,max(.72h*zones.r,zones.g));
+    surface.set_specular(.126h*damp+.20h*(1.h-.28h*zones.b)-.075h*face+.085h*sheen+.068h*limb.gloss);
+    surface.set_roughness(.68h-.19h*damp+.12h*face-.15h*sheen-.124h*limb.gloss+.036h*limb.joint);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
     surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.39f)));
     surface.set_metallic(0.0h);
@@ -160,8 +164,9 @@ void raulLimbs(realitykit::surface_parameters parameters) {
     const LimbFinish limb = finishLimb(region,skin,control.y);
     auto surface = parameters.surface();
     surface.set_base_color(limb.color);
-    surface.set_roughness(.70h-.13h*limb.gloss+.03h*limb.joint);
-    surface.set_specular(.17h+.064h*limb.gloss);
+    const half damp = smoothstep(.14h,.94h,half(control.z))*limb.gloss;
+    surface.set_roughness(.70h-.13h*limb.gloss+.03h*limb.joint-.083h*damp);
+    surface.set_specular(.17h+.064h*limb.gloss+.054h*damp);
     surface.set_metallic(0.h);
 }
 
@@ -197,7 +202,9 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         sock.set_specular(0.10h);
         return;
     }
-    const float4 expression = parameters.uniforms().custom_parameter();
+    float4 expression = parameters.uniforms().custom_parameter();
+    const half load = smoothstep(.14h,.94h,half(2.f*fract(expression.w)));
+    expression.w = floor(expression.w);
     const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
     const float blink = saturate(expression.x / 0.94f);
     const float brow = 1.0f - smoothstep(0.0f,1.0f,length((eye + float2(0,42))/float2(82,27)));
@@ -408,8 +415,9 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     }
     surface.set_emissive_color(fill * skinTone + eyeLight);
     const half softness = portrait ? 0.05h*(1.0h-cornea) : 0.0h;
-    surface.set_specular(0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
-    surface.set_roughness(0.68h + softness - 0.18h * moisture - 0.39h * cornea);
+    const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);
+    surface.set_specular(.12h*damp + 0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
+    surface.set_roughness(0.68h + softness - .15h*damp - 0.18h * moisture - 0.39h * cornea);
     surface.set_metallic(0.0h);
 }
 
@@ -615,9 +623,11 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const half fill = 0.074h*slope*lateral + 0.032h*underEye + 0.054h*smile;
         surface.set_emissive_color(skinTone*min(fill,0.085h)*(1.0h-half(seam)));
     }
-    const half skinRoughness = 0.67h + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
+    const half effort = smoothstep(.14h,.94h,half(parameters.uniforms().custom_parameter().x));
+    const half damp = effort*max(max(.7h*warmth,moisture),.38h*max(arm,leg));
+    const half skinRoughness = 0.67h-.17h*damp + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
                              - 0.085h*arm - 0.092h*leg + 0.086h*joint;
-    const half skinSpecular = 0.19h - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg;
+    const half skinSpecular = 0.19h+.12h*damp - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg;
     surface.set_roughness(mix(skinRoughness,0.79h,scalpCover));
     surface.set_specular(mix(skinSpecular,0.09h,scalpCover));
     surface.set_metallic(0.0h);
@@ -721,7 +731,10 @@ static inline float apparelLine(float distance, float width) {
 void tourApparel(realitykit::surface_parameters parameters) {
     constexpr sampler atlas(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     const float4 style = parameters.uniforms().custom_parameter();
-    const uint layout = uint(style.w + 0.5f);
+    const uint packedStyle = uint(style.w);
+    const uint layout = packedStyle & 65535;
+    const float bend = float((packedStyle >> 16) & 15) / 15.f;
+    const float turn = (float((packedStyle >> 20) & 15)-7.f) / 7.f;
     const uint piece = layout & 15;
     const uint pattern = (layout >> 4) & 7;
     const uint mark = (layout >> 7) & 7;
@@ -987,6 +1000,24 @@ void tourApparel(realitykit::surface_parameters parameters) {
             roughness = .79f;
         }
     }
+    // Anchor the folds at the waist and let them fan out toward the
+    // loaded side. UV1 is continuous across both inserts. The ink and
+    // piping below keep their original placement.
+    if (piece == 0 || piece == 2 || piece == 10 || piece == 7 || piece == 8) {
+        const bool bottom = piece == 7 || piece == 8;
+        const float a = u*6.2831853f;
+        const float lateral = cos(a);
+        const float h = bottom ? (1.f-v)*.72f : (piece == 10 ? v+.025f : v);
+        const float band = smoothstep(.012f,.11f,h)*(1.f-smoothstep(.36f,.62f,h));
+        const float detail = 1.f-smoothstep(.009f,.036f,fwidth(h));
+        const float load = saturate(bend*(.70f+.30f*sin(a))+.76f*abs(turn)+.28f*turn*lateral);
+        const float diagonal = h+.095f*turn*lateral+.034f*cos(2.f*a)+.023f*bend*sin(3.f*a);
+        const float wave = 46.f*diagonal + 1.07f*sin(18.f*diagonal+a);
+        const float strength = band*detail*load*(bottom ? .64f : 1.f);
+        color *= half(1.f+.12f*strength*sin(wave));
+        slope.y += .216f*strength*cos(wave);
+        slope.x -= .14f*strength*turn*sin(a)*cos(wave);
+    }
     const half3 dyed = mix(color, accent, half(facing));
     // Tonal thread follows the finished yoke, including its dark panels.
     const half3 stitchTint = (layout & (4096 | 8192)) != 0 ? dyed : color;
@@ -1071,8 +1102,10 @@ void illustratedPlayer(realitykit::surface_parameters parameters) {
     const half contour = half(1.f-smoothstep(.075f,.23f,facing));
     auto surface = parameters.surface();
     half3 color;
+    half damp = 0.h;
     if (control.y < .5f) {
         const half3 zones = parameters.textures().custom().sample(atlas,uv).rgb;
+        damp = half(saturate(control.x))*(.42h+.58h*zones.g);
         const half3 local = map.sample(atlas,uv).rgb;
         const half3 wash = map.sample(atlas,uv,bias(1.75f)).rgb;
         const half3 pigment = mix(local,wash,.70h);
@@ -1124,7 +1157,7 @@ void illustratedPlayer(realitykit::surface_parameters parameters) {
     }
     surface.set_base_color(color*.21h);
     surface.set_emissive_color(color*mix(half3(.85h),half3(.44h,.49h,.61h),half(control.w)));
-    surface.set_roughness(.96h);
-    surface.set_specular(0.h);
+    surface.set_roughness(.96h-.31h*damp);
+    surface.set_specular(.13h*damp);
     surface.set_metallic(0.h);
 }

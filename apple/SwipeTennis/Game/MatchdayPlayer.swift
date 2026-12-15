@@ -273,8 +273,12 @@ private enum LobbyPose {
     for joint in [BodyJoint.leftHip,.rightHip] { pose[joint] += pelvis }
     for joint in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
                   .grip,.leftHand,.strings,.racketEdge] { pose[joint] += chest }
-    if !raul || move == .racketTaps {
-      pose.recoveryBreath = 0.33+0.19*breath
+    pose.recoveryBreath = (raul ? 0.15 : 0.27)+0.14*breath
+    // Small refixations during pauses leave the authored toss, speech
+    // and autograph eyelines intact.
+    if move == .interview && pose.eyeTarget == nil {
+      let settle = ease(t,0.32,0.49)-ease(t,1.67,1.83)
+      pose.eyeTarget = pose.gaze + [0.039*settle,0.015*breath]
     }
     if raul {
       // The relaxed shoulder drops toward the weight-bearing leg.
@@ -440,7 +444,7 @@ private struct RacketTapSequence {
   let sun = DirectionalLight()
   sun.light.intensity = softDaylight ? 2820 : 2080
   sun.light.color = softDaylight ? .init(red:1,green:0.985,blue:0.96,alpha:1) : .white
-  let keyPosition: CourtPoint3D = softDaylight ? [-4.1,3.7,-3.1] : [3,5,-4]
+  let keyPosition: CourtPoint3D = softDaylight ? [0,1,0]+ReplayAthlete.portraitKey : [3,5,-4]
   sun.look(at:[0,1,0],from:keyPosition,relativeTo:nil)
   anchor.addChild(sun)
   let fill = DirectionalLight()
@@ -556,7 +560,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
-      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true)
+      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false

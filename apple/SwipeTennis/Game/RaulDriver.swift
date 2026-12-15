@@ -25,6 +25,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     }
   private var faces: [(ModelEntity, Int)] = []
   private var expression = SIMD4<Float>.zero
+  private var cloth = [(ModelEntity,Int)]()
+  private var skin = [(ModelEntity,Int)]()
+  private var shownLoad: CourtFabricLoad?
+  private var shownSweat: Float = -1
   private var indices = [[Int]]()
   private let names = [
     "root", "pelvis", "spine", "chest", "neck", "head", "clavicleR", "upperArmR", "forearmR",
@@ -75,6 +79,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             if let apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
+              if TourApparel.followsPose(part) { cloth.append((model,slot)) }
               component.materials[slot] = apparel
               continue
             }
@@ -87,6 +92,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
               limb.custom.value = [part == "Arms" ? 1 : -1,kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
+              skin.append((model,slot))
               component.materials[slot] = limb
               continue
             }
@@ -96,7 +102,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                           ?? (try? CustomMaterial(from:base,surfaceShader:shaders.standard)) {
               face.custom.value = .zero
               component.materials[slot] = face
-              faces.append((model,slot))
+              if head { faces.append((model,slot)) }
             }
           }
           model.model = component
@@ -202,7 +208,29 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // The portrait atlas has four channels. During a spoken vowel,
     // mirror the left smile and use a negative right value for jaw travel.
     let right = plantedPortrait && p.jawOpen > 0.02 ? -p.jawOpen : smile.y
-    let next = (SIMD4(p.blink, smile.x, right, glance) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
+    let load = CourtFabricLoad(p)
+    if load != shownLoad {
+      for (node,slot) in cloth {
+        guard var component = node.model else { continue }
+        TourApparel.apply(load,to:&component.materials[slot])
+        node.model = component
+      }
+      shownLoad = load
+    }
+    let sweat = (min(1,max(0,p.exertion))*16).rounded()/16
+    if sweat != shownSweat {
+      for (node,slot) in skin {
+        guard var component = node.model,
+              var limb = component.materials[slot] as? CustomMaterial else { continue }
+        limb.custom.value.z = sweat
+        component.materials[slot] = limb
+        node.model = component
+      }
+      shownSweat = sweat
+    }
+    // Glance is integral, even when looking left. Reserve the lower
+    // half of its fractional range for moisture without moving the iris.
+    let next = (SIMD4(p.blink, smile.x, right, glance+sweat*0.5) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,

@@ -283,7 +283,7 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
-  func testWomenReceiversFindTheServerBeforeTheirHeadsFinishTurning() throws {
+  func testAllReceiversFindTheServerBeforeTheirHeadsFinishTurning() throws {
     var game = PracticeEngine(settings:.init(local:true))
     game.scoring = PracticeScore(format:.tennis,firstServer:1)
     game.phase = .ready
@@ -293,14 +293,67 @@ final class CourtPresentationTests: XCTestCase {
       var motion = AthleteMotion()
       motion.model = model
       let ready = motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:false)
-      if model.isWoman {
-        let target = try XCTUnwrap(ready.eyeTarget)
-        XCTAssertGreaterThan(target.x,ready.gaze.x,model.displayName)
-        XCTAssertGreaterThan(ready.gaze.x,0)
-      } else {
-        XCTAssertNil(ready.eyeTarget)
-      }
+      let target = try XCTUnwrap(ready.eyeTarget)
+      XCTAssertGreaterThan(target.x,ready.gaze.x,model.displayName)
+      XCTAssertGreaterThan(ready.gaze.x,0,model.displayName)
       XCTAssertNil(motion.sample(game:game,side:0,hit:false,dt:PointReplay.tick,reduceMotion:true).eyeTarget)
+    }
+  }
+
+  func testCourtEffortAndBreathingForEveryPlayer() {
+    for model in AthleteModel.allCases {
+      var game = PracticeEngine(settings:.init(local:true))
+      var motion = AthleteMotion()
+      motion.model = model
+      game.phase = .live
+      game.rally = 1
+      let fresh = motion.sample(game:game,side:0,hit:false,dt:0.02,reduceMotion:false)
+      game.rally = 18
+      var peak = fresh
+      for tick in 1...48 {
+        game.time = Double(tick)/30
+        peak = motion.sample(game:game,side:0,hit:false,dt:1.0/30,reduceMotion:false)
+      }
+      XCTAssertGreaterThan(peak.exertion,fresh.exertion+0.6,model.displayName)
+      XCTAssertGreaterThan(peak.recoveryBreath,0,model.displayName)
+      game.phase = .point
+      let rest = motion.sample(game:game,side:0,hit:false,dt:24,reduceMotion:true)
+      XCTAssertLessThan(rest.exertion,0.05,model.displayName)
+      XCTAssertEqual(rest.recoveryBreath,0,model.displayName)
+    }
+  }
+
+  func testPoseFoldsPreserveMaterialFlagsAndReactToTurn() {
+    var p = AthletePose()
+    p[.leftHip] = [-0.1,1,0]; p[.rightHip] = [0.1,1,0]
+    p[.leftShoulder] = [-0.2,1.47,0]; p[.rightShoulder] = [0.2,1.47,0]
+    let neutral = CourtFabricLoad(p)
+    XCTAssertEqual(neutral.turn,0)
+    p[.leftShoulder].z = -0.34
+    let turn = CourtFabricLoad(p)
+    XCTAssertGreaterThan(turn.bend,neutral.bend)
+    XCTAssertNotEqual(turn.turn,0)
+    p[.leftShoulder].z = 0; p[.rightShoulder].z = -0.34
+    XCTAssertEqual(CourtFabricLoad(p).turn,-turn.turn)
+    for flags in [0,4098,16384,32778,65535] {
+      let packed = Int(turn.encoded(layout:flags))
+      XCTAssertEqual(packed & 65535, flags)
+      XCTAssertEqual(packed >> 16,turn.code)
+      XCTAssertEqual(neutral.encoded(layout:packed),neutral.encoded(layout:flags))
+    }
+  }
+
+  func testLegContoursRespectRigAndSockLine() {
+    for front: Float in [-1,1] {
+      let leg = CourtLowerLeg(knee:[0.13,0.52,0],ankle:[0.13,0.09,0],forward:front)
+      let cap = CourtPoint3D(0.13,0.52,front*0.065)
+      let calf = CourtPoint3D(0.16,0.38,-front*0.06)
+      XCTAssertGreaterThan(front*(leg.fitted(cap)-cap).z,0.004)
+      XCTAssertGreaterThan(leg.fitted(calf).x,calf.x)
+      XCTAssertLessThan(front*(leg.fitted(calf)-calf).z,0)
+      for point: CourtPoint3D in [[0.17,0.19,0],[0.12,0.69,0],[0.13,0.09,0]] {
+        XCTAssertEqual(leg.fitted(point),point)
+      }
     }
   }
 

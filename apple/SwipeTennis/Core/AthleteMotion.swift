@@ -2800,7 +2800,7 @@ struct AthleteMotion {
     pose[.head] = chest + up * 0.23 + forward * 0.042 + (reachDirection * 0.14 - up * 0.09) * dive
 
     // Keep the head quiet through impact, then pick up the outgoing ball.
-    let receiving = model.isWoman && side != game.scoring.server
+    let receiving = side != game.scoring.server
     let waitingForToss = receiving && game.phase == .ready
     let watch = waitingForToss ? position(game.players[game.scoring.server].pos.world(height:1.4))
       : elapsed.map { $0 < 0.14 } == true ? hitPoint : position(game.worldBall)
@@ -2813,29 +2813,37 @@ struct AthleteMotion {
     let rate: Float = reduceMotion ? 6 : 14
     gaze += (wanted - gaze) * (1 - exp(-rate * Float(max(dt,0))))
     pose.gaze = gaze
-    if model.isWoman && !reduceMotion {
+    if !reduceMotion {
+      // The eyes acquire the ball before the head catches up. Keep the
+      // gaze fixed on the hitting zone through contact.
       pose.eyeTarget = wanted
     }
     // Concentration builds through preparation. Exhale through the strike,
     // then release the brow and blink between strokes, clear of contact.
     pose.focus = 0.18*readiness + 0.80*drive
     let exhale = ramp(time,-0.075,0.055)*(1-ramp(time,0.11,0.44))
-    let breath = 0.5+0.5*sin(Float(game.time)*3.8+Float(side)*1.7)
-    pose.jawOpen = 0.32*exhale + 0.12*rush*breath
-    if model.isWoman {
-      let returns = Float(game.flight?.rallyReturns ?? max(0,game.rally-1))
-      let rallyLoad = game.phase == .live ? min(1,0.075*returns + 0.36*rush + 0.12*drive) : 0
-      let rate: Float = rallyLoad > exertion ? 1.5 : 0.23
-      exertion += (rallyLoad-exertion)*(1-exp(-rate*Float(max(0,dt))))
-      pose.exertion = exertion
-      if !reduceMotion {
-        let recovery = exertion*(1-max(rush,max(drive,pose.serviceArmWeight)))
-        pose.recoveryBreath = recovery*breath
-        pose.jawOpen += 0.30*recovery*(1-breath)
-      }
+    // Integrate effort in simulation time. Replay scrubbing and mirrored
+    // players then see the same recovery as the live court.
+    let returns = Float(game.flight?.rallyReturns ?? max(0,game.rally-1))
+    let rallyLoad = game.phase == .live ? min(1,0.075*returns + 0.36*rush + 0.12*drive) : 0
+    let response: Float = rallyLoad > exertion ? 1.5 : 0.23
+    exertion += (rallyLoad-exertion)*(1-exp(-response*Float(max(0,dt))))
+    pose.exertion = exertion
+    let seconds = Float(game.time)
+    let phase = seconds*2.16+Float(side)*1.7
+    let breath = 0.5+0.5*sin(phase-0.14*sin(phase))
+    let breathRoom = max(0,1-max(rush,drive,pose.serviceArmWeight,pose.contactWeight,pose.diveWeight))
+    pose.jawOpen = 0.32*exhale
+    if !reduceMotion {
+      pose.recoveryBreath = breathRoom*breath*(0.14+0.78*exertion)
+      pose.jawOpen += 0.12*rush*breath + 0.26*exertion*breathRoom*(1-breath)
     }
-    let lidTime = Float((game.time+Double(side)*1.33).truncatingRemainder(dividingBy:3.87))
-    pose.blink = ramp(lidTime,2.71,2.77)*(1-ramp(lidTime,2.79,2.89))*(1-drive)
+    // Use an uneven pair of intervals, with a faster closure than opening.
+    // Avoid breaking visual contact during the toss or swing.
+    let cycle = (seconds+Float(side)*1.33).truncatingRemainder(dividingBy:7.83)
+    let lid = cycle < 4 ? cycle-2.71 : cycle-6.05
+    let quiet = max(0,1-max(drive,pose.serviceArmWeight,pose.contactWeight))
+    pose.blink = ramp(lid,0,0.059)*(1-ramp(lid,0.078,0.19))*quiet*quiet
     if game.isResolvingPoint, let resolution = game.pointResolution {
       let t = Float(resolution.elapsed)
       let lift = ramp(t,0.12,0.52)*(1-ramp(t,2.3,3.3))
@@ -4449,4 +4457,34 @@ extension AthletePose {
     hairSway = [0.05*turn,0.04*split]
     fabricLag = [-0.06*turn,0.02*load]
   }
+}
+
+/// The two signed sides of a bend meet at the same hem. Measure the
+/// current pose instead of advancing a fabric clock during replay.
+struct CourtFabricLoad: Equatable {
+  let bend: Int
+  let turn: Int
+
+  init(_ p: AthletePose) {
+    let hip = (p[.leftHip]+p[.rightHip])*0.5
+    let chest = (p[.leftShoulder]+p[.rightShoulder])*0.5
+    let up = chest-hip
+    let pelvis = p[.rightHip]-p[.leftHip]
+    let shoulders = p[.rightShoulder]-p[.leftShoulder]
+    // Horizontal hip and shoulder directions isolate twist from arm reach.
+    let cross = pelvis.z*shoulders.x-pelvis.x*shoulders.z
+    let dot = pelvis.x*shoulders.x+pelvis.z*shoulders.z
+    let twist = abs(cross)+abs(dot) > 0.001 ? atan2(cross,dot) : 0
+    let tilt = atan2(hypot(up.x,up.z),max(0.12,up.y))
+    let legs = (p[.leftKnee]+p[.rightKnee])*0.5
+    let crouch = max(0,0.44-(hip.y-legs.y))
+    let fold = min(1,1.35*tilt+min(0.32,2.2*crouch))
+    bend = Int((fold*15).rounded())
+    turn = Int((min(1,max(-1,twist/0.91))*7).rounded())
+  }
+
+  // The layout occupies the low 16 bits. The extra byte still fits an
+  // exact Float integer, including the highest women's garment flags.
+  var code: Int { bend | ((turn+7)<<4) }
+  func encoded(layout: Int) -> Float { Float((layout & 0xffff) | (code<<16)) }
 }

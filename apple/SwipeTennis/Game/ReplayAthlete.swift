@@ -15,11 +15,13 @@ import UIKit
   private let racket: Entity
   private let side: Int
   private let stamp: ModelEntity
+  static let portraitKey: CourtPoint3D = [-2.8,6.4,-3.9]
+  private let projected: [ModelEntity]
   private let footShadows: [ModelEntity]
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
        kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false,
-       portrait: Bool = false) {
+       portrait: Bool = false, projectShadow: Bool = false) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
@@ -34,6 +36,12 @@ import UIKit
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side
     stamp = shadow
+    // Portraits are composited over a photograph or transparent UI. No
+    // floor receives a depth map there. Reuse soft stamps along the rig.
+    if projectShadow {
+      let penumbra = CourtReplayView.shadowStamp(opacity:0.32)
+      projected = (0..<11).map { _ in penumbra.clone(recursive:true) }
+    } else { projected = [] }
     let contact = footShadow ?? shadow
     footShadows = [contact.clone(recursive:true),contact.clone(recursive:true)]
     racket = CourtRacket.make(finish:kit.racket)
@@ -42,6 +50,7 @@ import UIKit
     if let fallback { root.addChild(fallback.root) }
     root.addChild(racket); root.addChild(stamp)
     footShadows.forEach { root.addChild($0) }
+    projected.forEach { root.addChild($0) }
   }
 
   var cuppedBall: CourtPoint3D? { athlete?.cuppedBall }
@@ -104,7 +113,33 @@ import UIKit
       shadow.position = [center.x,0.011,center.z]
       shadow.scale = [0.21*contact,1,length*contact]
     }
-    if plantedPortrait && model.usesRefinedCourtModel {
+    if !projected.isEmpty {
+      stamp.isEnabled = false
+      let chest = (p[.leftShoulder]+p[.rightShoulder])*0.5
+      let key = Self.portraitKey
+      func floorPoint(_ point: CourtPoint3D) -> CourtPoint3D {
+        point-key*(point.y/key.y)
+      }
+      func shade(_ index: Int, _ a: CourtPoint3D, _ b: CourtPoint3D, _ width: Float) {
+        let start = floorPoint(a), end = floorPoint(b), line = end-start
+        let node = projected[index]
+        node.position = (start+end)*0.5+[0,0.003,0]
+        node.orientation = simd_quatf(angle:atan2(line.x,line.z),axis:[0,1,0])
+        node.scale = [width,1,simd_length(line)*1.32+width*0.68]
+      }
+      shade(0,p[.leftShoe],p[.leftKnee],0.23)
+      shade(1,p[.rightShoe],p[.rightKnee],0.23)
+      shade(2,p[.leftKnee],p[.leftHip],0.30)
+      shade(3,p[.rightKnee],p[.rightHip],0.30)
+      shade(4,hip,chest,0.67)
+      shade(5,chest,p[.head],0.38)
+      shade(6,p[.leftShoulder],p[.leftElbow],0.23)
+      shade(7,p[.rightShoulder],p[.rightElbow],0.23)
+      shade(8,p[.leftElbow],p[.leftHand],0.19)
+      shade(9,p[.rightElbow],p[.grip],0.19)
+      projected[10].isEnabled = racketVisible
+      if racketVisible { shade(10,racket.position,p[.strings],0.24) }
+    } else if plantedPortrait && model.usesRefinedCourtModel {
       // The Court portrait's key light comes from above and camera-left.
       stamp.position = [hip.x+0.17,0.008,hip.z+0.13]
       stamp.scale = [0.51,1,1.23]

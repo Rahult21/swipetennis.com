@@ -74,6 +74,8 @@ struct DoublesCourtCamera {
       let hit = !reset && drill.contacts > (previous?.contacts ?? 0)
       game.time = drill.time
       game.contactSerial = drill.contacts
+      game.rally = drill.contacts
+      game.phase = drill.winner == nil ? .live : .point
       defer { previous = drill }
       return roster.indices.map { i in
         let side = i < 2 ? 0 : 1

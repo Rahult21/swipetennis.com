@@ -104,6 +104,19 @@ enum TourApparel {
     var isBottom: Bool { self == .shorts || self == .skort || self == .liner }
   }
 
+  static func followsPose(_ label: String) -> Bool {
+    switch Piece(label) {
+    case .jersey, .inset, .dress, .shorts, .skort: true
+    default: false
+    }
+  }
+
+  static func apply(_ load: CourtFabricLoad, to material: inout any Material) {
+    guard var garment = material as? CustomMaterial else { return }
+    garment.custom.value.w = load.encoded(layout:Int(garment.custom.value.w))
+    material = garment
+  }
+
   private static let shader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named: "tourApparel", in: $0) }
@@ -187,7 +200,7 @@ enum TourApparel {
     let tailoring: Int
     if #available(iOS 18, *) { tailoring = kit.model.isWoman ? 32768 : 16384 }
     else { tailoring = 0 }
-    garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout | tailoring))
+    garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout | tailoring | (7 << 20)))
     return garment
   }
 
