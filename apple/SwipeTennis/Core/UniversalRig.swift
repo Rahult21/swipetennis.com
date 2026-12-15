@@ -20,6 +20,7 @@ struct UniversalRig: Codable, Equatable, Sendable {
     var hairLight: Float?
     var beard: Float = 0
     var browArch: Float?
+    var registeredPortrait: Bool?
     var relief: Relief?
   }
 
@@ -232,6 +233,7 @@ struct UniversalRig: Codable, Equatable, Sendable {
         let lateral = ramp(x,12,69)*ramp(x,120,80)
         let band = y-1669
         let scanned = head.relief != nil
+        let mappedMan = head.registeredPortrait == true && !female
         let temple = head.temple*bell(band,27,84)
         let mid = (cheek-2)*bell(band,-31,46)
         let lower = (jaw-(scanned ? (female ? 0 : 6) : 3))*bell(band,-77,42)
@@ -247,7 +249,8 @@ struct UniversalRig: Codable, Equatable, Sendable {
         }
         let h = y - (female ? 1631 : 1625)
         let tip = bell(h,0,28)*bell(x,0,25)
-        d.x += front*(p.x/16)*noseWidth*bell(x,12,23)*bell(h,-1,22)
+        let wing = mappedMan ? max(-5,noseWidth-1.8) : noseWidth
+        d.x += front*(p.x/16)*wing*bell(x,12,23)*bell(h,-1,22)
         if let profile = head.relief {
           // The neutral meshes project much farther than the AR face.
           // Compare against their actual eye-centred rest landmarks. Blend
@@ -280,7 +283,9 @@ struct UniversalRig: Codable, Equatable, Sendable {
         // high mouth and thin upper lip cannot fold over each other.
         let mouthBand = scanned ? ramp(abs(dy-1),29,7) : bell(dy,1,23)
         let lips = mouthBand*ramp(x,50,26)*front
-        let mouthWidth = lipWidth-(scanned && !female ? 3 : 0)
+        // The men's bind mesh spans roughly a full eye separation at
+        // rest. Use that span, not the narrower mean of portrait mouths.
+        let mouthWidth = mappedMan ? max(-9,lipWidth*0.8-6.5) : lipWidth-(scanned && !female ? 3 : 0)
         d.x += p.x/30*mouthWidth*lips
         // Remove the resting smile before fitting the lip pads.
         let desiredDrop = head.mouthHeight-(female ? 0 : 4)
@@ -288,11 +293,14 @@ struct UniversalRig: Codable, Equatable, Sendable {
         let mouthDown = scanned ? max(minDrop,desiredDrop) : head.mouthHeight
         d.y -= (mouthDown+0.9*bell(x,28,20))*lips
         let pad = bell(dy,7,scanned ? 11 : 8)*ramp(x,30,6)*front
-        d.y += upperLip*pad
+        d.y += (upperLip-(mappedMan ? 0.7 : 0))*pad
         d.z -= upperLip*pad*0.65
+        if mappedMan && !scanned {
+          d.z += 4*front*bell(x,0,38)*bell(dy,0,30)
+        }
         let top = ramp(y,1708,1826)*ramp(x,153,100)
-        d.y += crown*top
-        d.x += sweep*top
+        d.y += (mappedMan ? min(-26,crown) : crown)*top
+        d.x += (mappedMan ? sweep*0.4 : sweep)*top
         return point + d*0.001
       }
       // One displacement field across skin, eyelids, lashes, teeth, hair

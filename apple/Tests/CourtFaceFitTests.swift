@@ -93,6 +93,39 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertGreaterThan(FacePigment.coverage(x:0.72,down:0.5),FacePigment.coverage(x:0.86,down:0.5))
   }
 
+  func testPortraitRegistrationAnchorsFacialFeaturesOnBothMeshes() throws {
+    let fit = try XCTUnwrap(FacePigment.Registration(brow:0.23,nose:[0.04,0.74],
+      mouth:[0.07,1.10],chin:1.69,noseWidth:0.51,mouthWidth:0.82,cheek:1.04))
+    XCTAssertEqual(fit.source(x:0.5,down:0),[0.5,0])
+    XCTAssertEqual(fit.source(x:0,down:1.26,mirrored:true),[-0.07,1.10])
+    XCTAssertEqual(fit.source(x:0,down:0.86,mirrored:true),[-0.04,0.74])
+    XCTAssertEqual(fit.source(x:0,down:0.86),[0.04,0.74])
+    XCTAssertEqual(fit.source(x:0,down:1.26),[0.07,1.10])
+    XCTAssertEqual(fit.source(x:0.5,down:-0.22).y,-0.23,accuracy:0.001)
+    XCTAssertEqual(fit.source(x:0,down:1.82).y,1.69,accuracy:0.001)
+    let rows = (0...255).map(FacePigment.maleRow)
+    XCTAssertEqual(rows,rows.sorted())
+    XCTAssertEqual(rows[90],90)
+    XCTAssertEqual(rows[172],185)
+    XCTAssertEqual(rows.last,255)
+    XCTAssertNil(FacePigment.Registration(brow:0.24,nose:[0,0.86],
+      mouth:[0,0.88],chin:1.64,noseWidth:0.54,mouthWidth:0.82,cheek:1.04))
+  }
+
+  func testRegisteredPortraitKeepsBrowsAndBeardButAvoidsDoubleFeatures() {
+    XCTAssertEqual(FacePigment.beardCoverage(u:0.95,v:0.48,jawDensity:0,upperDensity:1),0)
+    XCTAssertEqual(FacePigment.beardCoverage(u:0.20,v:0.48,jawDensity:1,upperDensity:1),0)
+    XCTAssertGreaterThan(FacePigment.beardCoverage(u:0.95,v:0.48,jawDensity:1,upperDensity:0),0.95)
+    for side: Float in [-1,1] {
+      for (x,y): (Float,Float) in [(0.5,0),(0.15,0.84),(0.30,1.26),(1.06,0.5),(0,1.8)] {
+        XCTAssertEqual(FacePigment.Registration.coverage(x:side*x,down:y),0)
+      }
+      for (x,y): (Float,Float) in [(0.5,-0.30),(0.42,0.31),(0.19,1.09),(0.63,1.34)] {
+        XCTAssertGreaterThan(FacePigment.Registration.coverage(x:side*x,down:y),0.90)
+      }
+    }
+  }
+
   func testPersonalShapePreservesEyesMouthAndBody() throws {
     XCTAssertNil(PlayerFaceShape(vertices:[]))
     let shape = try XCTUnwrap(PlayerFaceShape(vertices:[
@@ -285,6 +318,7 @@ final class CourtFaceFitTests: XCTestCase {
       let cases: [(Float,Float,Float)] = [(-1,-1,-1),(1,1,1),(-1,1,1),(1,-1,-1)]
       for (sign,nose,lip) in cases {
         var rig = try scanFixture(0.25*sign,0.18*sign,female:female)
+        rig.head?.registeredPortrait = true
         rig.chin = 12*sign
         rig.noseLength = 7*nose
         rig.noseWidth = 5*sign

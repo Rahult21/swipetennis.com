@@ -618,6 +618,8 @@ import UIKit
     case "Brows","Lashes":
       image = "WomenLashes.png"
       if name == "Brows" {
+        // New skins include the player's eyebrows in the moving face UVs.
+        hidden = personalSkin != nil && kit.customFace?.rig?.head?.registeredPortrait == true
         let rgb = kit.customFace?.hair?.rgb ?? groomColor(kit.model)
         // Retain the individual hairs in the atlas and lift their highlights
         // in proportion to the athlete's hair colour.
@@ -644,6 +646,8 @@ import UIKit
       let rgb = kit.customFace?.hair?.rgb ?? groomColor(kit.model)
       let strands = name == "GroomStrands" || name == "LooseFringe"
       hidden = name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas)
+      if kit.customFace?.rig?.head?.registeredPortrait == true && kit.model == .man &&
+         ["LooseFringe","LooseLayers","LockBody"].contains(name) { hidden = true }
       if kit.model == .ellis && ["LooseLayers","LockBody","SweepFibres"].contains(name) {
         hidden = true
       }

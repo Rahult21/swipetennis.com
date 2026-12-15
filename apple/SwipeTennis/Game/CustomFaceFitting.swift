@@ -15,6 +15,7 @@ final class CustomFaceFitting {
   private var rig: UniversalRig?
   private var measuredViews = 0
   private var brightness: Float = 0
+  private var facialHair = SIMD2<Float>.zero
   private var portraitCount = 0
   private var detailCount = 0
 
@@ -41,11 +42,13 @@ final class CustomFaceFitting {
     var measurement = UniversalRig.scan(vertices,female:false)
     measurement?.head?.relief = UniversalRig.Relief(depth:surface.depth)
     guard var candidate = front ? measurement : rig else { throw FitError.badCapture }
+    var portrait: PortraitFit?
     if let frontalImage {
       // Reuse the upright viewfinder frame. Missing 2D features should never
       // discard a valid depth scan or override its measured nose projection.
       if let details = try? Self.frontalDetails(frontalImage,female:false) {
-        candidate.includeFrontalDetails(details)
+        candidate.includeFrontalDetails(details.rig)
+        portrait = details
       }
     } else if let measurement {
       candidate.includeSide(measurement,previousViews:measuredViews)
@@ -93,12 +96,25 @@ final class CustomFaceFitting {
         candidate.head?.beard = min(1,max(0,(bilateral-0.20)*2.8))
       }
     }
-    try blend(rig:candidate,front:front,yaw:yaw,edge:surface.edgeFade,color:cameraColor)
+    if let frontalImage, let portrait, let registration = portrait.registration,
+       var rgba = try? Self.pixels(frontalImage) {
+      defer { Self.clear(&rgba) }
+      // The live viewfinder is mirrored. Use its upright landmarks only on
+      // the front pass. Depth and both side passes stay in AR face space.
+      try blend(rig:candidate,front:true,yaw:yaw,registration:registration,mirrored:true,edge:{ _,_ in 1 }) { x,y in
+        let p = portrait.origin-portrait.right*x-portrait.down*y
+        return Self.sample(rgba,at:p,width:frontalImage.width,height:frontalImage.height)
+      }
+      candidate.head?.registeredPortrait = true
+    } else {
+      try blend(rig:candidate,front:front,yaw:yaw,edge:surface.edgeFade,color:cameraColor)
+    }
     rig = candidate
     if measurement != nil { measuredViews += 1 }
   }
 
   private func blend(rig: UniversalRig, front: Bool, yaw: Float,
+                     registration: FacePigment.Registration? = nil, mirrored: Bool = false,
                      edge: (Float, Float) -> Float,
                      color cameraColor: (Float, Float) -> SIMD3<Float>?) throws {
     // Normalize each cheek separately. A side frame can have very different
@@ -126,18 +142,53 @@ final class CustomFaceFitting {
       throw FitError.badCapture
     }
     let light = simd_dot((near+far)*0.5,SIMD3<Float>(0.30,0.59,0.11))
-    if front { brightness += (light-brightness)/Float(portraitCount+1) }
+    if front {
+      let lit = max(simd_dot(near,SIMD3<Float>(0.30,0.59,0.11)),simd_dot(far,SIMD3<Float>(0.30,0.59,0.11)))
+      let estimate = light+min(24,lit-light)
+      let compensation: Float = registration == nil ? 0 : 24*FacePigment.smooth(estimate,116,165)
+      brightness += (estimate+compensation-brightness)/Float(portraitCount+1)
+      if let registration {
+        // Sample the upper lip and the jaw separately. Uniform shadows
+        // under the cheekbones are weak evidence of facial hair.
+        func level(_ x: Float, _ y: Float) -> Float? {
+          var samples = [Float]()
+          for i in -2...2 {
+            for j in -2...2 {
+              guard let color = cameraColor(x+Float(i)*0.03,-y+Float(j)*0.025) else { continue }
+              samples.append(simd_dot(color,SIMD3<Float>(0.30,0.59,0.11)))
+            }
+          }
+          guard samples.count > 12 else { return nil }
+          return samples.sorted()[samples.count/2]
+        }
+        let mouth = registration.mouth
+        let density = [Float(-1),1].compactMap { sign -> SIMD2<Float>? in
+          guard let high = level(sign*0.53,mouth-0.10),
+                let low = level(sign*0.53,mouth+0.28),
+                let lip = level(sign*0.18,mouth-0.18), high > 35 else { return nil }
+          return SIMD2(FacePigment.smooth(1-low/high,0.08,0.42),
+                       FacePigment.smooth(1-lip/high,0.22,0.59))
+        }
+        if density.count == 2 {
+          let evidence = simd_min(density[0],density[1])
+          let jaw = min(1,0.40*(rig.head?.beard ?? 0)+0.75*evidence.x)
+          facialHair += (SIMD2(jaw,0.85*evidence.y)-facialHair)/Float(portraitCount+1)
+        }
+      }
+    }
     var samples = 0
     for index in paint.indices {
       let x = 1.5-Float(index%256)/255*3
       let down = Float(index/256)/255*3.4-1.2
       let side = x*direction
-      let coverage = FacePigment.coverage(x:x,down:down)
+      let coverage = registration == nil ? FacePigment.coverage(x:x,down:down)
+        : FacePigment.Registration.coverage(x:x,down:down)
       let viewWeight: Float = front ? 1 : 0.78*FacePigment.smooth(side,0.45,0.78)
       guard coverage > 0, viewWeight > 0 else { continue }
       let outer = FacePigment.smooth(abs(x),0.5,1.0)
-      let sourceX = x*(1+outer*rig.cheek/62)
-      let sourceY = -down*(1+rig.chin/100)
+      let mapped = registration?.source(x:x,down:down,mirrored:mirrored)
+      let sourceX = mapped?.x ?? x*(1+outer*rig.cheek/62)
+      let sourceY = -(mapped?.y ?? down*(1+rig.chin/100))
       guard let color = cameraColor(sourceX,sourceY) else { continue }
       let weight = coverage*viewWeight*edge(sourceX,sourceY)
       guard weight > 0 else { continue }
@@ -148,7 +199,18 @@ final class CustomFaceFitting {
       // The beard layer carries low-frequency jaw shading. Avoid doubling
       // shadows at the edge of the portrait when baking it.
       let attenuation = 1-0.80*(rig.head?.beard ?? 0)*FacePigment.smooth(down,0.52,0.98)
-      let detail = (contrast*0.55 + SIMD3<Float>(repeating:luminance*0.30))*attenuation
+      let detail: SIMD3<Float>
+      if registration != nil {
+        // Keep the local pigment of the brows, nasal folds and facial hair.
+        // Reduce the synthetic beard on the same pixels in the bake pass.
+        let brow = (1-FacePigment.smooth(abs(down+0.22),0.065,0.17))
+          * FacePigment.smooth(abs(x),0.12,0.29)
+        let gain = 0.54+0.42*brow
+        let chroma = contrast-SIMD3<Float>(repeating:luminance)
+        detail = SIMD3<Float>(repeating:min(0.14,luminance*gain))+0.28*chroma
+      } else {
+        detail = (contrast*0.55 + SIMD3<Float>(repeating:luminance*0.30))*attenuation
+      }
       let sample = SIMD4(detail*weight,weight)
       if front {
         paint[index] += (sample-paint[index])/Float(portraitCount+1)
@@ -178,27 +240,46 @@ final class CustomFaceFitting {
     }
     guard count > 0 else { throw FitError.missingRig }
     let neutral = total/count
+    let registered = rig.head?.registeredPortrait == true
+    let shadeJaw = registered && !model.isWoman && facialHair != .zero
     for i in stride(from:0,to:map.bytes.count,by:4) {
       if i%65536 == 0 { try Task.checkCancellation() }
       let alpha = Int(map.bytes[i+3])
+      if shadeJaw {
+        let u = Float(i/4%skin.width)/Float(skin.width)
+        let v = 1-Float(i/4/skin.width)/Float(skin.height)
+        let amount = FacePigment.beardCoverage(u:u,v:v,jawDensity:facialHair.x,upperDensity:facialHair.y)
+        if amount > 0 {
+          let grain = Float(((i/4 &* 1103515245) >> 16)&255)/255
+          for channel in 0..<3 {
+            let original = Float(skin.bytes[i+channel])
+            skin.bytes[i+channel] = UInt8(original*(1-amount*(0.29+0.43*grain)))
+          }
+        }
+      }
       guard alpha > 6 else { continue }
       let x = min(255,(Int(map.bytes[i])*255+alpha/2)/alpha)
       let y = min(255,(Int(map.bytes[i+1])*255+alpha/2)/alpha)
-      let sample = paint[y*256+x]*(Float(alpha)/255)
+      // The same eye-relative portrait can be previewed on either mesh.
+      // The neutral woman's mouth sits 1.09 eye spans down, the man's 1.26.
+      let row = registered && model.isWoman ? FacePigment.maleRow(forFemaleRow:y) : y
+      let sample = paint[row*256+x]*(Float(alpha)/255)
       let side = abs(1.5-Float(x)/255*3)
       let h = Float(y)/255*3.4-1.2
       let jaw = FacePigment.smooth(h,1.26-1.06*side*side,1.53-0.82*side*side)
       let upper = (1-FacePigment.smooth(abs(h-1.056),0.01,0.14))*(1-FacePigment.smooth(side,0.21,0.52))
       let fade = (1-FacePigment.smooth(side,0.94,1.21))*(1-FacePigment.smooth(h,1.72,1.94))
       let beard = max(jaw,upper*0.55)*fade*(rig.head?.beard ?? 0)*sqrt(Float(alpha)/255)
+        * (registered ? 0 : 1)
       guard sample.w > 0 || beard > 0 else { continue }
       let grain = Float(((i/4 &* 1103515245) >> 16)&255)/255
       for channel in 0..<3 {
         let base = Float(skin.bytes[i+channel])
         // Suppress the stock cheek markings under the user's own skin
         // detail. The moving eyes, lips and eyelids keep their materials.
-        let value = (base + (neutral[channel]-base)*sample.w*0.88)*(1-beard*(0.17+0.36*grain))
-        skin.bytes[i+channel] = UInt8(clamping:Int((value*(1+min(0.40,max(-0.65,sample[channel])))).rounded()))
+        let strength: Float = registered ? 0.42 : 0.88
+        let value = (base + (neutral[channel]-base)*sample.w*strength)*(1-beard*(0.17+0.36*grain))
+        skin.bytes[i+channel] = UInt8(clamping:Int((value*(1+min(0.40,max(registered ? -0.85 : -0.65,sample[channel])))).rounded()))
       }
     }
     var fitted = rig
@@ -352,6 +433,7 @@ extension CustomFaceFitting {
     var rig: UniversalRig
     var basic = false
     var mouthY: Float
+    var registration: FacePigment.Registration?
     var down: SIMD2<Float> { SIMD2(-right.y,right.x) }
   }
 
@@ -382,15 +464,19 @@ extension CustomFaceFitting {
       brow:0.235,tilt:0,noseWidth:0.54,noseLength:distance*0.55,mouth:0.86,lip:0.115,
       mouthHeight:distance,eyeSize:0.14,temple:cheek,chinWidth:cheek*0.54)
       else { throw PhotoError.angle }
-    return PortraitFit(origin:origin,right:right,rig:rig,basic:true,mouthY:distance)
+    let offset = simd_dot(lips,right)
+    let registration = FacePigment.Registration(brow:0.235,nose:[offset*0.65,distance*0.68],
+      mouth:[offset,distance],chin:chin,noseWidth:0.54,mouthWidth:0.86,cheek:cheek)
+    return PortraitFit(origin:origin,right:right,rig:rig,basic:true,mouthY:distance,registration:registration)
   }
 
-  private static func frontalDetails(_ image: CGImage, female: Bool) throws -> UniversalRig? {
+  private static func frontalDetails(_ image: CGImage, female: Bool) throws -> PortraitFit? {
     let request = VNDetectFaceLandmarksRequest()
     try VNImageRequestHandler(cgImage:image).perform([request])
     guard let faces = request.results, faces.count == 1, let face = faces.first,
           abs(face.yaw?.floatValue ?? 0) < 0.30 else { return nil }
-    return try detailedFit(image,face:face,female:female).rig
+    do { return try detailedFit(image,face:face,female:female) }
+    catch { return try basicFit(image,face:face,female:female) }
   }
 
   private static func detailedFit(_ image: CGImage, face: VNFaceObservation, female: Bool) throws -> PortraitFit {
@@ -447,7 +533,29 @@ extension CustomFaceFitting {
     if let start = try? center(inner), let peak = try? center(outerBrow) {
       rig.head?.browArch = 3*tanh((start.y-peak.y)*14)
     }
-    return PortraitFit(origin:origin,right:right,rig:rig,mouthY:lipCenter.y)
+    let seam = (try? center(relative(marks.innerLips))) ?? lipCenter
+    let noseCenter = try center(nose)
+    let registration = FacePigment.Registration(brow:-brow.y,nose:[noseCenter.x,bridge],
+      mouth:seam,chin:chin,noseWidth:width(nose),mouthWidth:width(lips),cheek:cheek)
+    return PortraitFit(origin:origin,right:right,rig:rig,mouthY:lipCenter.y,registration:registration)
+  }
+
+  private static func pixels(_ image: CGImage) throws -> [UInt8] {
+    let w = image.width, h = image.height
+    var bytes = [UInt8](repeating:0,count:w*h*4)
+    try bytes.withUnsafeMutableBytes { buffer in
+      guard let context = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,
+        bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,
+        bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PhotoError.invalid }
+      context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+    }
+    return bytes
+  }
+
+  private static func sample(_ bytes: [UInt8], at p: SIMD2<Float>, width: Int, height: Int) -> SIMD3<Float>? {
+    guard p.x >= 0, p.y >= 0, p.x < Float(width), p.y < Float(height) else { return nil }
+    let i = (Int(p.y)*width+Int(p.x))*4
+    return SIMD3(Float(bytes[i]),Float(bytes[i+1]),Float(bytes[i+2]))
   }
 
   // Both the camera and Photos picker supply encoded data. Apply EXIF rotation
@@ -477,14 +585,8 @@ extension CustomFaceFitting {
     let origin = geometry.origin, right = geometry.right, down = geometry.down
     var rig = geometry.rig
     try Task.checkCancellation()
-    var bytes = [UInt8](repeating:0,count:w*h*4)
+    var bytes = try Self.pixels(image)
     defer { Self.clear(&bytes) }
-    try bytes.withUnsafeMutableBytes { buffer in
-      guard let context = CGContext(data:buffer.baseAddress,width:w,height:h,bitsPerComponent:8,
-        bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,
-        bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PhotoError.invalid }
-      context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
-    }
     // Sample both sides in eye coordinates to reduce directional lighting bias.
     func light(_ x: Float, _ y: Float, _ radius: Float) -> Float? {
       var values = [Float]()
@@ -556,14 +658,13 @@ extension CustomFaceFitting {
       combined.includeFrontalDetails(rig)
       detailCount += 1
     }
+    if geometry.registration != nil { combined.head?.registeredPortrait = true }
     self.rig = combined
     // blend already reverses the -Z facing court atlas into viewer space.
-    try blend(rig:rig,front:true,yaw:0,edge:{ _,_ in 1 }) { x,y in
+    try blend(rig:rig,front:true,yaw:0,registration:geometry.registration,edge:{ _,_ in 1 }) { x,y in
       // Avatar Y points up. Raster rows increase down the image.
       let p = origin+right*x-down*y
-      guard p.x >= 0, p.y >= 0, p.x < Float(w), p.y < Float(h) else { return nil }
-      let i = (Int(p.y)*w+Int(p.x))*4
-      return SIMD3(Float(bytes[i]),Float(bytes[i+1]),Float(bytes[i+2]))
+      return Self.sample(bytes,at:p,width:w,height:h)
     }
     try Task.checkCancellation()
     portraitCount += 1

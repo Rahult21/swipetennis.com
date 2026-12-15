@@ -145,6 +145,83 @@ enum FacePigment {
     return t*t*(3-2*t)
   }
 
+  /// Map the generic skin's undeformed UV landmarks into a level portrait.
+  /// All coordinates are in eye separations. This transform is transient.
+  struct Registration {
+    let brow, nose, mouth, chin: Float
+    let noseWidth, mouthWidth, cheek: Float
+    let mouthOffset, noseOffset: Float
+
+    init?(brow: Float, nose: SIMD2<Float>, mouth: SIMD2<Float>, chin: Float,
+          noseWidth: Float, mouthWidth: Float, cheek: Float) {
+      guard (0.12...0.55).contains(brow), (0.48...1.12).contains(nose.y),
+            (0.76...1.58).contains(mouth.y), mouth.y-nose.y > 0.16,
+            (0.26...1.05).contains(chin-mouth.y), (0.35...0.86).contains(noseWidth),
+            (0.46...1.26).contains(mouthWidth), (0.75...1.55).contains(cheek),
+            abs(nose.x) < 0.18, abs(mouth.x) < 0.20 else { return nil }
+      self.brow = brow
+      self.nose = nose.y
+      self.mouth = mouth.y
+      self.chin = chin
+      self.noseWidth = noseWidth
+      self.mouthWidth = mouthWidth
+      self.cheek = cheek
+      noseOffset = nose.x
+      mouthOffset = mouth.x
+    }
+
+    func source(x: Float, down: Float, mirrored: Bool = false) -> SIMD2<Float> {
+      let side = abs(x)
+      // Centre the lip seam and nasal base independently. Taper the
+      // horizontal correction on the way out to the cheekbones.
+      let nasal = (1-smooth(abs(down-0.86),0.08,0.40))*(1-smooth(side,0.25,0.66))
+      let lips = (1-smooth(abs(down-1.26),0.08,0.36))*(1-smooth(side,0.47,0.82))
+      let sign: Float = mirrored ? -1 : 1
+      let sx = x*(1+smooth(side,0.50,0.95)*(cheek/1.12-1))
+        + nasal*(sign*noseOffset+x*(noseWidth/0.58-1))
+        + lips*(sign*mouthOffset+x*(mouthWidth/0.97-1))
+      let sy: Float
+      switch down {
+      case ..<(-0.22): sy = down+0.22-brow
+      case ..<0: sy = down*brow/0.22
+      case ..<0.86: sy = down*nose/0.86
+      case ..<1.26: sy = nose+(down-0.86)*(mouth-nose)/0.40
+      default: sy = mouth+(down-1.26)*(chin-mouth)/0.56
+      }
+      return SIMD2(sx,sy)
+    }
+
+    static func coverage(x: Float, down: Float) -> Float {
+      let side = abs(x)
+      let outline = smooth(down,-0.90,-0.49)*(1-smooth(side,0.76,1.03))
+        * (1-smooth(down,1.51-0.40*side*side,1.71-0.34*side*side))
+      let eye = (1-smooth(abs(side-0.50),0.23,0.34))*(1-smooth(abs(down),0.115,0.19))
+      let seam = (1-smooth(side,0.40,0.61))*(1-smooth(abs(down-1.26),0.082,0.19))
+      let nostril = (1-smooth(side,0.25,0.39))*(1-smooth(abs(down-0.75),0.21,0.32))
+      return outline*(1-max(eye,seam,nostril))
+    }
+  }
+
+  // The tracked portrait fades above the bottom of the chin. Continue
+  // facial hair over the generic man's skin island, including the underside
+  // of the jaw. UV coordinates follow the curved mouth seam of CourtMan.
+  static func beardCoverage(u: Float, v: Float, jawDensity: Float, upperDensity: Float) -> Float {
+    let side = abs(v-0.48316)
+    guard side < 0.094, u > 0.848, u < 0.981 else { return 0 }
+    let along = smooth(side,0.005,0.082)
+    let jaw = smooth(u,0.918-0.065*along,0.948-0.058*along)
+    let lip = 0.903+0.005*min(1,side*side/0.00042)
+    let upper = (1-smooth(abs(u-lip+0.014),0.001,0.009))*(1-smooth(side,0.016,0.031))
+    let border = (1-smooth(side,0.053,0.094))*(1-smooth(u,0.953-0.022*along,0.981-0.024*along))
+    return border*max(jaw*jawDensity,upper*upperDensity)
+  }
+
+  static func maleRow(forFemaleRow row: Int) -> Int {
+    let down = Float(row)/255*3.4-1.2
+    let adjusted = down + 0.17*smooth(down,0,0.98)
+    return min(255,Int(((adjusted+1.2)*255/3.4).rounded()))
+  }
+
   static func coverage(x: Float, down: Float) -> Float {
     let side = abs(x)
     let outline = smooth(down,-0.84,-0.46) * (1-smooth(down,1.18,1.53))
