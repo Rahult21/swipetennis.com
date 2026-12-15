@@ -1333,6 +1333,10 @@ struct AthleteMotion {
     let scissor = reduceMotion ? 0 : insideOutTurn * ramp(time, -0.055, 0.070) * (1 - ramp(time, 0.135, 0.275))
     // The receive guide describes playable ball position. Place the feet
     // beside that line before impact so the hands can extend across the court.
+    let mensDrive = fitted && !model.isWoman && game.phase == .live && swing.style == .groundstroke
+      && activePower == nil && !insideOut && player.netEffort == nil && game.flight?.rallyDive == nil
+      && game.flight?.defendedAttack != true && game.flight?.serve == false
+      && (elapsed != nil || game.flight?.stroke == .groundstroke)
     if hit { plantedOffset = stanceOffset }
     var wantedOffset = CourtPoint3D.zero
     if let elapsed {
@@ -1400,7 +1404,18 @@ struct AthleteMotion {
       // Raul's native palm and shorter racket need a closer plant. Take the
       // adjustment step before loading the outside leg, on either wing.
       let nativeDrive = model == .raul && swing.style == .groundstroke && !blocked && fitted
-      let spacing = (fittedDrive ? width-inset : width) - 0.085*runningRoom - (nativeDrive ? 0.12 : 0)
+      var spacing = (fittedDrive ? width-inset : width) - 0.085*runningRoom - (nativeDrive ? 0.12 : 0)
+      // A two-handed drive needs room for the far shoulder. Anticipate
+      // the run while there is still time to step, without crowding a
+      // compact block or adding the full correction to Raul’s shorter racket.
+      if mensDrive, sideOfBall > 0, blocked, stanceSerial == game.contactSerial {
+        // Leave a swing lane outside the front thigh during a running block.
+        spacing += 0.165*wideDrive
+      } else if mensDrive, sideOfBall < 0, stanceSerial == game.contactSerial {
+        let inset: Float = nativeDrive ? 0.070 : (blocked ? 0.145 : 0.090)
+        let allowance = max(0,spacing-(blocked ? 0.615 : 0.70))
+        spacing -= min(allowance,inset)*wideDrive
+      }
       // Sara can prepare with two hands and still meet a blocked ball
       // close to her chest. Carry the feet through the diagonal instead
       // of stepping away to make room for a full backhand extension.
@@ -1719,7 +1734,8 @@ struct AthleteMotion {
         && activePower == nil && (time < -0.345 || time > 0.115),
       brakingVolley: fitted && model.usesSharedCourtRig && game.phase == .live && effort == nil
         && activePower == nil && game.flight?.hitter == side && game.flight?.stroke == .volley
-        && (game.flight?.elapsed ?? 0) > 0.30)
+        && (game.flight?.elapsed ?? 0) > 0.30,
+      runningDrive: mensDrive && stanceSerial == serial && wideDrive > 0.55 ? sideOfBall : nil)
     if landRallySplit {
       feet.landSplit(leftOffset:right*(landingBias-landingWidth),rightOffset:right*(landingBias+landingWidth))
       landingWidth = 0
@@ -2521,7 +2537,9 @@ struct AthleteMotion {
     // push off, so a moving hip or changing reach cannot drag the support shoe.
     let lowPlant = reboundLunge > 0.85 || (lowSave > 0.78 && leap < 0.012)
     var supportFoot: Int?
-    if saraDrive && stepIn > 0.5 && time >= -0.045 && time <= 0.105 && speed < 1.7 {
+    if feet.brakingDrive, feet.plantedSide != 0, game.settings.surface != .clay {
+      supportFoot = feet.plantedSide > 0 ? 1 : 0
+    } else if saraDrive && stepIn > 0.5 && time >= -0.045 && time <= 0.105 && speed < 1.7 {
       supportFoot = 0
     } else if !extendedDive && game.settings.surface == .hard && !reduceMotion {
       if lowPlant { supportFoot = simd_dot(reachDirection,right) >= 0 ? 1 : 0 }

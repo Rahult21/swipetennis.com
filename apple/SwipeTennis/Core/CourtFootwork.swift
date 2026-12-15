@@ -52,7 +52,7 @@ struct CourtFootwork {
   }
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false) {
+    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false, runningDrive: Float? = nil) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     let forward = -velocity.z*facing
     let remaining = simd_distance(destination,centre)
@@ -68,6 +68,15 @@ struct CourtFootwork {
       if target == 0 && approachRun < 0.001 { approachRun = 0 }
     } else { approachRun = 0 }
     let lastLeft = left, lastRight = right
+    if landing != nil && (restarted || runningDrive == nil || lateralDriveTime == nil) {
+      landing = nil; plantedSide = 0
+    }
+    if let wing = runningDrive, let time = lateralDriveTime, !restarted,
+       closeStride(wing:wing,time:time,centre:centre,destination:destination,velocity:velocity,
+                   facing:facing,dt:dt,surface:surface) {
+      shuffleLeft = left; shuffleRight = right; previous = centre
+      return
+    }
     left = shuffleLeft
     right = shuffleRight
     if restarted || lateralDriveTime == nil {
@@ -235,6 +244,72 @@ struct CourtFootwork {
       footPitch[index] += (roll-footPitch[index])*rollEase
     }
     armStride = cos(2*Float.pi*(gaitPhase-support*0.5))*runBlend
+  }
+
+  // One last stride owns both shoes. Blending a sprint into an unrelated
+  // shuffle can otherwise lift both soles just as the player brakes.
+  private struct Landing {
+    let wing: Float
+    let start: Float
+    let outside, inside: CourtPoint3D
+    var mark: CourtPoint3D
+    var phase: Float = 0
+    var gather: Float = 0
+  }
+  private var landing: Landing?
+  var brakingDrive: Bool { landing != nil }
+
+  private mutating func closeStride(wing: Float, time: Float, centre: CourtPoint3D,
+    destination: CourtPoint3D, velocity: CourtPoint3D, facing: Float, dt: Float, surface: CourtSurface) -> Bool {
+    if landing == nil && (plantedSide != 0 || time < -0.265 || time >= -0.105) { return false }
+    let outward = CourtPoint3D(wing*facing,0,0)
+    let path = destination-centre
+    let travel = min(1,max(0,-time)*simd_length(velocity)/max(0.001,simd_length(path)))
+    let target = centre+path*travel+outward*0.33
+    if landing == nil {
+      guard simd_dot(velocity,outward) > max(1.5,abs(velocity.z)*1.1) else { return false }
+      landing = Landing(wing:wing,start:time,outside:wing > 0 ? right : left,
+                        inside:wing > 0 ? left : right,mark:target)
+      stepping = false; replanting = false; running = false
+      supportFeet = [nil,nil]; toeOffOffsets = [.zero,.zero]
+      approachSide = 0; lateralDirection = wing
+    }
+    guard var step = landing else { return false }
+    if step.wing != wing || time > 0.085 || time < step.start-0.08 ||
+       (time >= 0 && simd_dot(centre-step.mark,outward) > 0.12) {
+      landing = nil; plantedSide = 0; leftSwings = wing > 0
+      return false
+    }
+    // Track the projected belt only until touchdown. Keep the mark fixed
+    // through impact, with a short decelerating skid on clay.
+    let duration = max(0.08,-step.start-0.065)
+    step.phase = min(1,max(step.phase+dt/duration,(time-step.start)/duration))
+    let u = step.phase
+    if u < 1 {
+      let correction = target-step.mark
+      step.mark += correction*min(1,dt*3.5/max(0.001,simd_length(correction)))
+    } else {
+      plantedSide = wing
+      if surface == .clay {
+        step.mark += outward*(max(0,min(1,-time/0.065))*dt*0.84)
+      }
+    }
+    func stride(_ from: CourtPoint3D, _ to: CourtPoint3D, _ phase: Float, _ height: Float) -> CourtPoint3D {
+      let smooth = phase*phase*(3-2*phase)
+      var shoe = from+(to-from)*smooth
+      shoe.y += height*min(1,simd_distance(from,to)/0.32)*sin(.pi*phase)
+      return shoe
+    }
+    let outside = stride(step.outside,step.mark,u,0.092)
+    // Let the push-off foot trail, then gather under the inside hip.
+    step.gather = min(1,max(step.gather,(time-step.start-0.048)/(-step.start+0.005)))
+    let inside = stride(step.inside,step.mark-outward*0.62-CourtPoint3D(0,0,0.09*facing),step.gather,0.077)
+    left = wing > 0 ? inside : outside
+    right = wing > 0 ? outside : inside
+    let fade = exp(-dt*18)
+    runBlend *= fade; armStride *= fade; footPitch *= fade; supportCompression *= fade
+    landing = step
+    return true
   }
 
   /// Hold a real landing through the turn. On a recovery command the inside
