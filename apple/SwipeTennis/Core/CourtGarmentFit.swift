@@ -28,6 +28,7 @@ enum CourtGarmentFit {
     let waist: Float
     let shoulder: Float
     let arm: Float
+    var sleeveScale: Float { 1.045-arm }
 
     init(_ athlete: AthleteModel) {
       switch athlete {
@@ -130,11 +131,11 @@ enum CourtGarmentFit {
     return fitted+CourtPoint3D(delta.x*outer,delta.y*outer,delta.z)*(blend*0.95*ramp(radius,0.115,0.084))
   }
 
-  // Tomas's short-sleeve mesh ends in a narrow ring just inside the
-  // cuff. Carry it farther under the sleeve. From 167 mm down, all
-  // three skin panels must agree where they meet above the elbow.
-  static func tomasBiceps(_ p: CourtPoint3D, fitted: CourtPoint3D, shortSleeve: Bool,
-                          socket: CourtPoint3D, elbow: CourtPoint3D) -> CourtPoint3D {
+  // The standard men's upper arm ends in a narrow ring beneath the cuff.
+  // Fit it to the same cut as the sleeve. Both skin panels must agree by
+  // 160 mm, just before the earliest shared edge with the forearm.
+  static func mensBiceps(_ p: CourtPoint3D, fitted: CourtPoint3D, shortSleeve: Bool,
+                         socket: CourtPoint3D, elbow: CourtPoint3D, cut: MensCut) -> CourtPoint3D {
     let bone = elbow-socket
     let length = (bone*bone).sum().squareRoot()
     guard length > 0.1 else { return fitted }
@@ -144,12 +145,28 @@ enum CourtGarmentFit {
     let center = socket+axis*along
     let radial = p-center
     let radius = (radial*radial).sum().squareRoot()
-    guard radius > 0.001, radius < 0.08 else { return fitted }
-    let overlap: Float = shortSleeve ? 0.023*ramp(along,0.162,0.132) : 0
-    let blend: Float = shortSleeve ? 1 : ramp(along,0.135,0.166)
-    let target = 0.048+0.005*ramp(along,0.130,0.175)
+    guard radius > 0.001, radius < 0.098 else { return fitted }
+    let overlap: Float = shortSleeve ? 0.023*ramp(along,0.160,0.132) : 0
+    let blend: Float = shortSleeve ? 1 : ramp(along,0.135,0.160)
+    let target = (0.048+0.005*ramp(along,0.130,0.175))*cut.sleeveScale
     let surface = center-axis*overlap+radial*(target/radius)
-    return fitted+(surface-fitted)*(blend*ramp(along,0.225,0.178))
+    return fitted+(surface-fitted)*(blend*ramp(along,0.225,0.178)*ramp(radius,0.098,0.078))
+  }
+
+  // On the women's rigs the muscle is offset from the bone. Recover its
+  // shape from the same vertex on the sleeveless mesh, retaining a little
+  // clearance inside the cuff. The two versions coincide below the sleeve.
+  static func womensBiceps(_ p: CourtPoint3D, exposed: CourtPoint3D,
+                           socket: CourtPoint3D, elbow: CourtPoint3D) -> CourtPoint3D {
+    let bone = elbow-socket
+    let length = (bone*bone).sum().squareRoot()
+    guard length > 0.1 else { return p }
+    let axis = bone/length
+    let along = ((p-socket)*axis).sum()
+    let delta = exposed-p
+    guard along > 0.080, along < 0.190, (delta*delta).sum() < 0.030*0.030 else { return p }
+    let overlap = 0.012*ramp(along,0.154,0.115)
+    return p+delta*0.70-axis*overlap
   }
 
   // Tessa's split-hem pattern already includes ease over the thighs.

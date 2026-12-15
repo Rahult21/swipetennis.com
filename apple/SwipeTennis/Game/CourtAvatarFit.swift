@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, polo: Bool = false) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -75,8 +75,22 @@ extension AthleteModel {
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
-    let panels = ShirtPanels(mensFit:garments?.fit,polo:polo)
+    let panels = ShirtPanels(mensFit:garments?.fit,polo:shirt == .polo)
     let joints = contents.skeletons.first?.joints.map { String($0.name.split(separator:"/").last ?? "") } ?? []
+    // CrewSkin and TankSkin share atlas coordinates but have different
+    // vertex orders. Match only arm vertices, before any fitting or scaling.
+    var bareArms = [SIMD2<Float>:CourtPoint3D]()
+    if shirt != .sleeveless, athlete.isWoman, athlete != .sara, arms.count == 2,
+       let tank = component.materials.firstIndex(where:{ $0.name == "TankSkin" }) {
+      for mesh in contents.models {
+        for part in mesh.parts where part.materialIndex == tank {
+          guard let uv = part.textureCoordinates else { continue }
+          for (key,p) in zip(uv,part.positions) where abs(p.x) > 0.15 && (1.15...1.42).contains(p.y) {
+            bareArms[key] = p
+          }
+        }
+      }
+    }
     var changed = false
     var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
@@ -101,6 +115,15 @@ extension AthleteModel {
         }
         guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal) else { return original }
         var part = original
+        if material == "CrewSkin", !bareArms.isEmpty, let uv = original.textureCoordinates,
+           uv.count == original.positions.count {
+          part.positions = .init(zip(uv,original.positions).map { key,p in
+            guard abs(p.x) > 0.15, (1.15...1.42).contains(p.y), let exposed = bareArms[key] else { return p }
+            let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
+            return CourtGarmentFit.womensBiceps(p,exposed:exposed,socket:socket,elbow:elbow)
+          })
+          changed = true
+        }
         if athlete == .sara, material == "Fabric" || material == "SaraFabric" {
           // The garment, liner, socks and shoes share a plain ivory atlas
           // tile. Map it in bind space so the trim follows the skinned hem.
@@ -134,7 +157,7 @@ extension AthleteModel {
         let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
         let exposedArm = material == "TankSkin" || material == "CrewSkin"
-        let biceps = athlete == .tomas && (exposedArm || material == "Skin")
+        let biceps = armPanel && shirt != .sleeveless && (material == "CrewSkin" || material == "Skin")
         if reshape(&part, using:{ p in
           guard armPanel, abs(p.x) > 0.134, p.y > 1.06 else { return fit(p) }
           let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
@@ -143,8 +166,8 @@ extension AthleteModel {
             ? CourtGarmentFit.shoulderSurface(p,fitted:fitted,socket:socket,elbow:elbow,cut:cut)
             : fitted
           guard biceps else { return shoulder }
-          return CourtGarmentFit.tomasBiceps(p,fitted:shoulder,shortSleeve:material == "CrewSkin",
-                                             socket:socket,elbow:elbow)
+          return CourtGarmentFit.mensBiceps(p,fitted:shoulder,shortSleeve:material == "CrewSkin",
+                                            socket:socket,elbow:elbow,cut:cut)
         }) { changed = true }
         // Soften the shading across the mouth corners without changing
         // expression weights or extending the cheek into the lips.
@@ -209,7 +232,7 @@ extension AthleteModel {
               ? smoothRamp(abs(p.x),abs(socket.x)-0.038,abs(socket.x)+0.024)
                 * smoothRamp(along,-0.065,0.010) * (1-smoothRamp(along,0.112,0.180))
               : weight * 0.68
-            // Carry the same shading across the split above Tomas's elbow.
+            // Carry the same shading across the split above the elbow.
             if biceps {
               let arm = smoothRamp(along,0.060,0.098)*(1-smoothRamp(along,0.182,0.235))
               blend = max(blend,arm)
@@ -1543,7 +1566,7 @@ private struct MensGarments {
         if length > 0.001, blend > 0 {
           let direction = radius/length
           let band: Float = material == "SleeveEdge" ? 0.001 : 0
-          points[i] += direction*((0.067*(1.045-fit.cut.arm)+band-length)*blend)
+          points[i] += direction*((0.067*fit.cut.sleeveScale+band-length)*blend)
           surface[i] = simd_normalize(surface[i]*(1-blend)+direction*blend)
         }
         uv.y = distance

@@ -137,12 +137,12 @@ import UIKit
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
-    let polo = kit.shirt == .polo
-    let cacheKey = ((personal ? "Personal-" : "") + (polo ? "Polo-" : "") + name) as NSString
+    // The shared forearm edge is fitted to the selected upper-arm panel.
+    let cacheKey = ((personal ? "Personal-" : "") + kit.shirt.rawValue + "-" + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,polo:polo)
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }

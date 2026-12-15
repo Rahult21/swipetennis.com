@@ -156,28 +156,49 @@ final class CourtGarmentFitTests: XCTestCase {
     XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
   }
 
-  func testTomasBicepsFillTheSleevesAndStayJoinedAtTheElbow() {
-    // Sample the narrow inner and outer edges of CourtTomas's CrewSkin.
+  func testMensBicepsFillEachSleeveAndStayJoinedAtTheElbow() {
+    // Sample the narrow cuff ring and the earliest shared forearm edge.
+    for player in AthleteModel.allCases where !player.isWoman && player != .raul {
+      let cut = CourtGarmentFit.MensCut(player)
+      for sign: Float in [-1,1] {
+        let socket = CourtPoint3D(sign*0.205699,1.440103,-0.019755)
+        let elbow = CourtPoint3D(sign*0.378596,1.249187,-0.016070)
+        let axis = simd_normalize(elbow-socket)
+        func fit(_ p: CourtPoint3D, sleeve: Bool) -> CourtPoint3D {
+          CourtGarmentFit.mensBiceps(p,fitted:p,shortSleeve:sleeve,socket:socket,elbow:elbow,cut:cut)
+        }
+        let inner = CourtPoint3D(sign*0.277475,1.326286,-0.020270)
+        let outer = CourtPoint3D(sign*0.303692,1.365712,-0.017569)
+        for point in [inner,outer] {
+          let q = fit(point,sleeve:true)
+          let along = simd_dot(q-socket,axis)
+          let radius = simd_length(q-socket-axis*along)
+          XCTAssertLessThan(along,0.111,player.rawValue)
+          XCTAssertTrue((0.70...0.80).contains(radius/(0.067*cut.sleeveScale)),player.rawValue)
+        }
+        let seam = socket+axis*0.163+CourtPoint3D(0,0,-0.040)
+        XCTAssertEqual(fit(seam,sleeve:true),fit(seam,sleeve:false),player.rawValue)
+        XCTAssertEqual(fit(elbow,sleeve:false),elbow)
+        XCTAssertEqual(fit(inner,sleeve:false),inner)
+      }
+    }
+  }
+
+  func testWomensBicepsFollowTheBareArmInsideTheCuff() {
+    // Matching points from Etta's short-sleeve and sleeveless panels.
     for sign: Float in [-1,1] {
-      let socket = CourtPoint3D(sign*0.205699,1.440103,-0.019755)
-      let elbow = CourtPoint3D(sign*0.378596,1.249187,-0.016070)
+      let socket = CourtPoint3D(sign*0.163,1.433,-0.023)
+      let elbow = CourtPoint3D(sign*0.359,1.227,-0.028)
       let axis = simd_normalize(elbow-socket)
-      let inner = CourtPoint3D(sign*0.277475,1.326286,-0.020270)
-      let outer = CourtPoint3D(sign*0.303692,1.365712,-0.017569)
-      for point in [inner,outer] {
-        let q = fit(point,sleeve:true)
-        let along = simd_dot(q-socket,axis)
-        let radius = simd_length(q-socket-axis*along)
-        XCTAssertLessThan(along,0.111)
-        XCTAssertTrue((0.047...0.056).contains(radius))
-      }
-      let seam = CourtPoint3D(sign*0.345166,1.341434,-0.025808)
-      func fit(_ p: CourtPoint3D, sleeve: Bool) -> CourtPoint3D {
-        CourtGarmentFit.tomasBiceps(p,fitted:p,shortSleeve:sleeve,socket:socket,elbow:elbow)
-      }
-      XCTAssertEqual(fit(seam,sleeve:true),fit(seam,sleeve:false))
-      XCTAssertEqual(fit(elbow,sleeve:false),elbow)
-      XCTAssertEqual(fit(inner,sleeve:false),inner)
+      let outer = simd_normalize(CourtPoint3D(-axis.y*sign,axis.x*sign,0))
+      let p = CourtPoint3D(sign*0.246043,1.358883,-0.017522)
+      let exposed = CourtPoint3D(sign*0.257465,1.366007,-0.015117)
+      let q = CourtGarmentFit.womensBiceps(p,exposed:exposed,socket:socket,elbow:elbow)
+      XCTAssertLessThan(simd_dot(q-p,axis),-0.008)
+      XCTAssertGreaterThan(simd_dot(q-p,outer),0.007)
+      XCTAssertGreaterThan(simd_dot(exposed-q,outer),0.002)
+      XCTAssertEqual(CourtGarmentFit.womensBiceps(elbow,exposed:elbow,socket:socket,elbow:elbow),elbow)
+      XCTAssertEqual(CourtGarmentFit.womensBiceps(p,exposed:-p,socket:socket,elbow:elbow),p)
     }
   }
 
