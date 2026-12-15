@@ -645,13 +645,12 @@ void tourApparel(realitykit::surface_parameters parameters) {
         // survive the match camera, while the adjacent seam filters away.
         // The short sleeve covers the upper 45% of the jersey atlas.
         // Match the stripe height at both armholes, including the back.
-        const bool nativeSleeve = (layout & 8192) != 0;
+        // Raul's joined shirt spans a single atlas, without a sleeve seam.
+        const bool seamless = (layout & 8192) != 0;
         const bool yoke = (layout & (4096 | 8192)) != 0;
-        // Raul's cuff begins 56% up the jersey and spans 41% of its height.
-        const float sleeveHeight = nativeSleeve ? .56f + .41f*v : .50f + .446f*v;
         const float arc = .045f*cos(6.2831853f*u);
-        const float upper = yoke
-            ? (piece == 1 ? sleeveHeight - .78f : v - .78f - arc*smoothstep(.025f,.162f,side))
+        const float upper = seamless ? v - .78f + .024f*cos(12.56637f*u) : yoke
+            ? (piece == 1 ? .50f + .446f*v - .78f : v - .78f - arc*smoothstep(.025f,.162f,side))
             : v - (piece == 1 ? .54f : .78f + arc);
         const float flank = side - .055f;
         if (pattern == 1) {
@@ -686,7 +685,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
             slope.y += .092f*tension*cos(45.0f*bias+1.6f*sin(13.0f*u));
             const float inset = 1.0f-smoothstep(.042f,.055f,side);
             roughness += .075f*inset;
-            stitch = max(stitch,apparelLine(side-.052f,.0018f)*.78f);
+            if (!seamless) stitch = max(stitch,apparelLine(side-.052f,.0018f)*.78f);
         }
         if (piece == 1) {
             stitch = max(stitch,max(apparelLine(v-.10f,.0045f),apparelLine(v-.136f,.0030f)));

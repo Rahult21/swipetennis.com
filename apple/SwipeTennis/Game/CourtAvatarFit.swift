@@ -199,26 +199,6 @@ extension AthleteModel {
           softenShortsRise(&part,hip:hipHeight)
           bindShorts(&part,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") })
         }
-        if athlete == .raul, material.hasPrefix("Jersey") || material.hasPrefix("Sleeves"),
-           let normals = part.normals {
-          // The shirt and sleeve overlap. Shade both sides of the join
-          // along one shoulder curve instead of two rounded edges.
-          part.normals = .init(zip(part.positions,normals).map { p,n in
-            let side = abs(p.x)
-            let mix = smoothRamp(side,0.106,0.166)*(1-smoothRamp(side,0.239,0.290))
-              * smoothRamp(p.y,1.340,1.396)
-            guard mix > 0 else { return n }
-            let across = 0.13*p.x + (p.x < 0 ? -1 : 1)*max(0,side-0.222)
-            let depth = 0.085*(2*smoothRamp(p.z,-0.049,0.049)-1)
-            let arc = simd_normalize(CourtPoint3D(across,max(0,p.y-1.406),depth))
-            return simd_normalize(n*(1-mix)+arc*mix)
-          })
-          changed = true
-        }
-        if athlete == .raul, material.hasPrefix("Sleeves"),
-           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
-           let chest = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "chest" }),
-           anchorRaulSleeve(&part,chest:chest) { changed = true }
         if athlete == .raul, refineRaulHair(&part, strands:material.hasPrefix("Strands")) {
           changed = true
         }
@@ -806,13 +786,12 @@ extension AthleteModel {
       }
     }
     switch material.split(separator:"_").first {
-    case "Jersey", "Crew", "Hem", "FlankPiping", "ShoulderPiping":
+    case "Crew", "Hem", "FlankPiping":
       return { snugTop(raulFabric($0)) }
-    case "Sleeves", "Cuffs":
-      let sleeve = material.hasPrefix("Sleeves")
+    case "Jersey", "Cuffs":
       return { p in
-        let underlap = sleeve ? -0.008*raulSleeveSeam(p)*(p.x < 0 ? -1 : 1) : 0
-        return snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)+[underlap,0,0])
+        let sleeve = smoothRamp(abs(p.x),0.199,0.241)
+        return snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)*sleeve)
       }
     case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
     case "Legs": return { leg($0, forward:1, knee:0.52) }
@@ -1210,36 +1189,6 @@ extension AthleteModel {
     return true
   }
 
-  // The inner sleeve wall overlaps the jersey in bind space. Keep that
-  // overlap attached to the torso as the arm rises or rotates.
-  @available(iOS 18, *)
-  private static func anchorRaulSleeve(_ part: inout MeshResource.Part, chest: Int) -> Bool {
-    let points = Array(part.positions)
-    guard let skin = part.jointInfluences, !points.isEmpty else { return false }
-    var weights = Array(skin.influences)
-    guard !weights.isEmpty, weights.count.isMultiple(of:points.count) else { return false }
-    let stride = weights.count/points.count
-    var changed = false
-    for (i,p) in points.enumerated() {
-      let attachment = raulSleeveSeam(p)
-      guard attachment > 0.001 else { continue }
-      let row = (i*stride)..<((i+1)*stride)
-      let existing = row.first { weights[$0].jointIndex == chest && weights[$0].weight > 0 }
-      guard let slot = existing ?? row.first(where:{ weights[$0].weight <= 0.0001 }) else { continue }
-      let share = existing == nil ? 0 : weights[slot].weight
-      for index in row { weights[index].weight *= 1-attachment }
-      weights[slot].jointIndex = chest
-      weights[slot].weight = share*(1-attachment)+attachment
-      changed = true
-    }
-    if changed { part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride) }
-    return changed
-  }
-
-  private static func raulSleeveSeam(_ p: CourtPoint3D) -> Float {
-    (1-smoothRamp(abs(p.x),0.175,0.222))*smoothRamp(p.y,1.345,1.435)
-  }
-
   // Front of the crew, jersey and visible neck move together. Fade to
   // zero below the jaw and behind the clavicles, leaving the back rim high.
   private static func raulNeckline(_ p: CourtPoint3D) -> CourtPoint3D {
@@ -1297,7 +1246,7 @@ extension AthleteModel {
     let fromShoulder = p-shoulder
     let t = simd_dot(fromShoulder,upperArm)/simd_length_squared(upperArm)
     let radial = simd_dot(fromShoulder,across)
-    let lead = sleeve ? smoothRamp(t,0.02,0.25) : smoothRamp(t,0.33,0.55)
+    let lead = sleeve ? smoothRamp(t,-0.11,0.40) : smoothRamp(t,0.33,0.55)
     let above = sleeve ? 1-smoothRamp(p.y,1.455,1.51) : 1-smoothRamp(p.y,1.400,1.43)
     let blend = lead*(1-smoothRamp(t,0.88,1.06))
       * smoothRamp(abs(p.x),0.156,0.205)*smoothRamp(p.y,1.220,1.25)*above
@@ -1348,17 +1297,6 @@ extension AthleteModel {
   }
 
   private static func raulFabric(_ p: CourtPoint3D) -> CourtPoint3D {
-    // Ease the two curved panels onto a common front surface where
-    // the sleeve passes under the yoke, keeping the outside silhouette.
-    if p.y > 1.340 && p.z > 0.025 {
-      let fitted = raulTorso(p)
-      let side = abs(fitted.x)
-      let across = smoothRamp(side,0.125,0.174)*(1-smoothRamp(side,0.219,0.263))
-      let along = smoothRamp(p.y,1.340,1.411)*(1-smoothRamp(p.y,1.480,1.525))
-      let blend = 0.90*across*along*smoothRamp(p.z,0.025,0.065)
-      let surface = 0.086-0.24*(side-0.18)-0.18*(p.y-1.430)
-      return fitted+[0,0,(surface-fitted.z)*blend]
-    }
     let front = falloff(p.z,at:0.103,radius:0.074)
     let waist = falloff(p.y,at:1.171,radius:0.124)
     let fold = sin((p.y-0.10*p.x)*57)+0.45*sin((p.y+0.25*p.x)*95)
