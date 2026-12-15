@@ -137,7 +137,7 @@ import UIKit
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
-    let polo = kit.usesMensTailoring && kit.shirt == .polo
+    let polo = kit.shirt == .polo
     let cacheKey = ((personal ? "Personal-" : "") + (polo ? "Polo-" : "") + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),

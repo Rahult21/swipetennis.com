@@ -625,7 +625,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const uint mark = (layout >> 7) & 7;
     const bool backMark = (layout & 2048) != 0;
     const bool pique = (layout & 1024) != 0;
-    const bool tailored = (layout & 16384) != 0;
+    const bool mens = (layout & 16384) != 0;
+    const bool womens = (layout & 32768) != 0;
+    const bool tailored = mens || womens;
     const bool seamless = (layout & 8192) != 0;
     const auto textures = parameters.textures();
     const float2 original = parameters.geometry().uv0();
@@ -691,7 +693,11 @@ void tourApparel(realitykit::surface_parameters parameters) {
         if (piece == 1) {
             stitch = max(stitch,max(apparelLine(v-.10f,.0045f),apparelLine(v-.136f,.0030f)));
             color *= half(.89f+.11f*smoothstep(.08f,.105f,v));
-            if (pique && !tailored) {
+            if (womens) {
+                stitch = max(apparelLine(v-.074f,.003f),apparelLine(v-.099f,.002f));
+                color *= half(1.f-.15f*apparelLine(v-.064f,.008f));
+                if (pique) facing = max(facing,.72f*(1.f-smoothstep(.052f,.063f,v)));
+            } else if (pique && !tailored) {
                 facing = max(facing,apparelLine(v-.066f,.012f)*.84f);
                 facing = max(facing,apparelLine(v-.099f,.005f)*.66f);
             }
@@ -738,11 +744,11 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float release = 1.0f-smoothstep(.57f,.96f,v);
         const bool heritage = pique || pattern == 3;
         const float rear = smoothstep(.17f,.35f,abs(u-.25f)) * (1.0f-smoothstep(.65f,.73f,abs(u-.25f)));
-        color *= half(1.0f + (pleat-.48f) * release * (heritage ? .23f : .12f*rear));
+        if (!womens) color *= half(1.0f + (pleat-.48f) * release * (heritage ? .23f : .12f*rear));
         stitch = apparelLine(v-.052f,.0031f);
         facing = heritage ? apparelLine(v-.70f,.016f) : apparelLine(v-.070f,.008f) * .63f;
         if (!heritage && pattern == 2) facing = max(facing, apparelLine(side-.013f,.008f)*.72f);
-        slope.x += release*(heritage ? .17f : .083f)*(pleat-.42f);
+        if (!womens) slope.x += release*(heritage ? .17f : .083f)*(pleat-.42f);
         roughness = .70f;
         textureStrength = .39f;
     } else if (piece == 10) {
@@ -751,9 +757,11 @@ void tourApparel(realitykit::surface_parameters parameters) {
         color = mix(baked, tint * (0.53h + baked * 0.47h), half(dressBand));
         const float panel = abs(u-.25f) - (.078f + .038f*pow(v-.55f,2.0f));
         stitch = apparelLine(panel,.0020f) * smoothstep(.015f,.065f,v) * (1.0f-smoothstep(.87f,.99f,v));
-        const float pleats = cos(u*100.531f);
-        slope.x += .10f*sin(u*100.531f)*dressBand*(1.0f-smoothstep(-.35f,-.04f,v));
-        color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
+        if (!womens) {
+            const float pleats = cos(u*100.531f);
+            slope.x += .10f*sin(u*100.531f)*dressBand*(1.0f-smoothstep(-.35f,-.04f,v));
+            color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
+        }
     }
     if (piece == 7 || piece == 8) {
         const float join = piece == 7 ? .883f : .89f;
@@ -765,14 +773,53 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing *= 1.0f-belt;
         roughness -= .065f*belt;
     }
-    // Men's kits carry unscaled bind coordinates for seam shadows and folds.
+    // A tucked top gathers just above the waistband. Use continuous UV1
+    // coordinates across inserts, leaving the chest clear for the logo.
+    if (womens && (piece == 0 || piece == 2 || piece == 10)) {
+        const float a = 6.2831853f*u;
+        const float h = piece == 10 ? v+.025f : v;
+        const float gather = smoothstep(.065f,.135f,h)*(1.f-smoothstep(.17f,.395f,h));
+        const float pull = smoothstep(.045f,.12f,side)*(1.f-smoothstep(.12f,.224f,side));
+        const float wave = 43.f*h+1.5f*sin(3.f*a)+.6f*cos(5.f*a);
+        const float bias = h-.33f-1.29f*(.18f-side)+.031f*sin(3.f*a);
+        const float ribs = pull*exp(-44.f*bias*bias);
+        const float detail = 1.f-smoothstep(.008f,.032f,fwidth(h));
+        const float fold = .68f*gather*sin(wave)+.74f*ribs*sin(56.f*bias);
+        color *= half(1.f+.126f*detail*fold);
+        slope.y += detail*(.17f*gather*cos(wave)+.15f*ribs*cos(56.f*bias));
+        if (piece == 0 && pique) {
+            const float neck = smoothstep(.81f,.91f,v)*(1.f-smoothstep(.044f,.1f,abs(u-.25f)));
+            const float edge = smoothstep(.82f,.85f,v)*(1.f-smoothstep(.009f,.019f,abs(u-.25f)));
+            color *= half(1.f-.34f*neck-.24f*edge);
+        }
+    }
+    if (womens && (piece == 8 || piece == 10)) {
+        // Sara's dress uses the lower half of the continuous dress atlas.
+        // Fade into the original shared sock and shoe material below it.
+        const float level = piece == 10 ? (v+.585f)*1.66f : v;
+        const float fabric = smoothstep(-.04f,-.008f,level)*(1.f-smoothstep(.94f,1.f,level));
+        const float a = 6.2831853f*u;
+        const float phase = 12.f*a+.34f*sin(3.f*a)+.18f*(level-.66f);
+        const float release = fabric*(1.f-smoothstep(.24f,.79f,level));
+        const float ridge = cos(phase)-.28f*sin(2.f*phase);
+        const float gather = .34f*sin(55.f*level+2.f*cos(4.f*a)+sin(a));
+        const float pull = fabric*smoothstep(.31f,.57f,level)*(1.f-smoothstep(.57f,.86f,level));
+        const float detail = 1.f-smoothstep(.28f,1.85f,fwidth(phase));
+        const float lip = fabric*(1.f-smoothstep(.024f,.048f,level));
+        color *= half(1.f+detail*((pique ? .126f : .089f)*ridge*release+.12f*gather*pull)-.15f*lip);
+        slope.x += detail*release*.21f*(sin(phase)+.38f*cos(2.f*phase));
+        slope.y += .16f*lip+.12f*pull*gather;
+        stitch = max(stitch,fabric*max(apparelLine(level-.035f,.0027f),apparelLine(level-.048f,.002f)));
+        roughness += .053f*fabric;
+    }
+    // Shorts and polo trim use metric or local panel coordinates.
     // Fade fine folds at match distance, leaving the mesh silhouette intact.
     if (tailored) {
         const float x = abs(original.x);
         const float y = original.y;
         const float front = 1.0f - smoothstep(.43f,.55f,u);
         const float detail = 1.0f-smoothstep(.004f,.019f,fwidth(y));
-        if (piece == 0 || piece == 2) {
+        if (mens && (piece == 0 || piece == 2)) {
             // Folds under the arm run down and in toward the ribs.
             const float ribs = smoothstep(.055f,.14f,x) * (1.0f-smoothstep(.175f,.21f,x));
             const float d = y-1.206f-.64f*x-.026f*sin(19.f*original.x);
@@ -783,11 +830,12 @@ void tourApparel(realitykit::surface_parameters parameters) {
             const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
             const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
             if (pique) color *= half(1.f-front*(.42f*shade+.24f*edge));
-        } else if (piece == 1 && !seamless) {
+        } else if (mens && piece == 1 && !seamless) {
             if (pique) facing = max(facing,smoothstep(.126f,.129f,y));
             stitch = apparelLine(y-.125f,.0011f);
             color *= half(1.f-.2f*apparelLine(y-.127f,.002f));
         } else if (piece == 4 && pique) {
+            if (womens) facing = max(apparelLine(y-.84f,.032f),apparelLine(y-.91f,.019f));
             color *= half(.72f+.24f*sin(2.85f*original.y)+.035f*cos(740.f*original.x)*detail);
             stitch = apparelLine(original.y-.936f,.009f);
             slope.y += .22f*smoothstep(.88f,1.f,original.y);
@@ -823,7 +871,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
             color *= half(1.f + .43f*mask*folds);
             slope.y += .42f*mask*dot(1.f-2.f*q*q,ridges);
             slope.x += .25f*mask*sign(original.x)*folds;
-            const float contact = smoothstep(.986f,1.036f,y+.044f*original.x);
+            const float contact = womens ? 0.f : smoothstep(.986f,1.036f,y+.044f*original.x);
             const float seam = (1.f-smoothstep(.0f,.040f,x))*smoothstep(.799f,.910f,y);
             const float gather = smoothstep(.72f,.78f,y)*(1.f-smoothstep(.78f,.90f,y));
             color *= half(1.f+.052f*gather*sin(49.f*y+72.f*original.x));
@@ -842,7 +890,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const bool badge = mark == 5 && !rear;
         float2 center = float2(.33f,pattern == 1 ? .654f : .731f);
         float2 size = float2(.151f,.074f);
-        if (tailored && pique && piece == 0) {
+        if (mens && pique && piece == 0) {
             center.x += .016f;
             size *= .86f;
         }
@@ -855,7 +903,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
         if (mark == 4 && piece == 7) {
             center = float2(.364f,.277f); size = float2(.168f,.088f);
         } else if (mark == 4) {
-            center = float2(.399f,.257f); size = float2(.144f,.127f);
+            // Stay forward of the side fold as the hem swings outward.
+            center = float2(womens ? .349f : .399f,.257f);
+            size = float2(.144f,.127f);
         }
         const float labelU = piece == 7 ? cloth.x : u;
         float2 p = float2((labelU-center.x)/size.x,-(v-center.y)/size.y) + .5f;

@@ -27,6 +27,46 @@ final class CourtGarmentFitTests: XCTestCase {
     }
   }
 
+  func testWomensPleatsReleaseBelowTheWaistAndKeepTheHemClosed() {
+    for model in AthleteModel.allCases where model.isWoman {
+      let dress = model == .sara
+      for hip: Float in [0.899,0.9145,0.962] {
+        let waist = CourtPoint3D(0.149,hip+0.119,-0.026)
+        XCTAssertEqual(CourtGarmentFit.skirtDrape(waist,hip:hip,dress:dress),waist)
+        XCTAssertEqual(CourtGarmentFit.gatheredTop(waist,hip:hip),waist)
+        let center: Float = dress ? -0.021 : -0.026
+        func ring(_ a: Float,_ drop: Float) -> CourtPoint3D {
+          let p = CourtPoint3D(0.204*cos(a),hip-drop,center-0.14*sin(a))
+          return CourtGarmentFit.skirtDrape(p,hip:hip,dress:dress)
+        }
+        for step in 0...96 {
+          let a = 2*Float.pi*Float(step)/96
+          let edge = ring(a,0.216), seat = ring(a,0.071)
+          let dx = edge.x-seat.x, dz = edge.z-seat.z
+          XCTAssertGreaterThan(dx*cos(a)-dz*sin(a),0.003,model.rawValue)
+          XCTAssertTrue((0.211...0.225).contains(hip-edge.y))
+        }
+        let seam = ring(0,0.216)-ring(2 * .pi,0.216)
+        XCTAssertLessThan((seam*seam).sum(),1e-10)
+      }
+    }
+  }
+
+  func testWomensDrapeLeavesSaraAccessoriesAndTuckedRowsInPlace() {
+    let hip: Float = 0.9145
+    for p: CourtPoint3D in [[0.19,0.12,0.16],[0.14,0.59,-0.089],[0.085,0.8,-0.032]] {
+      XCTAssertEqual(CourtGarmentFit.skirtDrape(p,hip:hip,dress:true),p)
+    }
+    for h: Float in [0.081,0.10,0.305,0.40] {
+      let p = CourtPoint3D(0,hip+h,-0.132)
+      XCTAssertEqual(CourtGarmentFit.gatheredTop(p,hip:hip),p)
+    }
+    let jersey = CourtPoint3D(0.14,hip+0.15,-0.026)
+    let draped = CourtGarmentFit.gatheredTop(jersey,hip:hip)
+    XCTAssertGreaterThan(draped.x,jersey.x)
+    XCTAssertLessThan(draped.x-jersey.x,0.010)
+  }
+
   func testTessaHasStraightShortsWithoutChangingOtherWomensCuts() {
     let hip: Float = 0.940
     let seat = CourtPoint3D(0.220,hip-0.051,-0.031)

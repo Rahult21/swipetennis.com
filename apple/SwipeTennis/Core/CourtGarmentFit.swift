@@ -247,6 +247,43 @@ enum CourtGarmentFit {
     return [p.x*(1+0.15*amount),p.y,p.z]
   }
 
+  // Preserve the tucked seam and let a little slack collect above it.
+  // Use bind-space coordinates so the side inserts follow the same fold.
+  static func gatheredTop(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let h = p.y-hip
+    let gather = ramp(h,0.119,0.146)*ramp(h,0.285,0.153)*ramp(abs(p.x),0.20,0.15)
+    guard gather > 0 else { return p }
+    let a = atan2(-p.z-0.026,p.x)
+    let crease = sin(87*h+1.5*sin(3*a)+0.6*cos(5*a))
+    let slack = 0.0035+0.0023*crease+0.0013*cos(10*a+8*h)
+    return p+CourtPoint3D(cos(a),0,-sin(a))*(gather*slack)
+  }
+
+  // Hold the yoke flat and release the folds gradually below it. The
+  // skirt and its animation guides must use the same profile. Leave the
+  // liner, socks and shoes in Sara's shared mesh at their authored depth.
+  static func skirtDrape(_ p: CourtPoint3D, hip: Float, dress: Bool) -> CourtPoint3D {
+    let h = p.y-hip
+    let band = ramp(h,0.119,0.076)*ramp(h,-0.275,-0.229)
+    guard band > 0 else { return p }
+    let center: Float = dress ? -0.021 : -0.026
+    let radial = p.z-center
+    let radius = sqrt(p.x*p.x+2*radial*radial)
+    let outer = dress ? ramp(radius,0.118,0.175) : 1
+    let drop = max(0,min(1,(0.10-h)/0.32))
+    let width = 0.149+0.076*drop+0.008*sin(.pi*drop)
+    let depth = 0.098+0.054*drop
+    let smooth = belt(p,width:width,depth:depth,center:center,blend:band*outer*(dress ? 0.78 : 0.88))
+    let a = atan2(-radial,p.x)
+    let release = ramp(h,0.03,-0.19)*outer*band
+    let phase = 12*a+0.34*sin(3*a)+0.56*h
+    let pleat = 0.0055*cos(phase)+0.0015*sin(2*phase)
+    let tail = 0.003*sin(3*a+0.5)-0.005*max(0,-sin(a))
+    let lip = ramp(h,-0.191,-0.214)
+    let offset = release*(pleat+0.002*lip)
+    return smooth+[cos(a)*offset,release*tail*lip,-sin(a)*offset]
+  }
+
   static func skortWaist(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
     // Top course heights measured above thighR in the shipped USDZs.
     let edge: Float

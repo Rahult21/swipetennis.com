@@ -74,7 +74,8 @@ extension AthleteModel {
     }
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
-      fit:.init(athlete:athlete,hip:hipHeight),polo:polo)
+      fit:.init(athlete:athlete,hip:hipHeight))
+    let panels = ShirtPanels(mensFit:garments?.fit,polo:polo)
     let joints = contents.skeletons.first?.joints.map { String($0.name.split(separator:"/").last ?? "") } ?? []
     var changed = false
     var socketSkin = [SocketTriangle]()
@@ -88,9 +89,13 @@ extension AthleteModel {
           if closeRaulPalm(&palm) { changed = true }
           return palm
         }
-        if let garments,
-           ["Collar","Placket","PoloButtons","Shorts"].contains(material),
-           let panel = garments.panel(original,material:material,joints:joints) {
+        if material == "Shorts", let shorts = garments?.shorts(original,joints:joints) {
+          changed = true
+          return shorts
+        }
+        if athlete != .sara, athlete != .raul,
+           ["Collar","Placket","PoloButtons"].contains(material),
+           let panel = panels.panel(original,material:material,joints:joints) {
           changed = true
           return panel
         }
@@ -199,7 +204,21 @@ extension AthleteModel {
             return simd_normalize(n*(1-blend)+target*blend)
           })
         }
+        if athlete.isWoman, material == "SleeveEdge", arms.count == 2 {
+          // Raise the tipped edge just above the sleeve along the arm.
+          if reshape(&part,using:{ p in
+            let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
+            let axis = simd_normalize(elbow-socket)
+            let radial = p-socket-axis*simd_dot(p-socket,axis)
+            return p+0.003*axis+0.005*radial/max(0.02,simd_length(radial))
+          }) { changed = true }
+        }
         garments?.drape(&part,material:material,arms:arms)
+        if athlete.isWoman && material == "Shorts" {
+          // Place compression folds relative to each player's hip, clear
+          // of the waistband. UV1 retains the existing pockets and marks.
+          part.textureCoordinates = .init(part.positions.map { [$0.x,$0.y-hipHeight+0.983] })
+        }
         if athlete == .raul, material.hasPrefix("Jersey") || material == "Shorts" || material.hasPrefix("Shorts_") {
           // His native mesh faces +Z and has separate piping. Leave its
           // artwork in UV1, remapping only the metric fold coordinates.
@@ -776,9 +795,13 @@ extension AthleteModel {
     }
     if athlete != .raul {
       switch material {
-      case "Skin" where athlete == .tessa, "Liner" where athlete == .tessa:
+      case "Liner" where athlete.isWoman:
+        // The lining sits inside the outer shell, with its own leg weights.
+        // Applying the skirt's extra hip volume here can cover the hem logo.
         return { thighFit($0,hipHeight:hipHeight) }
-      case "Skin" where athlete.isWoman, "Liner" where athlete.isWoman:
+      case "Skin" where athlete == .tessa:
+        return { thighFit($0,hipHeight:hipHeight) }
+      case "Skin" where athlete.isWoman:
         return { CourtGarmentFit.hipVolume(thighFit($0,hipHeight:hipHeight),hip:hipHeight) }
       case "Skin":
         let face = personal ? nil : CourtFaceFit.profile(for:athlete)
@@ -792,7 +815,12 @@ extension AthleteModel {
           let blend = min(1,max(0,(p.y-1.19)/0.10))
           return p+(fit-p)*blend
         }
-      case "Tank", "Shirt", "SidePanel", "TankBinding", "Placket", "Sleeves", "SleeveEdge", "TankSkin":
+      case "Tank", "Shirt", "SidePanel":
+        return { p in
+          let top = CourtGarmentFit.tourTop(p,hip:hipHeight,athlete:athlete)
+          return athlete.isWoman ? CourtGarmentFit.gatheredTop(top,hip:hipHeight) : top
+        }
+      case "TankBinding", "Placket", "Sleeves", "SleeveEdge", "TankSkin":
         return { CourtGarmentFit.tourTop($0,hip:hipHeight,athlete:athlete) }
       case "Shorts":
         return { CourtGarmentFit.tourShorts($0,hip:hipHeight,athlete:athlete) }
@@ -1369,7 +1397,8 @@ extension AthleteModel {
     let inner = min(1,max(0,(1.00-simd_length(radial))/0.10))
     let edge = min(1,max(0,(p.y-1.012)/0.006))
     let tuck = band*inner*inner*(3-2*inner)*edge*edge*(3-2*edge)
-    return top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
+    let tucked = top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
+    return CourtGarmentFit.gatheredTop(tucked,hip:hipHeight)
   }
 
   static func straightSkort(_ p: CourtPoint3D, hipHeight: Float, athlete: AthleteModel) -> CourtPoint3D {
@@ -1395,7 +1424,8 @@ extension AthleteModel {
             radial.y*smooth*(1-0.126*drape)*(1+bandEase-0.23*tuck)-0.024)
     let fitted = sara ? skirt : CourtGarmentFit.skortWaist(
       CourtGarmentFit.womensHip(skirt,hip:hipHeight),hip:hipHeight,athlete:athlete)
-    return CourtGarmentFit.hipVolume(fitted,hip:hipHeight)
+    let shell = CourtGarmentFit.hipVolume(fitted,hip:hipHeight)
+    return CourtGarmentFit.skirtDrape(shell,hip:hipHeight,dress:sara)
   }
 
   private static func snugTop(_ p: CourtPoint3D) -> CourtPoint3D {
@@ -1422,7 +1452,6 @@ extension AthleteModel {
 @available(iOS 18, *)
 private struct MensGarments {
   let fit: CourtGarmentFit.MensDrape
-  let polo: Bool
   typealias Point = SIMD3<Float>
   typealias UV = SIMD2<Float>
 
@@ -1542,13 +1571,31 @@ private struct MensGarments {
     part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:3)
     return part
   }
+}
+
+@available(iOS 18, *)
+private struct ShirtPanels {
+  typealias Point = SIMD3<Float>
+  typealias UV = SIMD2<Float>
+  let mensFit: CourtGarmentFit.MensDrape?
+  let polo: Bool
+  private func ease(_ x: Float,_ a: Float,_ b: Float) -> Float {
+    let t = min(1,max(0,(x-a)/(b-a)))
+    return t*t*(3-2*t)
+  }
 
   func facing(_ y: Float) -> Float {
-    -0.143 + (0.122-fit.cut.front)*(1-ease(y,1.42,1.50)) + 0.035*ease(y,1.45,1.515)
+    guard let fit = mensFit else {
+      // The women's placket follows the steeper neckline into the shirt.
+      let drop = 1.51-y
+      return -0.094-0.77*drop-6.8*drop*drop
+    }
+    return -0.143 + (0.122-fit.cut.front)*(1-ease(y,1.42,1.50)) + 0.035*ease(y,1.45,1.515)
   }
 
   func panel(_ source: MeshResource.Part, material: String, joints: [String]) -> MeshResource.Part? {
-    if material == "Shorts" { return shorts(source,joints:joints) }
+    guard polo || (material == "Placket" && mensFit != nil) else { return nil }
+    let women = mensFit == nil
     guard let chest = joints.firstIndex(of:"chest"), let neck = joints.firstIndex(of:"neck"),
           let pelvis = joints.firstIndex(of:"pelvis") else { return nil }
     var part = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
@@ -1599,6 +1646,11 @@ private struct MensGarments {
           p.y += 0.006*roll
           p.z -= 0.006*roll*cos(b)
           p.x = side*(p.x+0.004*roll*sin(b)-0.004*roll*tip)
+          if women {
+            p.x *= 0.94
+            p.y -= 0.005
+            p.z -= 0.017*max(0,cos(b))+0.006*v*sin(b)
+          }
           return p
         }
       }
@@ -1607,21 +1659,23 @@ private struct MensGarments {
       // adds a centre facing between the two collar leaves.
       if polo {
         grid(8,24,reverse:true) { u,v in
-          let y: Float = 1.412+0.093*v
-          let width: Float = 0.013+0.003*ease(v,0.75,1)
+          let y: Float = women ? 1.448+0.061*v : 1.412+0.093*v
+          let width: Float = (women ? 0.010 : 0.013)+0.003*ease(v,0.75,1)
           return [(2*u-1)*width,y,facing(y)-0.002*sin(u*Float.pi)]
         }
       }
       // The lip turns under the lower course, hiding the cut edge from
       // low replay angles. Both it and the jersey edge follow the pelvis.
-      grid(96,10,hem:true) { u,v in
-        let a = u*(2*Float.pi)
-        let r = 0.005*sin(v*Float.pi)-0.004*ease(v,0.68,1)
-        let rise = 0.010-0.013*sin(v*1.95)
-        return fit.lower(a,rise:rise)+Point(cos(a)*r,0,sin(a)*r)
+      if let fit = mensFit {
+        grid(96,10,hem:true) { u,v in
+          let a = u*(2*Float.pi)
+          let r = 0.005*sin(v*Float.pi)-0.004*ease(v,0.68,1)
+          let rise = 0.010-0.013*sin(v*1.95)
+          return fit.lower(a,rise:rise)+Point(cos(a)*r,0,sin(a)*r)
+        }
       }
     default:
-      for y: Float in [1.437,1.472] {
+      for y: Float in women ? [1.46,1.483] : [1.437,1.472] {
         grid(20,6) { u,v in
           let a = u*2*Float.pi, r = 0.0049*(0.01+v)
           let h = y+r*sin(a)
