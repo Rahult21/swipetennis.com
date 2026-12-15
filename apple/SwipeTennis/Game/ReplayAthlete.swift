@@ -29,7 +29,7 @@ import UIKit
     let customRig = model == .raul ? RaulDriver(kit:kit,nightCourt:nightCourt,portrait:portrait) : nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
-                               nightCourt:nightCourt)
+                               nightCourt:nightCourt,lobby:portrait)
     raul = athlete == nil ? nil : customRig
     usesNativeRacket = raul != nil && kit.racket == .classic
     usesAnatomicalMesh = athlete != nil
@@ -369,6 +369,8 @@ import UIKit
       * simd_quatf(angle:-localDrift.z*3.4,axis:[1,0,0])
     for (index, corner) in mouth.enumerated() {
       corner.position.y = -0.062+0.003*p.smile[index]-0.002*p.jawOpen
+      corner.scale.y = 0.0035+0.005*p.jawOpen*p.portraitSpeech
+      corner.position.x = (index == 0 ? -1 : 1)*(0.014-0.003*p.lipRound*p.portraitSpeech)
       corner.orientation = simd_quatf(angle:(index == 0 ? -1 : 1)*0.36*p.smile[index],axis:[0,0,1])
     }
     for (index, pupil) in pupils.enumerated() {

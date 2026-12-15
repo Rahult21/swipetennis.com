@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import TennisCore
 
@@ -17,6 +18,40 @@ final class LobbyQuotesTests: XCTestCase {
       }
       XCTAssertEqual(round, [.interview, .autograph, .racketTaps])
     }
+  }
+
+  func testEveryLobbyRecordingHasTimedMouthShapes() throws {
+    let folder = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("SwipeTennis/Audio")
+    XCTAssertEqual(LobbyPhonemes.lines.count,14)
+    for voice in ["female","male"] {
+      for n in 1...7 {
+        let name = "lobby-\(voice)-\(n)"
+        let file = try AVAudioFile(forReading:folder.appendingPathComponent(name+".wav"))
+        let duration = Double(file.length)/file.processingFormat.sampleRate
+        let track = try XCTUnwrap(LobbySpeechTrack(recording:name,duration:duration),name)
+        XCTAssertNil(LobbySpeechTrack(recording:name,duration:duration+1))
+        let frames = stride(from:0.0,to:duration,by:0.01).map { track.sample(at:$0,power:-12) }
+        XCTAssertTrue(frames.contains { $0.jaw > 0.7 },name)
+        XCTAssertTrue(frames.contains { $0.round > 0.5 },name)
+        XCTAssertTrue(frames.contains { $0.jaw == 0 },name)
+        XCTAssertTrue(frames.allSatisfy { (0...1).contains($0.jaw) && (0...1).contains($0.round) })
+        XCTAssertEqual(track.sample(at:duration,power:-8).jaw,0)
+      }
+    }
+  }
+
+  func testClosuresAndVowelsHaveDifferentShapesAtEqualPower() throws {
+    let track = try XCTUnwrap(LobbySpeechTrack(recording:"lobby-female-1",duration:6.54))
+    // "I will ... controllable" — open AY, rounded W, closed B.
+    XCTAssertGreaterThan(track.sample(at:0.06,power:-14).jaw,0.8)
+    XCTAssertGreaterThan(track.sample(at:0.155,power:-14).round,0.9)
+    XCTAssertEqual(track.sample(at:1.325,power:-14).jaw,0)
+    XCTAssertEqual(track.sample(at:0.155,power:-65).round,0)
+    let closed = LobbyExpression.sample(elapsed:7.2,mouth:track.sample(at:1.325,power:-14),afterLine:nil)
+    XCTAssertTrue(closed.speaking)
+    XCTAssertEqual(closed.jaw,0)
+    XCTAssertEqual(closed.smile,0)
   }
 
   func testSpeechFollowsPowerAcrossActionLoopsAndSettlesOnce() {

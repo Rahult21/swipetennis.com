@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew, speakingSara: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -312,6 +312,13 @@ extension AthleteModel {
         }
         if athlete == .sara, material == "Hair" || material == "SaraHair",
            groomSaraHair(&part) { changed = true }
+        if speakingSara && (material.hasSuffix("Lips") || material.contains("LipSeam")),
+           let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
+           bindSaraSpeech(&part,seam:material.contains("LipSeam"),
+                          joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
+          changed = true
+          return part
+        }
         if athlete == .sara, material.contains("LidMargin_5") || material.contains("LidMargin_6") || material.contains("LipSeam") || material.hasSuffix("Lips"),
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            bindExpression(&part, material:material, joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
@@ -839,6 +846,68 @@ extension AthleteModel {
       }
     }
     part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+  }
+
+  // The two lip surfaces meet at the same height, so a Y cutoff attaches
+  // the lower rim to the upper lip. Follow connected triangles instead.
+  @available(iOS 18, *)
+  private static func bindSaraSpeech(_ part: inout MeshResource.Part, seam: Bool, joints: [String]) -> Bool {
+    guard let head = joints.firstIndex(of:"head"), let jaw = joints.firstIndex(of:"jaw"),
+          let left = joints.firstIndex(of:"lipCornerL"), let right = joints.firstIndex(of:"lipCornerR")
+    else { return false }
+    var weights = [MeshJointInfluence]()
+    func bind(_ x: Float, lower: Bool) {
+      let corner = smoothRamp(abs(x),0.003,0.0215)
+      weights.append(.init(jointIndex:lower ? jaw : head,weight:1-corner))
+      weights.append(.init(jointIndex:x < 0 ? left : right,weight:corner))
+    }
+    if seam {
+      // Span the gap with a matte inner surface. Both borders have
+      // the same weights as the corresponding lip, even on rounded vowels.
+      var strip = MeshResource.Part(id:part.id,materialIndex:part.materialIndex)
+      strip.skeletonID = part.skeletonID
+      var points = [CourtPoint3D](), triangles = [UInt32]()
+      for i in 0...48 {
+        let u = Float(i-24)/24
+        let x = 0.0225*u
+        let y = 1.60575+0.00056*sin(abs(u)*3.14)
+        let z = -0.1405+0.0105*u*u
+        for lower in [false,true] {
+          let point = saraFace([x,y+(lower ? -0.00055 : 0.00055),z])
+          points.append(point)
+          bind(point.x,lower:lower)
+        }
+        if i > 0 {
+          let k = UInt32(2*i)
+          triangles += [k-2,k,k-1,k-1,k,k+1]
+        }
+      }
+      strip.positions = .init(points)
+      strip.normals = .init(Array(repeating:CourtPoint3D(0,0,-1),count:points.count))
+      strip.textureCoordinates = .init(Array(repeating:.zero,count:points.count))
+      strip.triangleIndices = .init(triangles)
+      part = strip
+    } else {
+      let points = Array(part.positions)
+      guard let indices = part.triangleIndices, indices.count.isMultiple(of:3),
+            let bottom = points.indices.min(by:{ points[$0].y < points[$1].y }) else { return false }
+      let triangles = Array(indices).map(Int.init)
+      var neighbors = [[Int]](repeating:[],count:points.count)
+      for i in stride(from:0,to:triangles.count,by:3) {
+        let a = triangles[i], b = triangles[i+1], c = triangles[i+2]
+        neighbors[a].append(b)
+        neighbors[b].append(c)
+        neighbors[c].append(a)
+      }
+      var lower = Set<Int>(), pending = [bottom]
+      while let i = pending.popLast() {
+        if lower.insert(i).inserted { pending += neighbors[i] }
+      }
+      guard lower.count == points.count/2 else { return false }
+      for i in points.indices { bind(points[i].x,lower:lower.contains(i)) }
+    }
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:2)
+    return true
   }
 
   // Sara's imported lips and lash margins share their skinning with the

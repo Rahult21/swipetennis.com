@@ -136,7 +136,7 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false) {
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
@@ -145,11 +145,13 @@ import UIKit
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
     // The shared forearm edge is fitted to the selected upper-arm panel.
-    let cacheKey = ((personal ? "Personal-" : "") + kit.shirt.rawValue + "-" + name) as NSString
+    let speakingSara = lobby && kit.model == .sara
+    let prefix = speakingSara ? "Lobby-" : (personal ? "Personal-" : "")
+    let cacheKey = (prefix + kit.shirt.rawValue + "-" + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt)
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt,speakingSara:speakingSara)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -410,6 +412,13 @@ import UIKit
             pbr.clearcoat = .init(floatLiteral:0.38)
             pbr.clearcoatRoughness = .init(floatLiteral:0.14)
           case "DetailLipSeam_13", "SaraDetailLipSeam_13":
+            if speakingSara {
+              pbr.baseColor = .init(tint:UIColor(red:0.21,green:0.055,blue:0.065,alpha:1))
+              pbr.roughness = .init(floatLiteral:1)
+              pbr.specular = .init(floatLiteral:0)
+              pbr.faceCulling = .none
+              return pbr
+            }
             // A muted, matte crease between the separate textured lips.
             pbr.baseColor.tint = UIColor(red:0.62,green:0.375,blue:0.34,alpha:1)
             pbr.roughness = .init(floatLiteral:0.81)
@@ -494,7 +503,7 @@ import UIKit
           Self.hide(&base)
           return base
         }
-        if name == "Teeth" && kit.model.hasClosedSmile { teeth = (i,base) }
+        if name == "Teeth" { teeth = (i,base) }
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) {
           if TourApparel.followsPose(name) { fabricSlots.append(i) }
           return apparel
@@ -1557,7 +1566,10 @@ import UIKit
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     if hairStyle.hasClosedSmile { smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30)) }
     // Open on the effort beat and relax as the fist drops.
-    let jawOpen = max(1.12*fistAccent,p.jawOpen)
+    // The tour jaw pivots behind the mouth. It needs less travel than
+    // Sara's translating lip or Raúl's independent controls.
+    let travel: Float = plantedPortrait && hairStyle != .sara ? 0.72 : 1
+    let jawOpen = max(1.12*fistAccent,p.jawOpen*travel)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
     let jawLedPortrait: Bool
@@ -1570,11 +1582,12 @@ import UIKit
     if hairStyle.hasClosedSmile {
       // Let the upper margin meet the lower one at rest. The jaw still opens for speech.
       lip += SIMD3<Float>(0,-0.0024 + 0.0014*min(1,jawOpen),-0.0009)*modelScale
+      if plantedPortrait { lip.z -= 0.003*p.lipRound*modelScale }
     } else if jawLedPortrait {
       // In a silent smile the center lifts and retracts less than the corners.
       // During a line the jaw carries the syllables beneath a settled upper lip.
       let center = portraitSpread*max(0,((smile.x+smile.y)*0.5-0.24)/0.76)
-      lip += SIMD3<Float>(0,-0.0013+0.0025*center,0.0035*center)
+      lip += SIMD3<Float>(0,-0.0013+0.0025*center+0.0015*jawOpen,0.0035*center-0.003*p.lipRound)
     } else {
       lip += SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
     }
@@ -1583,7 +1596,7 @@ import UIKit
       // The seam is centred at 1.6057 m in the bind mesh. Let the lower
       // lip drop and the seam fill the gap, with the corners still anchored.
       let open = min(0.92,jawOpen * 1.14)
-      let drop = 0.006*open
+      let drop = (plantedPortrait ? 0.010 : 0.006)*open
       let stretch = 1+drop/0.00084
       let lower = anchor(.jaw)-anchor(.head)+SIMD3<Float>(0,-drop,-0.002*p.lipRound)*modelScale
       set(.jaw,at:headCenter+head.act(lower),rotation:head)
@@ -1635,7 +1648,9 @@ import UIKit
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
       mouth += SIMD3<Float>(sign*0.0065,0.0016,0.004)*spread
       var cornerFrame = head
-      if plantedPortrait && !jawLedPortrait && hairStyle != .sara {
+      if jawLedPortrait {
+        mouth += SIMD3<Float>(-sign*0.005*p.lipRound,-0.001*jawOpen,-0.002*p.lipRound)*modelScale
+      } else if plantedPortrait && hairStyle != .sara {
         // Pull the corners together for rounded vowels. Once the jaw
         // settles, lift the corners into the cheek instead.
         let lift = max(0,cheekSmile-0.42)*(1-jawOpen)
@@ -2646,8 +2661,8 @@ import UIKit
       }
     }
     if renderMesh, let teeth = smileTeeth {
-      // Occlude the dental arch behind the closed lips. Show it during open vowels and exertion.
-      let visible = jawOpen > (teethVisible ? 0.19 : 0.25)
+      // Lobby speech never exposes teeth. Keep the match and replay rules.
+      let visible = !plantedPortrait && (!hairStyle.hasClosedSmile || jawOpen > (teethVisible ? 0.19 : 0.25))
       if visible != teethVisible, var component = entity.model {
         var material = teeth.material
         if !visible { Self.hide(&material) }

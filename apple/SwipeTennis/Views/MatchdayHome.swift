@@ -32,8 +32,12 @@ struct HomeView: View {
     visible && phase == .active && route == nil && !configuringMatch
       && cups.pendingInvite == nil && clubs.pendingInvitation == nil
   }
+  @State private var presentedPlayer: LobbyAppearance?
+  private var appearance: LobbyAppearance {
+    LobbyAppearance(athlete:athlete,move:lobbyMove,face:media.face?.enabled == true ? media.face?.id : nil)
+  }
   private var speaker: AthleteModel? {
-    showPlayer && !editingProfile && sound && volume > 0 ? athlete : nil
+    showPlayer && presentedPlayer == appearance && !editingProfile && sound && volume > 0 ? athlete : nil
   }
   private var gain: Float {
     showPlayer && music && sound
@@ -168,9 +172,12 @@ struct HomeView: View {
   private var playerCourt: some View {
     GeometryReader { _ in
       if showPlayer {
-        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion)
-          .id(LobbyAppearance(athlete: athlete, move: lobbyMove,
-                              face: media.face?.enabled == true ? media.face?.id : nil))
+        let current = appearance
+        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion) {
+          presentedPlayer = current
+        }
+        .id(current)
+        .onDisappear { if presentedPlayer == current { presentedPlayer = nil } }
       }
     }
     .allowsHitTesting(false)

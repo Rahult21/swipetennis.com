@@ -41,6 +41,10 @@ matches and `am_liam` in men’s matches. The reply uses `af_nova` and `am_fenri
 respectively. Render just the match dialogue and its Swift
 timing data with `python Tools/render_score_voice.py MODEL_DIR --match-only DIRECTORY`.
 Regenerate the lobby quotes with `python Tools/render_score_voice.py MODEL_DIR --lobby-only`.
+After changing a lobby recording or its transcript, run `python Tools/align_lobby.py`
+from `apple` with NumPy and PocketSphinx 5.0.4. This matches the words to the
+bundled audio offline and writes the sound timings to `Core/LobbyPhonemes.swift`.
+The game uses those timings and the current audio position to animate the lips.
 Clips are level-matched mono 24 kHz PCM and play from the app
 bundle. Common numeric scores through 12 are
 whole takes. Higher scores assemble matching number clips. A device-local name

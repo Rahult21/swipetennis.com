@@ -38,13 +38,17 @@ import UIKit
 
   private var voiceGeneration = 0
   private var speaker: AthleteModel?
-  private var voicePower: Float?
+  private var voiceMouth: LobbyMouth?
   private var finishedAt: Double?
+
+  func isSpeaking(inLobby athlete: AthleteModel) -> Bool {
+    speaker == athlete && voiceMouth != nil
+  }
 
   func lobbyExpression(for athlete: AthleteModel, elapsed: Double) -> LobbyExpression {
     let current = speaker == athlete
     let end = current ? finishedAt.map { ProcessInfo.processInfo.systemUptime - $0 } : nil
-    return .sample(elapsed:elapsed,power:current ? voicePower : nil,afterLine:end)
+    return .sample(elapsed:elapsed,mouth:current ? voiceMouth : nil,afterLine:end)
   }
 
   func playLobbyVoice(for athlete: AthleteModel) {
@@ -52,15 +56,15 @@ import UIKit
     voiceGeneration += 1
     let generation = voiceGeneration
     speaker = athlete
-    voicePower = nil
+    voiceMouth = nil
     finishedAt = nil
     playback.queue.async { [playback] in
-      playback.playLobbyVoice(for:athlete,volume:level) { power in
+      playback.playLobbyVoice(for:athlete,volume:level) { mouth in
         Task { @MainActor in
           let audio = Immersion.shared
           guard audio.voiceGeneration == generation else { return }
-          audio.voicePower = power
-          if power == nil { audio.finishedAt = ProcessInfo.processInfo.systemUptime }
+          audio.voiceMouth = mouth
+          if mouth == nil { audio.finishedAt = ProcessInfo.processInfo.systemUptime }
         }
       }
     }
@@ -73,7 +77,7 @@ import UIKit
   func stopLobbyVoice() {
     voiceGeneration += 1
     speaker = nil
-    voicePower = nil
+    voiceMouth = nil
     finishedAt = nil
     playback.queue.async { [playback] in playback.stopLobbyVoice() }
   }
@@ -331,7 +335,7 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private var voiceMeter: DispatchSourceTimer?
   private var lobbyQuotes = LobbyQuotes()
 
-  func playLobbyVoice(for athlete: AthleteModel, volume: Float, report: @escaping @Sendable (Float?) -> Void) {
+  func playLobbyVoice(for athlete: AthleteModel, volume: Float, report: @escaping @Sendable (LobbyMouth?) -> Void) {
     stopLobbyVoice()
     var resource = lobbyQuotes.next(for:athlete)
     #if targetEnvironment(simulator)
@@ -345,11 +349,12 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
     activateAudio()
     clip.volume = volume
     let levels = Self.speechPower(url)
+    let track = LobbySpeechTrack(recording:resource,duration:clip.duration)
     clip.isMeteringEnabled = levels.isEmpty
     guard clip.play() else { return }
     lobbyVoice = clip
     let meter = DispatchSource.makeTimerSource(queue:queue)
-    meter.schedule(deadline:.now(),repeating:.milliseconds(25),leeway:.milliseconds(4))
+    meter.schedule(deadline:.now(),repeating:.milliseconds(16),leeway:.milliseconds(2))
     meter.setEventHandler { [weak self] in
       guard let self, let player = self.lobbyVoice else { return }
       guard player.isPlaying else {
@@ -357,13 +362,18 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
         report(nil)
         return
       }
+      // Lead by one display frame plus lip smoothing. Always read the
+      // playback clock so a slow frame never shifts the rest of the quote.
+      let time = player.currentTime+0.035
+      let power: Float
       if levels.isEmpty {
         player.updateMeters()
-        report(player.averagePower(forChannel:0))
+        power = player.averagePower(forChannel:0)
       } else {
-        let index = Int((player.currentTime+0.025)*40)
-        report(levels.indices.contains(index) ? levels[index] : -100)
+        let index = Int(time*40)
+        power = levels.indices.contains(index) ? levels[index] : -100
       }
+      report(track?.sample(at:time,power:power) ?? .metered(power))
     }
     voiceMeter = meter
     meter.resume()

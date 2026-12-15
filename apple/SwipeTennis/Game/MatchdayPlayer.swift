@@ -478,7 +478,7 @@ struct MatchdayPlayer: UIViewRepresentable {
   }
   func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion) }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
-    view.animate(false)
+    view.stopAnimating()
     view.cancelReveal()
     view.scene.anchors.removeAll()
   }
@@ -525,28 +525,21 @@ struct MatchdayPlayer: UIViewRepresentable {
         return
       }
       #endif
+      let face = Immersion.shared.lobbyExpression(for:model,elapsed:elapsed)
+      let dt = Float(min(0.1,elapsed-lastPose))
+      // Use the playback clock for every rig, even through a body loop.
+      jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 58 : 90)))
+      rounding += (face.round-rounding)*(1-exp(-dt*56))
+      let speaking: Float = face.speaking ? 1 : 0
+      speech += (speaking-speech)*(1-exp(-dt*(face.speaking ? 24 : 11)))
+      pose.jawOpen = jaw
+      pose.lipRound = rounding
+      pose.portraitSpeech = speech
+      let relaxed = (portrait?.rest ?? SIMD2<Float>(0.45,0.41))*0.32
+      pose.smile += (relaxed-pose.smile)*speech
       if moving {
-        let face = Immersion.shared.lobbyExpression(for:model,elapsed:elapsed)
-        let dt = Float(min(0.1,elapsed-lastPose))
-        jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 40 : 34)))
-        pose.jawOpen = jaw
-        // Keep the nod and catch blinks when the voice clock is active.
         pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
-        if portrait != nil {
-          // The recording stays active through pauses between words.
-          let speaking: Float = face.speaking ? 1 : 0
-          speech += (speaking-speech)*(1-exp(-dt*(face.speaking ? 24 : 11)))
-          pose.portraitSpeech = speech
-        } else {
-          rounding += (face.round-rounding)*(1-exp(-dt*22))
-          pose.lipRound = rounding
-          pose.smile *= 1-0.55*jaw
-        }
         pose.smile += (warmth-pose.smile)*face.smile
-      }
-      if let portrait {
-        pose.lipRound = 0
-        pose.smile += (portrait.rest*0.32-pose.smile)*pose.portraitSpeech
       }
     }
     private let reviewTime: Double?
@@ -679,26 +672,36 @@ struct MatchdayPlayer: UIViewRepresentable {
       camera.look(at:target,from:target+[sin(yaw)*distance,0.30,-cos(yaw)*distance],relativeTo:nil)
     }
 
+    private var bodyMoving = false
+
+    func stopAnimating() {
+      updates?.cancel()
+      updates = nil
+    }
+
     func animate(_ moving: Bool) {
       guard reviewTime == nil else { return }
-      if !moving {
-        updates?.cancel()
-        updates = nil
-        drawPose(at:elapsed, moving:false)
-      } else if updates == nil {
-        updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
-          guard let self else { return }
-          let step = min(event.deltaTime,0.10)
-          elapsed += step
+      if moving != bodyMoving {
+        bodyMoving = moving
+        if !moving { drawPose(at:elapsed,moving:false) }
+      }
+      guard updates == nil else { return }
+      updates = scene.subscribe(to:SceneEvents.Update.self) { [weak self] event in
+        guard let self else { return }
+        // Reduce Motion keeps the body still. Only articulate the voice.
+        if !bodyMoving && speech < 0.001 && !Immersion.shared.isSpeaking(inLobby:model) { return }
+        let step = min(event.deltaTime,0.10)
+        elapsed += step
+        if bodyMoving {
           moveTime += step
           if moveTime >= move.duration {
             moveTime -= move.duration
             releasePosition = nil
           }
-          if elapsed-lastPose >= 1.0/60 - 0.0005 {
-            drawPose(at:elapsed,moving:true)
-            lastPose = elapsed
-          }
+        }
+        if elapsed-lastPose >= 1.0/60 - 0.0005 {
+          drawPose(at:elapsed,moving:bodyMoving)
+          lastPose = elapsed
         }
       }
     }
@@ -757,15 +760,6 @@ struct MatchdayPlayer: UIViewRepresentable {
         LobbyPose.relaxArm(&pose, weight:1, sway:sin(t*1.8))
         let phase = t * (2 * .pi / Float(move.duration))
         let answer = max(0,-cos(phase))
-        // Both interview poses close the lips for the break between
-        // phrases. During playback the voice meter takes over in express().
-        let pause = min(1,max(0,(abs(t-3.10)-0.12)/0.29))
-        let voice = lift*pause*pause*(3-2*pause)
-        let vowel = 0.5+0.5*sin(17*t+0.68*sin(4.6*t))
-        let round = 0.5+0.5*sin(10.5*t+0.6)
-        pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
-        pose.lipRound = voice*0.21*round*round
-        if LobbyPose.portraitSmile(model) != nil { pose.portraitSpeech = voice }
         if model != .raul {
           let nod = max(0,cos(phase*3-1.42))
           let sara = model == .sara
