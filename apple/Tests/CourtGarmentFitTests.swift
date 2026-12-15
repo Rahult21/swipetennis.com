@@ -156,6 +156,30 @@ final class CourtGarmentFitTests: XCTestCase {
     XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
   }
 
+  func testRaulElbowsRoundOffWithoutChangingSleevesOrWrists() {
+    for side: Float in [-1,1] {
+      var previous: Float?
+      for i in -4...3 {
+        let h = Float(i)*0.01
+        let x: Float = side < 0 ? -0.254+0.23*h : 0.245-0.16*h
+        let center = CourtPoint3D(x,1.25+h,0.004-0.09*h+0.55*h*h)
+        let outer = CourtGarmentFit.raulElbow(center+[side*0.054,0,0])
+        let front = CourtGarmentFit.raulElbow(center+[0,0,0.046])
+        let inner = CourtGarmentFit.raulElbow(center-[side*0.035,0,0])
+        let radius = simd_distance(outer,center)
+        XCTAssertEqual(outer.y,center.y)
+        XCTAssertEqual(radius,simd_distance(front,center),accuracy:0.0001)
+        XCTAssertEqual(radius,simd_distance(inner,center),accuracy:0.0001)
+        XCTAssertTrue((0.039...0.044).contains(radius))
+        if let previous { XCTAssertLessThan(abs(radius-previous),0.001) }
+        previous = radius
+      }
+      for p: CourtPoint3D in [[side*0.24,1.35,0.04],[side*0.29,1.12,0.035]] {
+        XCTAssertEqual(CourtGarmentFit.raulElbow(p),p)
+      }
+    }
+  }
+
   func testRaulWidensOnlyHisRightArmAndSleeveWithoutMovingTheGrip() {
     for y: Float in [1.15,1.20,1.25,1.30,1.35] {
       let a = CourtPoint3D(-0.30,y,-0.04), b = CourtPoint3D(-0.22,y,0.04)

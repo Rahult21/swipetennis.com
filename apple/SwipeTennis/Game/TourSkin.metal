@@ -194,6 +194,14 @@ void raulLimbs(realitykit::surface_parameters parameters) {
     const float2 fallback = arm ? float2(1.f+(.281f-st.y)*5.3f,st.x*5.f)
                                 : float2(-1.f-(row-3076.f)*.00183f,st.x*6.f);
     const float2 region = control.w > .5f ? parameters.geometry().uv1() : fallback;
+    // The arm photograph contains a deep crease from a different pose.
+    // Keep fine skin detail but let the moving surface cast its own shadow.
+    if (arm) {
+        const half elbow = half(1.f-smoothstep(.045f,.143f,abs(region.x-1.f)));
+        const half3 local = map.sample(atlas,uv,level(2.5f)).rgb;
+        const half3 detail = clamp(source-local,-.016h,.016h);
+        source = mix(source,half3(.59h,.274h,.142h)+detail,.94h*elbow);
+    }
     const half3 skin = source*half3(parameters.material_constants().base_color_tint());
     const LimbFinish limb = finishLimb(region,skin,control.y);
     auto surface = parameters.surface();

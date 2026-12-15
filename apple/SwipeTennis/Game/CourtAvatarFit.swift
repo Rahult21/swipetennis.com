@@ -1195,7 +1195,10 @@ extension AthleteModel {
         return p+[0,0,0.004*front*fold]
       }
     case "Arms":
-      return { CourtGarmentFit.raulRightArm(raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0)) }
+      return { p in
+        let fitted = raulTorso(p)+nicoArmOffset(p)+nicoForearmOffset(p)
+        return CourtGarmentFit.raulRightArm(CourtGarmentFit.raulElbow(fitted))
+      }
     case "Legs": return { $0 }
     case "Neck": return { raulFace(raulNeckline($0)) }
     case "Head": return { RaulExpression.fitCheek(raulFace($0)) }

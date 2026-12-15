@@ -23,6 +23,22 @@ enum CourtGarmentFit {
     return p + CourtPoint3D(p.x-axisX,0,p.z-axisZ)*amount
   }
 
+  // The two arm tapers stop on opposite sides of Raúl's elbow. Carry a
+  // single round section through the bend before sizing the racket arm.
+  static func raulElbow(_ p: CourtPoint3D) -> CourtPoint3D {
+    let h = p.y-1.250
+    let blend = ramp(h,-0.130,-0.075)*(1-ramp(h,0.038,0.093))
+    guard blend > 0 else { return p }
+    let centerX: Float = p.x < 0 ? -0.254+0.23*h : 0.245-0.16*h
+    let centerZ: Float = 0.004-0.09*h+0.55*h*h
+    let radial = CourtPoint3D(p.x-centerX,0,p.z-centerZ)
+    let distance = (radial.x*radial.x+radial.z*radial.z).squareRoot()
+    guard distance > 0.015 else { return p }
+    let radius = 0.0395+0.002*ramp(-h,0,0.052)+0.0035*ramp(h,0,0.080)
+      - 0.009*ramp(-h,0.052,0.139)
+    return p+radial*((radius/distance-1)*blend)
+  }
+
   // Match each panel to a common oval at the seam. A small fraction of
   // the source relief survives so piping and overlapping panels keep depth.
   private static func belt(_ p: CourtPoint3D, width: Float, depth: Float,
