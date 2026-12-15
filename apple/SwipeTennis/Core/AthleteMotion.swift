@@ -493,6 +493,69 @@ struct AthleteMotion {
   private var rallySplit: (serial: Int, direction: Float, width: Float, landed: Bool)?
   private var wideDrive: Float = 0
   private var runningDriveSerial: Int?
+  private var approachRead: ApproachRead?
+  private var nextApproachRead: Double = 0
+
+  // The receive guide marks the ball, not the player's hips. Forecast the
+  // first reachable rebound with the same acceleration, braking and contact
+  // window as live play. Only advance a copy of the receiving runner.
+  private struct ApproachRead {
+    let serial: Int
+    let impact: Double
+    let strike, runner: CourtPoint3D
+    let stance: StrokeStance
+    let lead: Float
+  }
+
+  private mutating func readApproach(_ game: PracticeEngine, flight: BallFlight,
+                                      side: Int, dt: Double) -> ApproachRead? {
+    let player = game.players[side]
+    let sign: Float = side == 0 ? 1 : -1
+    let velocity = vector(player.velocity.world())
+    let forward = -velocity.z*sign
+    let current = approachRead.flatMap { $0.serial == game.contactSerial ? $0 : nil }
+    let short = PracticeEngine.isShortBall(flight,receiving:side)
+    guard dt > 0, dt <= 0.05, flight.time(at:0.8)-flight.elapsed < 0.49,
+          !game.attacking[1-side], !game.attacking[side],
+          current != nil || (player.velocity.length > 1.45 &&
+            (short || forward > max(1.2,abs(velocity.x)*0.85)))
+      else { return nil }
+    // Recheck the mark during the run, then keep the chosen wing through
+    // contact. Crossing the centre of the guide must not exchange hands.
+    if let current, game.time < nextApproachRead, current.impact >= game.time { return current }
+    if game.time < nextApproachRead && current == nil { return nil }
+    approachRead = nil
+    nextApproachRead = game.time + 0.06
+    var runner = game
+    var ball = flight
+    for _ in 0..<Int(ceil(0.57/max(dt,PointReplay.tick))) {
+      let before = ball.progress
+      runner.time += dt
+      runner.updateFootwork(dt,humanReceiver:side == 0 || game.settings.local ? side : nil,only:side)
+      ball.elapsed += dt
+      runner.flight = ball
+      if let pass = runner.contactWindow(side,after:before), ball.progress+0.000001 >= pass.entry {
+        guard !pass.volley, pass.netStroke == nil else { return nil }
+        let phase = ball.rallyReboundSurface == nil ? ball.progress : min(ball.progress,pass.exit)
+        let point = ball.worldBall(at:phase)
+        let feet = runner.players[side].pos
+        let natural = runner.rallyDriveStance(side,incoming:ball,contact:point)
+          ?? StrokeAnimation.baselineStance(ballX:Double(point.x),playerX:feet.x,courtSide:side,
+            leftHanded:model.leftHanded,style:.groundstroke,defensive:false)
+        let gap = (position(point).x-position(feet.world()).x)*sign
+        let stance = current?.stance ?? natural ?? (gap < -0.12 ? StrokeStance.backhand : .forehand)
+        // Step through a forward ball with the opposite foot. On a wider
+        // diagonal, stop the sideways momentum with the travel-side shoe.
+        let lead: Float = abs(velocity.x) > forward*1.1 ? (velocity.x*sign > 0 ? 1 : -1) : (stance == .forehand ? -1 : 1)
+        let read = ApproachRead(serial:game.contactSerial,impact:runner.time,strike:position(point),
+                                runner:position(feet.world()),stance:stance,lead:current?.lead ?? lead)
+        approachRead = read
+        return read
+      }
+      if ball.progress >= 1 { break }
+    }
+    return nil
+  }
   private var hitPoint = CourtPoint3D.zero
   private var previousStrings: CourtPoint3D?
   private var carryingPalm: CourtPoint3D?
@@ -912,6 +975,7 @@ struct AthleteMotion {
     var arrival: Double?
     var target: CourtPoint3D?
     var runningSmash = false
+    var approach: ApproachRead?
     var movingBackhand = false
     var movingRebound: (point: CourtPoint3D, remaining: Float)?
     let service = game.servePreparation.flatMap { $0.server == side ? $0 : nil }
@@ -1140,6 +1204,14 @@ struct AthleteMotion {
           style = assist.power == .overhead && assist.setup != true ? .overhead : .groundstroke
         }
         target = position(flight.worldBall(at: phase))
+        if fitted, style == .groundstroke, !flight.serve, flight.fault == nil,
+           flight.stroke == .groundstroke, !flight.defendedAttack, flight.rallyDive == nil,
+           game.assist == nil, player.netEffort == nil, earlyPickup == nil,
+           let read = readApproach(game,flight:flight,side:side,dt:dt) {
+          approach = read
+          arrival = max(0,read.impact-game.time)
+          target = read.strike
+        }
       }
     }
     if let effort = player.netEffort, effort.stroke == .jumpLob, effort.serial == game.contactSerial {
@@ -1177,7 +1249,11 @@ struct AthleteMotion {
       let stance = outgoing.rallyDriveStance ?? StrokeAnimation.baselineStance(
         ballX:Double((outgoing.strikeOrigin ?? game.worldBall).x),
         playerX:player.pos.x,courtSide:side,leftHanded:model.leftHanded,style:outgoing.stroke,defensive:defensive)
-      swing.hit(style:outgoing.stroke,stance:outgoing.insideOutForehand == true ? .forehand : stance)
+      let prepared = approachRead.flatMap { read in
+        fitted && read.serial == game.contactSerial-1 && outgoing.stroke == .groundstroke
+          && outgoing.power == nil && abs(read.impact-game.time) < 0.09 ? read.stance : nil
+      }
+      swing.hit(style:outgoing.stroke,stance:outgoing.insideOutForehand == true ? .forehand : prepared ?? stance)
       transitionStart = nil
     }
     let lateral = Double(((target ?? position(game.worldBall)).x - centre.x) * sign)
@@ -1263,7 +1339,7 @@ struct AthleteMotion {
         courtSide:side,leftHanded:model.leftHanded,style:style,defensive:defending)
     }
     swing.update(delta:hit ? 0 : dt,lateralBall:lateral,arrival:arrival,incomingStyle:style,
-                 preferredStance:plannedStance)
+                 preferredStance:approach?.stance ?? plannedStance)
     let assisted = side == 0 ? game.assist : nil
     let activePower = assisted?.setup == true ? nil : assisted?.power
       ?? (game.flight?.hitter == side && swing.timeAfterContact != nil ? game.flight?.power : nil)
@@ -1338,6 +1414,17 @@ struct AthleteMotion {
       && activePower == nil && !insideOut && player.netEffort == nil && game.flight?.rallyDive == nil
       && game.flight?.defendedAttack != true && game.flight?.serve == false
       && (elapsed != nil || game.flight?.stroke == .groundstroke)
+    if elapsed != nil, let read = approachRead, read.serial == serial, abs(read.impact-game.time+Double(time)) < 0.09 {
+      approach = read
+    }
+    if !fitted || insideOut || activePower != nil || swing.style != .groundstroke || player.netEffort != nil {
+      approach = nil
+    }
+    // A sideways chase loads the outside leg in an open stance. Keep
+    // its feet level instead of taking the staggered forward step.
+    let lateralDrive = mensDrive || (saraGroundstroke && !insideOut && !compactStep
+      && game.flight?.serve == false && game.flight?.stroke == .groundstroke
+      && game.flight?.defendedAttack != true && !game.attacking[1-side] && !game.attacking[side])
     if hit { plantedOffset = stanceOffset }
     var wantedOffset = CourtPoint3D.zero
     if let elapsed {
@@ -1435,6 +1522,13 @@ struct AthleteMotion {
         wantedOffset *= ramp(Float(serve.elapsed),0.17,0.38)
       }
     }
+    if let read = approach, elapsed == nil {
+      let pocket: Float = sideOfBall > 0 ? (model == .raul ? 0.90 : 0.98) : (model == .raul ? 0.68 : 0.74)
+      let mark = read.strike - right*(sideOfBall*pocket) - forward*0.52
+      let offset = mark-read.runner
+      wantedOffset = right*max(-1.12,min(1.12,simd_dot(offset,right)))
+        + forward*max(-1.0,min(0.75,simd_dot(offset,forward)))
+    }
     if let save = earlyPickup, game.flight?.serve == true {
       // On the racket side the shoulder leads the torso. Preserve room
       // for the forearm as the feet turn into the lifting shot.
@@ -1442,7 +1536,7 @@ struct AthleteMotion {
       wantedOffset -= right*(0.235*ramp(across,0.35,0.95))
     }
     let adjustment = wantedOffset - stanceOffset
-    let spacingSpeed: Float = saraDrive && game.flight?.serve == true ? 3.05 : 2.45
+    let spacingSpeed: Float = approach != nil ? 3.25 : saraDrive && game.flight?.serve == true ? 3.05 : 2.45
     let stepDistance = Float(max(0,dt)) * (elapsed == nil ? spacingSpeed : 2.0)
     let footAdjustment = adjustment * min(1,stepDistance/max(0.0001,simd_length(adjustment)))
     stanceOffset += footAdjustment
@@ -1736,7 +1830,8 @@ struct AthleteMotion {
       brakingVolley: fitted && model.usesSharedCourtRig && game.phase == .live && effort == nil
         && activePower == nil && game.flight?.hitter == side && game.flight?.stroke == .volley
         && (game.flight?.elapsed ?? 0) > 0.30,
-      runningDrive: mensDrive && stanceSerial == serial && wideDrive > 0.55 ? sideOfBall : nil)
+      runningDrive: lateralDrive && stanceSerial == serial && wideDrive > 0.55 ? sideOfBall : nil,
+      approach: approach.map { ($0.runner + (elapsed == nil ? wantedOffset : plantedOffset),$0.lead) })
     // Retain the running preparation through the outgoing flight. A
     // reversal into recovery must not change the swing halfway through.
     // Clear the thigh on the penultimate step, before the heel lands.
@@ -1899,7 +1994,7 @@ struct AthleteMotion {
         let airborne = pose[joint].y-ankleHeight
         let weight = ramp(airborne,0.018,0.08)*(1-ramp(airborne,0.085,0.19))
         let cross = max(-0.14,min(0.14,delta.x))*captureSide
-        let driven = feet.isTakingRecoveryStep ? Float(0) : weight
+        let driven = feet.isTakingRecoveryStep || feet.settingApproach ? Float(0) : weight
         pose[joint] += (right*cross + forward*abs(cross)*0.48 + up*max(-0.030,min(0.060,delta.y)))*driven
       }
     }
@@ -2309,7 +2404,7 @@ struct AthleteMotion {
       let height = max(0,pose[.rightShoe].y-floor)
       pose[.rightShoe].y -= height*height/(height+0.012)*grounded
     }
-    if saraVolley || (saraGroundstroke && (forehand || blocked)) {
+    if saraVolley || (approach == nil && saraGroundstroke && (forehand || blocked)) {
       // Bring the last stride under the hip before the knee has to lock.
       // On the run the outside shoe takes the load. With time to step in,
       // the front shoe takes it while the back heel comes through.
@@ -2382,7 +2477,7 @@ struct AthleteMotion {
     } else { volleyMark = nil }
     // Keep some flex through the strike. A low contact comes from the
     // knees so the upper body can rotate without folding at the waist.
-    if runningStroke {
+    if runningStroke || approach != nil {
       let cushion = ramp(time,-0.21,-0.055)*(1-ramp(time,0.07,0.24))
       pelvis.y -= (0.042+0.072*lowBall)*cushion
     }
@@ -2453,7 +2548,10 @@ struct AthleteMotion {
     }
     if slice { chest += (forward*0.07-up*0.028)*sliceTransfer }
     if volley { chest += (right * sideOfBall * 0.10 + forward * 0.12) * kneeLoad }
-    if approaching { chest += forward * (0.12 * forwardRun) }
+    if approaching {
+      let carry = approach == nil ? 1 : ramp(time,0.025,0.19)
+      chest += forward * (0.12 * forwardRun * carry)
+    }
     chest += (reachDirection * (0.16+0.23*stretch) - up * 0.22) * dive + wrongStep
     chest += (reachDirection*0.19-up*0.11)*lowSave
     // The chest follows the first step as the loaded shoe pushes away.
@@ -2561,7 +2659,9 @@ struct AthleteMotion {
     // push off, so a moving hip or changing reach cannot drag the support shoe.
     let lowPlant = reboundLunge > 0.85 || (lowSave > 0.78 && leap < 0.012)
     var supportFoot: Int?
-    if feet.brakingDrive, feet.plantedSide != 0, game.settings.surface != .clay {
+    if let foot = feet.approachSupport {
+      supportFoot = foot
+    } else if feet.brakingDrive, feet.plantedSide != 0, game.settings.surface != .clay {
       supportFoot = feet.plantedSide > 0 ? 1 : 0
     } else if saraDrive && stepIn > 0.5 && time >= -0.045 && time <= 0.105 && speed < 1.7 {
       supportFoot = 0
@@ -3194,13 +3294,13 @@ struct AthleteMotion {
       // with it so the distance between the rib cage and pelvis stays human.
       let spine = chest+reach-pelvis
       var baseShift = spine - unit(spine,fallback:up)*min(simd_length(spine),0.536)
-      if mensDrive && wideDrive > 0 && stanceSerial == serial {
+      if approach != nil || (lateralDrive && wideDrive > 0 && stanceSerial == serial && (mensDrive || feet.brakingDrive)) {
         // Carry excess reach through the belt rather than shortening
         // the spine to pull both shoulders down to a low backhand.
         let horizontal = CourtPoint3D(spine.x,0,spine.z)
         let lean = horizontal*min(1,0.165/max(0.001,simd_length(horizontal)))
         let supported = lean+up*sqrt(0.485*0.485-simd_length_squared(lean))
-        let weight = wideDrive*(1-ramp(abs(time),0.045,0.17))
+        let weight = (approach == nil ? wideDrive : 1)*(1-ramp(abs(time),0.045,0.17))
         baseShift += (spine-supported-baseShift)*weight
       }
       pose[.leftHip] += baseShift

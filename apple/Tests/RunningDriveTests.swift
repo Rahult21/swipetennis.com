@@ -48,7 +48,7 @@ final class RunningDriveTests: XCTestCase {
   }
 
   func testRunningPlantOnBothWings() throws {
-    for model in AthleteModel.allCases where !model.isWoman {
+    for model in AthleteModel.allCases {
       for backhand in [false,true] {
         for (start,width) in [(2.15,2.6),(1.45,3.3)] {
           let shot = try chase(model,backhand:backhand,start:start,width:width)

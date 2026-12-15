@@ -52,7 +52,8 @@ struct CourtFootwork {
   }
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
-    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false, runningDrive: Float? = nil) {
+    facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false, runningDrive: Float? = nil,
+    approach: (base: CourtPoint3D, lead: Float)? = nil) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     let forward = -velocity.z*facing
     let remaining = simd_distance(destination,centre)
@@ -68,6 +69,12 @@ struct CourtFootwork {
       if target == 0 && approachRun < 0.001 { approachRun = 0 }
     } else { approachRun = 0 }
     let lastLeft = left, lastRight = right
+    if let approach, let time = lateralDriveTime, !restarted,
+       approachStride(base:approach.base,lead:approach.lead,time:time,centre:centre,facing:facing,dt:dt) {
+      shuffleLeft = left; shuffleRight = right; previous = centre
+      return
+    }
+    approachStep = nil
     if landing != nil && (restarted || runningDrive == nil || lateralDriveTime == nil) {
       landing = nil; plantedSide = 0
     }
@@ -246,6 +253,73 @@ struct CourtFootwork {
     armStride = cos(2*Float.pi*(gaitPhase-support*0.5))*runBlend
   }
 
+  // Establish a staggered stance around the projected strike. Interpolate
+  // from the actual sprint soles, not from the underlying shuffle cycle.
+  private struct ApproachStep {
+    let start: Float
+    let lead: Float
+    let front, rear, brake: CourtPoint3D
+    var mark: CourtPoint3D
+    var reach: Float = 0
+    var gather: Float = 0
+  }
+  private var approachStep: ApproachStep?
+  var settingApproach: Bool { approachStep != nil }
+  var approachSupport: Int? {
+    guard let step = approachStep, step.reach == 1 else { return nil }
+    return step.lead > 0 ? 1 : 0
+  }
+
+  private mutating func approachStride(base: CourtPoint3D, lead: Float, time: Float,
+    centre: CourtPoint3D, facing: Float, dt: Float) -> Bool {
+    if approachStep == nil {
+      guard time >= -0.295, time < -0.11 else { return false }
+      let travel = base-centre
+      let lane = CourtPoint3D(lead*facing*0.255,0,-0.195*facing)
+      let brake = base-lane-travel*min(0.35,0.32/max(0.001,simd_length(travel)))
+      approachStep = ApproachStep(start:time,lead:lead,front:lead > 0 ? right : left,
+                                  rear:lead > 0 ? left : right,brake:brake,mark:base)
+      landing = nil; approachSide = 0; plantedSide = 0
+      firstStep = 0; push = 0; crossing = nil
+      running = false; stepping = false; replanting = false
+      supportFeet = [nil,nil]; toeOffOffsets = [.zero,.zero]
+    }
+    guard var step = approachStep else { return false }
+    leftSwings = step.lead > 0
+    guard time >= step.start-0.06, time < 0.145,
+          time < 0.055 || simd_distance(centre,step.mark) < 0.31 else { return false }
+    if step.reach < 1 {
+      let correction = base-step.mark
+      step.mark += correction*min(1,dt*3.2/max(0.001,simd_length(correction)))
+    }
+    let lane = CourtPoint3D(step.lead*facing*0.255,0,-0.195*facing)
+    // Land the front shoe before contact, then bring the trailing foot
+    // under the hip. Keep the plant in court coordinates through the hit.
+    func phase(_ start: Float, _ end: Float) -> Float {
+      let u = min(1,max(0,(time-start)/(end-start)))
+      return u*u*(3-2*u)
+    }
+    step.reach = max(step.reach,phase(step.start,-0.060))
+    step.gather = max(step.gather,phase(-0.065,0.012))
+    func place(_ from: CourtPoint3D, _ to: CourtPoint3D, _ u: Float, _ lift: Float) -> CourtPoint3D {
+      var sole = from+(to-from)*u
+      sole.y += lift*sin(.pi*u)*min(1,simd_distance(from,to)/0.42)
+      return sole
+    }
+    let front = place(step.front,step.mark+lane,step.reach,0.085)
+    // Break up a long reach with a short support step. Only roll the
+    // back toe forward once the other shoe is taking the weight.
+    let brake = phase(step.start,step.start*0.52)
+    let rear = brake < 1 ? place(step.rear,step.brake,brake,0.035)
+      : place(step.brake,step.mark-lane,step.gather,0.043)
+    left = step.lead > 0 ? rear : front
+    right = step.lead > 0 ? front : rear
+    let fade = exp(-dt*18)
+    runBlend *= fade; armStride *= fade; footPitch *= fade; supportCompression *= fade
+    approachStep = step
+    return true
+  }
+
   // One last stride owns both shoes. Blending a sprint into an unrelated
   // shuffle can otherwise lift both soles just as the player brakes.
   private struct Landing {
@@ -268,7 +342,10 @@ struct CourtFootwork {
     let travel = min(1,max(0,-time)*simd_length(velocity)/max(0.001,simd_length(path)))
     let target = centre+path*travel+outward*0.33
     if landing == nil {
-      guard simd_dot(velocity,outward) > max(1.5,abs(velocity.z)*1.1) else { return false }
+      // Inside one shuffle step the normal stroke plant is already
+      // braking. Do not pick that foot up again for a running landing.
+      guard simd_length(path) > 0.58,
+            simd_dot(velocity,outward) > max(1.5,abs(velocity.z)*1.1) else { return false }
       landing = Landing(wing:wing,start:time,outside:wing > 0 ? right : left,
                         inside:wing > 0 ? left : right,mark:target)
       stepping = false; replanting = false; running = false
