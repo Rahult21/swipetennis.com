@@ -225,6 +225,10 @@ struct LockerRoom: View {
           }
           .accessibilityIdentifier("personalPlayer")
           .accessibilityAddTraits(personal == nil ? [] : .isSelected)
+          Text(personal == nil
+               ? "Select your saved player above to use your face again."
+               : "Your face is active for the lobby and new matches. Choosing a roster player switches it off.")
+            .font(.footnote).foregroundStyle(.secondary)
         }
 
         ForEach([true,false],id:\.self) { women in

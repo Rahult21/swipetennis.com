@@ -36,7 +36,10 @@ final class CustomFaceFitting {
     let eyes = SIMD3(center.x,center.y,center.z)
     var vertices = face.geometry.vertices.map { ($0-eyes)/spacing }
     defer { Self.clear(&vertices) }
-    let measurement = UniversalRig.scan(vertices,female:false)
+    var surface = DepthGrid(vertices:vertices, indices:face.geometry.triangleIndices)
+    defer { Self.clear(&surface.values) }
+    var measurement = UniversalRig.scan(vertices,female:false)
+    measurement?.head?.relief = UniversalRig.Relief(depth:surface.depth)
     guard var candidate = front ? measurement : rig else { throw FitError.badCapture }
     if let frontalImage {
       // Reuse the upright viewfinder frame. Missing 2D features should never
@@ -47,8 +50,6 @@ final class CustomFaceFitting {
     } else if let measurement {
       candidate.includeSide(measurement,previousViews:measuredViews)
     }
-    var surface = DepthGrid(vertices:vertices, indices:face.geometry.triangleIndices)
-    defer { Self.clear(&surface.values) }
     let camera = frame.camera
     let transform = camera.transform.inverse * face.transform
     let buffer = frame.capturedImage
@@ -68,6 +69,30 @@ final class CustomFaceFitting {
       return pixels.color(x:uv.x/uv.z,y:uv.y/uv.z)
     }
 
+    if front {
+      // The portrait path already measures facial hair. For a live scan,
+      // sample the tracked skin on both sides, away from the lips and neck.
+      func light(_ x: Float, _ down: Float) -> Float? {
+        var levels = [Float]()
+        for i in -3...3 {
+          for j in -3...3 {
+            if let color = cameraColor(x+Float(i)*0.03,-down+Float(j)*0.03) {
+              levels.append(simd_dot(color,SIMD3<Float>(0.30,0.59,0.11)))
+            }
+          }
+        }
+        guard levels.count > 24 else { return nil }
+        return levels.sorted()[levels.count/2]
+      }
+      let shadow = [Float(-1),1].compactMap { side -> Float? in
+        guard let cheek = light(side*0.56,0.39), cheek > 36,
+              let jaw = light(side*0.49,1.31+candidate.chin/62) else { return nil }
+        return 1-jaw/cheek
+      }
+      if shadow.count == 2, let bilateral = shadow.min() {
+        candidate.head?.beard = min(1,max(0,(bilateral-0.20)*2.8))
+      }
+    }
     try blend(rig:candidate,front:front,yaw:yaw,edge:surface.edgeFade,color:cameraColor)
     rig = candidate
     if measurement != nil { measuredViews += 1 }
@@ -412,11 +437,16 @@ extension CustomFaceFitting {
     let opening = (eyelid.max() ?? 0.14)-(eyelid.min() ?? 0)
     let temple = width(outline.filter { $0.y < 0.42 })/2
     let base = width(outline.filter { $0.y > chin*0.84 })/2
-    guard let rig = UniversalRig.portrait(female:female,cheek:cheek,jaw:jawWidth,chin:chin,
+    guard var rig = UniversalRig.portrait(female:female,cheek:cheek,jaw:jawWidth,chin:chin,
       brow:-brow.y,tilt:-outer.y,noseWidth:width(nose),noseLength:bridge-0.12,
       mouth:width(lips),lip:lipCenter.y-upper,mouthHeight:lipCenter.y,eyeSize:opening,
       temple:temple > 0.6 ? temple : cheek,chinWidth:base > 0.24 ? base : cheek*0.54)
       else { throw PhotoError.angle }
+    let inner = brows.filter { abs($0.x) < 0.44 }
+    let outerBrow = brows.filter { (0.52...0.80).contains(abs($0.x)) }
+    if let start = try? center(inner), let peak = try? center(outerBrow) {
+      rig.head?.browArch = 3*tanh((start.y-peak.y)*14)
+    }
     return PortraitFit(origin:origin,right:right,rig:rig,mouthY:lipCenter.y)
   }
 

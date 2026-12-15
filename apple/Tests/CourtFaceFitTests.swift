@@ -205,6 +205,84 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
+  private func scanFixture(_ width: Float, _ depth: Float, female: Bool) throws -> UniversalRig {
+    var points: [CourtPoint3D] = [[0,-0.57,0.56],[0,-1.65,0.24]]
+    for sign: Float in [-1,1] {
+      points += [[sign*(1.06+width),0.22,0],[sign*(1.08+width),-0.44,0],
+                 [sign*(0.91+width),-1.13,0],[sign*(0.62+width),-1.45,0],
+                 [sign*0.28,-0.58,0.42]]
+    }
+    var rig = try XCTUnwrap(UniversalRig.scan(points,female:female))
+    rig.head?.relief = UniversalRig.Relief { x,y in
+      if abs(x) < 0.1 && y > -0.5 { return 0.49+depth }
+      if abs(x) < 0.3 { return 0.43+depth }
+      return 0.24+depth
+    }
+    return rig
+  }
+
+  func testScanCarriesIndependentOutlineAndProfileIntoSavedRig() throws {
+    for female in [false,true] {
+      let a = try scanFixture(0.11,-0.08,female:female)
+      let b = try scanFixture(0.19,-0.08,female:female)
+      XCTAssertGreaterThan(b.cheek,a.cheek)
+      XCTAssertGreaterThan(b.jaw,a.jaw)
+      XCTAssertGreaterThan(try XCTUnwrap(b.head?.chinWidth),try XCTUnwrap(a.head?.chinWidth))
+      let deeper = try scanFixture(0.11,0.10,female:female)
+      let data = try PropertyListEncoder().encode(deeper)
+      let restored = try PropertyListDecoder().decode(UniversalRig.self,from:data)
+      XCTAssertEqual(restored,deeper)
+      for p in [CourtPoint3D(0,1.653,-0.17),[0.042,1.635,-0.156],
+                [0.046,1.608,-0.15],[0,1.595,-0.17],[0,1.563,-0.16]] {
+        XCTAssertLessThan(restored.fitted(p).z,a.fitted(p).z-0.002)
+      }
+      for p in [CourtPoint3D(0.032,1.669,-0.141),[0,1.590,0],[0.48,1.13,-0.22]] {
+        XCTAssertEqual(a.fitted(p),restored.fitted(p))
+      }
+    }
+  }
+
+  func testScanRejectsDepthHolesAsymmetryAndSideOutliers() throws {
+    let missing = UniversalRig.Relief { x,y in x < 0 ? 0.6 : .nan }
+    XCTAssertNil(missing.cheek)
+    XCTAssertNil(missing.chin)
+    let asymmetric = UniversalRig.Relief { x,y in x > 0 ? 0.45 : 0.02 }
+    XCTAssertNil(asymmetric.hollow)
+    var rig = try scanFixture(0,0,female:false)
+    let cheek = try XCTUnwrap(rig.head?.relief?.cheek)
+    rig.includeSide(try scanFixture(0,0.04,female:false),previousViews:1)
+    rig.includeSide(try scanFixture(0,0.19,female:false),previousViews:2)
+    XCTAssertEqual(try XCTUnwrap(rig.head?.relief?.cheek),cheek+0.02*62,accuracy:0.01)
+  }
+
+  func testScannedFaceRemainsContinuousAtExtremeSettings() throws {
+    for female in [false,true] {
+      let cases: [(Float,Float,Float)] = [(-1,-1,-1),(1,1,1),(-1,1,1),(1,-1,-1)]
+      for (sign,nose,lip) in cases {
+        var rig = try scanFixture(0.25*sign,0.18*sign,female:female)
+        rig.chin = 12*sign
+        rig.noseLength = 7*nose
+        rig.noseWidth = 5*sign
+        rig.lipWidth = 7*sign
+        rig.upperLip = 2*lip
+        rig.head?.mouthHeight = 6*sign
+        rig.head?.eyeSize = 2*sign
+        rig.head?.browArch = 3*sign
+        var smallest: Float = 1
+        for x in stride(from:0,through:90,by:2) {
+          for y in stride(from:1530,through:1706,by:2) {
+            let p = CourtPoint3D(Float(x),Float(y),-160)*0.001
+            let q = rig.fitted(p)
+            let dx = rig.fitted(p+[0.001,0,0])-q
+            let dy = rig.fitted(p+[0,0.001,0])-q
+            smallest = min(smallest,(dx.x*dy.y-dx.y*dy.x)*1e6)
+          }
+        }
+        XCTAssertGreaterThan(smallest,0.10)
+      }
+    }
+  }
+
   func testNaturalTurnWithSmallDriftAndLostFrame() {
     var scan = FaceScanSequence()
     for yaw: Float in [0.14,-0.25,0.24] {

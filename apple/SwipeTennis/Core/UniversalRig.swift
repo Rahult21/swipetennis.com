@@ -19,6 +19,54 @@ struct UniversalRig: Codable, Equatable, Sendable {
     var eyeSize: Float = 0
     var hairLight: Float?
     var beard: Float = 0
+    var browArch: Float?
+    var relief: Relief?
+  }
+
+  /// Five smooth profile controls in millimetres, independent of the body
+  /// chosen after capture. No camera image, vertices or depth grid are saved.
+  struct Relief: Codable, Equatable, Sendable {
+    var bridge, cheek, hollow, mouth, chin: Float?
+
+    init(depth: (Float, Float) -> Float?) {
+      // Median of a small patch on each side. A hole in the tracked
+      // surface is missing evidence, not a point at zero depth.
+      func patch(_ x: Float, _ down: Float) -> Float? {
+        var samples = [Float]()
+        for i in -2...2 {
+          for j in -2...2 {
+            if let z = depth(x+Float(i)*0.027,-down+Float(j)*0.027),
+               (-0.25...0.95).contains(z) { samples.append(z) }
+          }
+        }
+        guard samples.count >= 13 else { return nil }
+        samples.sort()
+        return samples[samples.count/2]*62
+      }
+      func paired(_ x: Float, _ down: Float) -> Float? {
+        guard let a = patch(-x,down), let b = patch(x,down),
+              abs(a-b) <= 10 else { return nil }
+        return (a+b)/2
+      }
+      bridge = patch(0,0.25)
+      cheek = paired(0.63,0.46)
+      hollow = paired(0.67,0.91)
+      mouth = paired(0.16,1.04)
+      chin = patch(0,1.46)
+    }
+
+    mutating func include(_ side: Self, previousViews: Int) {
+      func mean(_ current: Float?, _ sample: Float?) -> Float? {
+        guard let current else { return sample }
+        guard let sample, abs(sample-current) <= 6 else { return current }
+        return current+(sample-current)/Float(previousViews+1)
+      }
+      bridge = mean(bridge,side.bridge)
+      cheek = mean(cheek,side.cheek)
+      hollow = mean(hollow,side.hollow)
+      mouth = mean(mouth,side.mouth)
+      chin = mean(chin,side.chin)
+    }
   }
 
   // Perspective portraits use a different reference than 3D eye anchors.
@@ -79,6 +127,27 @@ struct UniversalRig: Codable, Equatable, Sendable {
                chin:chin,brow:0.31,tilt:0,noseWidth:noseWidth,noseLength:-tip.y,
                depth:tip.z,mouth:0.82,lip:0.115)
     result?.head = Head()
+    // Avoid clipping broad faces to the same offsets. Measure each half
+    // separately so a single noisy edge cannot set the entire silhouette.
+    func halfWidth(_ range: ClosedRange<Float>) -> Float? {
+      let row = front.filter { range.contains(-$0.y) }
+      guard let left = row.map(\.x).min(), let right = row.map(\.x).max(),
+            left < 0, right > 0, abs(left+right) < 0.20 else { return nil }
+      return (right-left)/2
+    }
+    if let mid = halfWidth(0.26...0.56), let lower = halfWidth(1.03...1.21) {
+      func ease(_ v: Float, _ span: Float) -> Float { span*tanh(v*62/span) }
+      result?.cheek = ease(mid-1.08,10)
+      result?.jaw = ease(lower-0.91,11)
+      result?.chin = ease(chin-1.65,12)
+      result?.noseLength = ease(-tip.y-0.57,7)
+      if let temple = halfWidth(-0.48 ... -0.12) {
+        result?.head?.temple = ease(temple-1.06,6)
+      }
+      if let base = halfWidth(chin*0.84...chin*0.93) {
+        result?.head?.chinWidth = ease(base-0.62,8)
+      }
+    }
     return result
   }
 
@@ -96,6 +165,12 @@ struct UniversalRig: Codable, Equatable, Sendable {
     chin = mean(chin,side.chin)
     noseLength = mean(noseLength,side.noseLength)
     noseDepth = mean(noseDepth,side.noseDepth)
+    if var current = head, let sample = side.head {
+      current.temple = mean(current.temple,sample.temple)
+      current.chinWidth = mean(current.chinWidth,sample.chinWidth)
+      if let relief = sample.relief { current.relief?.include(relief,previousViews:previousViews) }
+      head = current
+    }
   }
 
   mutating func includeFrontalDetails(_ portrait: Self) {
@@ -108,6 +183,13 @@ struct UniversalRig: Codable, Equatable, Sendable {
     if let details = portrait.head {
       head?.eyeSize = details.eyeSize
       head?.mouthHeight = details.mouthHeight
+      head?.browArch = details.browArch
+      if var current = head, current.relief != nil {
+        // Vision sees the outline beyond the tracked mask at the temples.
+        current.temple = 0.4*current.temple + 0.6*details.temple
+        current.chinWidth = 0.6*current.chinWidth + 0.4*details.chinWidth
+        head = current
+      }
     }
   }
 
@@ -149,26 +231,63 @@ struct UniversalRig: Codable, Equatable, Sendable {
         let front = ramp(-p.z,32,125)
         let lateral = ramp(x,12,69)*ramp(x,120,80)
         let band = y-1669
+        let scanned = head.relief != nil
         let temple = head.temple*bell(band,27,84)
         let mid = (cheek-2)*bell(band,-31,46)
-        let lower = (jaw-3)*bell(band,-77,42)
+        let lower = (jaw-(scanned ? (female ? 0 : 6) : 3))*bell(band,-77,42)
         let chinBand = head.chinWidth*bell(band,-103,30)
         d.x += sign*lateral*(temple+mid+lower+chinBand)*ramp(-p.z,-26,106)
-        d.y -= chin*ramp(band,-52,-114)*ramp(band,-156,-118)*front
+        let chinDrop = chin - (scanned ? (female ? 4 : 6) : 0)
+        d.y -= chinDrop*ramp(band,-52,-114)*ramp(band,scanned ? -170 : -156,-118)*front
         let eye = bell(x,32,34)*bell(band,0,21)
         d.y += front*(eye*(tilt*ramp(x,25,47)+head.eyeSize*band/9)
           + brow*bell(band,18,15)*bell(x,33,34))
+        if let arch = head.browArch {
+          d.y += front*arch*bell(x,43,20)*bell(band,20,17)
+        }
         let h = y - (female ? 1631 : 1625)
         let tip = bell(h,0,28)*bell(x,0,25)
         d.x += front*(p.x/16)*noseWidth*bell(x,12,23)*bell(h,-1,22)
-        d.y -= front*noseLength*tip
-        d.z -= front*noseDepth*(tip+0.36*bell(h,21,26)*bell(x,0,14))
+        if let profile = head.relief {
+          // The neutral meshes project much farther than the AR face.
+          // Compare against their actual eye-centred rest landmarks. Blend
+          // broad regions through the full mouth, including the teeth.
+          func offset(_ depth: Float?, _ base: Float, _ limit: Float) -> Float {
+            guard let depth else { return 0 }
+            return min(limit,max(-limit,(depth-base)*0.78))
+          }
+          let cheekDepth = offset(profile.cheek,female ? 20 : 17,7)
+          let hollow = offset(profile.hollow,female ? 15 : 16,8)
+          let side = cheekDepth+(hollow-cheekDepth)*ramp(band,-29,-65)
+          let mouth = offset(profile.mouth,female ? 37 : 34,9)
+          let jaw = offset(profile.chin,female ? 25 : 28,10)
+          let lowerFace = mouth+(jaw-mouth)*ramp(band,-78,-108)
+          let nasal = noseDepth-(female ? 7 : 5)
+          let bridge = offset(profile.bridge,female ? 36 : 30,7)
+          let ridge = nasal+(bridge-nasal)*ramp(h,0,24)
+          let center = ridge*bell(x,0,30)*ramp(band,8,-16)
+          let midline = center+(lowerFace-center)*ramp(h,-4,-27)
+          let cheekWeight = ramp(x,13,43)
+          let depth = midline*(1-cheekWeight)+side*cheekWeight*ramp(band,-5,-29)
+          d.z -= depth*ramp(-p.z,76,132)*ramp(x,75,48)*ramp(band,-146,-111)
+          d.y -= front*(noseLength-(female ? 2 : 5))*tip
+        } else {
+          d.y -= front*noseLength*tip
+          d.z -= front*noseDepth*(tip+0.36*bell(h,21,26)*bell(x,0,14))
+        }
         let dy = y-(female ? 1598 : 1591)
-        let lips = bell(dy,1,23)*ramp(x,50,26)*front
-        d.x += p.x/30*lipWidth*lips
+        // Translate the lip pads as a unit. Taper outside them so a
+        // high mouth and thin upper lip cannot fold over each other.
+        let mouthBand = scanned ? ramp(abs(dy-1),29,7) : bell(dy,1,23)
+        let lips = mouthBand*ramp(x,50,26)*front
+        let mouthWidth = lipWidth-(scanned && !female ? 3 : 0)
+        d.x += p.x/30*mouthWidth*lips
         // Remove the resting smile before fitting the lip pads.
-        d.y -= (head.mouthHeight+0.9*bell(x,28,20))*lips
-        let pad = bell(dy,7,8)*ramp(x,30,6)*front
+        let desiredDrop = head.mouthHeight-(female ? 0 : 4)
+        let minDrop = max(Float(-7),noseLength-(female ? 9 : 10))
+        let mouthDown = scanned ? max(minDrop,desiredDrop) : head.mouthHeight
+        d.y -= (mouthDown+0.9*bell(x,28,20))*lips
+        let pad = bell(dy,7,scanned ? 11 : 8)*ramp(x,30,6)*front
         d.y += upperLip*pad
         d.z -= upperLip*pad*0.65
         let top = ramp(y,1708,1826)*ramp(x,153,100)
