@@ -176,3 +176,36 @@ struct TouchStrokePath {
     strings = wrist+shaft*0.49
   }
 }
+
+/// Short loop for a lateral groundstroke. Move the palm outside the hip
+/// first, then roll the racket up through contact and across the chest.
+struct RunningDrivePath {
+  let strings, shaft: CourtPoint3D
+
+  init(time t: Float, backhand: Bool, strike: CourtPoint3D) {
+    let wing: Float = backhand ? -1 : 1
+    let level = max(-0.65,min(0.26,(strike.y-1.16)*0.94))
+    let face = simd_normalize(CourtPoint3D(wing,level,backhand ? 0.21 : 0.10))
+    let impact = strike-face*0.49
+    let set = CourtPoint3D(wing*(backhand ? 0.32 : 0.45),max(0.81,min(1.22,impact.y-0.08)),backhand ? 0.23 : 0.14)
+    let lag = CourtPoint3D(wing*0.85,-0.24,-0.43)
+    let speed = CourtPoint3D(-wing*0.72,1.75,backhand ? 2.85 : 3.55)
+    let hand, blade: CourtPoint3D
+    let extensionPoint = CourtPoint3D(wing*(backhand ? 0.095 : 0.21),max(1.14,min(1.47,impact.y+0.20)),0.54)
+    let high = CourtPoint3D(wing*0.65,0.57,0.44)
+    let finish = CourtPoint3D(-wing*0.24,1.52,0.38)
+    let wrap = CourtPoint3D(-wing*0.46,0.78,-0.40)
+    if t < 0 {
+      hand = strokeArc(at:t,set,impact,-0.13,0,.zero,speed)
+      blade = strokeArc(at:t,lag,face,-0.13,0,.zero,[0,3.6,5.0])
+    } else if t < 0.105 {
+      hand = strokeArc(at:t,impact,extensionPoint,0,0.105,speed,[-wing*1.7,1.75,0])
+      blade = strokeArc(at:t,face,high,0,0.105,[0,3.6,5.0],[-wing*4,2,0])
+    } else {
+      hand = strokeArc(at:t,extensionPoint,finish,0.105,0.29,[-wing*1.7,1.75,0],.zero)
+      blade = strokeArc(at:t,high,wrap,0.105,0.29,[-wing*4,2,0],.zero)
+    }
+    shaft = simd_normalize(blade)
+    strings = hand+shaft*0.49
+  }
+}

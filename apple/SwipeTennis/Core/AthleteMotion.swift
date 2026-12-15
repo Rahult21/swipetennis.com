@@ -492,6 +492,7 @@ struct AthleteMotion {
   private var stanceOffset = CourtPoint3D.zero, plantedOffset = CourtPoint3D.zero
   private var rallySplit: (serial: Int, direction: Float, width: Float, landed: Bool)?
   private var wideDrive: Float = 0
+  private var runningDriveSerial: Int?
   private var hitPoint = CourtPoint3D.zero
   private var previousStrings: CourtPoint3D?
   private var carryingPalm: CourtPoint3D?
@@ -1736,6 +1737,15 @@ struct AthleteMotion {
         && activePower == nil && game.flight?.hitter == side && game.flight?.stroke == .volley
         && (game.flight?.elapsed ?? 0) > 0.30,
       runningDrive: mensDrive && stanceSerial == serial && wideDrive > 0.55 ? sideOfBall : nil)
+    // Retain the running preparation through the outgoing flight. A
+    // reversal into recovery must not change the swing halfway through.
+    // Clear the thigh on the penultimate step, before the heel lands.
+    let closingDrive = mensDrive && blocked && stanceSerial == serial && wideDrive > 0.55
+      && velocity.x*sign*sideOfBall > max(1.5,abs(velocity.z)*1.1)
+    if time < 0 && time >= -0.43 && (feet.brakingDrive || closingDrive) { runningDriveSerial = serial }
+    let runningStroke = mensDrive && runningDriveSerial == serial && (arrival != nil || elapsed != nil)
+    let shortDrive = runningStroke && blocked
+    let movingSwing: Float = shortDrive ? ramp(time,-0.43,-0.24)*(1-ramp(time,0.26,0.46)) : 0
     if landRallySplit {
       feet.landSplit(leftOffset:right*(landingBias-landingWidth),rightOffset:right*(landingBias+landingWidth))
       landingWidth = 0
@@ -2157,10 +2167,18 @@ struct AthleteMotion {
     }
     // Lead the drive with the hips. On the serve, hold the tossing shoulder up until release.
     let powerCoil: Float = activePower == .rally ? (backhand ? 0.18 : -0.24) : activePower == .ace ? -0.35 : 0
+    // Turn over a flexed knee even on a rushed return. Keep a smaller
+    // backswing, with the belt starting to unwind before the shoulders.
+    if movingSwing > 0 {
+      let belt = -sideOfBall*(0.43-0.91*ramp(time,-0.185,0.08))
+      let ribs = -sideOfBall*(1.02-1.90*ramp(time,-0.122,0.17))
+      hipTurn += (belt-hipTurn)*movingSwing
+      chestTurn += (ribs-chestTurn)*movingSwing
+    }
     let carriedHipYaw = runningHips + powerCoil * (1 - 1.6 * ramp(time,-0.20,0)) * coil + moveTurn * (1 - drive)
     var hips = axis(hipTurn + carriedHipYaw)
     let unitTurn = reduceMotion ? 0 : 0.08*driveSet*(1-ramp(time,-0.16,0.07))
-    let turnRange: Float = blocked ? (slice || volley ? 0.84 : 0.42) : 1+unitTurn
+    let turnRange: Float = blocked ? (slice || volley ? 0.84 : 0.42+0.58*movingSwing) : 1+unitTurn
     var shoulders = axis(runningShoulders + chestTurn * turnRange + powerCoil * (1 - 1.8 * ramp(time,-0.12,0.12)) * coil
       + moveTurn * (1 - (backhand ? coil : drive)))
     if let measured, swing.style == .serve || swing.style == .overhead {
@@ -2362,6 +2380,12 @@ struct AthleteMotion {
         pose[shoe].y += 0.076*swing*mark.load
       }
     } else { volleyMark = nil }
+    // Keep some flex through the strike. A low contact comes from the
+    // knees so the upper body can rotate without folding at the waist.
+    if runningStroke {
+      let cushion = ramp(time,-0.21,-0.055)*(1-ramp(time,0.07,0.24))
+      pelvis.y -= (0.042+0.072*lowBall)*cushion
+    }
     // Lower the hips over the extended support leg before its knee can lock straight.
     for (shoe, hipOffset) in [(pose.ankleTarget(0), -hips * 0.14), (pose.ankleTarget(1), hips * 0.14)] {
       let leg = pelvis + hipOffset - shoe
@@ -2758,6 +2782,13 @@ struct AthleteMotion {
       strings += (forward*0.17+up*0.18-right*sideOfBall*0.12)*ramp(time,0,0.18)
       strings += (ready - strings) * (1 - finish)
       shaft = up * 0.78 + right * sideOfBall * 0.72
+      if movingSwing > 0 {
+        let ray = strike-centre
+        let path = RunningDrivePath(time:time,backhand:backhand,
+          strike:[simd_dot(ray,right),ray.y,simd_dot(ray,forward)])
+        strings += (centre+relative(path.strings)-strings)*movingSwing
+        shaft += (relative(path.shaft)-shaft)*movingSwing
+      }
     } else if swing.style == .groundstroke {
       let ray = strike-centre
       let path = GroundstrokePath(time: time, backhand: backhand,
@@ -3162,7 +3193,16 @@ struct AthleteMotion {
       // Reach with the trunk. Once the spine is inclined, move the base
       // with it so the distance between the rib cage and pelvis stays human.
       let spine = chest+reach-pelvis
-      let baseShift = spine - unit(spine,fallback:up)*min(simd_length(spine),0.536)
+      var baseShift = spine - unit(spine,fallback:up)*min(simd_length(spine),0.536)
+      if mensDrive && wideDrive > 0 && stanceSerial == serial {
+        // Carry excess reach through the belt rather than shortening
+        // the spine to pull both shoulders down to a low backhand.
+        let horizontal = CourtPoint3D(spine.x,0,spine.z)
+        let lean = horizontal*min(1,0.165/max(0.001,simd_length(horizontal)))
+        let supported = lean+up*sqrt(0.485*0.485-simd_length_squared(lean))
+        let weight = wideDrive*(1-ramp(abs(time),0.045,0.17))
+        baseShift += (spine-supported-baseShift)*weight
+      }
       pose[.leftHip] += baseShift
       pose[.rightHip] += baseShift
       if (groundedStroke && stepIn > 0.5) || (leap < 0.045 && dive < 0.20) {
@@ -3429,6 +3469,10 @@ struct AthleteMotion {
       let ready = ramp(time,-0.36,-0.21)*(1-ramp(time,0.15,0.34))
       let open = ramp(time,-0.19,-0.045)
       offHand += (guide+(counter-guide)*open-offHand)*ready
+    }
+    if forehand && movingSwing > 0 {
+      let balance = pose[.leftShoulder]-shoulders*0.19+chestFront*0.32-up*0.18
+      offHand += (balance-offHand)*movingSwing
     }
     if fitted && forehand && !blocked && !saving {
       // Fold the counterbalancing arm beside the ribs instead of burying
