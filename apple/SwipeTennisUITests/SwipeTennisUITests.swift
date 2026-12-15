@@ -864,6 +864,26 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(XCTWaiter.wait(for: [served], timeout: 10), .completed)
   }
 
+  func testLobbyRotatesAllActionsAcrossColdLaunches() {
+    let app = XCUIApplication()
+    var moves: [String] = []
+    // Five launches include a full round even when the first is mid-round.
+    for _ in 0..<5 {
+      launchReady(app)
+      let hero = app.descendants(matching: .any)["homeAthlete"].firstMatch
+      XCTAssertTrue(hero.waitForExistence(timeout: 25))
+      let move = hero.label
+      XCTAssertNotEqual(move, moves.last)
+      moves.append(move)
+      app.terminate()
+    }
+    XCTAssertEqual(Set(moves), [
+      "Player signing a tennis ball",
+      "Player tapping a tennis ball with a racket",
+      "Player giving a courtside interview",
+    ])
+  }
+
   func testLobbyKeepsItsAnimationAcrossNavigationAndForegrounding() {
     let app = XCUIApplication()
     launchReady(app)

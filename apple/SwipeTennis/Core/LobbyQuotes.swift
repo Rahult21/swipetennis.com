@@ -1,3 +1,25 @@
+import Foundation
+
+enum LobbyMove: String, CaseIterable {
+  case autograph, racketTaps, interview
+
+  /// Remember the moves already shown in this round across app launches.
+  static func next(in defaults: UserDefaults = .standard) -> Self {
+    let key = "lobbyMovesShown"
+    var shown = (defaults.stringArray(forKey: key) ?? []).compactMap(Self.init(rawValue:))
+    var options = allCases.filter { !shown.contains($0) }
+    if options.isEmpty {
+      // Start a new round without repeating the last move of the old one.
+      options = allCases.filter { $0 != shown.last }
+      shown.removeAll()
+    }
+    let move = options.randomElement()!
+    shown.append(move)
+    defaults.set(shown.map(\.rawValue), forKey: key)
+    return move
+  }
+}
+
 struct LobbyQuotes {
   private var previous: Int?
 

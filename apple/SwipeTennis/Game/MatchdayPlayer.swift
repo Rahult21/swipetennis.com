@@ -100,9 +100,7 @@ private struct Autograph {
   }
 }
 
-enum LobbyMove: CaseIterable {
-  case autograph, racketTaps, interview
-
+extension LobbyMove {
   var duration: Double {
     switch self { case .autograph: 7.2; case .racketTaps: 5.6; case .interview: 6.5 }
   }

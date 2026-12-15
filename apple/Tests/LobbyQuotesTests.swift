@@ -2,6 +2,23 @@ import XCTest
 @testable import TennisCore
 
 final class LobbyQuotesTests: XCTestCase {
+  func testLobbyMovesSurviveRelaunchesWithoutRepeatingAcrossRounds() throws {
+    let suite = "LobbyMoves-" + UUID().uuidString
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    var last: LobbyMove?
+    for _ in 0..<20 {
+      var round = Set<LobbyMove>()
+      for _ in LobbyMove.allCases {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let move = LobbyMove.next(in: defaults)
+        XCTAssertNotEqual(move, last)
+        round.insert(move)
+        last = move
+      }
+      XCTAssertEqual(round, [.interview, .autograph, .racketTaps])
+    }
+  }
+
   func testSpeechFollowsPowerAcrossActionLoopsAndSettlesOnce() {
     for t in [0.2,5.6,6.5,7.2,9.7] {
       let voiced = LobbyExpression.sample(elapsed:t,power:-16,afterLine:nil)

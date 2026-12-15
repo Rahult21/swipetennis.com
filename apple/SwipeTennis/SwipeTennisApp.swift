@@ -4,7 +4,10 @@ import SwiftUI
   @UIApplicationDelegateAdaptor(ClubAlertDelegate.self) private var alerts
   @Environment(\.scenePhase) private var scenePhase
   @State private var isLaunching = true
-  @State private var lobbyMove: LobbyMove = {
+  // SwiftUI can recreate the App value. Draw just once per launch.
+  @State private var lobbyMove = SwipeTennisApp.openingMove
+  private static let openingMove = nextLobbyMove()
+  private static func nextLobbyMove() -> LobbyMove {
     #if targetEnvironment(simulator)
     switch ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_LOBBY_MOVE"] {
     case "autograph": return .autograph
@@ -13,8 +16,8 @@ import SwiftUI
     default: break
     }
     #endif
-    return LobbyMove.allCases.randomElement() ?? .autograph
-  }()
+    return LobbyMove.next()
+  }
   @AppStorage("completedQuickStartV1") private var completedQuickStart = false
   @StateObject private var store = AppStore()
   @StateObject private var coachAccount = CoachAccountStore()
@@ -198,7 +201,7 @@ import SwiftUI
           LocalPlayerMedia.shared.activate(coachAccount.owner)
         }
         .onChange(of: coachAccount.identity?.userID) { _, _ in
-          lobbyMove = LobbyMove.allCases.randomElement() ?? .autograph
+          lobbyMove = Self.nextLobbyMove()
         }
         .onChange(of: coachAccount.profile) { _, profile in store.activate(userID: coachAccount.identity?.userID, profile: profile) }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in cups.reset(owner: id) }
