@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
@@ -74,6 +75,31 @@ final class CourtGarmentFitTests: XCTestCase {
     }
     let ankle = CourtPoint3D(0.12,0.19,0)
     XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
+  }
+
+  func testTomasBicepsFillTheSleevesAndStayJoinedAtTheElbow() {
+    // Sample the narrow inner and outer edges of CourtTomas's CrewSkin.
+    for sign: Float in [-1,1] {
+      let socket = CourtPoint3D(sign*0.205699,1.440103,-0.019755)
+      let elbow = CourtPoint3D(sign*0.378596,1.249187,-0.016070)
+      let axis = simd_normalize(elbow-socket)
+      let inner = CourtPoint3D(sign*0.277475,1.326286,-0.020270)
+      let outer = CourtPoint3D(sign*0.303692,1.365712,-0.017569)
+      for point in [inner,outer] {
+        let q = fit(point,sleeve:true)
+        let along = simd_dot(q-socket,axis)
+        let radius = simd_length(q-socket-axis*along)
+        XCTAssertLessThan(along,0.111)
+        XCTAssertTrue((0.047...0.056).contains(radius))
+      }
+      let seam = CourtPoint3D(sign*0.345166,1.341434,-0.025808)
+      func fit(_ p: CourtPoint3D, sleeve: Bool) -> CourtPoint3D {
+        CourtGarmentFit.tomasBiceps(p,fitted:p,shortSleeve:sleeve,socket:socket,elbow:elbow)
+      }
+      XCTAssertEqual(fit(seam,sleeve:true),fit(seam,sleeve:false))
+      XCTAssertEqual(fit(elbow,sleeve:false),elbow)
+      XCTAssertEqual(fit(inner,sleeve:false),inner)
+    }
   }
 
   func testShoulderTaperDoesNotPinchAtTheBicepsOrMoveTheInnerSeam() {

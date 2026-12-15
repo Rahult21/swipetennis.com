@@ -130,6 +130,28 @@ enum CourtGarmentFit {
     return fitted+CourtPoint3D(delta.x*outer,delta.y*outer,delta.z)*(blend*0.95*ramp(radius,0.115,0.084))
   }
 
+  // Tomas's short-sleeve mesh ends in a narrow ring just inside the
+  // cuff. Carry it farther under the sleeve. From 167 mm down, all
+  // three skin panels must agree where they meet above the elbow.
+  static func tomasBiceps(_ p: CourtPoint3D, fitted: CourtPoint3D, shortSleeve: Bool,
+                          socket: CourtPoint3D, elbow: CourtPoint3D) -> CourtPoint3D {
+    let bone = elbow-socket
+    let length = (bone*bone).sum().squareRoot()
+    guard length > 0.1 else { return fitted }
+    let axis = bone/length
+    let along = ((p-socket)*axis).sum()
+    guard along > 0.10, along < 0.225 else { return fitted }
+    let center = socket+axis*along
+    let radial = p-center
+    let radius = (radial*radial).sum().squareRoot()
+    guard radius > 0.001, radius < 0.08 else { return fitted }
+    let overlap: Float = shortSleeve ? 0.023*ramp(along,0.162,0.132) : 0
+    let blend: Float = shortSleeve ? 1 : ramp(along,0.135,0.166)
+    let target = 0.048+0.005*ramp(along,0.130,0.175)
+    let surface = center-axis*overlap+radial*(target/radius)
+    return fitted+(surface-fitted)*(blend*ramp(along,0.225,0.178))
+  }
+
   // Tessa's split-hem pattern already includes ease over the thighs.
   // Give the waistband a gradual rise to a straight outside seam.
   static func tessaShorts(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {

@@ -129,12 +129,17 @@ extension AthleteModel {
         let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
         let exposedArm = material == "TankSkin" || material == "CrewSkin"
+        let biceps = athlete == .tomas && (exposedArm || material == "Skin")
         if reshape(&part, using:{ p in
           guard armPanel, abs(p.x) > 0.134, p.y > 1.06 else { return fit(p) }
           let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
           let fitted = fit(CourtGarmentFit.upperArm(p,socket:socket,elbow:elbow,cut:cut))
-          guard exposedArm else { return fitted }
-          return CourtGarmentFit.shoulderSurface(p,fitted:fitted,socket:socket,elbow:elbow,cut:cut)
+          let shoulder = exposedArm
+            ? CourtGarmentFit.shoulderSurface(p,fitted:fitted,socket:socket,elbow:elbow,cut:cut)
+            : fitted
+          guard biceps else { return shoulder }
+          return CourtGarmentFit.tomasBiceps(p,fitted:shoulder,shortSleeve:material == "CrewSkin",
+                                             socket:socket,elbow:elbow)
         }) { changed = true }
         if athlete == .sara, material.hasSuffix("Skin") || material.hasSuffix("Eye") ||
            material.contains("LidMargin") || material.contains("Brows_9") {
@@ -172,7 +177,7 @@ extension AthleteModel {
           // The centre travels down the humerus, so the cap transitions
           // into the arm without a circular highlight around the joint.
           part.normals = .init(zip(part.positions,normals).map { p,n in
-            guard p.y > 1.27, abs(p.x) > 0.132 else { return n }
+            guard p.y > (biceps ? 1.20 : 1.27), abs(p.x) > 0.132 else { return n }
             let (socket,elbow) = arms[p.x < 0 ? 0 : 1]
             let axis = simd_normalize(elbow-socket)
             let d = p-socket
@@ -180,12 +185,17 @@ extension AthleteModel {
             let radial = d-axis*max(0,along)
             let weight = falloff(along,at:0.044,radius:0.145)
               * falloff(abs(p.x),at:abs(socket.x)+0.047,radius:0.116)
-            guard weight > 0, simd_length_squared(radial) > 0.0004 else { return n }
+            guard weight > 0 || biceps, simd_length_squared(radial) > 0.0004 else { return n }
             let target = simd_normalize(radial)
-            let blend = exposedArm
+            var blend = exposedArm
               ? smoothRamp(abs(p.x),abs(socket.x)-0.038,abs(socket.x)+0.024)
                 * smoothRamp(along,-0.065,0.010) * (1-smoothRamp(along,0.112,0.180))
               : weight * 0.68
+            // Carry the same shading across the split above Tomas's elbow.
+            if biceps {
+              let arm = smoothRamp(along,0.060,0.098)*(1-smoothRamp(along,0.182,0.235))
+              blend = max(blend,arm)
+            }
             return simd_normalize(n*(1-blend)+target*blend)
           })
         }
