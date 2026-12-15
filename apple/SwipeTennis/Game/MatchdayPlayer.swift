@@ -316,11 +316,11 @@ private enum LobbyPose {
     }
   }
 
-  static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D) {
+  static func reach(_ pose: inout AthletePose, right: Bool, hand: CourtPoint3D, elbowPole: CourtPoint3D? = nil) {
     if !right { pose.relaxedFreeArm = 0 }
     let shoulder = pose[right ? .rightShoulder : .leftShoulder]
     let sign: Float = right ? 1 : -1
-    let pole: CourtPoint3D = [0.31*sign,-0.34,0.11]
+    let pole: CourtPoint3D = elbowPole ?? [0.31*sign,-0.34,0.11]
     let arm = LimbGeometry(upper:0.29,lower:0.28)
     pose[right ? .grip : .leftHand] = hand
     pose[right ? .rightElbow : .leftElbow] = arm.hinge(from:shoulder, to:hand, guide:shoulder+pole, fallback:pole)
@@ -749,10 +749,14 @@ struct MatchdayPlayer: UIViewRepresentable {
         let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
         let lift = raise*raise*(3-2*raise)
         var pose = LobbyPose.standing(dip:0.01)
-        let hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
+        var hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
+        if model == .sara { hand += CourtPoint3D(0.012,-0.045,-0.046)*(1-lift) }
         let mouth: CourtPoint3D = [0,-0.074,-0.073]
         let axis = simd_normalize(pose[.head]+mouth-hand)
-        LobbyPose.reach(&pose,right:true,hand:hand)
+        // Keep Sara’s elbow below the shoulder so the fitted sleeve
+        // folds at the underarm while the forearm lifts the microphone.
+        let pole: CourtPoint3D? = model == .sara ? [0.09,-0.42,0.10] : nil
+        LobbyPose.reach(&pose,right:true,hand:hand,elbowPole:pole)
         // Face the gripping hand along the handle of the visible prop.
         pose[.strings] = hand+axis*0.49
         pose[.racketEdge] = pose[.strings]+[0.14,0,0]
