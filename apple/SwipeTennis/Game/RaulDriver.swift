@@ -290,6 +290,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         posed[hem].scale = [1.012,1,1.09]
       }
     }
+    // This rig uses its own skinned mesh instead of the solver's mesh.
+    // Keep each shorts opening fitted to the corresponding thigh.
+    let profile = AthleteModel.raul.muscleProfile
+    for i in [10,18,22,23] { posed[i].scale *= [1+profile,1,1+0.8*profile] }
+    for i in [11,19] { posed[i].scale *= [1+0.57*profile,1,1+0.82*profile] }
     if plantedPortrait {
       let hemHeight = (posed[22].translation.y+posed[23].translation.y)*0.5
       posed[22].translation.y = hemHeight

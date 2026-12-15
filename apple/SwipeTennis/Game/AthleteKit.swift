@@ -273,6 +273,9 @@ struct LockerRoom: View {
         }
       }
       Section {
+        if personal == nil {
+          LabeledContent("Age", value: String(base.age)).accessibilityIdentifier("avatarAge")
+        }
         LabeledContent("Bot specialty", value: base.specialty).accessibilityIdentifier("avatarSpecialty")
         if let profile = AvatarBotProfile.profiles(using: botProfiles).first(where: { $0.avatar == base }) {
           LabeledContent("Bot difficulty", value: profile.level.title)

@@ -388,6 +388,7 @@ private struct MatchdayOpponentPicker: View {
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("Opponent avatar").accessibilityValue(opponent.displayName)
       .accessibilityIdentifier("matchOpponent")
+    LabeledContent("Age", value: String(opponent.age)).accessibilityIdentifier("matchOpponentAge")
     LabeledContent("Specialty", value: opponent.specialty)
     Text(opponent.playStyle.detail).font(.footnote).foregroundStyle(.secondary)
     Button("Start match") { start(difficulty, opponent, profile) }

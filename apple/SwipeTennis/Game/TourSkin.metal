@@ -84,6 +84,14 @@ static LimbFinish finishLimb(float2 local, half3 skin, float hair) {
     return { tone,gleam*(1.h+.33h*deep),joint*half(mask) };
 }
 
+// Transfer the low-frequency cheek colour, including hue. Preserve a
+// bounded amount of local detail, so freckles survive without carrying a
+// baked ring through to a second layer of shading in the stadium.
+static half3 cheekTone(half3 pigment, half3 broad, half3 cheek, half weight) {
+    const half3 texture = clamp(pigment-broad,-.085h*cheek,.095h*cheek);
+    return mix(pigment,cheek*.977h+texture*.78h,weight);
+}
+
 [[visible]]
 void tourSkin(realitykit::surface_parameters parameters) {
     constexpr sampler textureSampler(coord::normalized, address::clamp_to_edge,
@@ -98,7 +106,7 @@ void tourSkin(realitykit::surface_parameters parameters) {
     half3 pigment = textures.base_color().sample(textureSampler, uv).rgb;
     // Saved photo atlases predate the baked transition. Soften only the
     // pigment border, retaining the player's lip colour and moving seam.
-    if (motion.z > 0.5f) {
+    if (motion.z == 0.5f) {
         const float side = (st.y - 0.48316f) / 0.0204f;
         const float seam = 0.90306f + 0.0047f*min(1.0f,side*side);
         const float height = (st.x-seam)/(st.x < seam ? 0.0094f : 0.022f);
@@ -111,6 +119,25 @@ void tourSkin(realitykit::surface_parameters parameters) {
             pigment = mix(pigment,adjacent,half(0.72f*border));
         }
     }
+    // The common tour atlas runs from brow to chin along U. Work in
+    // reflected V around the nose, on the same side as the sampled cheek.
+    const bool roster = abs(motion.z) >= 1.f;
+    const half maturity = roster ? half(abs(motion.z)-1.f) : .5h;
+    half lowerLid = 0.h;
+    const float across = abs(uv.y-.51684f);
+    const float lateral = (across-.031f)/.021f;
+    const float depth = uv.x-.841f+.003f*min(1.f,lateral*lateral);
+    if (roster && depth > .001f && depth < .026f && abs(lateral) < 1.08f) {
+        lowerLid = half((1.f-smoothstep(.50f,1.08f,abs(lateral)))
+                        *smoothstep(.001f,.0055f,depth)*(1.f-smoothstep(.012f,.026f,depth)));
+        const float side = uv.y < .51684f ? -1.f : 1.f;
+        const float v = .51684f + side*max(.020f,across);
+        const auto map = textures.base_color();
+        const half3 broad = map.sample(textureSampler,uv,level(3.f)).rgb;
+        const half3 cheek = .5h*(map.sample(textureSampler,float2(.865f,v),level(3.5f)).rgb
+                                +map.sample(textureSampler,float2(.868f,v+side*.006f),level(3.5f)).rgb);
+        pigment = cheekTone(pigment,broad,cheek,lowerLid*(motion.z < 0.f ? .94h : .74h));
+    }
     const half3 skin = pigment * half3(parameters.material_constants().base_color_tint());
     // Multiply the underlying pigment so the flush follows the selected complexion.
     const float2 region = motion.w > 0.f ? parameters.geometry().uv1()
@@ -122,7 +149,8 @@ void tourSkin(realitykit::surface_parameters parameters) {
                                          + cheek * half3(.066h,.012h,-.011h)));
     // A small amount of warm bounce makes the shadow-side cheek
     // readable on low-reflectance complexions without tinting the eyes.
-    surface.set_emissive_color(skin*deep*cheek*half3(.074h,.060h,.049h));
+    surface.set_emissive_color(skin*(deep*cheek*half3(.074h,.060h,.049h)
+                                    +lowerLid*(.046h+.038h*deep)));
     const half visorShade = half(motion.y) * zones.g;
     surface.set_ambient_occlusion(1.0h - 0.26h * visorShade);
     // The cheek and forehead masks follow each athlete’s own skin atlas.
@@ -133,9 +161,15 @@ void tourSkin(realitykit::surface_parameters parameters) {
     const half damp = smoothstep(.14h,.94h,half(motion.x)) *
                       max(.44h*limb.gloss,max(.72h*zones.r,zones.g));
     surface.set_specular(.126h*damp+.20h*(1.h-.28h*zones.b)-.075h*face+.085h*sheen+.068h*limb.gloss);
-    surface.set_roughness(.68h-.19h*damp+.12h*face-.15h*sheen-.124h*limb.gloss+.036h*limb.joint);
+    const half ageTexture = maturity-.5h;
+    surface.set_roughness(.66h-.17h*damp+.095h*face-.124h*sheen-.11h*limb.gloss+.036h*limb.joint
+                          +ageTexture*(.022h+.043h*face)+.028h*lowerLid);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
-    surface.set_normal(normalize(mix(float3(0, 0, 1), pores, 0.39f)));
+    // Resolve the pore normal in portraits and fade it at replay distance.
+    const float footprint = max(fwidth(uv.x),fwidth(uv.y))*1024.f;
+    const float relief = (.29f+.26f*float(maturity))*(1.f-.44f*float(lowerLid))
+                       *(1.f-smoothstep(.8f,3.8f,footprint));
+    surface.set_normal(normalize(mix(float3(0,0,1),pores,relief)));
     surface.set_metallic(0.0h);
 }
 
@@ -338,9 +372,10 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
                             * half(smoothstep(22.0f,41.0f,eye.y));
         const auto color = parameters.textures().base_color();
         const half3 local = color.sample(linearAtlas,pixel/size,level(3.0f)).rgb;
-        const half3 cheek = color.sample(linearAtlas,(pixel+float2(0,42))/size,level(3.0f)).rgb;
-        const half lift = clamp(dot(cheek-local,half3(0.2126h,0.7152h,0.0722h)),0.0h,0.19h);
-        pigment += underEye*(0.76h*lift*half3(1.28h,0.97h,0.80h)+half3(0.023h,0.032h,0.035h));
+        const float lateral = pixel.x < 768.f ? -1.f : 1.f;
+        const float2 cheekUV = float2(pixel.x+12.f*lateral,pixel.y-eye.y+101.f)/size;
+        const half3 cheek = color.sample(linearAtlas,cheekUV,level(3.5f)).rgb;
+        pigment = cheekTone(pigment,local,cheek,.91h*underEye);
     }
     // The downward-facing cheek continues around to the temple. Follow
     // its slope across the atlas, fading into the jaw and nasal sidewall.
@@ -437,7 +472,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         fill += 0.148h * half(cheek * slope * smoothstep(0.15f,0.66f,down));
     }
     surface.set_emissive_color(fill * skinTone + eyeLight);
-    const half softness = portrait ? 0.05h*(1.0h-cornea) : 0.0h;
+    const half softness = (portrait ? .035h : .010h)*(1.h-cornea);
     const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);
     surface.set_specular(.12h*damp + 0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
     surface.set_roughness(0.68h + softness - .15h*damp - 0.18h * moisture - 0.39h * cornea);
@@ -547,7 +582,8 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const half moisture = max(max(forehead,bridge),0.46h*chin);
     const half faceMask = portraitZone(st,float2(0.25f,0.805f),float2(0.206f,0.198f));
     const half3 smoothColor = pigment.sample(atlas,uv,level(2.0f)).rgb;
-    color += faceMask*(0.30h*(color-smoothColor)+color*half3(0.017h,0.041h,0.059h));
+    const half maturity = half(parameters.uniforms().custom_parameter().y);
+    color += faceMask*((.12h+.15h*maturity)*(color-smoothColor)+color*half3(.017h,.041h,.059h));
     // The atlas has a painted crease below each lid and a second shadow
     // above each lip corner. Lift only their low-frequency deficit against
     // nearby cheek skin, leaving the lash and mouth edges outside the fade.
@@ -559,7 +595,8 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const float2 neighbor = uv + float2(0.0f,face.y > 0.74f ? 0.022f : -0.022f);
         const half3 cheek = pigment.sample(atlas,neighbor,level(3.5f)).rgb;
         const half3 lift = clamp(cheek-smoothColor,0.0h,0.16h);
-        color += (0.70h*underEye + 0.86h*smile)*lift;
+        color = cheekTone(color,smoothColor,cheek,.69h*underEye);
+        color += .86h*smile*lift;
         // The corners also turn down from the light as the smile lifts.
         color *= 1.0h + 0.12h*smile;
     }
@@ -613,7 +650,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
                       + leg*half3(0.012h,0.044h,0.057h);
     const half grain = half(saraGrain(st*110)+0.48f*saraGrain(st*310));
     const half flushVariation = half(saraGrain(st*31))*faceMask;
-    color *= 1.0h + faceMask*0.077h*grain + flushVariation*half3(0.08h,-0.027h,-0.048h);
+    color *= 1.h + faceMask*(.046h+.042h*maturity)*grain + flushVariation*half3(.061h,-.021h,-.038h);
     const half3 skinTone = color * complexion * (1.0h + flush + shade);
     half3 scalpTone = skinTone;
     half scalpCover = 0.0h;
@@ -648,7 +685,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     }
     const half effort = smoothstep(.14h,.94h,half(parameters.uniforms().custom_parameter().x));
     const half damp = effort*max(max(.7h*warmth,moisture),.38h*max(arm,leg));
-    const half skinRoughness = 0.67h-.17h*damp + faceMask*(0.13h+0.06h*grain) - 0.14h*moisture - 0.015h*warmth
+    const half skinRoughness = 0.67h-.17h*damp + faceMask*(.085h+.05h*maturity+.048h*grain) - 0.14h*moisture - 0.015h*warmth
                              - 0.085h*arm - 0.092h*leg + 0.086h*joint;
     const half skinSpecular = 0.19h+.12h*damp - 0.105h*faceMask + 0.085h*moisture + 0.034h*arm + 0.019h*leg;
     surface.set_roughness(mix(skinRoughness,0.79h,scalpCover));

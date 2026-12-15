@@ -667,3 +667,48 @@ extension CourtPresentationTests {
     }
   }
 }
+
+extension CourtPresentationTests {
+  func testTourAgesAndBuildStayWithinAdultRosterLimits() throws {
+    let tour = AthleteModel.allCases
+    for roster in [tour.filter(\.isWoman),tour.filter { !$0.isWoman }] {
+      XCTAssertEqual(roster.map(\.age).min(),18)
+      XCTAssertGreaterThanOrEqual(roster.map(\.age).max() ?? 0,34)
+    }
+    XCTAssertEqual(tour.map(\.age).max(),36)
+    for model in tour {
+      XCTAssertTrue((0...1).contains(model.ageFraction))
+      XCTAssertLessThan(abs(model.muscleProfile),0.04)
+      let saved = try JSONEncoder().encode(model)
+      XCTAssertEqual(try JSONDecoder().decode(AthleteModel.self,from:saved).age,model.age)
+    }
+    XCTAssertLessThan(AthleteModel.finn.muscleProfile,AthleteModel.ilan.muscleProfile)
+  }
+
+  func testExitContinuesThroughCameraPullbackAndArmsBlendIntoClasp() {
+    for models: [AthleteModel] in [[.sara,.raul],[.nico,.tessa],[.finn,.luca],[.bea,.sylvie]] {
+      for leader in 0...1 {
+        let scene = MatchHandshake(afterFinalPointAt:[Vec(x:1,y:22),Vec(x:7,y:1)],
+          ball:.zero,venue:.harbor,startTime:0,firstSpeaker:leader,models:models)
+        for side in 0...1 {
+          func pose(_ t: Double) -> AthletePose {
+            let f = scene.frame(at:t)
+            return side == 0 ? f.near : f.far
+          }
+          for t in [scene.arrival-(side == leader ? 0.62 : 0.5), scene.arrival+1.62] {
+            XCTAssertLessThan(simd_distance(pose(t-0.002)[.rightElbow],pose(t+0.002)[.rightElbow]),0.018)
+          }
+          let departure = scene.arrival+scene.greetingRange(.reply).upperBound+(side == leader ? 0 : 0.51)
+          func center(_ t: Double) -> Float {
+            let p = pose(t)
+            return (p[.leftHip].x+p[.rightHip].x)*0.5
+          }
+          for t in stride(from:departure+0.6,through:scene.duration-0.26,by:0.12) {
+            XCTAssertGreaterThan(center(t+0.12)-center(t),0.025,"Stopped at \\(t) for \\(models[side])")
+          }
+          XCTAssertGreaterThan(center(scene.duration)-center(scene.duration-0.18),0.02)
+        }
+      }
+    }
+  }
+}

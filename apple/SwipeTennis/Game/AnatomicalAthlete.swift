@@ -86,6 +86,7 @@ import UIKit
   private let groomGuides: [Int?]
   private let seams: [Seam]
   private let hasSleeves: Bool
+  private let muscleProfile: Float
   private let hairStyle: AthleteModel
   private let illustrated: Bool
   private let wearsSkort: Bool
@@ -146,6 +147,7 @@ import UIKit
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
+    muscleProfile = kit.customFace == nil ? kit.model.muscleProfile : 0
     illustrated = kit.customFace?.rig?.illustrated == true
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
@@ -491,6 +493,7 @@ import UIKit
             if pbr.baseColor.texture != nil, let shaders = Self.saraSkinShaders,
                var skin = (nightCourt ? try? CustomMaterial(from:pbr,surfaceShader:shaders.night) : nil)
                           ?? (try? CustomMaterial(from:pbr,surfaceShader:shaders.standard)) {
+              skin.custom.value.y = kit.model.ageFraction
               if #available(iOS 27, *) {
                 skin.custom.value.w = 1
                 if let hairlineMap {
@@ -545,7 +548,12 @@ import UIKit
               let zones = Self.texture(kit.model.meshName+"SkinZones.png"),
               var skin = try? CustomMaterial(from:base,surfaceShader:shader) else { return base }
         skin.custom.texture = .init(zones)
-        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,kit.customFace != nil && !kit.model.isWoman ? 1 : 0,0]
+        // Z carries the signed tour age range, reserving 0 and 0.5 for
+        // personal textures whose facial pigment must remain their own.
+        let portrait: Float = kit.customFace == nil
+          ? (kit.model.isWoman ? 1 : -1)*(1+kit.model.ageFraction)
+          : (kit.model.isWoman ? 0 : 0.5)
+        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,portrait,0]
         if name != "HairRoots" {
           // Negative values select the UV0 atlas on older systems.
           let detail = 1+kit.model.limbHair
@@ -700,7 +708,7 @@ import UIKit
                         blue:CGFloat(rgb.2)*0.72/255,alpha:1)
       }
       mat.faceCulling = .none
-      let lashOpacity: Float = kit.model.isWoman ? 0.85 : kit.customFace?.rig?.illustrated == true ? 0.42 : 0.78
+      let lashOpacity: Float = kit.model.isWoman ? 0.85 : kit.customFace?.rig?.illustrated == true ? 0.42 : 0.59
       mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
       mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.26
     case "SportsFrames":
@@ -1453,7 +1461,7 @@ import UIKit
         let blend = t*t*(3-2*t)*(1-strideLoad*flat*flat)
         drop = projected+(drop-projected)*blend
       }
-      if (i == 1 || handshake) && woman && p.walking {
+      if p.walking && (handshake || (woman && i == 1)) {
         // Round the handoff between the two reach limits. A sharp max
         // makes the seat change vertical direction in a single frame
         // as the leading heel arrives. The extra flex keeps both marks.
@@ -1561,7 +1569,8 @@ import UIKit
       torso = LimbGeometry.divePosture(torso,hip:hip,headReach:simd_distance(anchor(.head),hipMid),
                                        grip:p[p.racketHand],weight:p.diveWeight,brace:p.floorBrace)
     }
-    let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+0.017*p.recoveryBreath)
+    let breath = 0.017*p.recoveryBreath*(1-muscleProfile*2)
+    let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+breath)
     let up = simd_normalize(shoulder-hip)
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
     let chest = CourtBodyFrame.orientation(across:p[.rightShoulder]-p[.leftShoulder],up:up)
@@ -2396,7 +2405,7 @@ import UIKit
         let travel: Float = finishing ? finishTravel : 5.6
         let bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
-          time:handshake && !woman ? nil : p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
+          time:p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
                   pole:(anchor(hand)-anchor(fore),wristPoint-e))
         let proximal = align(fore,end:hand,from:e,to:wristPoint,base:upperRotation)
@@ -2481,7 +2490,7 @@ import UIKit
       let t = min(1,simd_distance(anchor(twist),anchor(fore))/simd_distance(anchor(hand),anchor(fore)))
       let axis = simd_normalize(wristPoint-e)
       let squeeze: Float = woman ? (hitting ? p.fingerCurl[index]*0.42 : max(fistAccent,p.victoryLift)) : 0
-      let forearmFlex = squeeze*(0.035+0.025*max(0,simd_dot(-arm,axis)))
+      let forearmFlex = muscleProfile*0.75 + squeeze*(0.035+0.025*max(0,simd_dot(-arm,axis)))
       transforms[self.index[fore]!].scale = [1+forearmFlex,1,1+0.55*forearmFlex]
       let delta = handRotation*foreFrame.inverse
       // Resolve only the wrist's twist about the long bones of the forearm.
@@ -2608,8 +2617,8 @@ import UIKit
       let grounded = max(0, min(1, (0.19-shoeHeight)/0.13))
       let load = grounded * (p.plantedFoot == 1-index ? 0.40 : 1)
       let push = max(0, min(1, (feet.act([0,0,1]).y)*3.2))
-      let quad = flex*(0.022+0.048*load)
-      let calf = load*(0.016*flex+0.035*push)
+      let quad = muscleProfile + flex*(0.022+0.048*load)
+      let calf = muscleProfile*0.82 + load*(0.016*flex+0.035*push)
       transforms[self.index[thigh]!].scale = [1+quad,1,1+0.8*quad]
       if !wearsSkort {
         // The shorts follow the same leg volume as the body when the knee

@@ -323,6 +323,40 @@ enum AthleteModel: String, CaseIterable, Codable {
     case .nico, .finn, .tomas: .nico
     }
   }
+  // These are fictional tour biographies. Keep age out of matchmaking,
+  // player accounts, and the serialized model identifier.
+  var age: Int {
+    switch self {
+    case .bea, .finn: 18
+    case .tessa: 19
+    case .remy: 20
+    case .iconPlayer: 21
+    case .nico: 22
+    case .faye: 23
+    case .sara: 24
+    case .woman, .emil: 25
+    case .zuri, .man: 26
+    case .mara: 27
+    case .ellis: 28
+    case .lina: 29
+    case .ilan: 30
+    case .etta: 31
+    case .raul: 32
+    case .anton: 33
+    case .sylvie: 34
+    case .tomas: 35
+    case .luca, .midnightBlue: 36
+    }
+  }
+  var ageFraction: Float { Float(age-18)/18 }
+
+  // Small changes to the cross section of the skinned limbs. The imported
+  // build still dominates. Never scale the long axis or the contact anchors.
+  var muscleProfile: Float {
+    let development = Float(StrokeAnimation.ease(Double(age-18)/9))
+    return -0.036 + 0.050*development
+  }
+
   var heightCM: Int {
     switch self {
     case .woman, .sara: 169
@@ -498,7 +532,7 @@ enum CourtWalk {
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
-      womenStride ? walkingSample(track,phase:phase) : sample(track,phase:phase)
+      womenStride || carryingLeft ? walkingSample(track,phase:phase) : sample(track,phase:phase)
     }
     let turn = cyclic(WalkingCapture.turn,phase:phase)
     let tilt = cyclic(WalkingCapture.tilt,phase:phase)
@@ -557,7 +591,7 @@ enum CourtWalk {
       // The captured toe advances in small bursts near the heel strike.
       // Give the sole one continuous path with level speed at mid-swing
       // and zero speed at each fixed footprint.
-      let progress = womenStride ? swing*swing*(3-2*swing) : flight.x
+      let progress = womenStride || carryingLeft ? swing*swing*(3-2*swing) : flight.x
       var foot = back+(front-back)*progress
       let arc = max(0,sin(.pi*swing))
       if turningOut {
@@ -584,11 +618,13 @@ enum CourtWalk {
         let toe = 1-ease(0,0.13)+ease(0.81,0.985)
         pitch = (0.73*heel-0.135*toe)*effort
       } else {
-        pitch = sample(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
+        pitch = cyclic(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
       }
       p.footRoll[i] = pitch
-      let clearance = womenStride ? (0.034+0.030*(1-swing))*arc*arc*step
-        : (flight.y+0.007*sin(.pi*swing))*step
+      let clearance: Float
+      if womenStride { clearance = (0.034+0.030*(1-swing))*arc*arc*step }
+      else if carryingLeft { clearance = (0.047+0.012*(1-swing))*arc*arc*step }
+      else { clearance = (flight.y+0.007*sin(.pi*swing))*step }
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
       p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
@@ -645,11 +681,15 @@ struct MatchHandshake {
   let firstSpeaker: Int
   private let models: [AthleteModel]?
   private let dialogue: HandshakeDialogue?
-  private static let exitDistance: Float = 5.2
+  // Follow the pair beyond the sideline until the overhead shot ends.
+  // Previously the lead player completed the path 2.05 s before the cut.
+  private static let exitDistance: Float = 6.65
   private var conversationEnd: Double { greetingRange(.reply).upperBound }
   private func departure(_ side: Int) -> Double { conversationEnd + (side == firstSpeaker ? 0 : 0.51) }
   private func exitTravel(_ side: Int, at elapsed: Double) -> Float {
-    Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:CourtWalk.duration(Double(Self.exitDistance))))
+    // The second player follows on the same path half a beat later.
+    // Use one clock for root, footsteps and tracking camera.
+    Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:MatchCeremony.exitDuration))
   }
   private let walks: [Double]
   let arrival: Double
@@ -825,13 +865,10 @@ struct MatchHandshake {
       let arm = LimbGeometry(upper:0.34,lower:0.34)
       let pole = across*0.43-simd_cross([0,1,0],across)
       let clasp = arm.hinge(from:body[.rightShoulder],to:body[.grip],guide:body[.rightShoulder]+pole,fallback:pole)
-      if isWoman {
-        // Walk and clasp use different arm lengths. Ease the bend guide
-        // in before the palms meet, and back out on release. A hard switch
-        // here moves the retargeted wrist even at a nearly zero reach.
-        let transfer = Float(StrokeAnimation.ease(Double(reach)/0.84))
-        body[.rightElbow] += (clasp-body[.rightElbow])*transfer
-      } else { body[.rightElbow] = clasp }
+      // The walking arm and the greeting use different elbow guides.
+      // Ease both into the clasp and back into the first free swing.
+      let transfer = Float(StrokeAnimation.ease(Double(reach)/0.84))
+      body[.rightElbow] += (clasp-body[.rightElbow])*transfer
     }
     let closeHand = Float(StrokeAnimation.ease((t-0.18)/0.18)*(1-StrokeAnimation.ease((t-1.10)/0.27)))
     body.fingerCurl = [0.92,0.47-0.21*reach+0.41*closeHand]
@@ -843,7 +880,7 @@ struct MatchHandshake {
     // The head finds the chair, then the shoulders turn as the first shoe
     // lifts. The hips catch up during the first step along the net.
     let turnTime = t-departure(side)
-    let glance = Float(StrokeAnimation.ease((turnTime+0.66)/0.57)*(1-StrokeAnimation.ease(turnTime/0.84)))
+    let glance = Float(StrokeAnimation.ease((turnTime+0.66)/0.70)*(1-StrokeAnimation.ease(turnTime/0.84)))
     let shoulderLead = Float(StrokeAnimation.ease((turnTime+0.39)/0.49)*(1-StrokeAnimation.ease(turnTime/0.80)))
     if shoulderLead > 0 {
       let pivot = (body[.leftShoulder]+body[.rightShoulder])*0.5
@@ -852,14 +889,24 @@ struct MatchHandshake {
         body[joint] = pivot+turn.act(body[joint]-pivot)
       }
     }
+    // Keep the weight transfer alive through the greeting. Only the upper
+    // body moves here. The two shoes stay planted and the palms still meet.
+    let phase = Float(seconds)*2.48 + (lead ? 0 : 1.24)
+    let breath = (0.31+0.23*sin(phase))*body.netStance
+    let resting = body.netStance*(1-reach)
+    let shift = CourtPoint3D(0.011*sin(phase*0.68),0.005*sin(phase),-sign*0.009*cos(phase))*resting
+    for joint in [BodyJoint.head,.leftShoulder,.rightShoulder,.leftElbow,.leftHand,.rightElbow,.grip,.strings,.racketEdge] {
+      body[joint] += shift
+    }
+    body.recoveryBreath = breath
     let lookUp = Float(StrokeAnimation.ease((seconds-walks[side]+1.25)/0.78))*(1-glance)
     let toOther = Self.place(1-side).world()-root
     let acrossBody = simd_normalize(body[.rightHip]-body[.leftHip])
     let forward = simd_cross([0,1,0],acrossBody)
     let gazeToPartner = atan2(simd_dot(toOther,acrossBody),simd_dot(toOther,forward))
-    // Once she looks toward the chair, let the torso catch up to her
-    // gaze without reacquiring the opponent behind her on the exit.
-    let attention = isWoman ? 1-Float(StrokeAnimation.ease((turnTime+0.66)/0.57)) : 1
+    // Transfer attention to the exit before the hips pass the other
+    // player. Following the partner behind the shoulder can flip atan2.
+    let attention = 1-Float(StrokeAnimation.ease((turnTime+0.66)/0.70))
     body.gaze.x += max(-0.66,min(0.66,gazeToPartner))*lookUp*attention+0.28*hello+sign*0.73*glance
     body.gaze.y = 0.025*hello
     let blinkTime = (seconds+(lead ? 1.67 : 0.35)).truncatingRemainder(dividingBy:3.9)
