@@ -8,6 +8,21 @@ enum CourtGarmentFit {
     return t*t*(3-2*t)
   }
 
+  // Raúl faces +Z, so his racket arm lies on negative X. Expand each
+  // fitted cross-section about its own centre, leaving the rig at rest.
+  static func raulRightArm(_ p: CourtPoint3D, sleeve: Bool = false) -> CourtPoint3D {
+    guard p.x < 0, p.y > 1.106, p.y < 1.455 else { return p }
+    let belowElbow = max(0,1.25-p.y)
+    let axisX = -0.2545 + (p.y-1.25)*0.295
+    let axisZ = 0.004 + belowElbow*0.16
+    // Fade out above the cuff and before the top of the wristband.
+    // The jersey also contains the torso. Keep its side seam fixed.
+    let arm = ramp(p.y,1.106,1.145)*(1-ramp(p.y,1.355,1.455))
+    let panel: Float = sleeve ? ramp(-p.x,0.213,0.236) : 1
+    let amount = 0.18*arm*panel
+    return p + CourtPoint3D(p.x-axisX,0,p.z-axisZ)*amount
+  }
+
   // Match each panel to a common oval at the seam. A small fraction of
   // the source relief survives so piping and overlapping panels keep depth.
   private static func belt(_ p: CourtPoint3D, width: Float, depth: Float,

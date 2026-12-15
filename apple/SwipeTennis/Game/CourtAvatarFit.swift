@@ -951,7 +951,7 @@ extension AthleteModel {
           q.x *= 1.018
           q.z *= 1.024
         }
-        return q
+        return joined ? CourtGarmentFit.raulRightArm(q,sleeve:true) : q
       }
     case "Shorts", "ShortsTrim":
       // Use the existing shorts pivots and retain the separate side tapes.
@@ -962,7 +962,8 @@ extension AthleteModel {
         let fold = sin(112*crease)*exp(-108*crease*crease)
         return p+[0,0,0.004*front*fold]
       }
-    case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
+    case "Arms":
+      return { CourtGarmentFit.raulRightArm(raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0)) }
     case "Legs": return { $0 }
     case "Neck": return { raulFace(raulNeckline($0)) }
     case "Head", "Ears", "EarInset", "Helix": return raulFace

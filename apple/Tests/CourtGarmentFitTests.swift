@@ -156,6 +156,25 @@ final class CourtGarmentFitTests: XCTestCase {
     XCTAssertEqual(CourtGarmentFit.leanLeg(ankle,hip:hip,athlete:.luca),ankle)
   }
 
+  func testRaulWidensOnlyHisRightArmAndSleeveWithoutMovingTheGrip() {
+    for y: Float in [1.15,1.20,1.25,1.30,1.35] {
+      let a = CourtPoint3D(-0.30,y,-0.04), b = CourtPoint3D(-0.22,y,0.04)
+      let section = CourtGarmentFit.raulRightArm(b)-CourtGarmentFit.raulRightArm(a)
+      XCTAssertEqual(section.x,1.18*(b.x-a.x),accuracy:0.000001)
+      XCTAssertEqual(section.z,1.18*(b.z-a.z),accuracy:0.000001)
+      XCTAssertEqual(CourtGarmentFit.raulRightArm(a).y,y)
+    }
+    let cuff = CourtPoint3D(-0.29,1.335,0.02)
+    XCTAssertEqual(CourtGarmentFit.raulRightArm(cuff,sleeve:true),CourtGarmentFit.raulRightArm(cuff))
+    XCTAssertLessThan(CourtGarmentFit.raulRightArm(cuff).x,cuff.x)
+    let seam = CourtPoint3D(-0.20,1.34,0.07)
+    XCTAssertEqual(CourtGarmentFit.raulRightArm(seam,sleeve:true),seam)
+    for p: CourtPoint3D in [[0.26,1.29,0.04],[-0.29,1.46,0],[-0.34,1.106,0.038],[-0.31,1.03,0.04]] {
+      XCTAssertEqual(CourtGarmentFit.raulRightArm(p),p)
+      XCTAssertEqual(CourtGarmentFit.raulRightArm(p,sleeve:true),p)
+    }
+  }
+
   func testMensBicepsFillEachSleeveAndStayJoinedAtTheElbow() {
     // Sample the narrow cuff ring and the earliest shared forearm edge.
     for player in AthleteModel.allCases where !player.isWoman && player != .raul {
