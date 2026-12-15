@@ -4273,6 +4273,19 @@ struct WinnerWalk {
 }
 
 extension AthletePose {
+  /// The locker camera looks at this mark. Seed a complete neutral rig
+  /// without running a point or evaluating match footwork during navigation.
+  static func lockerBase(for model: AthleteModel) -> Self {
+    var pose = AthletePose()
+    let mark = CourtPoint3D(4.115, 0.06, 24.6)
+    pose[.leftShoe] = mark
+    pose[.rightShoe] = mark
+    pose.lockerWarmup(model:model, at:0)
+    pose.sampleTime = nil
+    pose.soleHeading = nil
+    return pose
+  }
+
   /// Start from the standing frame every time. Leave the feet planted while
   /// the weight settles onto one leg, counter-rotating hips and shoulders.
   mutating func poseForLocker(model: AthleteModel, closeUp: Bool, time: TimeInterval?, garmentDetail: Bool = false) {

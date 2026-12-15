@@ -727,6 +727,27 @@ final class SwipeTennisUITests: XCTestCase {
     #endif
   }
 
+  func testAvatarsOpensFromLobbyAndReopensAfterPreview() {
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","Raul","-sound","NO"]
+    launchReady(app)
+    let avatars = app.buttons["playerOutfits"]
+    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+    for _ in 0..<2 {
+      waitForHitTarget(avatars, timeout:20)
+      avatars.tap()
+      XCTAssertTrue(app.scrollViews["menRoster"].waitForExistence(timeout:10))
+      XCTAssertTrue(preview.waitForExistence(timeout:10))
+      let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@", "Front view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:30),.completed)
+      XCTAssertEqual(app.state, .runningForeground)
+      app.navigationBars.buttons.element(boundBy:0).tap()
+      XCTAssertTrue(preview.waitForNonExistence(timeout:10))
+    }
+    waitForHitTarget(avatars, timeout:15)
+  }
+
   func testAvatarSelectionPortraitAndHomePersistence() {
     let app = XCUIApplication()
     launchReady(app)

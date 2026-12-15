@@ -50,44 +50,29 @@ struct KitPreview: UIViewRepresentable {
   let windTime: TimeInterval?
   var frontWarmup = false
   var garmentDetail = false
-  var previewKit: AthleteKit?
+  let previewKit: AthleteKit
   let ready: (UIImage) -> Void
 
   final class Coordinator {
-    var base: RallyFrame?
-    var model = AthleteModel.defaultSelection
+    let base: AthletePose
+    var dismantled = false
+    init(model: AthleteModel) { base = .lockerBase(for:model) }
     var windTime: TimeInterval?
     var capturedAngle: Float?
     var rendered = false
     var takingSnapshot = false
   }
-  func makeCoordinator() -> Coordinator { Coordinator() }
+  func makeCoordinator() -> Coordinator { Coordinator(model:previewKit.model) }
 
   func makeUIView(context: Context) -> CourtReplayView {
-    let selected = previewKit?.model ?? AthleteKit.current(side:0,localSide:0).model
-    let models = AthleteModel.roster(localSide:0, selected:selected)
-    let view = CourtReplayView(surface: .grass, studio: true, models: models, previewKit: previewKit)
-    context.coordinator.model = selected
-    var game = PracticeEngine(settings: .init())
-    game.playerModels = models
-    game.players[0].pos = Vec(x:4.115,y:24.6)
-    game.players[0].destination = game.players[0].pos
-    var performance = CourtPerformance(game:game)
-    performance.update(game:game,dt:0,reduceMotion:true)
-    if let frame = performance.frame {
-      var pose = frame.near
-      pose.jawOpen = 0
-      pose.lipRound = 0
-      pose.focus = 0
-      pose.contactWeight = 0
-      context.coordinator.base = RallyFrame(near:pose,far:frame.far,ball:frame.ball)
-      updatePose(view, in: context.coordinator)
-    }
+    let view = CourtReplayView(surface:.grass, studio:true, previewKit:previewKit)
+    updatePose(view, in:context.coordinator)
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp, garmentDetail: garmentDetail)
     let holder = context.coordinator
     holder.capturedAngle = azimuth
     view.whenFrameIsReady { [weak holder] image in
-      holder?.rendered = true
+      guard let holder, !holder.dismantled else { return }
+      holder.rendered = true
       ready(image)
     }
     return view
@@ -97,17 +82,17 @@ struct KitPreview: UIViewRepresentable {
     let holder = context.coordinator
     let moved = windTime != holder.windTime
     if moved { updatePose(view, in: holder) }
-    // Posing the studio resets the replay camera. Frame the close-up
-    // after updating the rig so each captured wind phase uses the same view.
+    // Frame the close-up after the rig has updated its eye position.
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp, garmentDetail: garmentDetail)
-    guard moved || holder.capturedAngle != azimuth, holder.rendered, !holder.takingSnapshot else { return }
+    guard moved || holder.capturedAngle != azimuth, holder.rendered, !holder.takingSnapshot,
+          view.window != nil, view.bounds.width > 0, view.bounds.height > 0 else { return }
     holder.capturedAngle = azimuth
     holder.takingSnapshot = true
     // The locker uses the studio's drawable image, including on
     // platforms that cannot composite the live Metal surface into a Form.
     view.snapshot(saveToHDR: false) { [weak holder] image in
       Task { @MainActor in
-        guard let holder else { return }
+        guard let holder, !holder.dismantled else { return }
         holder.takingSnapshot = false
         if let image, let frame = image.cgImage, CourtReplayView.hasCourtPixels(frame) { ready(image) }
       }
@@ -115,14 +100,13 @@ struct KitPreview: UIViewRepresentable {
   }
 
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
-    guard let base = holder.base else { return }
-    var pose = base.near
+    var pose = holder.base
     if frontWarmup, let windTime {
-      pose.lockerWarmup(model:holder.model,at:windTime)
+      pose.lockerWarmup(model:previewKit.model,at:windTime)
     } else {
-      pose.poseForLocker(model:holder.model, closeUp:closeUp, time:windTime, garmentDetail:garmentDetail)
+      pose.poseForLocker(model:previewKit.model, closeUp:closeUp, time:windTime, garmentDetail:garmentDetail)
     }
-    if holder.model == .raul && !frontWarmup {
+    if previewKit.model == .raul && !frontWarmup {
       // The full-body camera is below his eye line. Let the eyes lead
       // the head toward the spinning racket, then settle on the viewer.
       let cycle = Float((windTime ?? 0).truncatingRemainder(dividingBy:8.8))
@@ -139,11 +123,11 @@ struct KitPreview: UIViewRepresentable {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }
     holder.windTime = windTime
-    view.draw(RallyFrame(near:pose,far:base.far,ball:base.ball),angle:.neutral,
-              reduceMotion:windTime == nil,powerBeat:nil)
+    view.drawPortrait(pose)
   }
 
   static func dismantleUIView(_ view: CourtReplayView, coordinator: Coordinator) {
+    coordinator.dismantled = true
     view.finishReview()
     view.scene.anchors.removeAll()
   }

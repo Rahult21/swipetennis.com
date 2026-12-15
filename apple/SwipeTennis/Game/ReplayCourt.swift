@@ -204,7 +204,8 @@ enum ReplayAngle: String, CaseIterable {
     let stamp = Self.shadowStamp()
     let footShadow = studio ? nil : Self.shadowStamp(opacity:0.66)
     shadow = stamp
-    players = [0, 1].map { side in
+    // Kit previews draw one rig directly and never enter rally playback.
+    players = (studio ? [0] : [0, 1]).map { side in
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
       let kit = (side == localSide ? previewKit : nil)
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
@@ -271,7 +272,8 @@ enum ReplayAngle: String, CaseIterable {
       rim.look(at:[4,1,24],from:[9,5,31],relativeTo:nil)
       court.addChild(rim)
       environment.lighting.intensityExponent = -0.35
-      players[1].root.isEnabled = false
+      ball.isEnabled = false
+      shadow.isEnabled = false
     } else {
       let fill = DirectionalLight()
       fill.light.color = selected == .mesa ? UIColor(red:0.81,green:0.90,blue:1,alpha:1)
@@ -995,6 +997,10 @@ enum ReplayAngle: String, CaseIterable {
     }
     Self.ballMaterial = felt
     return felt
+  }
+
+  func drawPortrait(_ pose: AthletePose) {
+    players[0].draw(pose)
   }
 
   func portraitCamera(azimuth: Float, closeUp: Bool = false, garmentDetail: Bool = false) {

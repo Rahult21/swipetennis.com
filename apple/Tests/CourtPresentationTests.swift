@@ -97,12 +97,23 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testLockerBaseCentersEveryRigOnThePreviewMark() {
+    for model in AthleteModel.allCases {
+      let pose = AthletePose.lockerBase(for:model)
+      XCTAssertEqual(pose.leftHanded, model.leftHanded)
+      let center = (pose[.leftShoe] + pose[.rightShoe]) * 0.5
+      XCTAssertEqual(center.x, 4.115, accuracy:0.001)
+      XCTAssertEqual(center.z, 24.6, accuracy:0.001)
+      XCTAssertGreaterThan(pose[.head].y, 1.4)
+      for joint in BodyJoint.allCases {
+        XCTAssertTrue(simd_length(pose[joint] - center) < 2, model.rawValue)
+      }
+    }
+  }
+
   func testLockerIdleKeepsFeetPlantedAndRacketAttachedAcrossTheRoster() {
     for model in AthleteModel.allCases {
-      var game = PracticeEngine(settings:.init())
-      game.playerModels = AthleteModel.roster(localSide:0, selected:model)
-      var motion = AthleteMotion()
-      let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+      let base = AthletePose.lockerBase(for:model)
       var still = base
       still.poseForLocker(model:model,closeUp:false,time:nil)
       XCTAssertEqual(still.blink, 0)
@@ -127,10 +138,7 @@ final class CourtPresentationTests: XCTestCase {
   }
 
   func testSaraLockerReturnsHerAttentionToTheViewerWithoutMovingHerFeet() {
-    var game = PracticeEngine(settings:.init())
-    game.playerModels = AthleteModel.roster(localSide:0,selected:.sara)
-    var motion = AthleteMotion()
-    let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+    let base = AthletePose.lockerBase(for:.sara)
     func frame(_ t: Double) -> AthletePose {
       var pose = base
       pose.poseForLocker(model:.sara,closeUp:true,time:t)
@@ -634,10 +642,7 @@ extension CourtPresentationTests {
 
   func testFrontWarmupKeepsTheRacketAttachedAndReturnsToReady() {
     for model in AthleteModel.allCases {
-      var game = PracticeEngine(settings:.init())
-      game.playerModels = AthleteModel.roster(localSide:0,selected:model)
-      var motion = AthleteMotion()
-      let base = motion.sample(game:game,side:0,hit:false,dt:0,reduceMotion:true)
+      let base = AthletePose.lockerBase(for:model)
       var previous = base
       var low: Float = 10, high: Float = -10, lift: Float = 0
       for frame in 0...420 {

@@ -120,7 +120,7 @@ struct LockerRoom: View {
   @State private var orbit: Float = 0
   @GestureState private var drag: CGFloat = 0
   @State private var renderedKit: [String]?
-  @State private var visible = true
+  @State private var visible = false
   @State private var showingStudio = false
   @State private var botProfiles: [AvatarBotProfile] = []
   private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
@@ -425,7 +425,11 @@ struct LockerRoom: View {
         }
       }
       .navigationDestination(isPresented:$showingStudio) { StrokeStudioView() }
-      .onAppear { visible = true; migrateWardrobe() }
+      .onAppear {
+        // Resolve the saved kit before mounting a preview keyed by its data.
+        migrateWardrobe()
+        visible = true
+      }
       .onDisappear { visible = false; renderedKit = nil }
   }
 }
