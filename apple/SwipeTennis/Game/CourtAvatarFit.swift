@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tailored: Bool = false) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, polo: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -73,6 +73,9 @@ extension AthleteModel {
       return (shoulder,elbow)
     }
     let cut = CourtGarmentFit.MensCut(athlete)
+    let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
+      fit:.init(athlete:athlete,hip:hipHeight),polo:polo)
+    let joints = contents.skeletons.first?.joints.map { String($0.name.split(separator:"/").last ?? "") } ?? []
     var changed = false
     var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
@@ -85,9 +88,9 @@ extension AthleteModel {
           if closeRaulPalm(&palm) { changed = true }
           return palm
         }
-        if tailored, let rig = contents.skeletons.first,
+        if let garments,
            ["Collar","Placket","PoloButtons","Shorts"].contains(material),
-           let panel = TomasPolo.panel(original,material:material,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") }) {
+           let panel = garments.panel(original,material:material,joints:joints) {
           changed = true
           return panel
         }
@@ -186,8 +189,12 @@ extension AthleteModel {
             return simd_normalize(n*(1-blend)+target*blend)
           })
         }
-        if tailored {
-          TomasPolo.drape(&part,material:material,arms:arms)
+        garments?.drape(&part,material:material,arms:arms)
+        if athlete == .raul, material.hasPrefix("Jersey") || material == "Shorts" || material.hasPrefix("Shorts_") {
+          // His native mesh faces +Z and has separate piping. Leave its
+          // artwork in UV1, remapping only the metric fold coordinates.
+          let offset: Float = material.hasPrefix("Shorts") ? 0.014 : 0
+          part.textureCoordinates = .init(part.positions.map { [-$0.x,$0.y+offset] })
         }
         if material == "Skort", athlete.isWoman,
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
@@ -786,12 +793,35 @@ extension AthleteModel {
       }
     }
     switch material.split(separator:"_").first {
-    case "Crew", "Hem", "FlankPiping":
-      return { snugTop(raulFabric($0)) }
-    case "Jersey", "Cuffs":
+    case "Jersey", "Crew", "Hem", "FlankPiping", "Cuffs":
+      let trim = material.hasPrefix("Hem")
+      let joined = material.hasPrefix("Jersey") || material.hasPrefix("Cuffs")
       return { p in
-        let sleeve = smoothRamp(abs(p.x),0.199,0.241)
-        return snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)*sleeve)
+        let sleeve: Float = joined ? smoothRamp(abs(p.x),0.199,0.241) : 0
+        var q = snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)*sleeve)
+        // Keep the flank piping seated while flaring the shirt clear of
+        // the shorts. Turn the existing narrow hem down over the seam.
+        let flare = 1-smoothRamp(p.y,1.04,1.20)
+        let bias = 0.008+0.033*p.x+0.002*sin(p.x*31)
+        q.y -= flare*bias
+        q.x *= 1+0.057*flare
+        q.z *= 1+0.15*flare
+        if trim {
+          let rim = smoothRamp(p.y,1.037,1.046)
+          q.y -= 0.004*(1-rim)
+          q.x *= 1.018
+          q.z *= 1.024
+        }
+        return q
+      }
+    case "Shorts", "ShortsTrim":
+      // Use the existing shorts pivots and retain the separate side tapes.
+      return { p in
+        let front = smoothRamp(p.z,0.032,0.11)
+        let dx = abs(p.x)-0.097
+        let crease = p.y-0.910-2.5*dx*dx-0.042*p.x
+        let fold = sin(112*crease)*exp(-108*crease*crease)
+        return p+[0,0,0.004*front*fold]
       }
     case "Arms": return { raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0) }
     case "Legs": return { leg($0, forward:1, knee:0.52) }
@@ -1377,45 +1407,36 @@ extension AthleteModel {
   }
 }
 
-// These dimensions follow Tomas's unscaled bind pose. Fit once, before
-// caching, so the folds and trim travel with the same skeleton as the kit.
+// Fit once before caching. The raised hem and shorts follow the existing
+// pelvis and leg joints, preserving the original animation and artwork.
 @available(iOS 18, *)
-private enum TomasPolo {
+private struct MensGarments {
+  let fit: CourtGarmentFit.MensDrape
+  let polo: Bool
   typealias Point = SIMD3<Float>
   typealias UV = SIMD2<Float>
 
-  static func ease(_ x: Float,_ a: Float,_ b: Float) -> Float {
+  func ease(_ x: Float,_ a: Float,_ b: Float) -> Float {
     let t = min(1,max(0,(x-a)/(b-a)))
     return t*t*(3-2*t)
   }
 
-  // A small bias across the front, with a longer tail at the back.
-  static func lower(_ angle: Float, rise: Float) -> Point {
-    let x = cos(angle), z = sin(angle)
-    let wave = 0.009*x + 0.003*sin(3*angle+0.6) + 0.006*max(z,0)
-    let flare = ease(rise,0.23,-0.022)
-    let ripple = (0.0028*sin(angle*9+rise*10)+0.0017*cos(angle*15-rise*14))*flare
-    let width = 0.176+0.029*flare+ripple
-    let depth = 0.123+0.023*flare+ripple
-    return [width*x,1.029+rise-wave*flare,depth*z-0.018]
-  }
-
-  static func drape(_ part: inout MeshResource.Part, material: String, arms: [(Point,Point)]) {
-    guard ["Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material),
+  func drape(_ part: inout MeshResource.Part, material: String, arms: [(Point,Point)]) {
+    guard ["Shirt","Tank","SidePanel","Sleeves","SleeveEdge"].contains(material),
           let normals = part.normals else { return }
     var points = Array(part.positions), surface = Array(normals)
     var coords = [UV]()
     for i in points.indices {
       let p = points[i]
       var uv = UV(p.x,p.y)
-      if material == "Shirt" || material == "SidePanel" {
-        let blend = ease(p.y,1.29,1.16)
+      if material == "Shirt" || material == "Tank" || material == "SidePanel" {
+        let blend = ease(p.y,1.29,1.16+fit.hipOffset)
         if blend > 0 {
           let angle = atan2((p.z+0.018)*1.40,p.x)
-          let rise = (p.y-1.0567)*1.10
-          let q = lower(angle,rise:rise)
-          let tangent = lower(angle+0.002,rise:rise)-lower(angle-0.002,rise:rise)
-          let up = lower(angle,rise:rise+0.001)-lower(angle,rise:rise-0.001)
+          let rise = (p.y-fit.hipOffset-1.0567)*1.10
+          let q = fit.lower(angle,rise:rise)
+          let tangent = fit.lower(angle+0.002,rise:rise)-fit.lower(angle-0.002,rise:rise)
+          let up = fit.lower(angle,rise:rise+0.001)-fit.lower(angle,rise:rise-0.001)
           let n = simd_normalize(simd_cross(up,tangent))
           points[i] += blend*(q-p)
           surface[i] = simd_normalize(surface[i]*(1-blend)+n*blend)
@@ -1430,7 +1451,7 @@ private enum TomasPolo {
         if length > 0.001, blend > 0 {
           let direction = radius/length
           let band: Float = material == "SleeveEdge" ? 0.001 : 0
-          points[i] += direction*((0.067+band-length)*blend)
+          points[i] += direction*((0.067*(1.045-fit.cut.arm)+band-length)*blend)
           surface[i] = simd_normalize(surface[i]*(1-blend)+direction*blend)
         }
         uv.y = distance
@@ -1446,7 +1467,7 @@ private enum TomasPolo {
 
   // Cut each leg from the same hip ring. The inner half of the first
   // course is shared at the saddle, then opens towards the leg hem.
-  static func shorts(_ source: MeshResource.Part, joints: [String]) -> MeshResource.Part? {
+  func shorts(_ source: MeshResource.Part, joints: [String]) -> MeshResource.Part? {
     guard let pelvis = joints.firstIndex(of:"pelvis"), let left = joints.firstIndex(of:"hemL"),
           let right = joints.firstIndex(of:"hemR") else { return nil }
     var part = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
@@ -1470,11 +1491,14 @@ private enum TomasPolo {
           let bottom = 0.734+0.006*pow(outside,12)+0.003*sin(3*angle+side)+0.005*max(0,-s)
           let y = saddle+(bottom-saddle)*f+(1.095-saddle)*rise+lip
           let hip = (0.211-0.032*ease(rise,0.14,0.90))*outside
+          // Ease the outer thigh where a bent leg pulls away from the
+          // pelvis. Taper back to the original width at the leg opening.
+          let easeOut = outside*(0.011*sin(f*Float.pi)+0.006*(1-f)*(1-ease(rise,0,0.46)))
           let leg = 0.124+(0.095-lip)*s
           let inner = max(0,-s)
-          let x = side*(hip+(leg-hip)*f+0.010*inner*sin(f*Float.pi))
+          let x = side*(hip+(leg-hip)*f+easeOut+0.010*inner*sin(f*Float.pi))
           let zCenter = -0.024-0.011*f
-          let radius = 0.132-0.010*rise-0.009*f-lip
+          let radius = 0.132-0.010*rise-0.009*f-lip+0.006*sin(f*Float.pi)
           let front = max(0,c)
           var z = zCenter-radius*c
           // Round the inner front and let a small amount of slack collect
@@ -1482,7 +1506,8 @@ private enum TomasPolo {
           let d = y-0.946-1.8*(abs(x)-0.105)*(abs(x)-0.105)+0.03*x
           let slack = 0.004*sin(92*d)*exp(-105*d*d)*ease(abs(x),0,0.064)
           z -= front*front*(0.007*sin(f*Float.pi)+slack)
-          points.append([x,y,z])
+          let scale = fit.legScale+(fit.waistScale-fit.legScale)*ease(rise,0.2,1)
+          points.append([x*scale,y+fit.hipOffset,(z-zCenter)*scale+zCenter])
           let normal = Point(side*(outside*(1-f)+s*sqrt(f)),0,-c)
           let n = simd_length_squared(normal) < 0.0001 ? Point(0,-1,0) : simd_normalize(normal)
           normals.append(n)
@@ -1508,11 +1533,11 @@ private enum TomasPolo {
     return part
   }
 
-  static func facing(_ y: Float) -> Float {
-    -0.143 + 0.035*ease(y,1.45,1.515)
+  func facing(_ y: Float) -> Float {
+    -0.143 + (0.122-fit.cut.front)*(1-ease(y,1.42,1.50)) + 0.035*ease(y,1.45,1.515)
   }
 
-  static func panel(_ source: MeshResource.Part, material: String, joints: [String]) -> MeshResource.Part? {
+  func panel(_ source: MeshResource.Part, material: String, joints: [String]) -> MeshResource.Part? {
     if material == "Shorts" { return shorts(source,joints:joints) }
     guard let chest = joints.firstIndex(of:"chest"), let neck = joints.firstIndex(of:"neck"),
           let pelvis = joints.firstIndex(of:"pelvis") else { return nil }
@@ -1568,10 +1593,14 @@ private enum TomasPolo {
         }
       }
     case "Placket":
-      grid(8,24,reverse:true) { u,v in
-        let y: Float = 1.412+0.093*v
-        let width: Float = 0.013+0.003*ease(v,0.75,1)
-        return [(2*u-1)*width,y,facing(y)-0.002*sin(u*Float.pi)]
+      // All shirt styles use this slot for the turned edge. Only the polo
+      // adds a centre facing between the two collar leaves.
+      if polo {
+        grid(8,24,reverse:true) { u,v in
+          let y: Float = 1.412+0.093*v
+          let width: Float = 0.013+0.003*ease(v,0.75,1)
+          return [(2*u-1)*width,y,facing(y)-0.002*sin(u*Float.pi)]
+        }
       }
       // The lip turns under the lower course, hiding the cut edge from
       // low replay angles. Both it and the jersey edge follow the pelvis.
@@ -1579,7 +1608,7 @@ private enum TomasPolo {
         let a = u*(2*Float.pi)
         let r = 0.005*sin(v*Float.pi)-0.004*ease(v,0.68,1)
         let rise = 0.010-0.013*sin(v*1.95)
-        return lower(a,rise:rise)+Point(cos(a)*r,0,sin(a)*r)
+        return fit.lower(a,rise:rise)+Point(cos(a)*r,0,sin(a)*r)
       }
     default:
       for y: Float in [1.437,1.472] {

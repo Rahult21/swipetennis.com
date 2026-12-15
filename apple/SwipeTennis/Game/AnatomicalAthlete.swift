@@ -137,12 +137,12 @@ import UIKit
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
-    let tailored = kit.usesTomasPolo
-    let cacheKey = ((personal ? "Personal-" : "") + (tailored ? "Polo-" : "") + name) as NSString
+    let polo = kit.usesMensTailoring && kit.shirt == .polo
+    let cacheKey = ((personal ? "Personal-" : "") + (polo ? "Polo-" : "") + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,tailored:tailored)
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,polo:polo)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -548,7 +548,9 @@ import UIKit
     case "Skort", "Liner": kit.skort
     case "Tank", "TankBinding": kit.shirt == .sleeveless
     case "Shirt", "Sleeves", "SidePanel": kit.shirt != .sleeveless
-    case "Collar", "CollarEdge", "Placket", "SleeveEdge": kit.shirt == .polo
+    case "Collar", "CollarEdge", "SleeveEdge": kit.shirt == .polo
+    // The hem uses the same trim slot on crews and tanks, with no button strip.
+    case "Placket": kit.usesMensTailoring || kit.shirt == .polo
     default: true
     }
     guard visible else { return nil }
@@ -761,7 +763,7 @@ import UIKit
     case "Collar","CollarEdge","Placket":
       image = "TourWeave.jpg"
       color = kit.color.tint.sidePanelTint
-      hidden = kit.shirt != .polo
+      hidden = kit.shirt != .polo && !(name == "Placket" && kit.usesMensTailoring)
     case "SleeveEdge":
       color = kit.color.tint.sidePanelTint
       hidden = kit.shirt != .polo

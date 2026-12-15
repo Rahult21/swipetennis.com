@@ -1,3 +1,5 @@
+import Foundation
+
 // Corrections in metres, applied once in the imported rig's rest pose.
 // Standard tops face -Z. Sara and Raúl have separate meshes and fitting paths.
 enum CourtGarmentFit {
@@ -46,6 +48,34 @@ enum CourtGarmentFit {
       default:
         (width,front,waist,shoulder,arm) = (0.886,0.116,0.957,0.11,0.065)
       }
+    }
+  }
+
+  // Standard men's bind poses share the same shirt pattern. Measurements
+  // below are metres relative to the hip pivot, before scaling to height.
+  struct MensDrape {
+    let cut: MensCut
+    let hipOffset: Float
+    let waistScale: Float
+    let legScale: Float
+
+    init(athlete: AthleteModel, hip: Float) {
+      cut = MensCut(athlete)
+      hipOffset = hip-0.9827
+      waistScale = cut.waist/MensCut(.tomas).waist
+      // Leave room at the outside of a rotating thigh on narrow frames.
+      legScale = 1+0.41*(waistScale-1)
+    }
+
+    func lower(_ angle: Float, rise: Float) -> CourtPoint3D {
+      let x = cos(angle), z = sin(angle)
+      let wave = 0.009*x + 0.003*sin(3*angle+0.6) + 0.006*max(z,0)
+      let flare = ramp(rise,0.23,-0.022)
+      let ripple = (0.0028*sin(angle*9+rise*10)+0.0017*cos(angle*15-rise*14))*flare
+      let scale = waistScale+(legScale-waistScale)*flare
+      let width = (0.176+0.029*flare+ripple)*scale
+      let depth = (0.123+0.023*flare+ripple)*scale
+      return [width*x,1.029+hipOffset+rise-wave*flare,depth*z-0.018]
     }
   }
 

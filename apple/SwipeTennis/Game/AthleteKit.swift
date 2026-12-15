@@ -57,8 +57,8 @@ struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
   var outfit: MatchOutfit?
-  var usesTomasPolo: Bool {
-    if #available(iOS 18, *) { return model == .tomas && shirt == .polo }
+  var usesMensTailoring: Bool {
+    if #available(iOS 18, *) { return !model.isWoman }
     return false
   }
   var usesMidnightBlueTrim: Bool { model == .midnightBlue && shirt == .crew && color == .navy && outfit == nil }

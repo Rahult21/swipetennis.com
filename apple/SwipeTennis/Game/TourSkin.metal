@@ -613,7 +613,7 @@ static inline float apparelLine(float distance, float width) {
     return (1.0f - smoothstep(width, width + pixel, abs(distance))) * min(1.0f, width / pixel);
 }
 
-// UV0 remains the original garment atlas. UV1 is in bind space, so the
+// Tailored panels use UV0 for fold coordinates. UV1 stays in bind space so
 // tailoring and sponsor artwork follow the same vertices through animation.
 [[visible]]
 void tourApparel(realitykit::surface_parameters parameters) {
@@ -625,6 +625,8 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const uint mark = (layout >> 7) & 7;
     const bool backMark = (layout & 2048) != 0;
     const bool pique = (layout & 1024) != 0;
+    const bool tailored = (layout & 16384) != 0;
+    const bool seamless = (layout & 8192) != 0;
     const auto textures = parameters.textures();
     const float2 original = parameters.geometry().uv0();
     const float2 cloth = parameters.geometry().uv1();
@@ -646,7 +648,6 @@ void tourApparel(realitykit::surface_parameters parameters) {
         // The short sleeve covers the upper 45% of the jersey atlas.
         // Match the stripe height at both armholes, including the back.
         // Raul's joined shirt spans a single atlas, without a sleeve seam.
-        const bool seamless = (layout & 8192) != 0;
         const bool yoke = (layout & (4096 | 8192)) != 0;
         const float arc = .045f*cos(6.2831853f*u);
         const float upper = seamless ? v - .78f + .024f*cos(12.56637f*u) : yoke
@@ -690,7 +691,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         if (piece == 1) {
             stitch = max(stitch,max(apparelLine(v-.10f,.0045f),apparelLine(v-.136f,.0030f)));
             color *= half(.89f+.11f*smoothstep(.08f,.105f,v));
-            if (pique) {
+            if (pique && !tailored) {
                 facing = max(facing,apparelLine(v-.066f,.012f)*.84f);
                 facing = max(facing,apparelLine(v-.099f,.005f)*.66f);
             }
@@ -764,9 +765,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing *= 1.0f-belt;
         roughness -= .065f*belt;
     }
-    // Tomas's polo uses unscaled bind coordinates for the seam shadows.
+    // Men's kits carry unscaled bind coordinates for seam shadows and folds.
     // Fade fine folds at match distance, leaving the mesh silhouette intact.
-    if ((layout & 16384) != 0) {
+    if (tailored) {
         const float x = abs(original.x);
         const float y = original.y;
         const float front = 1.0f - smoothstep(.43f,.55f,u);
@@ -781,18 +782,19 @@ void tourApparel(realitykit::surface_parameters parameters) {
             color *= half(1.f + .115f*pull*sin(t));
             const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
             const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
-            color *= half(1.f-front*(.42f*shade+.24f*edge));
-        } else if (piece == 1) {
-            facing = smoothstep(.126f,.129f,y);
+            if (pique) color *= half(1.f-front*(.42f*shade+.24f*edge));
+        } else if (piece == 1 && !seamless) {
+            if (pique) facing = max(facing,smoothstep(.126f,.129f,y));
             stitch = apparelLine(y-.125f,.0011f);
             color *= half(1.f-.2f*apparelLine(y-.127f,.002f));
-        } else if (piece == 4) {
+        } else if (piece == 4 && pique) {
             color *= half(.72f+.24f*sin(2.85f*original.y)+.035f*cos(740.f*original.x)*detail);
             stitch = apparelLine(original.y-.936f,.009f);
             slope.y += .22f*smoothstep(.88f,1.f,original.y);
         } else if (piece == 5) {
             if (original.y < 0.f) {
-                facing = .75f;
+                // Crew necks and tanks retain their existing hem color.
+                facing = pique ? .75f : (pattern == 4 ? .54f : .0f);
                 color *= half(.68f+.32f*smoothstep(-2.f,-1.8f,original.y));
                 stitch = apparelLine(original.y+1.84f,.035f);
             } else {
@@ -840,12 +842,16 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const bool badge = mark == 5 && !rear;
         float2 center = float2(.33f,pattern == 1 ? .654f : .731f);
         float2 size = float2(.151f,.074f);
-        if ((layout & 16384) != 0 && piece == 0) {
+        if (tailored && pique && piece == 0) {
             center.x += .016f;
             size *= .86f;
         }
         if (badge) size = float2(.046f,.083f);
-        if (rear) { center = float2(.75f,.745f); size = float2(.184f,.114f); }
+        if (rear) {
+            // Keep the entire wordmark below the two-tone shoulder panel.
+            center = float2(.75f,tailored && pattern == 1 ? .69f : .745f);
+            size = float2(.184f,.114f);
+        }
         if (mark == 4 && piece == 7) {
             center = float2(.364f,.277f); size = float2(.168f,.088f);
         } else if (mark == 4) {
@@ -860,7 +866,8 @@ void tourApparel(realitykit::surface_parameters parameters) {
             const half mask = piece == 10 ? textures.normal().sample(atlas,p,filter).r
                                          : textures.base_color().sample(atlas,p,filter).r;
             const half accentLight = dot(accent,half3(.2126h,.7152h,.0722h));
-            const half dye = dot(color,half3(.2126h,.7152h,.0722h));
+            // The sponsor ink stays uniform across folds and stitched seams.
+            const half dye = dot(tailored ? tint : color,half3(.2126h,.7152h,.0722h));
             const half3 ink = dye > .34h
                 ? (accentLight < .18h ? accent : half3(.018h,.037h,.058h))
                 : half3(.98h,.965h,.91h);

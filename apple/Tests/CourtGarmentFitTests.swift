@@ -2,6 +2,30 @@ import XCTest
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
+  func testMensHemFollowsTheHipAndClearsTheWaistband() {
+    // Sample the full turned edge on the standard tour rigs. Raúl has
+    // separate, stitched-in piping and an independent bind pose.
+    let hips: [AthleteModel:Float] = [.man:0.9909,.ilan:0.9724,.nico:0.9559,.emil:0.9837,
+      .anton:0.9899,.luca:0.9404,.finn:0.9971,.remy:0.9394,.tomas:0.9827,.ellis:0.9456,.midnightBlue:0.9724]
+    XCTAssertEqual(Set(hips.keys),Set(AthleteModel.allCases.filter { !$0.isWoman && $0 != .raul }))
+    for (model,hip) in hips {
+      let fit = CourtGarmentFit.MensDrape(athlete:model,hip:hip)
+      for step in 0...96 {
+        let a = 2*Float.pi*Float(step)/96
+        let hem = fit.lower(a,rise:0)
+        let shirt = fit.lower(a,rise:0.15)
+        XCTAssertTrue((0.025...0.065).contains(hem.y-hip),model.rawValue)
+        let x = hem.x/(0.179*fit.waistScale)
+        let z = (hem.z+0.024)/(0.122*fit.waistScale)
+        XCTAssertGreaterThan(x*x+z*z,1.04,model.rawValue)
+        XCTAssertGreaterThan(hem.x*hem.x+hem.z*hem.z,shirt.x*shirt.x+shirt.z*shirt.z,model.rawValue)
+      }
+      let start = fit.lower(0,rise:0)
+      let end = fit.lower(2 * .pi,rise:0)
+      XCTAssertLessThan(((start-end)*(start-end)).sum(),1e-10)
+    }
+  }
+
   func testTessaHasStraightShortsWithoutChangingOtherWomensCuts() {
     let hip: Float = 0.940
     let seat = CourtPoint3D(0.220,hip-0.051,-0.031)
