@@ -98,10 +98,16 @@ struct BallContactWindow {
     return (0...PracticeEngine.width).contains(p.x) && (0...(PracticeEngine.net - ServeGeometry.serviceLine)).contains(depth)
   }
 
+  static let volleyDepth = 8 * 0.3048
+
+  static func atNet(_ feet: Vec, side: Int) -> Bool {
+    inServiceBox(feet,side:side) && abs(feet.y-PracticeEngine.net) <= volleyDepth+1e-9
+  }
+
   /// Search only the nearby section of the airborne trajectory, in metres. Prefer
   /// a shot from planted feet if the same ball will enter comfortable reach.
   static func netOpportunity(flight: BallFlight, player: Vec, side: Int, after: Double) -> Self? {
-    guard inServiceBox(player, side: side), flight.hitter != side, !flight.serve,
+    guard flight.takeAfterBounce != true, inServiceBox(player, side: side), flight.hitter != side, !flight.serve,
       flight.fault == nil, flight.power == nil, after < 0.8 else { return nil }
     let origin = flight.worldBall(at: 0)
     let from = Vec(x: Double(origin.x), y: Double(origin.z))
@@ -132,7 +138,7 @@ struct BallContactWindow {
         cost = 0.8 + t
       } else {
         let reach = hypot(dx / 1.70, ahead / 1.22)
-        guard h <= 1.72, (abs(dx) >= 0.48 || ahead >= 0.85), reach <= 1.14 else { continue }
+        guard atNet(player,side:side), h <= 1.72, (abs(dx) >= 0.48 || ahead >= 0.85), reach <= 1.14 else { continue }
         stroke = .dive
         touch = reach <= 1
         cost = 3 + reach
@@ -172,7 +178,7 @@ struct BallContactWindow {
   }
 
   static func volley(flight: BallFlight, player: Vec, side: Int, allowOutFlight: Bool = false) -> BallContactWindow? {
-    guard !flight.serve, flight.fault == nil || (allowOutFlight && flight.isOutFlight), flight.hitter != side else {
+    guard flight.takeAfterBounce != true, !flight.serve, flight.fault == nil || (allowOutFlight && flight.isOutFlight), flight.hitter != side else {
       return nil
     }
     let dy = flight.landing.y - flight.launchPosition.y
@@ -258,7 +264,7 @@ struct BallContactWindow {
       }
     }
     if let rebound = reachable(from: max(0.800001, from), to: through) { return rebound }
-    guard !flight.serve else { return nil }
+    guard !flight.serve, flight.takeAfterBounce != true else { return nil }
     return reachable(from: from, to: min(0.799999, through))
   }
 

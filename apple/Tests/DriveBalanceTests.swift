@@ -21,6 +21,38 @@ final class DriveBalanceTests: XCTestCase {
     return game
   }
 
+  func testWideReturnsBrakeBeforeBounceTimedSwipesOnBothWings() throws {
+    for model: AthleteModel in [.sara,.raul,.finn,.woman] {
+      for side in 0...1 {
+        for width in [-3.45,3.45] {
+          for fps:Double in [30,60,120] {
+            var game = receive(side,model,width)
+            let shot = try XCTUnwrap(game.flight)
+            let sign = side == 0 ? 1.0 : -1.0
+            let serial = game.contactSerial
+            let label = "\(model) \(side) \(width) \(fps)"
+            for _ in 0..<Int(3*fps) where game.contactSerial == serial && game.phase == .live {
+              if game.flight!.elapsed >= shot.time(at:0.8), game.players[side].swingStrength == nil {
+                game.apply(.shotSwipe(Vec(x:24,y:-82)),side:side,shotEpoch:game.shotGestureEpoch(side))
+              }
+              let before = game.players[side].pos
+              game.step(1/fps,interactiveRally:true,random:{0.99})
+              XCTAssertLessThanOrEqual(before.distance(to:game.players[side].pos),MatchPace.run.upperBound/fps+0.00001)
+            }
+            let reply = try XCTUnwrap(game.flight)
+            XCTAssertEqual(reply.hitter,side,label)
+            let feet = game.players[side]
+            XCTAssertLessThanOrEqual(feet.velocity.y*sign,0.0001,label)
+            XCTAssertLessThan(abs(feet.velocity.x),0.12,label)
+            XCTAssertGreaterThan((feet.pos.y-reply.launchPosition.y)*sign,0.10,label)
+            XCTAssertGreaterThan(abs(feet.pos.x-reply.launchPosition.x),0.60,label)
+            XCTAssertLessThanOrEqual(feet.pos.distance(to:reply.launchPosition),1.051,label)
+          }
+        }
+      }
+    }
+  }
+
   func testEarlyChoiceBrakesOnTheSameReboundAndSurvivesSave() throws {
     for side in 0...1 {
       var game = receive(side,.sara,0.65)

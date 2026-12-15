@@ -54,7 +54,7 @@ enum CourtTactics {
 
   static func netCoverage(side: Int, opponentContact: Vec) -> Vec {
     let baseline = side == 0 ? PracticeEngine.length : 0
-    let y = PracticeEngine.net + (side == 0 ? 2.8 : -2.8)
+    let y = PracticeEngine.net + (side == 0 ? 1 : -1) * (BallContactWindow.volleyDepth-0.14)
     let depth = max(1, abs(baseline - opponentContact.y))
     let angle =
       (atan2(-opponentContact.x, depth) + atan2(PracticeEngine.width - opponentContact.x, depth))

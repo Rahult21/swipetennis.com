@@ -3,44 +3,21 @@ import simd
 @testable import TennisCore
 
 final class TourRallyTests: XCTestCase {
-  func testDivingSaveEveryThirdPlayableRallySurvivesRestore() throws {
-    for hz in [30.0,120] {
-      var game = PracticeEngine(settings:.init(difficulty:.medium,style:.allcourt,allCourtTraining:false))
-      for point in 1...6 {
-        game.start()
-        game.phase = .live
-        game.serveLanding = nil
-        for side in 0...1 {
-          game.players[side].pos = Vec(x:4.1,y:side == 0 ? 23.1 : 0.7)
-          game.players[side].destination = game.players[side].pos
-        }
-        game.launch(1,aim:Vec(x:6.9,y:21.1),kind:.cross)
-        if point%3 == 0 {
-          let plan = try XCTUnwrap(game.flight?.rallyDive)
-          let target = try XCTUnwrap(game.flight).worldBall(at:plan.progress)
-          let pace = try XCTUnwrap(game.flight).launchSpeedKPH
-          XCTAssertTrue((64...81).contains(pace))
-          game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
-          var lifted = false
-          for _ in 0..<Int(4*hz) where game.phase == .live && game.flight?.hitter == 1 {
-            let before = game.players[0].pos
-            game.step(1/hz,interactiveRally:true,random:{0.77})
-            XCTAssertLessThanOrEqual(before.distance(to:game.players[0].pos),MatchPace.run.upperBound/hz+0.00001)
-            lifted = lifted || game.players[0].netEffort?.fullExtension == true
-          }
-          XCTAssertTrue(lifted)
-          XCTAssertEqual(game.flight?.hitter,0)
-          XCTAssertEqual(game.flight?.contactQuality,.diving)
-          XCTAssertLessThan(simd_distance(try XCTUnwrap(game.flight?.strikeOrigin),target),0.001)
-          game.launch(1,aim:Vec(x:6.9,y:21.1),kind:.cross)
-          XCTAssertNil(game.flight?.rallyDive)
-        } else {
-          XCTAssertNil(game.flight?.rallyDive)
-          game.launch(1,aim:Vec(x:3,y:22),kind:.cross)
-          XCTAssertEqual(game.diveRotation?.rallies,(point-1)%3+1)
-        }
-        game.end(point%2,reason:"Point.",tip:"",random:{0.77})
-      }
+  func testNoScriptedDiveOrChangedLandingAcrossSixRalliesAndRestore() throws {
+    var game = PracticeEngine(settings:.init(difficulty:.medium,style:.allcourt,allCourtTraining:false))
+    for _ in 1...6 {
+      game.start()
+      game.phase = .live
+      game.serveLanding = nil
+      game.players[0].pos = Vec(x:4.1,y:23.1)
+      game.players[1].pos = Vec(x:4.1,y:0.7)
+      for side in 0...1 { game.players[side].destination = game.players[side].pos }
+      let aim = Vec(x:6.9,y:21.1)
+      game.launch(1,aim:aim,kind:.cross)
+      game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+      XCTAssertNil(game.flight?.rallyDive)
+      XCTAssertEqual(game.flight?.landing,aim)
+      game.end(1,reason:"Point.",tip:"",random:{0.77})
     }
   }
 
@@ -51,17 +28,19 @@ final class TourRallyTests: XCTestCase {
           var game = PracticeEngine(settings:.init(local:true,surface:surface,allCourtTraining:false))
           game.playerModels = [hand,hand]
           game.phase = .live
-          game.diveRotation = DiveRotation(rallies:2)
           func court(_ x:Double,_ z:Double) -> Vec {
             receiver == 0 ? Vec(x:x,y:z) : Vec(x:PracticeEngine.width-x,y:PracticeEngine.length-z)
           }
-          game.players[receiver].pos = court(4.1,23.1)
+          game.players[receiver].pos = court(4.1,PracticeEngine.net+2.15)
           game.players[1-receiver].pos = court(3.4,0.65)
           for side in 0...1 { game.players[side].destination = game.players[side].pos }
-          let aim = court(7.0,21.2)
+          let aim = court(6.95,13.4)
           game.launch(1-receiver,aim:aim,kind:.cross)
           XCTAssertEqual(game.flight?.landing,aim,"Cup retains the human opponent's shot.")
+          game = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
           let plan = try XCTUnwrap(game.flight?.rallyDive)
+          XCTAssertTrue(BallContactWindow.atNet(plan.takeoff,side:receiver))
+          XCTAssertTrue(BallContactWindow.atNet(plan.landing,side:receiver))
           let target = try XCTUnwrap(game.flight).worldBall(at:plan.progress)
           var perf = CourtPerformance(game:game)
           var reached = false, previous = game.players[receiver].pos
@@ -104,26 +83,43 @@ final class TourRallyTests: XCTestCase {
     }
   }
 
-  func testImpossibleAngleDefersTheDiveAndFaultsDoNotSpendIt() throws {
-    var game = PracticeEngine(settings:.init(local:true,surface:.hard,allCourtTraining:false))
-    game.phase = .live
-    game.players[0].pos = Vec(x:-2,y:27.2)
-    game.players[1].pos = Vec(x:7.7,y:8)
-    game.diveRotation = DiveRotation(rallies:2)
-    let short = Vec(x:7.7,y:PracticeEngine.net+0.75)
-    game.launch(1,aim:short,kind:.cross,fault:"wide")
-    XCTAssertEqual(game.diveRotation?.rallies,2)
-    game.launch(1,aim:short,kind:.cross)
-    XCTAssertNil(game.flight?.rallyDive)
-    XCTAssertEqual(game.flight?.landing,short)
-    XCTAssertEqual(game.diveRotation?.rallies,3)
-    game.end(1,reason:"Winner.",tip:"",random:{0.8})
-    game.start()
-    game.phase = .live
-    game.players[0].pos = Vec(x:4.1,y:23.1)
-    game.players[1].pos = Vec(x:3.4,y:0.65)
-    game.launch(1,aim:Vec(x:7,y:21.2),kind:.cross)
-    XCTAssertNotNil(game.flight?.rallyDive)
+  func testEightFootBoundaryOnBothEnds() throws {
+    for side in 0...1 {
+      let sign = side == 0 ? 1.0 : -1.0
+      for depth in [2.4375,2.4384,2.439,4.0,7.0] {
+        var game = PracticeEngine(settings:.init(local:true,allCourtTraining:false))
+        game.phase = .live
+        let atNet = depth <= 2.4384
+        let feet = Vec(x:4,y:PracticeEngine.net+sign*depth)
+        game.players[side].pos = feet
+        game.players[side].destination = feet
+        game.players[1-side].pos = Vec(x:4,y:PracticeEngine.net-sign*11)
+        let short = Vec(x:4,y:PracticeEngine.net+sign*3.0)
+        game.launch(1-side,aim:short,kind:.cross)
+        XCTAssertEqual(game.flight?.takeAfterBounce,!atNet)
+        XCTAssertEqual(BallContactWindow.atNet(feet,side:side),atNet)
+        game.selectShotSwipe(Vec(x:0,y:-90),side:side)
+        let bounces = game.bounceSerial
+        for _ in 0..<360 where game.phase == .live && game.flight?.hitter != side {
+          game.step(1/120,interactiveRally:true,random:{0.99})
+          XCTAssertNotEqual(game.players[side].netEffort?.stroke,.dive)
+        }
+        XCTAssertEqual(game.flight?.hitter,side,"depth \(depth)")
+        XCTAssertEqual(game.flight?.stroke,atNet ? .volley : .groundstroke)
+        XCTAssertEqual(game.bounceSerial-bounces,atNet ? 0 : 1)
+        if !atNet {
+          let position = game.players[side].pos
+          let strike = try XCTUnwrap(game.flight).launchPosition
+          XCTAssertGreaterThan(abs(position.x-strike.x),0.45)
+          XCTAssertGreaterThan((position.y-strike.y)*sign,0.2)
+          XCTAssertLessThanOrEqual(position.distance(to:strike),BallContactWindow.driveReach)
+          for _ in 0..<25 { game.step(1/120,interactiveRally:true,random:{0.99}) }
+          XCTAssertGreaterThan((position.y-game.players[side].pos.y)*sign,0.1)
+          XCTAssertTrue(game.followingApproach[side])
+          XCTAssertTrue(BallContactWindow.atNet(game.players[side].destination,side:side))
+        }
+      }
+    }
   }
 
   func testFloorClearanceRetainsTheSolvedBoneLengths() {

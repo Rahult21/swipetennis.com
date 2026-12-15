@@ -260,7 +260,8 @@ final class DefensiveMovementTests: XCTestCase {
     for _ in 0..<1200 where game.flight?.hitter == 0 {
       game.step(PointReplay.tick,interactiveRally:true,random:{0.35})
       performance.update(game:game,dt:PointReplay.tick)
-      guard game.players[1].netEffort?.stroke == .dive else { continue }
+      XCTAssertNotEqual(game.players[1].netEffort?.stroke,.dive)
+      guard game.flight?.progress ?? 0 > 0.6 else { continue }
       let replay = performance.replay
       let pose = try XCTUnwrap(replay.frame(at:max(0,replay.duration-PointReplay.tick/2))).far
       for (shoulder,elbow,hand) in [(BodyJoint.rightShoulder,BodyJoint.rightElbow,BodyJoint.grip),
@@ -337,7 +338,7 @@ final class DefensiveMovementTests: XCTestCase {
           XCTAssertNil(game.flight?.fault)
         }
         if quota > 0 {
-          XCTAssertTrue(sawDive)
+          XCTAssertFalse(sawDive)
           XCTAssertFalse(game.flight!.defendedAttack)
           for _ in 0..<900 where game.phase == .live { game.step(1/120,interactiveRally:true,random:{roll}) }
           XCTAssertEqual(game.coach.records.last?.winner,0)

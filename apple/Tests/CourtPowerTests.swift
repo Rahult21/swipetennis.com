@@ -186,7 +186,7 @@ final class CourtPowerTests: XCTestCase {
         func depth(_ z: Double) -> Double { side == 0 ? z : PracticeEngine.length-z }
         var game = PracticeEngine(settings: .init(local: true))
         game.phase = .live
-        let feet = Vec(x: 4, y: depth(15))
+        let feet = Vec(x: 4, y: depth(stroke == .jump ? 15 : 14.25))
         game.players[side].pos = feet
         game.players[side].destination = feet
         let flight = BallFlight(from: Vec(x: 4+offset,y: depth(1)), landing: Vec(x: 4+offset,y: depth(22)),
@@ -202,7 +202,7 @@ final class CourtPowerTests: XCTestCase {
         }
         let effort = try XCTUnwrap(attempted)
         XCTAssertEqual(effort.stroke, stroke)
-        XCTAssertEqual(effort.reachable, touch)
+        XCTAssertEqual(effort.reachable, touch,"\(stroke) offset \(offset)")
         if touch {
           XCTAssertEqual(game.bounceSerial, 0)
           XCTAssertEqual(game.flight?.stroke, stroke == .dive ? .lob : stroke.overhead ? .overhead : .volley)

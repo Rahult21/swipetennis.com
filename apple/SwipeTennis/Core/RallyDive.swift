@@ -1,19 +1,5 @@
 import Foundation
 
-/// Count a rally once when it offers a legal return to a human receiver.
-struct DiveRotation: Codable {
-  var rallies = 0
-  var counted = false
-  var completed = false
-
-  mutating func newPoint() { counted = false; completed = false }
-  mutating func offer() -> Bool {
-    if !counted { counted = true; rallies = min(3,rallies+1) }
-    return rallies == 3 && !completed
-  }
-  mutating func landed() { rallies = 0; completed = true }
-}
-
 struct RallyDive: Codable {
   let progress: Double
   let landing: Vec
@@ -24,9 +10,12 @@ struct RallyDive: Codable {
 
   init?(game: PracticeEngine, shot: BallFlight, side: Int) {
     let runner = game.players[side]
-    // Prefer a low interception before the bounce. A defender deeper in the
-    // court takes the rising ball instead. Both targets lie on the real flight.
-    for progress in [0.735,0.755,0.875,0.905,0.935] {
+    guard BallContactWindow.atNet(runner.pos,side:side), !shot.isDefensiveLob,
+          shot.kind != .lob, shot.kind != .drop,
+          BallContactWindow.netOpportunity(flight:shot,player:runner.pos,side:side,after:0) == nil else { return nil }
+    // A full extension is a last resort on a wide passing shot. Do not
+    // redirect a playable ball or backpedal to manufacture a dive.
+    for progress in [0.735,0.755] {
       let ball = shot.worldBall(at:progress)
       let target = ball.courtPosition
       let distance = runner.pos.distance(to:target)
@@ -34,11 +23,13 @@ struct RallyDive: Codable {
         (target.y-PracticeEngine.net)*(side == 0 ? 1 : -1) > 0.56 else { continue }
       let direction = Vec(x:(target.x-runner.pos.x)/distance,y:(target.y-runner.pos.y)/distance)
       // Forward and lateral dives keep the player looking at the ball.
-      guard direction.y*(side == 0 ? 1 : -1) < 0.54 else { continue }
+      guard abs(direction.x) > 0.8, direction.y*(side == 0 ? 1 : -1) < 0.12 else { continue }
       let landing = Vec(x:target.x-direction.x*Self.reach,y:target.y-direction.y*Self.reach)
       let takeoff = Vec(x:landing.x-direction.x*0.86,y:landing.y-direction.y*0.86)
       let approachTime = shot.time(at:progress)-Self.flightTime
-      guard approachTime > 0.12, PracticeEngine.own(side,landing).distance(to:landing) < 0.025,
+      guard approachTime > 0.12, BallContactWindow.atNet(landing,side:side),
+        BallContactWindow.atNet(takeoff,side:side),
+        distance > game.runningReach(side,toward:target,in:shot.time(at:progress)-DriveSetup.stepTime)+0.90,
         runner.pos.distance(to:takeoff) <= game.runningReach(side,toward:takeoff,in:approachTime)*0.86+0.06 else { continue }
       self.progress = progress; self.landing = landing; self.takeoff = takeoff
       return
@@ -48,35 +39,20 @@ struct RallyDive: Codable {
 }
 
 extension PracticeEngine {
-  mutating func offerRallyDive() {
+  mutating func planNetPlay() {
     guard demo == nil, assist == nil, queuedPower == nil, var shot = flight,
-      !shot.serve, shot.fault == nil, shot.power == nil, !shot.trainingApproach, !shot.trainingReply,
-      shot.hitter == 1 || settings.local else { return }
-    if diveRotation == nil { diveRotation = DiveRotation() }
-    guard diveRotation!.offer(), !shot.isDefensiveLob, !shot.defendedAttack else { return }
+          !shot.serve, shot.fault == nil, shot.power == nil, !shot.defendedAttack,
+          !shot.trainingApproach, !shot.trainingReply else { return }
     let side = 1-shot.hitter
-    // A human opponent keeps their chosen placement. The solo opponent can
-    // choose a reachable passing angle before striking; the ball never steers in flight.
-    if let plan = RallyDive(game:self,shot:shot,side:side) {
-      shot.rallyDive = plan
-    } else if !settings.local, shot.stroke == .groundstroke || shot.stroke == .slice || shot.stroke == .lob {
-      let runner = players[side].pos
-      let across: Double = runner.x < Self.width/2 ? 1 : -1
-      for offset in [3.7,2.8,2.1] {
-        var candidate = shot
-        candidate.kind = .cross
-        candidate.stroke = .groundstroke
-        candidate.ballisticLob = nil
-        candidate.loft = 1.04
-        candidate.landing = Self.aim(shot.hitter,Vec(x:runner.x+across*offset,y:runner.y-0.9))
-        candidate.contact = Self.receiveMark(landing:candidate.landing,receiver:side)
-        candidate.setRallySpeed(mph:45,scale:settings.rallySpeedScale(for:shot.hitter))
-        if let plan = RallyDive(game:self,shot:candidate,side:side) {
-          candidate.rallyDive = plan; shot = candidate; break
-        }
-      }
-    }
-    if shot.rallyDive != nil { flight = shot }
+    let feet = players[side].pos
+    let close = BallContactWindow.atNet(feet,side:side)
+    // A ball passing the player deep can still require a standing block.
+    // For a short feed, hold the run behind the bounce and take the rise.
+    let depth = (feet.y-shot.landing.y)*(side == 0 ? 1.0 : -1.0)
+    shot.takeAfterBounce = !close && Self.isShortBall(shot,receiving:side)
+      && shot.kind != .lob && !shot.isDefensiveLob && depth >= -0.90
+    shot.rallyDive = close ? RallyDive(game:self,shot:shot,side:side) : nil
+    flight = shot
   }
 
   mutating func approachRallyDive(_ dive: RallyDive, shot: BallFlight, side: Int) {
@@ -84,7 +60,7 @@ extension PracticeEngine {
     let remaining = shot.time(at:dive.progress)-shot.elapsed
     guard remaining <= RallyDive.flightTime else { return }
     let feet = players[side].pos
-    guard remaining > 0.06, feet.distance(to:dive.landing) <= MatchPace.run.upperBound*remaining else {
+    guard BallContactWindow.atNet(feet,side:side), remaining > 0.06, feet.distance(to:dive.landing) <= MatchPace.run.upperBound*remaining else {
       flight?.rallyDive = nil
       return
     }

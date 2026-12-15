@@ -130,7 +130,7 @@ final class AllCourtTests: XCTestCase {
     let right = CourtTactics.netCoverage(side: 0, opponentContact: Vec(x: 7.23, y: 1))
     XCTAssertLessThan(left.x, 4.115)
     XCTAssertGreaterThan(right.x, 4.115)
-    XCTAssertEqual(left.y, PracticeEngine.net + 2.8)
+    XCTAssertTrue(BallContactWindow.atNet(left,side:0))
     XCTAssertGreaterThan(
       CourtTactics.openCourt(side: 0, opponent: Vec(x: 1, y: 1), overhead: true).x, 4.115)
   }

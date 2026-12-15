@@ -118,7 +118,7 @@ final class RallyFootworkTests: XCTestCase {
     }
   }
 
-  func testLateGuidedChaseDivesAndLobsOnlyWithinReach() throws {
+  func testLateGuidedBaselineChaseCannotTriggerADive() throws {
     for side in 0...1 {
       for gap in [1.65, 4.0] {
         for hz in [30.0, 120] {
@@ -135,14 +135,9 @@ final class RallyFootworkTests: XCTestCase {
             game.step(1/hz, interactiveRally: true, random: { 0.5 })
             sawDive = sawDive || game.players[side].netEffort?.stroke == .dive
           }
-          XCTAssertEqual(sawDive, gap < 2)
-          if gap < 2 {
-            XCTAssertEqual(game.flight?.hitter, side)
-            XCTAssertTrue(game.flight?.isDefensiveLob == true)
-            XCTAssertNil(game.flight?.fault)
-          } else {
-            XCTAssertNotEqual(game.flight?.hitter, side)
-          }
+          XCTAssertFalse(sawDive)
+          XCTAssertNotEqual(game.flight?.contactQuality,.diving)
+          XCTAssertNotEqual(game.flight?.hitter,side)
         }
       }
     }
@@ -257,7 +252,7 @@ final class RallyFootworkTests: XCTestCase {
     XCTAssertEqual(game.contactSerial, volleySerial)
   }
 
-  func testLateLateralAndForwardChasesDiveLobAndRecover() throws {
+  func testLateBaselineChaseStaysOnFeetInBothDirections() throws {
     for side in 0...1 {
       for forward in [false, true] {
         var g = incoming(side: side, bot: side == 1)
@@ -274,21 +269,14 @@ final class RallyFootworkTests: XCTestCase {
         g.flight!.opponentReplyPrepared = true
         g.flight!.elapsed = g.flight!.time(at:1) - 0.16
         g.attemptRunningDive(side, incoming: g.flight!)
-        let effort = try XCTUnwrap(g.players[side].netEffort)
+        XCTAssertNil(g.players[side].netEffort)
         for _ in 0..<25 where g.flight?.hitter != side { g.step(1/120, random: {0.99}) }
-        XCTAssertEqual(g.flight?.contactQuality, .diving)
-        XCTAssertEqual(g.flight?.stroke, .lob)
-        XCTAssertGreaterThan(effort.impactTime + NetStroke.dive.recovery, g.time)
-        let overhead = try XCTUnwrap(BallContactWindow.overheadTarget(flight:g.flight!,side:1-side))
-        g.players[1-side].pos = overhead.point
-        g.players[1-side].destination = overhead.point
-        for _ in 0..<600 where g.flight?.hitter == side && g.phase == .live { g.step(1/120, random:{0.99}) }
-        XCTAssertEqual(g.flight?.stroke, .overhead)
+        XCTAssertNotEqual(g.flight?.contactQuality,.diving)
       }
     }
   }
 
-  func testLateSwipeProducesARealLobAndOpponentRunsUnderIt() throws {
+  func testLateChaseBehindTheNetZoneStaysGrounded() throws {
     for (aim,delay) in [(Vec(x:0.865,y:21.37),0.63),(Vec(x:7.365,y:21.37),0.63),
                         (Vec(x:4.5,y:16.17),0.18)] {
       var game = PracticeEngine(settings:.init(difficulty:.medium,style:.allcourt,surface:.hard,allCourtTraining:false))
@@ -298,42 +286,24 @@ final class RallyFootworkTests: XCTestCase {
       game.players[1].pos = opponentStart
       for side in 0...1 { game.players[side].destination = game.players[side].pos }
       game.launch(1,aim:aim,kind:.cross)
-      var running = false, sawLob = false, returnedLob = false
-      var performance = CourtPerformance(game:game)
-      var lobTime: Double?
-      var closestRacketToHead = Float.infinity
+      var running = false
+      let bounces = game.bounceSerial
       let sendAt = try XCTUnwrap(game.flight).duration*delay
-      for _ in 0..<1100 where game.phase == .live && !returnedLob {
+      for _ in 0..<1100 where game.phase == .live && game.flight?.hitter == 1 {
         if !running && game.time >= sendAt {
           let yellow = try XCTUnwrap(game.contactGuide(0))
           let feet = game.players[0].pos
           game.swipeCourt(0,delta:Vec(x:yellow.x-feet.x,y:yellow.y-feet.y))
           running = true
         }
-        let before = game.contactSerial
         game.step(PointReplay.tick,random:{0.77})
-        performance.update(game:game,dt:PointReplay.tick)
-        if before != game.contactSerial, let flight = game.flight {
-          if flight.hitter == 0 {
-            sawLob = flight.isDefensiveLob && flight.fault == nil
-            lobTime = game.time
-          }
-          else if sawLob {
-            returnedLob = true
-            XCTAssertGreaterThan(game.players[1].pos.distance(to:opponentStart),1.5)
-            XCTAssertGreaterThan(try XCTUnwrap(flight.strikeOrigin).y,0.3)
-          }
-        }
-        if let lobTime, (0.08...0.45).contains(game.time-lobTime), let pose = performance.frame?.near {
-          let shaft = pose[.strings]-pose[.grip]
-          let projection = simd_dot(pose[.head]-pose[.grip],shaft)/simd_length_squared(shaft)
-          let nearest = pose[.grip]+shaft*min(1,max(0,projection))
-          closestRacketToHead = min(closestRacketToHead,simd_distance(nearest,pose[.head]))
-        }
+        XCTAssertNotEqual(game.players[0].netEffort?.stroke,.dive)
       }
-      XCTAssertTrue(sawLob && returnedLob, "aim=\(aim), lob=\(sawLob), returned=\(returnedLob), player=\(game.players[0].pos), ball=\(String(describing: game.flight?.contact))")
-      XCTAssertTrue(closestRacketToHead.isFinite)
-      XCTAssertGreaterThan(closestRacketToHead,0.15, "Keep the racket clear of the face during landing")
+      XCTAssertTrue(running)
+      XCTAssertGreaterThan(game.bounceSerial,bounces)
+      XCTAssertEqual(game.flight?.hitter,0)
+      XCTAssertEqual(game.flight?.stroke,.groundstroke)
+      XCTAssertFalse(try XCTUnwrap(game.flight).isDefensiveLob)
     }
   }
 }

@@ -345,6 +345,9 @@ struct BallFlight: Codable {
   var insideOutForehand: Bool?
   var rallyDriveStance: StrokeStance?
   var driveSetup: DriveSetup?
+  // Remember the first read so crossing the eight-foot line on a chase
+  // cannot turn a planned approach into a last-instant flying volley.
+  var takeAfterBounce: Bool?
   var steppedIntoDrive: Bool?
   var receiverResetAtWhite: Bool?
   var racketContactGain: Double { (power?.contactGain ?? 1) * (insideOutForehand == true ? 1.2 : 1) }
@@ -390,7 +393,7 @@ enum PracticePhase: String, Codable { case ready, serving, serveFault, live, poi
 struct PracticeEngine: Codable {
   // The saved match contains simulation state. Guided lessons have a separate progress store.
   private enum CodingKeys: String, CodingKey {
-    case baseModels = "playerModels", tourModels, diveRotation, avatarAppearance
+    case baseModels = "playerModels", tourModels, avatarAppearance
     case settings, players, scoring, phase, flight, lastGesture, pointResolution, servePreparation, serveLanding
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
@@ -422,7 +425,6 @@ struct PracticeEngine: Codable {
   var rivalReads: RivalReads?
   var phase: PracticePhase = .ready
   var flight: BallFlight?
-  var diveRotation: DiveRotation?
   private var lastGesture: WinnerCelebration?
   var pointResolution: PointResolution?
   var servePreparation: ServePreparation?
@@ -782,7 +784,6 @@ struct PracticeEngine: Codable {
     phase = .serving
     serveExplanation = nil
     coach.startPoint()
-    diveRotation?.newPoint()
     powerEarnedThisPoint = nil
     flight = nil
     pointResolution = nil
@@ -959,6 +960,10 @@ struct PracticeEngine: Codable {
       } else {
         approach = settings.style == .volley || (settings.style == .allcourt && from.y > 3)
       }
+      if returnedShort && !serve && fault == nil && flight?.stroke == .groundstroke && !trainingApproach {
+        approach = true
+        attacking[1] = true
+      }
       let opponent = players[0].lastHittingPosition ?? players[0].pos
       let x = Self.coverAcross(from:opponent.x)
       // A baseline bot holds its court after sending the opponent forward.
@@ -966,7 +971,7 @@ struct PracticeEngine: Codable {
       let spacing = Self.length + 6 * 0.3048
       let offset = sqrt(max(0, spacing * spacing - pow(x - opponent.x, 2)))
       let hold = Vec(x: x, y: settings.style == .retriever ? -1.7 : clamp(opponent.y - offset,0,Self.recoveryOffsetLimit))
-      players[1].destination = approach ? Vec(x: clamp(aim.x, 2, 6.23), y: settings.opponentSpecialty == nil ? 8 : Self.net - 2.4) : hold
+      players[1].destination = approach ? CourtTactics.netCoverage(side:1,opponentContact:contact) : hold
     }
     let chasesOut = flight?.isOutFlight == true
     if (closeRun || followingApproach[receiver]) && !chasesOut {
@@ -1005,7 +1010,7 @@ struct PracticeEngine: Codable {
       }
     }
     if finalizeFlight {
-      offerRallyDive()
+      planNetPlay()
       registerCoachFlight()
     }
   }
@@ -1015,6 +1020,7 @@ struct PracticeEngine: Codable {
     if let effort = players[side].netEffort, effort.serial == contactSerial { return effort.landing }
     if let planned = f.rallyDive, f.hitter != side { return planned.takeoff }
     if let setup = f.driveSetup, f.hitter != side { return setup.mark }
+    if f.takeAfterBounce == true { return f.contact }
     if side == 1, !settings.local, f.hitter == 0, let read = f.opponentIntercept {
       return f.progress <= read.progress ? read.point : f.contact
     }
@@ -1023,7 +1029,7 @@ struct PracticeEngine: Codable {
 
   private func readInterception(_ side: Int, flight f: BallFlight) -> CourtIntercept {
     let p = players[side].pos
-    if f.kind == .drop, !attacking[side] { return CourtIntercept(point:f.contact,progress:1) }
+    if f.takeAfterBounce == true || (f.kind == .drop && !BallContactWindow.atNet(p,side:side)) { return CourtIntercept(point:f.contact,progress:1) }
     if let overhead = BallContactWindow.overheadTarget(flight: f, side: side),
       attacking[side] || abs(p.y - Self.net) < 6.5 || f.isDefensiveLob || (side == 1 && !settings.local)
         || p.distance(to: overhead.point) <= Self.contactRadius,
@@ -1127,6 +1133,7 @@ struct PracticeEngine: Codable {
     let travel = min(stroke == .dive ? 0.94 : 0.34, hypot(dx, dz) * 0.55, (remaining + 0.1) * MatchPace.run.upperBound / 1.5)
     let scale = travel / max(0.01, hypot(dx, dz))
     let landing = Self.own(side, Vec(x: from.x + dx * scale, y: from.y + dz * scale))
+    if stroke == .dive && !BallContactWindow.atNet(landing,side:side) { return }
     let timeNeeded = stroke == .jump ? max(0, Double(target.y)-2.66)/3.2 : max(0, hypot(dx,dz)-0.94)/5.5
     let reachable = air.reachable && remaining + dt >= timeNeeded
     // A well-read drop can be lifted after the bounce. Keep chasing if this
@@ -1343,7 +1350,6 @@ struct PracticeEngine: Codable {
     if volley && quality == .planted { quality = .neutral }
     if effort?.stroke == .dive {
       quality = .diving
-      if effort?.fullExtension == true { diveRotation?.landed() }
     }
     if quality == .diving && !dropReply {
       kind = .lob
@@ -1616,13 +1622,13 @@ struct PracticeEngine: Codable {
     if side == 0 {
       assessCoachReturn(incoming:f,aim:aim,kind:kind,clean:flight?.fault == nil,explicit:p.aim != nil)
     }
-    offerRallyDive()
+    planNetPlay()
     registerCoachFlight()
     if !bot {
       if volley && !overhead && !miss && abs(p.pos.y - Self.net) <= Self.net - ServeGeometry.serviceLine {
         players[side].madeNetVolley = true
       }
-      // Offer the path, but only a subsequent player movement command can start the approach.
+      // The post-stroke movement assist respects a manual recovery command.
       approachAvailable[side] = flight?.returnedShortBall == true
       followingApproach[side] = false
     }
@@ -1774,6 +1780,10 @@ struct PracticeEngine: Codable {
       flight?.contact = mark
     }
     if flight?.power == nil { prepareOpponentReply(contestEveryBall: interactiveRally, random: random) }
+    if let shot = flight, shot.elapsed == 0 {
+      // The tactical reply can change the landing after launch.
+      planNetPlay()
+    }
     // Commit the first read to this incoming ball. A runner crossing the
     // service line should not repeatedly reverse between volley and bounce.
     // After an airborne chance passes, pursue the rebound.
@@ -1828,7 +1838,7 @@ struct PracticeEngine: Codable {
     let swingReady = saving || !manualStrike || timing != nil
     // Airborne finishes have their own contact clock. The player still has
     // to reach the ball, but a bounce-timed groundstroke is unnecessary.
-    let attackingVolley = attacking[receiver] || (manualStrike && current.swipeFinishedAt != nil && players[receiver].aim != nil)
+    let attackingVolley = attacking[receiver] || BallContactWindow.atNet(players[receiver].pos,side:receiver) || (manualStrike && current.swipeFinishedAt != nil && players[receiver].aim != nil)
     let readAirBall = attackingVolley || current.kind == .lob
     if current.rallyDive == nil && !current.defendedAttack && current.bounceDestinations == nil && (swingReady || readAirBall) && (settings.local || receiver == 0 || time >= reactAt) {
       prepareNetEffort(receiver, flight: current, dt: dt, overheadOnly: !swingReady && !attackingVolley)

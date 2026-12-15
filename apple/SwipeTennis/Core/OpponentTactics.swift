@@ -166,9 +166,15 @@ extension PracticeEngine {
     let gap = feet.distance(to: ball)
     // Preserve room for the last reaching step. Running the feet all the way
     // into the bounce leaves the racket trapped against the hip on a low lob.
-    let stride = min(gap,1.24)
-    let run = Self.own(1, Vec(x: ball.x + (feet.x-ball.x)*stride/max(0.001,gap),
-                              y: ball.y + (feet.y-ball.y)*stride/max(0.001,gap)))
+    let run: Vec
+    if BallContactWindow.atNet(feet,side:1) {
+      let stride = min(1,1.24/max(0.001,gap))
+      run = Self.own(1,Vec(x:ball.x+(feet.x-ball.x)*stride,y:ball.y+(feet.y-ball.y)*stride))
+    } else {
+      // Meet the lifting ball ahead of the hips and to the racket side.
+      let wing = feet.x < ball.x ? -1.0 : 1.0
+      run = Self.own(1,Vec(x:ball.x+wing*0.58,y:ball.y-0.55))
+    }
     shot.contact = ball
     shot.opponentIntercept = CourtIntercept(point:run,progress:1)
     players[1].destination = run
@@ -182,10 +188,11 @@ extension PracticeEngine {
     let remaining = shot.time(at:1) - shot.elapsed
     let target = shot.worldBall(at:1)
     let ball = target.courtPosition, feet = players[1].pos, gap = feet.distance(to:ball)
-    guard remaining > 0, remaining <= 0.24, gap > Self.contactRadius, gap <= 1.9,
+    guard BallContactWindow.atNet(feet,side:1), remaining > 0, remaining <= 0.24, gap > Self.contactRadius, gap <= 1.9,
           feet.distance(to:run.point) <= 0.85 else { return }
     let reach = min(0.82,gap-0.55) / gap
     let landing = Self.own(1,Vec(x:feet.x+(ball.x-feet.x)*reach,y:feet.y+(ball.y-feet.y)*reach))
+    guard BallContactWindow.atNet(landing,side:1) else { return }
     players[1].netEffort = NetEffort(stroke:.dive,serial:contactSerial,startTime:time,
       impactTime:time+remaining,progress:1,from:feet,landing:landing,target:target,reachable:true,afterBounce:true)
   }

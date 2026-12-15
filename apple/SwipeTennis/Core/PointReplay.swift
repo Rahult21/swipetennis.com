@@ -1258,8 +1258,11 @@ struct CourtPerformance {
 
   mutating func discardReplay() { replay.discard() }
 
-  init(game: PracticeEngine) {
-    for side in 0...1 { athletes[side].model = game.athleteModel(side) }
+  init(game: PracticeEngine, recordedPickups: [Int:NetEffort] = [:]) {
+    for side in 0...1 {
+      athletes[side].model = game.athleteModel(side)
+      athletes[side].recordedPickups = recordedPickups
+    }
     serial = game.contactSerial
     bounceSerial = game.bounceSerial
     previousFlight = game.flight

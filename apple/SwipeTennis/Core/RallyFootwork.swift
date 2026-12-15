@@ -14,19 +14,23 @@ struct DriveSetup: Codable {
   static let lead = 0.64
   static let transfer = 0.085
   static let stepTime = 0.13
-  static let brake = 1.65
+  static let brake = 2.05
   static let followThrough = 0.18
 
   func velocity(for player: CourtPlayer, incoming: BallFlight, bot: Bool,
                 distance: Double, speedLimit: Double, acceleration: Double, dt: Double) -> (Vec,Double) {
     let remaining = incoming.time(at:progress)-incoming.elapsed
-    let braking = acceleration*Self.brake
+    let braking = min(acceleration,13.5)*Self.brake
     let committed = incoming.swipeFinishedAt != nil || bot
-    if committed && remaining <= Self.stepTime && distance < 0.11 && player.velocity.length < 1.30 {
+    let sign = incoming.hitter == 1 ? 1.0 : -1.0
+    let impact = incoming.courtPosition(at:progress)
+    let ahead = (player.pos.y-impact.y)*sign
+    let canTransfer = remaining >= 0 && remaining < 0.055 && ahead > 0.18
+      && player.pos.distance(to:impact) <= BallContactWindow.driveReach
+    if committed && remaining <= Self.stepTime && (distance < 0.11 || canTransfer) && player.velocity.length < 1.30 {
       // Push off the rear foot into court. Keep the guide still as the
       // centre of mass passes through it, even on a diagonal chase.
-      let sign = incoming.hitter == 1 ? 1.0 : -1.0
-      let room = Self.transfer+(player.pos.y-mark.y)*sign
+      let room = distance < 0.11 ? Self.transfer+(player.pos.y-mark.y)*sign : min(Self.transfer,ahead-0.15)
       let push = clamp(room/max(dt,0.045),0,min(0.76,speedLimit))
       let brakingNow = player.velocity.y*sign > 0 || abs(player.velocity.x) > 0.05
       return (Vec(x:0,y:-sign*push),brakingNow ? braking : acceleration)
@@ -35,8 +39,9 @@ struct DriveSetup: Codable {
     // tick's travel) and time left before the racket meets the ball.
     let half = braking*dt*0.5
     let stop = sqrt(2*braking*distance+half*half)-half
-    let delay = incoming.swipeFinishedAt == nil ? brakingDelay : 0
-    let limit = max(0,braking*(remaining+delay-dt))
+    // A late swipe changes shot timing, never the time needed to stop.
+    // Leave a full tick to load the outside foot before contact.
+    let limit = max(0,braking*(remaining-dt-(bot ? 0 : 0.018)))
     let speed = min(speedLimit,stop,limit)
     let scale = speed/max(0.0001,distance)
     let desired = Vec(x:(mark.x-player.pos.x)*scale,y:(mark.y-player.pos.y)*scale)
@@ -81,18 +86,20 @@ extension PracticeEngine {
     var best: DriveSetup?
     var bestMargin = -Double.infinity
     for stance in around ? [.forehand, natural] : [natural] {
-      let spacing = reading ? 0.63 : (stance == .forehand ? 0.79 : 0.73)
+      let spacing = reading ? 0.65 : (stance == .forehand ? 0.79 : 0.73)
       for index in 0...16 {
         let fraction = max(0.30, first - 0.05*Double(index))
         let progress = 0.8 + 0.2*rise*fraction
         let ball = f.courtPosition(at:progress)
         // On the low rise reach farther to the side and a little less
         // in front. That trims the diagonal without crowding either arm.
-        let low = reading || delay > 0 ? 0 : clamp((0.55-fraction)/0.25,0,1)
-        let width = (spacing+0.035*low)*(stance == .forehand ? hand : -hand)
+        let low = reading ? 0 : clamp((0.55-fraction)/0.25,0,1)
+        let width = (spacing+(delay > 0 ? -0.05 : 0.035)*low)*(stance == .forehand ? hand : -hand)
         let lead = DriveSetup.lead-0.15*low
         var mark = Self.own(side,Vec(x:ball.x-width,y:ball.y+sign*lead))
         if hold { mark.y = receivingDepth(mark.y,side:side) }
+        // Keep room for a late swipe only when the diagonal also leaves
+        // enough braking distance. Otherwise intercept earlier on the rise.
         if (mark.y-f.landing.y)*sign < reserve-0.001 { break }
         guard mark.distance(to:ball) <= BallContactWindow.driveReach else { continue }
         let distance = origin.distance(to:mark)
@@ -104,7 +111,7 @@ extension PracticeEngine {
         // Accelerate, cruise, brake. Project the incoming velocity onto
         // this route so a wrong-footed first step consumes real time.
         let traction = settings.surface == .clay ? 0.74 : settings.surface == .grass ? 0.89 : 1
-        let brake = acceleration*DriveSetup.brake*traction
+        let brake = min(acceleration,13.5)*DriveSetup.brake*traction
         let peak = min(cap,sqrt((2*distance+initial*initial/acceleration)/(1/acceleration+1/brake)))
         let ramp = max(0,(peak-initial)/acceleration)
         let cruise = max(0,distance-(initial+peak)*ramp/2-peak*peak/(2*brake))
@@ -171,7 +178,7 @@ extension PracticeEngine {
     } else if !bot && p.receiveFlight == contactSerial {
       gait = clamp(effort,0.80,1.25)*(p.swingStrength != nil && showsGoldenContact(side) ? 1.25 : 1)
     }
-    else if bot { gait = min(1,0.90*effort) }
+    else if bot { gait = settingDrive ? 1 : min(1,0.90*effort) }
     else if quickNetFeet(side) { gait = 2*min(1,effort) }
     else { gait = (showsGoldenContact(side) ? 1.5 : 1)*clamp(effort,0.6,1.5) }
     let fatigue = 0.70+0.30*min(1,p.energyLevel/0.9)
@@ -185,8 +192,8 @@ extension PracticeEngine {
     let braking = p.velocity.length > 1 && (forwardVelocity < 0 || distance < p.velocity.length*p.velocity.length/18)
     let traction = settings.surface == .clay ? (braking ? 0.71 : 0.96) : settings.surface == .hard ? 1.07 : (braking ? 0.89 : 1)
     let firstStep = settingDrive && flight?.isDeepDrive == true && flight?.hitter != side && distance > 1.35
-      && p.velocity.length < 3.5 && !turning
-    let acceleration = (firstStep ? 14.0 : 11)*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
+      && p.velocity.length < MatchPace.run.upperBound && !turning
+    let acceleration = (firstStep ? 17.0 : 11)*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
     let slowAssist = guidedPositioning && effort == MovementGuide.automaticPace
     let minimum = slowAssist ? 0 : MatchPace.run.lowerBound
     let maximum = bot ? settings.opponentRunCeiling : MatchPace.run.upperBound
@@ -215,6 +222,21 @@ extension PracticeEngine {
   func forehandFootworkTarget(_ side: Int, incoming: BallFlight, toward target: Vec) -> Vec {
     if let setup = incoming.driveSetup { return setup.mark }
     let player = players[side]
+    if incoming.takeAfterBounce == true, incoming.hitter != side, incoming.kind != .drop,
+       player.netEffort == nil, target == incoming.contact {
+      // Keep the receiving guide fixed while making room for the rising
+      // ball beside the body. Include its sideways travel after the bounce.
+      let rise = incoming.courtPosition(at:0.8+0.14*incoming.reboundRiseFraction)
+      let wing = rise.x < Self.width/2 ? -1.0 : 1.0
+      let x = target.x + clamp(rise.x-wing*0.56-target.x,-0.58,0.58)
+      let stance = Self.own(side,Vec(x:x,y:target.y))
+      // A late diagonal chase still needs the direct route to the guide.
+      let time = incoming.time(at:0.8) - incoming.elapsed
+      if player.destination == stance || player.pos.distance(to:stance) <= runningReach(side,toward:stance,in:time) {
+        if BallContactWindow.groundstroke(flight:incoming,player:stance) != nil { return stance }
+      }
+      return target
+    }
     guard demo == nil, incoming.hitter != side, incoming.fault == nil, incoming.power == nil,
           incoming.rallyDive == nil, player.netEffort == nil, incoming.kind != .lob,
           incoming.stroke != .volley, incoming.stroke != .overhead, !incoming.defendedAttack,
@@ -294,10 +316,10 @@ extension PracticeEngine {
   // A committed lateral or forward chase can finish in a dive beyond ordinary racket reach.
   mutating func attemptRunningDive(_ side: Int, incoming: BallFlight, guided: Bool = false) {
     let p = players[side]
-    guard incoming.driveSetup == nil, demo == nil, assist == nil, queuedPower == nil, incoming.power == nil, incoming.fault == nil,
+    guard incoming.takeAfterBounce != true, incoming.driveSetup == nil, demo == nil, assist == nil, queuedPower == nil, incoming.power == nil, incoming.fault == nil,
           !incoming.trainingApproach, incoming.opponentError == nil, incoming.dropReachable != false, (guided || incoming.kind != .drop),
           p.netEffort == nil, p.diveDecision != contactSerial, incoming.progress >= 0.84,
-          (guided || !BallContactWindow.inServiceBox(p.pos, side: side)) else { return }
+          BallContactWindow.atNet(p.pos,side:side) else { return }
     let remaining = incoming.time(at: 1) - incoming.elapsed
     guard remaining > 0, remaining <= 0.22 else { return }
     let impact = incoming.worldBall(at: 1)
@@ -315,7 +337,7 @@ extension PracticeEngine {
     players[side].diveDecision = contactSerial
     let landing = Self.own(side, Vec(x: to.x - (to.x - p.pos.x) * 0.76 / gap,
                                     y: to.y - (to.y - p.pos.y) * 0.76 / gap))
-    guard gap-MatchPace.run.upperBound*remaining <= 1.25 else { return }
+    guard BallContactWindow.atNet(landing,side:side), gap-MatchPace.run.upperBound*remaining <= 1.25 else { return }
     players[side].netEffort = NetEffort(stroke: .dive, serial: contactSerial, startTime: time,
       impactTime: time + remaining, progress: 1, from: p.pos, landing: landing,
       target: impact, reachable: true, afterBounce: true)

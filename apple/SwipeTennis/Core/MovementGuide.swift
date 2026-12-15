@@ -101,7 +101,8 @@ extension PracticeEngine {
   func outgoingMovementGuide(_ side: Int) -> MovementGuide? {
     guard canReset(side), let flight, flight.fault == nil else { return nil }
     let feet = players[side].pos
-    let assistedApproach = demo == nil && isApproachDrive(flight)
+    let shortDrive = flight.returnedShortBall == true && flight.stroke == .groundstroke
+    let assistedApproach = demo == nil && (shortDrive || isApproachDrive(flight))
       && players[side].recoveryFlight != contactSerial
     if assistedApproach || followingApproach[side] || (demo != nil && approachAvailable[side]) {
       if attacking[side], players[side].splitForReturn == contactSerial+1 { return nil }
@@ -128,7 +129,7 @@ extension PracticeEngine {
           player.pos.distance(to:player.destination) < 0.20 || player.velocity.length < 0.05,
           let guide = outgoingMovementGuide(side) else { return }
     switch guide.kind {
-    case .approach: followShot(side,pace:MovementGuide.automaticPace)
+    case .approach: followShot(side,pace:flight.returnedShortBall == true ? 1 : MovementGuide.automaticPace)
     case .recover: resetPosition(side,to:guide.to,pace:MovementGuide.automaticPace)
     case .receive: break
     }

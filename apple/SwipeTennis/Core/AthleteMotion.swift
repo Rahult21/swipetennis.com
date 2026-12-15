@@ -882,6 +882,10 @@ struct AthleteMotion {
   // Read a late defensive reach while there is still time to sink into the
   // last stride. Advance only the runner on a copy, leaving the ball and
   // the actual decision to commit to the save on the match clock.
+  // Replaying a recorded rally can supply a known pickup. Its windup
+  // must follow the original contact clock even if live tactics change.
+  var recordedPickups: [Int:NetEffort] = [:]
+
   private func anticipatedPickup(game: PracticeEngine, side: Int) -> NetEffort? {
     // On a wide serve a guided receiver can still be setting up a normal
     // return when the final running step becomes a grounded save. Read the
@@ -894,6 +898,7 @@ struct AthleteMotion {
           active.afterBounce == true && active.fullExtension != true ? active : nil
       }
       guard game.contactWindow(side) == nil else { return nil }
+      if let pickup = recordedPickups[game.contactSerial] { return pickup }
       var runner = game
       while serve.elapsed < serve.time(at:1) {
         runner.time += PointReplay.tick
@@ -911,6 +916,9 @@ struct AthleteMotion {
       return active.serial == game.contactSerial && active.stroke == .dive && active.afterBounce == true &&
         active.fullExtension != true &&
         active.impactTime-active.startTime < Self.lateSaveWindow ? active : nil
+    }
+    if let pickup = recordedPickups[game.contactSerial], pickup.impactTime-pickup.startTime < Self.lateSaveWindow {
+      return pickup
     }
     var forecast = game
     while shot.elapsed < shot.time(at:1) {
@@ -998,7 +1006,7 @@ struct AthleteMotion {
       // Read the interception at the advancing feet, before the arm has
       // to drop from the ready position to below the knee.
       if fitted, model.usesSharedCourtRig, side == 0, game.attacking[side], player.velocity.y < -1,
-         !BallContactWindow.inServiceBox(player.pos,side:side),
+         (!BallContactWindow.inServiceBox(player.pos,side:side) || window == nil),
          player.receiveFlight == game.contactSerial,
          player.netEffort == nil, flight.rallyDive == nil, !flight.serve, flight.fault == nil,
          flight.progress < 0.76, flight.progress > 0.44 {
@@ -3459,6 +3467,18 @@ struct AthleteMotion {
       strings += chestFront*(max(0,allowed-front)*clear)
       limitWrist(at:.rightShoulder,handle:handleToStrings,length:armReach)
       if twoHands { limitWrist(at:.leftShoulder,handle:handleToStrings-0.095,length:armReach) }
+    }
+    // With a standing defensive lift the chest turns under the hand.
+    // Lead the recovery with the palm, keeping the whole racket rigid
+    // and leaving the measured impact and the arm limit intact.
+    if !hit, side == 1, let lob = game.flight, lob.netExchangeLob, dive == 0 {
+      let age = Float(lob.elapsed)
+      let carry = ramp(age,0,0.035)*(1-ramp(age,0.19,0.32))
+      let hand = strings-shaft*handleToStrings
+      let pelvis = (pose[.leftHip]+pose[.rightHip])*0.5
+      let front = unit(simd_cross(chest-pelvis,pose[.rightShoulder]-pose[.leftShoulder]),fallback:chestFront)
+      let gap = simd_dot(hand-pose[.rightShoulder],front)
+      strings += front*(max(0,0.16-gap)*carry)
     }
     if !hit {
       // The hip-clearance correction can move the whole racket outside the
