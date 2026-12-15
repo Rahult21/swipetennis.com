@@ -42,7 +42,13 @@ private struct Autograph {
       let shoe = CourtPoint3D(0.155*sign,0.060,0.054*sign)
       let shoulder = chest+CourtPoint3D(0.175*sign,0,0.016*sign*toss)
       let hand = right ? writingHand : ballHand
-      let pole = CourtPoint3D(0.32*sign,-0.23,0.16)
+      // Sara’s fitted sleeves pull the side seams outward when she
+      // flares her elbows. Guide them down during the autograph, then
+      // return to the original bend plane for the toss.
+      var pole = CourtPoint3D(0.32*sign,-0.23,0.16)
+      if model == .sara {
+        pole += (CourtPoint3D(0.075*sign,-0.42,0.10)-pole)*lift
+      }
       pose[right ? .rightHip : .leftHip] = hip
       pose[right ? .rightShoe : .leftShoe] = shoe
       pose[right ? .rightKnee : .leftKnee] = leg.hinge(from:hip,to:shoe,guide:hip+[0.12*sign,-0.3,-0.6],fallback:[0,0,-1])
@@ -59,7 +65,9 @@ private struct Autograph {
     pose[.leftElbow] += [-0.017,0,-0.008]*resting
     pose[.leftHand] += [-0.044,0,-0.028]*resting
     if model != nil {
-      let settled = 1-ramp(0.18,0.82)+ramp(3.12,3.65)
+      // Let the writing elbow drop as the pen leaves the ball, before
+      // the wrist reaches the hip and straightens the arm.
+      let settled = model == .sara ? 1-contact : 1-ramp(0.18,0.82)+ramp(3.12,3.65)
       LobbyPose.relaxArm(&pose, right:true, weight:settled, sway:sway)
       pose[.rightElbow] += [0.017,0,-0.008]*settled
       pose[.grip] += [0.044,0,-0.028]*settled
