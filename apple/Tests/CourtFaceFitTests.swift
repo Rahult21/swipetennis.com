@@ -313,12 +313,58 @@ final class CourtFaceFitTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(rig.head?.relief?.cheek),cheek+0.02*62,accuracy:0.01)
   }
 
+  func testSurfaceFitRetainsAsymmetryButRejectsBadDepthAndClearsOnRescan() throws {
+    var map = [UInt8]()
+    for row in 0..<37 {
+      for col in 0..<33 {
+        let x = Float(col-16)*0.075, y = Float(row-11)*0.075
+        map += [UInt8(((1.5-x)*85).rounded()),UInt8(((y+1.2)*75).rounded()),151,255]
+      }
+    }
+    for female in [false,true] {
+      var rig = try scanFixture(0,0,female:female)
+      let capture = FittedHead.Capture()
+      XCTAssertFalse(capture.include(yaw:0) { _,_ in .nan })
+      XCTAssertFalse(capture.include(yaw:0) { x,_ in abs(x) < 0.2 ? 0.22 : nil })
+      XCTAssertTrue(capture.include(yaw:0) { x,_ in x > 0.25 ? 0.35 : 0.14 })
+      XCTAssertFalse(capture.include(yaw:0.32) { _,_ in 0.9 })
+      for angle: Float in [-0.33,0.33] {
+        XCTAssertTrue(capture.include(yaw:angle) { x,_ in x > 0.25 ? 0.36 : 0.15 })
+      }
+      let fit = try XCTUnwrap(capture.fit(rig:rig,rgba:map))
+      XCTAssertEqual(fit.views,3)
+      capture.clear()
+      XCTAssertNil(capture.fit(rig:rig,rgba:map))
+      let a = CourtPoint3D(-0.038,1.629,-0.153), b = CourtPoint3D(0.038,a.y,a.z)
+      XCTAssertLessThan(fit.apply(to:a,rest:a,female:female).z,fit.apply(to:b,rest:b,female:female).z-0.003)
+      for p: CourtPoint3D in [[0.032,1.669,-0.143],[0,1.65,0.042],[0.02,1.33,-0.13]] {
+        let q = fit.apply(to:p,rest:p,female:female)
+        XCTAssertLessThan(abs(q.z-p.z),0.0002)
+      }
+      let encoder = PropertyListEncoder()
+      encoder.outputFormat = .binary
+      let old = try PropertyListDecoder().decode(UniversalRig.self,from:encoder.encode(rig))
+      XCTAssertNil(old.illustrated)
+      XCTAssertNil(old.reconstruction)
+      rig.reconstruction = fit
+      let lid = CourtPoint3D(0.032,1.675,-0.150)
+      let tour = rig.fitted(lid)
+      rig.illustrated = true
+      XCTAssertGreaterThan(rig.fitted(lid).y,tour.y+0.002)
+      let saved = try PropertyListDecoder().decode(UniversalRig.self,from:encoder.encode(rig))
+      XCTAssertEqual(saved,rig)
+      XCTAssertEqual(saved.fitted(a),rig.fitted(a))
+    }
+  }
+
   func testScannedFaceRemainsContinuousAtExtremeSettings() throws {
     for female in [false,true] {
       let cases: [(Float,Float,Float)] = [(-1,-1,-1),(1,1,1),(-1,1,1),(1,-1,-1)]
-      for (sign,nose,lip) in cases {
+      for (illustrated,values) in [false,true].flatMap({ style in cases.map { (style,$0) } }) {
+        let (sign,nose,lip) = values
         var rig = try scanFixture(0.25*sign,0.18*sign,female:female)
         rig.head?.registeredPortrait = true
+        rig.illustrated = illustrated
         rig.chin = 12*sign
         rig.noseLength = 7*nose
         rig.noseWidth = 5*sign
@@ -328,16 +374,18 @@ final class CourtFaceFitTests: XCTestCase {
         rig.head?.eyeSize = 2*sign
         rig.head?.browArch = 3*sign
         var smallest: Float = 1
+        var location = CourtPoint3D.zero
         for x in stride(from:0,through:90,by:2) {
           for y in stride(from:1530,through:1706,by:2) {
             let p = CourtPoint3D(Float(x),Float(y),-160)*0.001
             let q = rig.fitted(p)
             let dx = rig.fitted(p+[0.001,0,0])-q
             let dy = rig.fitted(p+[0,0.001,0])-q
-            smallest = min(smallest,(dx.x*dy.y-dx.y*dy.x)*1e6)
+            let area = (dx.x*dy.y-dx.y*dy.x)*1e6
+            if area < smallest { smallest = area; location = p }
           }
         }
-        XCTAssertGreaterThan(smallest,0.10)
+        XCTAssertGreaterThan(smallest,0.10,"\(female), illustrated \(illustrated), point \(location)")
       }
     }
   }

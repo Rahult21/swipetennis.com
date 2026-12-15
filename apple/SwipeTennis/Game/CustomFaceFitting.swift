@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import CoreGraphics
 import CoreImage
 import CoreML
@@ -14,6 +15,7 @@ final class CustomFaceFitting {
   private var paint = [SIMD4<Float>](repeating:.zero,count:256*256)
   private var rig: UniversalRig?
   private var measuredViews = 0
+  private let capture = FittedHead.Capture()
   private var brightness: Float = 0
   private var facialHair = SIMD2<Float>.zero
   private var portraitCount = 0
@@ -109,8 +111,49 @@ final class CustomFaceFitting {
     } else {
       try blend(rig:candidate,front:front,yaw:yaw,edge:surface.edgeFade,color:cameraColor)
     }
+    if measurement != nil {
+      // Fuse the anchor in face space. A synchronized TrueDepth sample can
+      // recover surface detail between AR vertices, subject to a depth gate.
+      func collect(_ sensor: ((Float,Float,Float) -> Float?)?) {
+        capture.include(yaw:yaw) { x,down in
+          guard let z = surface.depth(x:x,y:-down) else { return nil }
+          guard let sensor, let measured = sensor(x,-down,z) else { return z }
+          return measured
+        }
+      }
+      if let depth = frame.capturedDepthData,
+         abs(frame.capturedDepthDataTimestamp-frame.timestamp) < 0.045 {
+        let map = depth.converting(toDepthDataType:kCVPixelFormatType_DepthFloat32).depthDataMap
+        if CVPixelBufferLockBaseAddress(map,.readOnly) == kCVReturnSuccess {
+          defer { CVPixelBufferUnlockBaseAddress(map,.readOnly) }
+          let width = CVPixelBufferGetWidth(map), height = CVPixelBufferGetHeight(map)
+          let stride = CVPixelBufferGetBytesPerRow(map)/MemoryLayout<Float>.stride
+          let pixels = CVPixelBufferGetBaseAddress(map)?.assumingMemoryBound(to:Float.self)
+          let sx = Float(width)/Float(CVPixelBufferGetWidth(buffer))
+          let sy = Float(height)/Float(CVPixelBufferGetHeight(buffer))
+          let cosine = transform.columns.2.z
+          collect { x,y,z in
+            guard let pixels, cosine > 0.7, abs(sx/sy-1) < 0.02 else { return nil }
+            let local = transform * SIMD4(eyes+SIMD3(x,y,z)*spacing,1)
+            guard local.z < -0.10 else { return nil }
+            let uv = intrinsics * SIMD3(local.x,-local.y,-local.z)
+            let col = Int(uv.x*sx/uv.z), row = Int(uv.y*sy/uv.z)
+            guard col > 0, col+1 < width, row > 0, row+1 < height else { return nil }
+            var sum: Float = 0, count: Float = 0
+            for j in -1...1 {
+              for i in -1...1 {
+                let residual = -local.z-pixels[(row+j)*stride+col+i]
+                if abs(residual) < 0.012 { sum += residual; count += 1 }
+              }
+            }
+            guard count >= 5 else { return nil }
+            return z+0.70*sum/(count*cosine*spacing)
+          }
+        } else { collect(nil) }
+      } else { collect(nil) }
+      measuredViews += 1
+    }
     rig = candidate
-    if measurement != nil { measuredViews += 1 }
   }
 
   private func blend(rig: UniversalRig, front: Bool, yaw: Float,
@@ -284,10 +327,15 @@ final class CustomFaceFitting {
     }
     var fitted = rig
     fitted.female = model.isWoman
+    fitted.reconstruction = capture.fit(rig:fitted,rgba:map.bytes)
     return CustomFaceAsset(id:UUID(),model:model,texture:try skin.png(),rig:fitted)
   }
 
   func finish() throws -> PlayerDraft {
+    defer {
+      capture.clear()
+      Self.clear(&paint)
+    }
     guard let rig else { throw FitError.badCapture }
     return try PlayerDraft(man:bake(.man,rig:rig),woman:bake(.woman,rig:rig),
                            tone:PlayerDraft.tone(brightness),basic:portraitCount > 0 && detailCount == 0)

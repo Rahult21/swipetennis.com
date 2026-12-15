@@ -11,6 +11,8 @@ struct UniversalRig: Codable, Equatable, Sendable {
 
   // Optional so existing saved players keep their original geometry.
   var head: Head?
+  var reconstruction: FittedHead?
+  var illustrated: Bool?
 
   struct Head: Codable, Equatable, Sendable {
     var temple: Float = 0
@@ -301,7 +303,20 @@ struct UniversalRig: Codable, Equatable, Sendable {
         let top = ramp(y,1708,1826)*ramp(x,153,100)
         d.y += (mappedMan ? min(-26,crown) : crown)*top
         d.x += (mappedMan ? sweep*0.4 : sweep)*top
-        return point + d*0.001
+        let base = point + d*0.001
+        let fit = reconstruction?.apply(to:base,rest:point,female:female) ?? base
+        guard illustrated == true else { return fit }
+        // Scale lids, lashes and the eye together about the bind pivot.
+        // Apply the illustration pass after reconstructing the individual.
+        let center: Float = female ? 33.17 : 31.35
+        let orbit = bell(x,center,39)*bell(band,0,31)*ramp(x,0,13)*front
+        var accent = CourtPoint3D(sign*(x-center)*0.22*orbit,band*0.53*orbit,0)
+        accent.z += 6*tip*front
+        accent.y += 2.4*bell(x,27,19)*ramp(abs(dy),32,16)*front
+        // Keep the chin taper below the moving lip seam.
+        accent.y += 4*ramp(dy,-13,-43)*ramp(band,-155,-125)*front
+        accent.x -= sign*4*bell(x,55,38)*bell(band,-84,41)*front
+        return fit + accent*0.001
       }
       // One displacement field across skin, eyelids, lashes, teeth, hair
       // and accessories. The two meshes have different lip and tip landmarks.

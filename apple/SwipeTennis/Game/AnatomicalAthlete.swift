@@ -87,6 +87,7 @@ import UIKit
   private let seams: [Seam]
   private let hasSleeves: Bool
   private let hairStyle: AthleteModel
+  private let illustrated: Bool
   private let wearsSkort: Bool
   private let skinSlots: [Int]
   private let saraLowerRim: (slot: Int, material: PhysicallyBasedMaterial)?
@@ -116,6 +117,9 @@ import UIKit
   private static let eyeShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"saraEye",in:$0) }
+  private static let illustrationShader = MTLCreateSystemDefaultDevice()
+    .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
+    .map { CustomMaterial.SurfaceShader(named:"illustratedPlayer",in:$0) }
   private static let skinShader = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { CustomMaterial.SurfaceShader(named:"tourSkin",in:$0) }
@@ -134,6 +138,7 @@ import UIKit
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
+    illustrated = kit.customFace?.rig?.illustrated == true
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
@@ -479,11 +484,30 @@ import UIKit
           }
           return pbr
         }
-        let base = Self.material(name,kit:kit,personalSkin:personalSkin)
+        var base = Self.material(name,kit:kit,personalSkin:personalSkin)
+        if kit.customFace?.croppedHair == true && kit.model == .man &&
+           ["GroomBase","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe"].contains(name) {
+          Self.hide(&base)
+          return base
+        }
         if name == "Teeth" && kit.model.hasClosedSmile { teeth = (i,base) }
         if let apparel = Self.apparelMaterial(name,kit:kit,base:base) { return apparel }
         let exposedSkin = name == "Skin" || name == "HairRoots"
           || name == (kit.shirt == .sleeveless ? "TankSkin" : "CrewSkin")
+        if kit.customFace?.rig?.illustrated == true,
+           exposedSkin || ["Eyes","GroomBase","GroomStrands","PonyCore"].contains(name),
+           let shader = Self.illustrationShader,
+           var paint = try? CustomMaterial(from:base,surfaceShader:shader) {
+          let kind: Float = exposedSkin ? 0 : name == "Eyes" ? 1 : name == "PonyCore" ? 3 : 2
+          let beard = kit.model.isWoman ? -1 : kit.customFace?.rig?.head?.beard ?? 0
+          paint.custom.value = [0,kind,beard,nightCourt ? 1 : 0]
+          if exposedSkin {
+            guard let zones = Self.texture(kit.model.meshName+"SkinZones.png") else { return base }
+            paint.custom.texture = .init(zones)
+            skinSlots.append(i)
+          }
+          return paint
+        }
         guard exposedSkin,
               let shader = Self.skinShader,
               let zones = Self.texture(kit.model.meshName+"SkinZones.png"),
@@ -634,7 +658,7 @@ import UIKit
                         blue:CGFloat(rgb.2)*0.72/255,alpha:1)
       }
       mat.faceCulling = .none
-      let lashOpacity: Float = kit.model.isWoman ? 0.85 : 0.78
+      let lashOpacity: Float = kit.model.isWoman ? 0.85 : kit.customFace?.rig?.illustrated == true ? 0.42 : 0.78
       mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
       mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.26
     case "SportsFrames":
@@ -1573,9 +1597,12 @@ import UIKit
       // end of the blink to bring the upper and lower lash roots together.
       let closed: Float = hairStyle.isWoman ? (upperLid ? 1.17 : 1.12) : 1
       let closure = rest+(1-rest)*p.blink+(closed-1)*p.blink*p.blink
-      let rotation = simd_quatf(angle:Float(angle)*closure,axis:[1,0,0])
+      // The illustrated eye opening is taller. Follow the larger arc,
+      // rotating about the globe in both the lobby and on court.
+      let travel: Float = illustrated ? 1+0.34*p.blink : 1
+      let rotation = simd_quatf(angle:Float(angle)*closure*travel,axis:[1,0,0])
       var position = anchor(lid)-anchor(.head)
-      if plantedPortrait && hairStyle != .sara && p.blink > 0 {
+      if (plantedPortrait || illustrated) && hairStyle != .sara && p.blink > 0 {
         // The imported lid pivot sits above the centre of the globe.
         // Rotate about the eye during contact so the lid stays in front
         // of the iris instead of disappearing inside it.

@@ -105,6 +105,7 @@ struct CustomFaceAsset: Identifiable, Codable, Equatable, Sendable {
   var rig: UniversalRig?
   var playerName: String?
   var personalKit: AvatarWardrobe?
+  var croppedHair: Bool?
   var hair: PlayerHair?
   var eyes: PlayerEyes?
   var enabled = true

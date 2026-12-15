@@ -1054,3 +1054,77 @@ void tourApparel(realitykit::surface_parameters parameters) {
     surface.set_specular(.22h);
     surface.set_metallic(0.0h);
 }
+
+// A warm two-tone wash over the player's own atlas. Keep some court light
+// so depth and the time of day remain legible during a replay.
+[[visible]]
+void illustratedPlayer(realitykit::surface_parameters parameters) {
+    constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+    const float2 st = parameters.geometry().uv0();
+    const float2 uv(st.x,1.f-st.y);
+    const float4 control = parameters.uniforms().custom_parameter();
+    const auto map = parameters.textures().base_color();
+    const half3 tint = half3(parameters.material_constants().base_color_tint());
+    const float3 n = normalize(parameters.geometry().normal());
+    const float facing = abs(dot(n,normalize(parameters.geometry().view_direction())));
+    const half paper = half(smoothstep(-.41f,.18f,n.y));
+    const half contour = half(1.f-smoothstep(.075f,.23f,facing));
+    auto surface = parameters.surface();
+    half3 color;
+    if (control.y < .5f) {
+        const half3 zones = parameters.textures().custom().sample(atlas,uv).rgb;
+        const half3 local = map.sample(atlas,uv).rgb;
+        const half3 wash = map.sample(atlas,uv,bias(1.75f)).rgb;
+        const half3 pigment = mix(local,wash,.70h);
+        // Soften the baked shadow under the eye but retain the scanned brow.
+        const half3 skin = half3(.69h,.365h,.238h);
+        const half blend = smoothstep(.043h,.195h,pigment.g);
+        color = mix(pigment,skin,blend*.36h)*tint;
+        color = color*half3(1.12h,1.07h,1.02h)+half3(.023h,.016h,.016h);
+        color *= mix(half3(.83h,.73h,.73h),half3(1.06h,1.04h,1.01h),paper);
+        color *= 1.h+zones.r*(.64h+half(control.x)*.36h)*half3(.22h,-.10h,-.08h);
+        color *= 1.h-.50h*contour;
+        // Follow the mouth seam in the male atlas, including during speech.
+        if (control.z >= 0.f) {
+            const float side = abs(st.y-.48316f);
+            const float curve = smoothstep(.005f,.082f,side);
+            const float lip = .903f+.005f*min(1.f,side*side/.00042f);
+            const float upper = (1.f-smoothstep(.003f,.009f,abs(st.x-lip+.013f)))
+                              * (1.f-smoothstep(.020f,.032f,side));
+            const float jaw = smoothstep(.922f-.062f*curve,.935f-.064f*curve,st.x);
+            const float edge = (1.f-smoothstep(.066f,.094f,side))
+                             * (1.f-smoothstep(.953f-.022f*curve,.981f-.024f*curve,st.x));
+            const half amount = half(edge*max(jaw,upper)*smoothstep(.07f,.61f,control.z));
+            color = mix(color,color*half3(.25h,.24h,.31h)+.012h,amount);
+            const float width = clamp(fwidth(st.x),.0007f,.003f);
+            const float line = (1.f-smoothstep(.0006f,.0016f+width,abs(st.x-lip)))
+                             * (1.f-smoothstep(.016f,.022f,side));
+            color *= 1.h-half(line)*half3(.56h,.72h,.68h);
+        }
+    } else if (control.y < 1.5f) {
+        // Both eyes share the same glance direction and upper catchlight.
+        const float2 center = uv.x > .5f ? float2(.704f,.300f) : float2(.292f,.708f);
+        const float2 q = (uv-center)/.127f;
+        const float r = length(q);
+        const float aa = clamp(fwidth(r),.027f,.30f);
+        const half3 ink = half3(.012h,.009h,.018h);
+        const half3 pigment = map.sample(atlas,center+float2(.070f,.016f),level(2.f)).rgb;
+        half3 iris = (pigment*1.7h+half3(.061h,.035h,.018h))*half(.36f+.87f*saturate(q.y+.35f));
+        iris = mix(ink,iris,half(smoothstep(.39f-aa,.39f+aa,r)*(1.f-smoothstep(.82f-aa,.82f+aa,r))));
+        color = mix(iris,half3(.96h,.90h,.78h),half(smoothstep(1.f-aa,1.f+aa,r)));
+        const float glint = length(q-float2(-.32f,-.29f));
+        color = mix(color,half3(1.35h,1.26h,1.12h),half(1.f-smoothstep(.14f-aa,.14f+aa,glint)));
+    } else {
+        const half4 hair = map.sample(atlas,uv);
+        if (control.y < 2.5f) surface.set_opacity(hair.a);
+        const half band = half(smoothstep(.39f,.46f,n.y)*(1.f-smoothstep(.57f,.68f,n.y)));
+        color = tint*(.74h+.49h*paper)+half3(.012h,.009h,.017h);
+        color += band*(.46h*tint+half3(.032h,.019h,.013h));
+        color *= 1.h-.45h*contour;
+    }
+    surface.set_base_color(color*.21h);
+    surface.set_emissive_color(color*mix(half3(.85h),half3(.44h,.49h,.61h),half(control.w)));
+    surface.set_roughness(.96h);
+    surface.set_specular(0.h);
+    surface.set_metallic(0.h);
+}

@@ -6,6 +6,8 @@ import SwiftUI
 struct CustomAvatarView: View {
   let onSaved: (AthleteModel) -> Void
   @State private var female = false
+  @State private var illustrated = true
+  @State private var croppedHair = false
   @State private var tone = SkinTone.honey
   @State private var hair = PlayerHair.brown
   @State private var eyes = PlayerEyes.brown
@@ -95,6 +97,18 @@ struct CustomAvatarView: View {
       } else if let draft {
         Section("Your player") {
           preview(adjusted(draft))
+          Picker("Style",selection:$illustrated) {
+            Text("Illustrated").tag(true)
+            Text("Tour").tag(false)
+          }.pickerStyle(.segmented).accessibilityIdentifier("playerStyle")
+          if let head = draft.rig?.reconstruction {
+            Text(head.views == 3 ? "3D face fitted from all three angles." : "Partial 3D fit. Scan all three angles for more detail.")
+              .font(.footnote)
+          } else if scanner == nil && !basicFit {
+            Text(draft.rig?.head?.relief == nil ? "Photo fit · depth comes from the base model." :
+              "Basic scan fit. Try again in even light to capture more of your face.")
+              .font(.footnote)
+          }
           Picker("Body",selection:$female) {
             Text("Male").tag(false)
             Text("Female").tag(true)
@@ -117,8 +131,16 @@ struct CustomAvatarView: View {
           Picker("Skin tone",selection:$tone) {
             ForEach(SkinTone.allCases,id:\.self) { Text($0.rawValue).tag($0) }
           }
-          Picker("Hair color",selection:$hair) {
-            ForEach(PlayerHair.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+          if !female {
+            Picker("Haircut",selection:$croppedHair) {
+              Text("Swept").tag(false)
+              Text("Close crop").tag(true)
+            }.pickerStyle(.segmented)
+          }
+          if female || !croppedHair {
+            Picker("Hair color",selection:$hair) {
+              ForEach(PlayerHair.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+            }
           }
           Picker("Eye color",selection:$eyes) {
             ForEach(PlayerEyes.allCases,id:\.self) { Text($0.rawValue).tag($0) }
@@ -152,13 +174,13 @@ struct CustomAvatarView: View {
           }
         }.disabled(requestID != nil)
         Section("For a closer likeness") {
-          Text("Use clear, front-facing photos of just you in even light. Keep the same relaxed expression in each photo. For depth, use the 3D scan. You can adjust your look before saving.")
+          Text("Use clear, front-facing photos of just you in even light. Keep the same relaxed expression in each photo. For depth, use the 3D scan. Preview the softer Illustrated style or the traditional Tour look before saving.")
         }
       }
       if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("faceError") } }
       Section("Face privacy") {
         Text("SwipeTennis fits your face on this device. It doesn’t upload or save your source photos or raw scan.")
-        Text("Saving keeps one custom face per profile on this device, excluded from backups. Remove it in Avatars → Remove custom face.")
+        Text("Saving keeps the fitted shape and appearance for one player per profile on this device, excluded from backups. Remove it in Avatars → Remove custom face.")
       }
     }
     .navigationTitle("Create My Player")
@@ -206,12 +228,14 @@ struct CustomAvatarView: View {
   private func adjusted(_ asset: CustomFaceAsset) -> CustomFaceAsset {
     var face = asset
     if var rig = face.rig {
+      rig.illustrated = illustrated
       rig.setBuild(Float(build))
       rig.noseDepth = max(-5,min(5,rig.noseDepth+Float(profile)*3))
       rig.upperLip = max(-2,min(2,rig.upperLip+Float(lips)*1.5))
       face.rig = rig
     }
     face.personalKit = AvatarWardrobe(shirt:.crew,color:.navy,bottoms:.white,skort:female,skinTone:tone)
+    face.croppedHair = !female && croppedHair
     face.hair = hair
     face.eyes = eyes
     let title = name.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -263,7 +287,7 @@ struct CustomAvatarView: View {
   }
 
   @ViewBuilder private func preview(_ asset: CustomFaceAsset) -> some View {
-    let key = "\(asset.id)-\(build)-\(profile)-\(lips)-\(angle)-\(tone)-\(hair)-\(eyes)"
+    let key = "\(asset.id)-\(illustrated)-\(croppedHair)-\(build)-\(profile)-\(lips)-\(angle)-\(tone)-\(hair)-\(eyes)"
     KitPreview(azimuth:[Float(-0.55),0,0.55,0][angle+1],closeUp:angle != 2,windTime:nil,previewKit:kit(asset)) { image in
       if draft?.id == asset.id { snapshot = (key,image) }
     }
@@ -290,6 +314,7 @@ struct CustomAvatarView: View {
     task = nil
     processing = false
     basicFit = false
+    croppedHair = false
     build = 0
     profile = 0
     lips = 0
