@@ -878,7 +878,7 @@ struct MatchHandshake {
       body.gaze.y -= 0.26*nod
       body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
-      if isWoman && speaking {
+      if speaking && (isWoman || models?[side] == .raul) {
         // Vary opening and rounding through the phrase, with soft closures.
         let beat = Float(lineTime)
         let syllable = sin(beat*10.3+0.42*sin(beat*4.2))

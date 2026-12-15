@@ -206,12 +206,18 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     const half load = smoothstep(.14h,.94h,half(2.f*fract(expression.w)));
     expression.w = floor(expression.w);
     const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
+    // Decode RaulExpression.material. Even multiples of two carry the
+    // gesture values, leaving [0,1] for each independent corner and blink.
+    const bool skinned = expression.x >= 256.0f;
+    expression.x -= skinned ? 256.0f : 0.0f;
+    const float3 gesture = floor(expression.xyz*0.5f);
+    expression.xyz -= gesture*2.0f;
+    const float focus = gesture.x/64.0f;
+    const float rounding = gesture.y/64.0f;
+    const float voice = gesture.z/64.0f;
     const float blink = saturate(expression.x / 0.94f);
     const float brow = 1.0f - smoothstep(0.0f,1.0f,length((eye + float2(0,42))/float2(82,27)));
-    // Select the expression by face side, keeping each brow continuous
-    // across the pupil. Relax the inner ends of the angled brows.
-    const float voice = max(0.0f,-expression.z);
-    const float smile = pixel.x < 768 || voice > 0.0f ? expression.y : expression.z;
+    const float smile = mix(expression.y,expression.z,smoothstep(741.0f,795.0f,pixel.x));
     const float inner = (pixel.x < 768 ? eye.x : -eye.x);
     // Open the photographed lids about their own iris centre. Pin the
     // corners and brow, returning to the original UVs before lid contact.
@@ -231,19 +237,34 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     pixel.y += sampleEye.y - eye.y;
     pixel.y += brow * (smile * 4.0f + 5.0f * smoothstep(-36.0f,38.0f,inner));
     pixel.y += brow * distant * (6.0f + 1.5f*smile);
+    pixel.y -= brow * focus * smoothstep(-32.0f,54.0f,inner)*4.0f;
     // Thin the outer third about the photographed brow arch.
     const float tail = smoothstep(16.0f,70.0f,-inner)*brow;
     pixel.y += (eye.y+42.0f)*0.42f*tail;
-    float2 mouth = pixel - float2(768,514);
-    float corner = 1.0f - smoothstep(0.0f,1.0f,length((abs(mouth)-float2(100,0))/float2(103,67)));
-    pixel.y += corner * (13.0f * smile - 5.0f);
-    // Enlarge the two pads around the closed line, anchored at both corners.
+    // Follow the cheek into each corner. The skinned head already moves
+    // the landmarks in 3D, so only the fine crease travels on the atlas.
+    const float residual = skinned ? 0.32f : 1.0f;
+    const float lift = smile*(1.0f-0.56f*rounding);
+    const float2 cheekDelta = (abs(pixel-float2(768,434))-float2(146,0))/float2(118,75);
+    const float cheekMotion = 1.0f-smoothstep(0.08f,1.0f,length(cheekDelta));
+    pixel.y += residual*cheekMotion*lift*8.0f;
+    const float2 local = pixel-float2(768,514);
+    const float corner = 1.0f-smoothstep(0.0f,1.0f,length((abs(local)-float2(100,0))/float2(103,67)));
+    pixel.y += corner*(residual*(13.0f*lift-3.0f*voice)-5.0f);
+    // Narrow the vowel horizontally without drawing the nose or beard in.
+    const float pad = 1.0f-smoothstep(0.52f,1.0f,length(local/float2(175,55)));
+    pixel.x += local.x*residual*pad*(0.18f*rounding-0.044f*lift);
+    const float2 mouth = pixel-float2(768,514);
     const float fullness = 1.0f-smoothstep(0.35f,1.0f,length(mouth/float2(112,32)));
-    pixel.y -= (mouth.y-1.5f)*fullness*0.13f;
-    const float lipSpan = 1.0f-smoothstep(0.0f,93.0f,abs(mouth.x));
-    const float gap = voice*18.0f*lipSpan;
-    const float seam = mouth.y - 1.5f - 0.34f*gap;
-    pixel.y -= gap*smoothstep(-2.0f,3.0f,seam)*(1.0f-smoothstep(18.0f,65.0f,abs(seam)));
+    pixel.y -= (mouth.y-1.5f)*fullness*(0.13f+0.065f*rounding);
+    // Keep the aperture on the curved lip line, even in a one-sided smile.
+    // Lower the jaw while the upper lip only rolls up slightly.
+    const float sideLip = min(1.0f,abs(mouth.x)/109.0f);
+    const float lipSpan = 1.0f-smoothstep(0.0f,0.88f-0.18f*rounding,sideLip);
+    const float gap = voice*(skinned ? 11.0f : 18.0f)*lipSpan;
+    const float seam = pixel.y-516.0f+3.0f*sideLip*sideLip-0.36f*gap;
+    const float slide = smoothstep(-1.0f,1.0f,seam)-0.14f;
+    pixel.y -= gap*slide*(1.0f-smoothstep(16.0f,63.0f,abs(seam)));
     auto surface = parameters.surface();
     const float2 blush = (abs(pixel - float2(768,396)) - float2(127,0)) / float2(85,65);
     const half warmth = half(1.0f - smoothstep(0.0f,1.0f,length(blush)));
@@ -264,7 +285,9 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     }
     if (gap > 0.0f) {
         const float opening = (1.0f-smoothstep(0.0f,2.0f,abs(seam)-0.54f*gap))*smoothstep(0.0f,2.5f,gap);
-        pigment = mix(pigment,half3(0.045h,0.013h,0.012h),half(opening));
+        const half reflected = half(smoothstep(0.0f,0.65f,seam/max(gap,0.01f)));
+        const half3 inside = mix(half3(0.029h,0.009h,0.009h),half3(0.092h,0.025h,0.022h),reflected);
+        pigment = mix(pigment,inside,half(opening));
     }
     if (portrait && abs(eye.x) < 75.0f && abs(eye.y) < 38.0f) {
         // Keep the original iris, lash line and catchlight legible before

@@ -343,6 +343,84 @@ extension AthleteModel {
     if changed { install(contents,on:model) }
   }
 
+  /// Add independent head-relative controls to Raúl's cached model once.
+  /// His native joints are siblings under the root, all in model space.
+  /// Reusing the head bind prevents a seam when he turns or looks down.
+  @available(iOS 18, *)
+  static func bindRaulFace(_ model: ModelEntity) {
+    guard var component = model.model else { return }
+    var contents = component.mesh.contents
+    guard contents.skeletons.count == 1, var skeleton = contents.skeletons.first,
+          let head = skeleton.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "head" }),
+          let slot = component.materials.firstIndex(where:{ $0.name?.split(separator:"_").first == "Head" })
+    else { return }
+    let original = component
+    let names = model.jointNames
+    let rest = model.jointTransforms
+    let controls = RaulExpression.Control.allCases
+    let headJoint = skeleton.joints[head]
+    var indices: [RaulExpression.Control:Int] = [:]
+    for control in controls {
+      var joint = headJoint
+      joint.name = String(headJoint.name.dropLast(4))+control.rawValue
+      indices[control] = skeleton.joints.count
+      skeleton.joints.append(joint)
+    }
+    contents.skeletons = .init([skeleton])
+    var attached = Set<RaulExpression.Control>()
+    contents.models = .init(contents.models.map { mesh in
+      let parts = mesh.parts.map { original -> MeshResource.Part in
+        guard original.materialIndex == slot, let uv = original.textureCoordinates,
+              uv.count == original.positions.count, original.jointInfluences != nil else { return original }
+        var part = original
+        var weights = [MeshJointInfluence]()
+        weights.reserveCapacity(4*uv.count)
+        for t in uv {
+          // RealityKit may expose the imported V coordinate either way.
+          // The head is entirely inside the first 800 rows of the atlas.
+          let pixel = SIMD2(t.x*1536,min(t.y,1-t.y)*3584)
+          let influences = RaulExpression.weights(at:pixel)
+          var support: Float = 1
+          for (control,weight) in influences {
+            guard let index = indices[control] else { continue }
+            attached.insert(control)
+            weights.append(.init(jointIndex:index,weight:weight))
+            support -= weight
+          }
+          weights.append(.init(jointIndex:head,weight:support))
+          while !weights.count.isMultiple(of:4) { weights.append(.init(jointIndex:head,weight:0)) }
+        }
+        part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:4)
+        return part
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
+    })
+    guard attached.count == controls.count,
+          let fitted = try? MeshResource.generate(from:contents) else { return }
+    component.mesh = fitted
+    model.model = component
+    // Retain every existing body transform. If the runtime cannot extend
+    // the loaded skeleton, keep the fitted mesh and the surface animation.
+    var transforms = [Transform]()
+    guard let anchor = names.firstIndex(where:{ $0.split(separator:"/").last == "head" }),
+          model.jointNames.count == names.count+controls.count else {
+      model.model = original
+      model.jointTransforms = rest
+      return
+    }
+    for name in model.jointNames {
+      if let i = names.firstIndex(of:name) { transforms.append(rest[i]) }
+      else if let leaf = name.split(separator:"/").last,
+              RaulExpression.Control(rawValue:String(leaf)) != nil { transforms.append(rest[anchor]) }
+      else {
+        model.model = original
+        model.jointTransforms = rest
+        return
+      }
+    }
+    model.jointTransforms = transforms
+  }
+
   private static func install(_ contents: MeshResource.Contents, on model: ModelEntity) {
     guard var component = model.model, let fitted = try? MeshResource.generate(from:contents) else { return }
     let original = component
@@ -1077,7 +1155,7 @@ extension AthleteModel {
     let lip = falloff(x,at:0,radius:0.029)*falloff(p.y,at:1.637,radius:0.005)
     let corner = falloff(x,at:0.032,radius:0.018)*falloff(p.y,at:1.637,radius:0.015)
     let lower = -0.0013*cheek-0.0018*tip+0.0007*lip-0.0016*corner
-    return p+[p.x*0.026*cheek*face,0,(upper+lower)*face]
+    return RaulExpression.refine(p+[p.x*0.026*cheek*face,0,(upper+lower)*face])
   }
 
   // Round the square temples into the crown. Lift the low swept fringe

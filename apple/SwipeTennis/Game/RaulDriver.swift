@@ -30,13 +30,16 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private var shownLoad: CourtFabricLoad?
   private var shownSweat: Float = -1
   private var indices = [[Int]]()
-  private let names = [
+  private static let bodyNames = [
     "root", "pelvis", "spine", "chest", "neck", "head", "clavicleR", "upperArmR", "forearmR",
     "handR", "thighR", "shinR", "footR", "toeR", "clavicleL", "upperArmL", "forearmL", "handL",
     "thighL", "shinL", "footL", "toeL", "shortsR", "shortsL", "racket",
     "curl00", "curl01", "curl02", "curl10", "curl11", "curl12",
     "curl20", "curl21", "curl22", "curl30", "curl31", "curl32", "opposition",
   ]
+  private static let faceNames = RaulExpression.Control.allCases.map(\.rawValue)
+  private let names = bodyNames + faceNames
+  private var skinnedFace = false
   private lazy var bind = [V3](repeating: .zero, count: names.count)
   init?(kit: AthleteKit, nightCourt: Bool = false, portrait: Bool = false) {
     if Self.source == nil,
@@ -45,6 +48,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       func fit(_ entity: Entity) {
         if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
           CourtAvatarFit.refine(model,athlete:.raul)
+          if #available(iOS 18, *) { CourtAvatarFit.bindRaulFace(model) }
         }
         for child in entity.children { fit(child) }
       }
@@ -58,9 +62,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let ids = model.jointNames.compactMap {
           names.firstIndex(of: String($0.split(separator: "/").last ?? ""))
         }
-        guard Set(ids).count == names.count, ids.count == model.jointTransforms.count else {
-          return
-        }
+        let unique = Set(ids)
+        guard ids.count == model.jointTransforms.count, unique.count == ids.count,
+              unique.isSuperset(of:Self.bodyNames.indices),
+              ids.count == Self.bodyNames.count || ids.count == names.count else { return }
+        skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
         if var component = model.model {
           let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
@@ -204,10 +210,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let horizontal = max(-40, min(40, (delta.x*256).rounded()))
     let vertical = plantedPortrait ? max(-32, min(32, (-delta.y*176).rounded())) : 0
     let glance = horizontal + 128*vertical
-    let smile = plantedPortrait ? p.smile*0.78 : p.smile
-    // The portrait atlas has four channels. During a spoken vowel,
-    // mirror the left smile and use a negative right value for jaw travel.
-    let right = plantedPortrait && p.jawOpen > 0.02 ? -p.jawOpen : smile.y
+    let features = RaulExpression(p,portrait:plantedPortrait)
     let load = CourtFabricLoad(p)
     if load != shownLoad {
       for (node,slot) in cloth {
@@ -230,7 +233,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     }
     // Glance is integral, even when looking left. Reserve the lower
     // half of its fractional range for moisture without moving the iris.
-    let next = (SIMD4(p.blink, smile.x, right, glance+sweat*0.5) * Float(32)).rounded(.toNearestOrAwayFromZero) / Float(32)
+    let next = features.material(blink:p.blink,skinned:skinnedFace,glance:glance,sweat:sweat)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,
@@ -342,6 +345,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     posed[37] = Transform(scale:.one,rotation:wrist.rotation*thumbRest*opposition,translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }
+    if skinnedFace {
+      let head = posed[5]
+      for (i,control) in RaulExpression.Control.allCases.enumerated() {
+        var joint = head
+        joint.translation += head.rotation.act(features.offset(control))
+        posed[Self.bodyNames.count+i] = joint
+      }
+    }
     for (model, ids) in zip(nodes,indices) { model.jointTransforms = ids.map { posed[$0] } }
   }
 }

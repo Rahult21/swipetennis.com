@@ -532,7 +532,8 @@ struct MatchdayPlayer: UIViewRepresentable {
         let dt = Float(min(0.1,elapsed-lastPose))
         jaw += (face.jaw-jaw)*(1-exp(-dt*(face.jaw > jaw ? 40 : 34)))
         pose.jawOpen = jaw
-        pose.blink = face.blink
+        // Keep the nod and catch blinks when the voice clock is active.
+        pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
         if portrait != nil {
           // The recording stays active through pauses between words.
           let speaking: Float = face.speaking ? 1 : 0
@@ -756,23 +757,19 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose[.racketEdge] = pose[.strings]+[0.14,0,0]
         pose.fingerCurl = [0.23,0.96]
         LobbyPose.relaxArm(&pose, weight:1, sway:sin(t*1.8))
-        pose.jawOpen = lift*max(0,0.25+0.22*sin(18*t)+0.12*sin(29*t))
-        pose.lipRound = lift*max(0,0.20*sin(11*t+0.6))
-        pose.gaze = [0.19+0.08*sin(1.8*t),0.055]
-        pose.blink = max(0,1-abs(t-3.1)*9)
+        let phase = t * (2 * .pi / Float(move.duration))
+        let answer = max(0,-cos(phase))
+        // Both interview poses close the lips for the break between
+        // phrases. During playback the voice meter takes over in express().
+        let pause = min(1,max(0,(abs(t-3.10)-0.12)/0.29))
+        let voice = lift*pause*pause*(3-2*pause)
+        let vowel = 0.5+0.5*sin(17*t+0.68*sin(4.6*t))
+        let round = 0.5+0.5*sin(10.5*t+0.6)
+        pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
+        pose.lipRound = voice*0.21*round*round
+        if LobbyPose.portraitSmile(model) != nil { pose.portraitSpeech = voice }
         if model != .raul {
-          let phase = t * (2 * .pi / Float(move.duration))
           let nod = max(0,cos(phase*3-1.42))
-          let answer = max(0,-cos(phase))
-          // End the first phrase before the nod and blink. Ease the
-          // jaw closed and delay the second phrase until the eyes lift.
-          let pause = min(1,max(0,(abs(t-3.10)-0.12)/0.29))
-          let voice = lift*pause*pause*(3-2*pause)
-          let vowel = 0.5+0.5*sin(17*t+0.68*sin(4.6*t))
-          let round = 0.5+0.5*sin(10.5*t+0.6)
-          pose.jawOpen = voice*(0.045+0.39*vowel+0.105*round)
-          pose.lipRound = voice*0.21*round*round
-          if LobbyPose.portraitSmile(model) != nil { pose.portraitSpeech = voice }
           let sara = model == .sara
           pose.gaze = [0.14+(sara ? 0.085 : 0.055)*sin(phase),0.039-0.092*nod*nod]
           // Keep eye contact through the nod and reacquire the interviewer
@@ -786,7 +783,8 @@ struct MatchdayPlayer: UIViewRepresentable {
           let focus = LobbyPose.ease(t,0.77,1.14)*(1-LobbyPose.ease(t,2.61,3.02))
           pose.gaze = LobbyPose.raulGaze(move, at:t)
           pose.eyeTarget = [0.16+0.052*focus,0.037]
-          pose.blink = LobbyPose.blink(t,at:3.10)
+          pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.10))
+          pose.smile = [0.58-0.29*answer,0.51-0.25*answer]
           LobbyPose.relaxArm(&pose,weight:1,sway:sin(t*4 * .pi / Float(move.duration)))
         }
         let posed = draw(pose,time:time,clip:t,moving:moving)

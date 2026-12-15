@@ -251,3 +251,107 @@ extension AthleteModel {
     }
   }
 }
+
+/// Raúl faces +Z, and has a continuous face instead of separate lip meshes.
+/// Keep the expression in the recorded pose's time domain, including on seeks.
+struct RaulExpression {
+  enum Control: String, CaseIterable {
+    case upperLip, lowerLip, mouthL, mouthR, cheekL, cheekR, chin
+  }
+
+  let smile: SIMD2<Float>
+  let jaw, round, focus: Float
+
+  init(_ pose: AthletePose, portrait: Bool) {
+    let effort = min(1,max(0,pose.reactionFist))
+    focus = min(1,max(0,pose.focus))
+    jaw = min(1,max(0,pose.jawOpen))
+    round = min(1,max(0,pose.lipRound))
+    let rest = 0.14*(1-0.58*focus)*(1-0.75*round)*(1-jaw)
+    let corners = simd_max(pose.smile,SIMD2(rest,0.94*rest))
+    let scale: Float = (portrait ? 0.78 : 1)*(1-0.62*effort)
+    smile = simd_clamp(corners*scale,.zero,.one)
+  }
+
+  /// The shader reads the fractional smile on each side independently.
+  /// The high bits carry jaw, lip rounding and brow tension without using
+  /// the eye tracking / sweat channel, even when the mouth is wide open.
+  func material(blink: Float, skinned: Bool, glance: Float, sweat: Float) -> SIMD4<Float> {
+    func steps(_ value: Float) -> Float { (min(1,max(0,value))*64).rounded() }
+    return [steps(blink)/64 + 2*steps(focus) + (skinned ? 256 : 0),
+            steps(smile.x)/64 + 2*steps(round), steps(smile.y)/64 + 2*steps(jaw),
+            glance + (min(1,max(0,sweat))*16).rounded()/32]
+  }
+
+  /// Translation relative to the posed head. The upper lip stays quiet
+  /// through a vowel while the lower lip and chin travel together.
+  func offset(_ control: Control) -> CourtPoint3D {
+    let side: Float = control == .mouthL || control == .cheekL ? -1 : 1
+    let lift = (side < 0 ? smile.x : smile.y)*(1-0.56*round)
+    switch control {
+    case .upperLip:
+      return [0,0.0012*jaw+0.0005*(smile.x+smile.y),0.0032*round]
+    case .lowerLip:
+      return [0,-0.0066*jaw,0.0035*round-0.0013*jaw]
+    case .chin:
+      return [0,-0.0054*jaw,-0.0022*jaw]
+    case .mouthL, .mouthR:
+      return [side*(0.0032*lift-0.0045*round),0.0046*lift-0.0015*jaw,-0.0012*lift+0.0018*round]
+    case .cheekL, .cheekR:
+      return [side*0.0009*lift,0.0034*lift,0.0019*lift]
+    }
+  }
+
+  /// Atlas pixels on Head_0. All falloffs end inside the head, leaving the
+  /// eyes, nose, ears and shared boundary with the neck on the head joint.
+  static func weights(at pixel: SIMD2<Float>) -> [(Control,Float)] {
+    let x = abs(pixel.x-768), y = pixel.y
+    guard x < 266, y > 360, y < 694 else { return [] }
+    func ramp(_ v: Float, _ a: Float, _ b: Float) -> Float {
+      let t = min(1,max(0,(v-a)/(b-a)))
+      return t*t*(3-2*t)
+    }
+    func zone(_ cx: Float,_ cy: Float,_ w: Float,_ h: Float) -> Float {
+      let r = simd_length(SIMD2((x-cx)/w,(y-cy)/h))
+      return 1-ramp(r,0.16,1)
+    }
+    let left = pixel.x < 768
+    let seam = 516-3*min(1,x*x/(109*109))
+    let below = ramp(y-seam,-9,9)
+    let corner = zone(95,514,93,63)
+    let lips = (1-corner)*zone(0,516,112,44)
+    let cheek = (1-corner)*zone(146,434,119,73)
+    let chin = (1-lips)*(1-corner)*zone(0,580,138,110)*ramp(y,526,566)
+    var result: [(Control,Float)] = []
+    if lips > 0 {
+      result.append((.upperLip,lips*(1-below)))
+      result.append((.lowerLip,lips*below))
+    }
+    result.append((left ? .mouthL : .mouthR,corner))
+    result.append((left ? .cheekL : .cheekR,cheek))
+    result.append((.chin,chin))
+    // Reserve the fourth slot for the head and retain a little support
+    // from the original surface even at the centre of each control.
+    let top = result.filter { $0.1 > 0.0001 }.sorted { $0.1 > $1.1 }.prefix(3)
+    let scale = 0.94/max(1,top.reduce(0) { $0+$1.1 })
+    return top.map { ($0.0,$0.1*scale) }
+  }
+
+  /// The upper lip peaks sit above the seam. Keep the individual nose
+  /// bridge, rounding the tip and softening the transition to each wing.
+  static func refine(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard p.z > 0.087, p.y > 1.625, p.y < 1.705, abs(p.x) < 0.046 else { return p }
+    func bell(_ v: Float, _ radius: Float) -> Float {
+      let t = max(0,1-abs(v)/radius)
+      return t*t*(3-2*t)
+    }
+    let x = abs(p.x+0.0017)
+    let lip = bell(p.y-1.644,0.009)*bell(x,0.034)
+    let bow = bell(x-0.008,0.009)
+    let tip = bell(p.y-1.668,0.016)*bell(x,0.018)
+    let wing = bell(p.y-1.663,0.011)*bell(x-0.014,0.012)
+    let projection = lip*(0.0011+0.0007*bow)+0.0008*tip-0.00035*wing
+    let mask = min(1,(p.z-0.087)/0.016)
+    return p + CourtPoint3D(-p.x*0.034*wing,0.0008*lip*bow+0.00045*tip,projection)*mask
+  }
+}
