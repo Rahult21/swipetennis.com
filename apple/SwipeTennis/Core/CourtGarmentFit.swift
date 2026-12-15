@@ -247,7 +247,40 @@ enum CourtGarmentFit {
     return [p.x*(1+0.15*amount),p.y,p.z]
   }
 
-  // Preserve the tucked seam and let a little slack collect above it.
+  // Continue the existing shirt panels across the top of the skort or
+  // shorts. The UVs, side inserts and stitch line stay on the same cloth.
+  static func womensShirt(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
+    let top = tourTop(p,hip:hip,athlete:athlete)
+    let h = p.y-hip
+    guard h < 0.245 else { return top }
+    let cut: Float = athlete == .tessa ? 0.093 : 0.081
+    let rise = max(0,h-cut)
+    let flare = ramp(rise,0.136,0)
+    let a = atan2(-(top.z+0.026)*1.56,top.x)
+    let ease = 0.0022*sin(9*a+rise*11)+0.0015*cos(5*a-rise*19)
+    let width = 0.136+(0.047+ease)*flare
+    let depth = 0.090+(0.032+ease)*flare
+    let drop = cut-0.038+0.004*cos(a)+0.003*sin(3*a+0.45)
+    let panel = CourtPoint3D(width*cos(a),p.y-drop*flare,-0.026-depth*sin(a))
+    let fitted = top+(panel-top)*ramp(h,0.245,0.149)
+    return gatheredTop(fitted,hip:hip)
+  }
+
+  // Sara's one-piece dress has several overlapping rows at the waist.
+  // Keep their heights and skinning while continuing the same tapered
+  // profile from the bodice into the pleats.
+  static func dressWaist(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let h = p.y-hip
+    guard h > -0.04, h < 0.18, abs(p.x) < 0.23 else { return p }
+    let radial = p.z+0.021
+    let outer = ramp(sqrt(p.x*p.x+2*radial*radial),0.114,0.141)
+    let blend = ramp(h,-0.04,0.024)*ramp(h,0.18,0.115)*ramp(abs(p.x),0.23,0.19)
+    let drop = ramp(h,0.161,-0.052)
+    return belt(p,width:0.136+0.051*drop,depth:0.096+0.027*drop,
+                center:-0.021,blend:blend*outer)
+  }
+
+  // Let a little slack collect above the waist.
   // Use bind-space coordinates so the side inserts follow the same fold.
   static func gatheredTop(_ p: CourtPoint3D, hip: Float) -> CourtPoint3D {
     let h = p.y-hip

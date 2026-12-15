@@ -548,7 +548,8 @@ import UIKit
     case "Skort", "Liner": kit.skort
     case "Tank", "TankBinding": kit.shirt == .sleeveless
     case "Shirt", "Sleeves", "SidePanel": kit.shirt != .sleeveless
-    case "Collar", "CollarEdge", "SleeveEdge": kit.shirt == .polo
+    case "Collar", "CollarEdge": kit.shirt == .polo
+    case "SleeveEdge": !kit.model.isWoman && kit.shirt == .polo
     // The hem uses the same trim slot on crews and tanks, with no button strip.
     case "Placket": kit.usesMensTailoring || kit.shirt == .polo
     default: true
@@ -766,7 +767,7 @@ import UIKit
       hidden = kit.shirt != .polo && !(name == "Placket" && kit.usesMensTailoring)
     case "SleeveEdge":
       color = kit.color.tint.sidePanelTint
-      hidden = kit.shirt != .polo
+      hidden = kit.model.isWoman || kit.shirt != .polo
     case "Headband":
       mat.faceCulling = .none
       if kit.model.isWoman && kit.headwear == .band { color = kit.color.tint }

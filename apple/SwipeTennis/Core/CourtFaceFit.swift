@@ -107,3 +107,44 @@ struct CourtFaceFit {
     return point + delta*(0.001*ramp(-p.z,120,153))
   }
 }
+
+/// Soft tissue below the cheekbone, in the women's shared bind pose.
+/// Widths are transverse mesh sections in millimetres, measured in front
+/// of the ears at y = 1575 (chin), 1605 (cheek) and 1715 (forehead).
+struct WomensCheekFit {
+  let chin, cheek, forehead: Float
+
+  init?(_ athlete: AthleteModel) {
+    switch athlete {
+    case .sylvie:     (chin,cheek,forehead) = (104.9,131.0,152.2)
+    case .woman:      (chin,cheek,forehead) = (98.4,126.9,152.0)
+    case .iconPlayer: (chin,cheek,forehead) = (98.0,124.4,152.2)
+    case .etta:       (chin,cheek,forehead) = (95.0,126.3,152.1)
+    case .faye:       (chin,cheek,forehead) = (99.0,128.2,152.4)
+    default: return nil
+    }
+  }
+
+  func fitted(_ point: CourtPoint3D) -> CourtPoint3D {
+    guard point.y > 1.558, point.y < 1.635, point.z < -0.061,
+          abs(point.x) > 0.024 else { return point }
+    let p = point*1000
+    let x = abs(p.x)
+    func smooth(_ x: Float, _ a: Float, _ b: Float) -> Float {
+      let t = min(1,max(0,(x-a)/(b-a)))
+      return t*t*(3-2*t)
+    }
+    // Keep the player's own taper. Close part of the width gap between
+    // chin and forehead, then fade out before the zygomatic ridge.
+    let target = chin+0.75*(forehead-chin)
+    let gain = max(0,(target-cheek)*0.5)
+    let volume = smooth(p.y,1558,1602)*smooth(p.y,1635,1601)
+    let soft = smooth(x,25,49)*smooth(-p.z,61,98)*smooth(x,88,73)
+    let lateral = gain*smooth(x,32,cheek*0.45)
+    // Round the surface toward the viewer gradually above the corners
+    // of the mouth, where the expression rig already pulls the skin.
+    let smile = smooth(p.y,1583,1614)
+    let forward = (3.6+gain*0.76)*smooth(x,76,52)*(0.45+0.55*smile)
+    return point+CourtPoint3D(p.x < 0 ? -lateral : lateral,0,-forward)*(0.001*volume*soft)
+  }
+}

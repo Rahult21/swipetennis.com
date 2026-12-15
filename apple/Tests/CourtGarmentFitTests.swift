@@ -3,6 +3,45 @@ import simd
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
+  func testDressPanelsMeetAtWaistWithoutChangingLinerOrPleats() {
+    let hip: Float = 0.9145
+    func fit(_ p: CourtPoint3D) -> CourtPoint3D { CourtGarmentFit.dressWaist(p,hip:hip) }
+    for p: CourtPoint3D in [[0.096,0.949,-0.024],[0.210,0.743,-0.021],[0.136,1.14,-0.03]] {
+      XCTAssertEqual(fit(p),p)
+    }
+    for y: Float in [0.955,0.98,1.0,1.025] {
+      let a = fit([0.145,y,-0.021])
+      let b = fit([0.176,y,-0.021])
+      XCTAssertEqual(a.y,y)
+      XCTAssertGreaterThan(b.x,a.x)
+      XCTAssertLessThan(b.x-a.x,0.003)
+    }
+  }
+
+  func testWomensShirtContinuesOverTheWaistWithoutFoldingBack() {
+    for model in AthleteModel.allCases where model.isWoman && model != .sara {
+      let hip: Float = 0.93
+      let cut: Float = model == .tessa ? 0.093 : 0.081
+      for step in 0..<64 {
+        let a = 2*Float.pi*Float(step)/64
+        func shirt(_ h: Float) -> CourtPoint3D {
+          CourtGarmentFit.womensShirt([0.138*cos(a),hip+h,-0.026-0.090*sin(a)],hip:hip,athlete:model)
+        }
+        let hem = shirt(cut)
+        XCTAssertTrue((0.030...0.046).contains(hem.y-hip),model.rawValue)
+        let x = hem.x/0.178, z = (hem.z+0.026)/0.116
+        XCTAssertGreaterThan(x*x+z*z,1,model.rawValue)
+        var last = hem
+        for row in 1...32 {
+          let p = shirt(cut+Float(row)*0.005)
+          XCTAssertGreaterThan(p.y,last.y)
+          XCTAssertLessThan(p.y-last.y,0.010)
+          last = p
+        }
+      }
+    }
+  }
+
   func testMensHemFollowsTheHipAndClearsTheWaistband() {
     // Sample the full turned edge on the standard tour rigs. Raúl has
     // separate, stitched-in piping and an independent bind pose.

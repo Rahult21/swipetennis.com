@@ -696,7 +696,6 @@ void tourApparel(realitykit::surface_parameters parameters) {
             if (womens) {
                 stitch = max(apparelLine(v-.074f,.003f),apparelLine(v-.099f,.002f));
                 color *= half(1.f-.15f*apparelLine(v-.064f,.008f));
-                if (pique) facing = max(facing,.72f*(1.f-smoothstep(.052f,.063f,v)));
             } else if (pique && !tailored) {
                 facing = max(facing,apparelLine(v-.066f,.012f)*.84f);
                 facing = max(facing,apparelLine(v-.099f,.005f)*.66f);
@@ -746,7 +745,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float rear = smoothstep(.17f,.35f,abs(u-.25f)) * (1.0f-smoothstep(.65f,.73f,abs(u-.25f)));
         if (!womens) color *= half(1.0f + (pleat-.48f) * release * (heritage ? .23f : .12f*rear));
         stitch = apparelLine(v-.052f,.0031f);
-        facing = heritage ? apparelLine(v-.70f,.016f) : apparelLine(v-.070f,.008f) * .63f;
+        // Place the accent on the free edge, clear of the jersey.
+        facing = heritage ? apparelLine(v-(womens ? .067f : .70f),womens ? .012f : .016f)
+                          : apparelLine(v-.070f,.008f) * .63f;
         if (!heritage && pattern == 2) facing = max(facing, apparelLine(side-.013f,.008f)*.72f);
         if (!womens) slope.x += release*(heritage ? .17f : .083f)*(pleat-.42f);
         roughness = .70f;
@@ -763,7 +764,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
             color *= half(1.0f + pleats*.10f*dressBand*(1.0f-smoothstep(-.35f,-.04f,v)));
         }
     }
-    if (piece == 7 || piece == 8) {
+    if (!womens && (piece == 7 || piece == 8)) {
         const float join = piece == 7 ? .883f : .89f;
         const float belt = smoothstep(join-.004f,join+.004f,v);
         const float welt = apparelLine(v-join,.003f);
@@ -773,7 +774,12 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing *= 1.0f-belt;
         roughness -= .065f*belt;
     }
-    // A tucked top gathers just above the waistband. Use continuous UV1
+    // The hem is part of the jersey. Keep the stitching tonal.
+    if (womens && (piece == 0 || piece == 2)) {
+        stitch = max(stitch,apparelLine(v-.014f,.0016f)*.76f);
+        color *= half(.91f+.09f*smoothstep(0.f,.013f,v));
+    }
+    // Gentle gathers above the hem. Use continuous UV1
     // coordinates across inserts, leaving the chest clear for the logo.
     if (womens && (piece == 0 || piece == 2 || piece == 10)) {
         const float a = 6.2831853f*u;

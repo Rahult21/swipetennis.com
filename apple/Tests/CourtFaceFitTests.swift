@@ -2,6 +2,31 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testWomensCheekFitPreservesBoneAndExpressionLandmarks() {
+    let selected: Set<AthleteModel> = [.sylvie,.woman,.iconPlayer,.etta,.faye]
+    for model in AthleteModel.allCases {
+      let fit = WomensCheekFit(model)
+      XCTAssertEqual(fit != nil,selected.contains(model))
+      guard let fit else { continue }
+      for p: CourtPoint3D in [[0.065,1.636,-0.143],[0.022,1.591,-0.169],[0.034,1.665,-0.146],
+                               [0.015,1.557,-0.151],[0.068,1.715,-0.119],[0.082,1.615,-0.031]] {
+        XCTAssertEqual(fit.fitted(p),p,model.rawValue)
+      }
+      let p = CourtPoint3D(fit.cheek/2000,1.605,-0.109)
+      let right = fit.fitted(p)
+      let left = fit.fitted([-p.x,p.y,p.z])
+      XCTAssertEqual(right.x,-left.x,accuracy:0.00001)
+      XCTAssertEqual(right.z,left.z,accuracy:0.00001)
+      XCTAssertEqual(right.y,p.y)
+      XCTAssertGreaterThan(right.x,p.x)
+      let ratio = (right.x*2000-fit.chin)/(fit.forehead-fit.chin)
+      XCTAssertTrue((0.72...0.81).contains(ratio),model.rawValue)
+      let soft = CourtPoint3D(0.045,1.605,-0.146)
+      let lift = soft.z-fit.fitted(soft).z
+      XCTAssertTrue((0.005...0.013).contains(lift),model.rawValue)
+    }
+  }
+
   func testOnlySharedMensHeadsChange() {
     let men: Set<AthleteModel> = [.man,.nico,.ellis,.finn,.midnightBlue,.remy,.ilan,.luca,.emil,.tomas,.anton]
     var lips = Set<CourtPoint3D>()
