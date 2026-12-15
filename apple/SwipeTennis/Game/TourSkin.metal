@@ -377,39 +377,17 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         const half3 cheek = color.sample(linearAtlas,cheekUV,level(3.5f)).rgb;
         pigment = cheekTone(pigment,local,cheek,.91h*underEye);
     }
-    // The downward-facing cheek continues around to the temple. Follow
-    // its slope across the atlas, fading into the jaw and nasal sidewall.
-    half cheekFill = 0.0h;
-    half sideFill = 0.0h;
-    if (eye.y > 40.0f && pixel.y < 660.0f) {
-        const float side = abs(pixel.x - 768.0f);
-        const float outer = smoothstep(110.0f,280.0f,side);
-        const float cheek = smoothstep(18.0f,85.0f,side)
-                          * (1.0f - smoothstep(310.0f,440.0f,side));
-        const float band = smoothstep(370.0f,426.0f,pixel.y)
-                         * (1.0f - smoothstep(436.0f,486.0f+40.0f*outer,pixel.y));
-        const float jaw = smoothstep(88.0f,170.0f,side)
-                        * smoothstep(364.0f,420.0f,pixel.y)
-                        * (1.0f - smoothstep(485.0f,660.0f,pixel.y));
-        cheekFill = half(cheek * (0.86f*band + 0.14f*jaw));
-        // At the outer cheek the surface also turns away sideways. Spread
-        // the fill further down that slope to avoid a bright horizontal rim.
-        const float slope = smoothstep(132.0f,220.0f,side)
-                          * (1.0f - smoothstep(278.0f,407.0f,side));
-        sideFill = half(slope * smoothstep(379.0f,430.0f,pixel.y)
-                              * (1.0f - smoothstep(455.0f,550.0f,pixel.y)));
-        // His right cheek turns away sooner than the opposite side. Carry
-        // its fill inward under the cheekbone and taper toward the jaw.
-        const float right = 768.0f - pixel.x;
-        const float hollow = smoothstep(68.0f,180.0f,right)
-                           * (1.0f - smoothstep(194.0f,303.0f,right));
-        const float depth = smoothstep(382.0f,429.0f,pixel.y)
-                          * (1.0f - smoothstep(453.0f,528.0f+54.0f*outer,pixel.y));
-        sideFill += 1.22h * half(hollow * depth);
-        // Reduce the broad red cast without blurring pores or stubble.
+    // Even the broad colour on the two cheeks without painting a stripe
+    // across the face. Preserve the fine variation in the original skin.
+    const float side = abs(pixel.x-768.0f);
+    const float2 cheekUV = (float2(side,pixel.y)-float2(172,428))/float2(224,132);
+    const float cheekMask = (1.0f-smoothstep(0.31f,1.0f,length(cheekUV)))
+                          * smoothstep(37.0f,87.0f,side) * smoothstep(350.0f,390.0f,pixel.y);
+    const half cheekFill = half(cheekMask);
+    if (cheekFill > 0.0h) {
         const half3 broad = parameters.textures().base_color().sample(linearAtlas,pixel/size,level(4.0f)).rgb;
-        pigment += cheekFill * clamp(half3(0.57h,0.28h,0.145h)-broad,-0.08h,0.08h) * 0.32h;
-        pigment *= 1.0h + 0.27h * cheekFill;
+        const half3 tone = half3(0.64h,0.31h,0.17h);
+        pigment += cheekFill * clamp(tone-broad,-0.09h,0.14h) * 0.52h;
     }
     // Let shade fall from the jaw onto the upper throat and gather
     // softly along the collar, without painting a line across the chin.
@@ -459,18 +437,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     surface.set_base_color(skinTone);
     // A bounded diffuse fill keeps the recessed side from going dark
     // again when the head turns. It follows the selected complexion.
-    half fill = 0.104h * cheekFill + 0.145h * sideFill;
-    // At Midnight Pier the downward slope under each cheekbone loses
-    // the overhead key during a low return. Ease off as the head rises.
-    if (night && eye.y > 40.0f && pixel.y < 482.0f) {
-        const float side = abs(pixel.x - 768.0f);
-        const float cheek = smoothstep(12.0f,74.0f,side)
-                          * (1.0f - smoothstep(151.0f,260.0f,side));
-        const float slope = smoothstep(389.0f,424.0f,pixel.y)
-                          * (1.0f - smoothstep(436.0f,482.0f,pixel.y));
-        const float down = -parameters.geometry().normal().y;
-        fill += 0.148h * half(cheek * slope * smoothstep(0.15f,0.66f,down));
-    }
+    const half fill = cheekFill * (night ? 0.10h : 0.055h);
     surface.set_emissive_color(fill * skinTone + eyeLight);
     const half softness = (portrait ? .035h : .010h)*(1.h-cornea);
     const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);

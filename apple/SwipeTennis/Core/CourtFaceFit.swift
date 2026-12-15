@@ -337,6 +337,22 @@ struct RaulExpression {
     return top.map { ($0.0,$0.1*scale) }
   }
 
+  /// Soften the steep slope from the cheekbone to the hollow. Work
+  /// radially so the correction continues around the sides of the face.
+  static func fitCheek(_ p: CourtPoint3D) -> CourtPoint3D {
+    let x = abs(p.x)
+    guard x > 0.012, p.z > 0.024, p.y > 1.644, p.y < 1.705 else { return p }
+    func ramp(_ v: Float, _ low: Float, _ high: Float) -> Float {
+      let t = min(1,max(0,(v-low)/(high-low)))
+      return t*t*(3-2*t)
+    }
+    let side = ramp(x,0.012,0.026)*ramp(p.z,0.024,0.060)
+    let ridge = 1-ramp(abs(p.y-1.687),0,0.018)
+    let hollow = 1-ramp(abs(p.y-1.666),0,0.022)
+    let radial = simd_normalize(CourtPoint3D(p.x,0,p.z-0.039))
+    return p+radial*((0.0026*hollow-0.0021*ridge)*side)
+  }
+
   /// The upper lip peaks sit above the seam. Keep the individual nose
   /// bridge, rounding the tip and softening the transition to each wing.
   static func refine(_ p: CourtPoint3D) -> CourtPoint3D {

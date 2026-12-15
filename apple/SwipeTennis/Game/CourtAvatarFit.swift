@@ -1198,7 +1198,8 @@ extension AthleteModel {
       return { CourtGarmentFit.raulRightArm(raulTorso($0)+nicoArmOffset($0)+nicoForearmOffset($0)) }
     case "Legs": return { $0 }
     case "Neck": return { raulFace(raulNeckline($0)) }
-    case "Head", "Ears", "EarInset", "Helix": return raulFace
+    case "Head": return { RaulExpression.fitCheek(raulFace($0)) }
+    case "Ears", "EarInset", "Helix": return raulFace
     case "MFFFFFF", "MC37D4E":
       return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : hair($0,sara:false) }
     case "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
