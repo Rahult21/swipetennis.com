@@ -431,7 +431,12 @@ extension PracticeEngine {
     if selection.kind == .line {
       let firstServe = phase == .serving ? servePreparation?.number == 1
                                         : flight?.serve == true && flight?.serveNumber == 1
-      x = firstServe ? players[1-side].pos.x : intercept(side).x
+      // A down-the-line ball follows the strike, not the braking foot.
+      if let shot = flight, shot.hitter != side, let setup = shot.driveSetup {
+        x = shot.courtPosition(at:setup.progress).x
+      } else {
+        x = firstServe ? players[1-side].pos.x : intercept(side).x
+      }
     }
     if selection.lateral != 0 && selection.kind != .line {
       let lateral = side == 0 ? delta.x : -delta.x

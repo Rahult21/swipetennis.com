@@ -1,5 +1,128 @@
 import Foundation
 
+/// A mark for the last braking step and a point on the unmodified rebound.
+/// Keep both with the flight so the bot, touch controls and replay preparation
+/// don't independently change the contact side during the last stride.
+struct DriveSetup: Codable {
+  let mark: Vec
+  let progress: Double
+  let stance: StrokeStance
+  let brakingDelay: Double
+
+  // The last step is straight up court. Keep the guide and the locked
+  // route stationary while the player transfers onto the front foot.
+  static let lead = 0.64
+  static let transfer = 0.085
+  static let stepTime = 0.13
+  static let brake = 1.65
+  static let followThrough = 0.18
+
+  func velocity(for player: CourtPlayer, incoming: BallFlight, bot: Bool,
+                distance: Double, speedLimit: Double, acceleration: Double, dt: Double) -> (Vec,Double) {
+    let remaining = incoming.time(at:progress)-incoming.elapsed
+    let braking = acceleration*Self.brake
+    let committed = incoming.swipeFinishedAt != nil || bot
+    if committed && remaining <= Self.stepTime && distance < 0.11 && player.velocity.length < 1.30 {
+      // Push off the rear foot into court. Keep the guide still as the
+      // centre of mass passes through it, even on a diagonal chase.
+      let sign = incoming.hitter == 1 ? 1.0 : -1.0
+      let room = Self.transfer+(player.pos.y-mark.y)*sign
+      let push = clamp(room/max(dt,0.045),0,min(0.76,speedLimit))
+      let brakingNow = player.velocity.y*sign > 0 || abs(player.velocity.x) > 0.05
+      return (Vec(x:0,y:-sign*push),brakingNow ? braking : acceleration)
+    }
+    // Limit the next step by both the stopping distance (including this
+    // tick's travel) and time left before the racket meets the ball.
+    let half = braking*dt*0.5
+    let stop = sqrt(2*braking*distance+half*half)-half
+    let delay = incoming.swipeFinishedAt == nil ? brakingDelay : 0
+    let limit = max(0,braking*(remaining+delay-dt))
+    let speed = min(speedLimit,stop,limit)
+    let scale = speed/max(0.0001,distance)
+    let desired = Vec(x:(mark.x-player.pos.x)*scale,y:(mark.y-player.pos.y)*scale)
+    return (desired,speed < player.velocity.length ? braking : acceleration)
+  }
+}
+
+extension PracticeEngine {
+  /// Choose the highest comfortable rising contact that leaves time to stop.
+  /// Running all the way to the end of the rebound wastes the braking stride.
+  func driveSetup(_ side: Int, incoming f: BallFlight) -> DriveSetup? {
+    let player = players[side]
+    guard demo == nil, assist == nil, queuedPower == nil,
+          f.rallyReboundSurface != nil, !f.serve, f.power == nil, f.fault == nil,
+          f.stroke == .groundstroke, f.kind != .lob, f.kind != .drop,
+          !f.defendedAttack, f.rallyDive == nil, player.netEffort == nil,
+          !attacking[side], !Self.isShortBall(f,receiving:side),
+          !BallContactWindow.inServiceBox(player.pos,side:side) else { return nil }
+    let sign = side == 0 ? 1.0 : -1.0
+    let hand = athleteModel(side).leftHanded ? -sign : sign
+    let bot = side == 1 && !settings.local
+    let delay = bot && settings.avatarBot != nil ? max(0,reactAt-time) : 0
+    let origin = player.pos
+    let rise = f.reboundRiseFraction
+    let carry = abs(f.reboundPathEnd.y-f.landing.y)*rise
+    guard carry > 0.05 else { return nil }
+    let hold = !bot && player.receiveFlight != contactSerial
+    let heldDepth = (origin.y-f.landing.y)*sign
+    // A player still reading the shot must be able to catch a later
+    // bounce-timed swipe. Reserve the deeper edge of the same window.
+    let reading = !bot && f.swipeFinishedAt == nil
+    let reboundSpeed = carry/(rise*f.reboundDuration)
+    let reserve = reading ? min(2.55,0.18*reboundSpeed-0.46) : 0
+    let minimum = max(0.30,((hold ? heldDepth : 0)-DriveSetup.lead)/carry)
+    let first = min(1.45,1/rise,max(0.90,minimum,(reserve-DriveSetup.lead)/carry))
+    let high = f.courtPosition(at:0.8+0.2*first*rise)
+    let offset = (high.x-Self.width/2)*hand
+    let around = !bot && f.receiverResetAtWhite == true && f.kind == .cross && offset < -0.22
+    let natural: StrokeStance = offset >= -0.0001 ? .forehand : .backhand
+    // Shorten the retreat in small increments. Reserve a separate turn
+    // and plant for a runaround, or take the natural backhand instead.
+    var best: DriveSetup?
+    var bestMargin = -Double.infinity
+    for stance in around ? [.forehand, natural] : [natural] {
+      let spacing = reading ? 0.63 : (stance == .forehand ? 0.79 : 0.73)
+      for index in 0...16 {
+        let fraction = max(0.30, first - 0.05*Double(index))
+        let progress = 0.8 + 0.2*rise*fraction
+        let ball = f.courtPosition(at:progress)
+        // On the low rise reach farther to the side and a little less
+        // in front. That trims the diagonal without crowding either arm.
+        let low = reading || delay > 0 ? 0 : clamp((0.55-fraction)/0.25,0,1)
+        let width = (spacing+0.035*low)*(stance == .forehand ? hand : -hand)
+        let lead = DriveSetup.lead-0.15*low
+        var mark = Self.own(side,Vec(x:ball.x-width,y:ball.y+sign*lead))
+        if hold { mark.y = receivingDepth(mark.y,side:side) }
+        if (mark.y-f.landing.y)*sign < reserve-0.001 { break }
+        guard mark.distance(to:ball) <= BallContactWindow.driveReach else { continue }
+        let distance = origin.distance(to:mark)
+        let (cap,acceleration,_) = runningLimits(side,toward:mark,distance:distance,settingDrive:true)
+        let along = (player.velocity.x*(mark.x-origin.x)+player.velocity.y*(mark.y-origin.y))/max(0.001,distance)
+        let initial = min(cap,along)
+        let turn = sqrt(max(0,player.velocity.length*player.velocity.length-along*along))/acceleration
+        let available = f.time(at:progress)-f.elapsed-delay-turn-(stance != natural ? 0.18 : 0)
+        // Accelerate, cruise, brake. Project the incoming velocity onto
+        // this route so a wrong-footed first step consumes real time.
+        let traction = settings.surface == .clay ? 0.74 : settings.surface == .grass ? 0.89 : 1
+        let brake = acceleration*DriveSetup.brake*traction
+        let peak = min(cap,sqrt((2*distance+initial*initial/acceleration)/(1/acceleration+1/brake)))
+        let ramp = max(0,(peak-initial)/acceleration)
+        let cruise = max(0,distance-(initial+peak)*ramp/2-peak*peak/(2*brake))
+        let margin = available-ramp-cruise/cap-peak/brake
+        let setup = DriveSetup(mark:mark,progress:progress,stance:stance,
+          brakingDelay:min(0.24,max(0,(reading ? 0.005 : 0.04)-margin)))
+        if margin >= DriveSetup.stepTime { return setup }
+        if stance == natural && margin > bestMargin {
+          best = setup
+          bestMargin = margin
+        }
+      }
+    }
+    // A genuine scramble still uses the existing reach / dive rules.
+    return bestMargin >= (reading ? -0.35 : -0.12) ? best : nil
+  }
+}
+
 enum RallyContact: String, Codable {
   case neutral, planted, stretched, diving
   var pace: Double {
@@ -36,7 +159,7 @@ extension PracticeEngine {
     return scoring.games.reduce(0, +) >= 5
   }
 
-  func runningLimits(_ side: Int, toward target: Vec, distance: Double) -> (speed: Double, acceleration: Double, effort: Double) {
+  func runningLimits(_ side: Int, toward target: Vec, distance: Double, settingDrive: Bool = false) -> (speed: Double, acceleration: Double, effort: Double) {
     let p = players[side], bot = side == 1 && !settings.local
     let chasing = bot && flight?.hitter == 0 && phase == .live
     let effort = bot ? (chasing ? 1+0.5*clamp((distance-2)/5,0,1) : 1) : p.runPace ?? 1
@@ -54,14 +177,16 @@ extension PracticeEngine {
     let fatigue = 0.70+0.30*min(1,p.energyLevel/0.9)
     let turning = flight?.receiverWrongFooted == true && flight?.hitter == 1-side && phase == .live
     // Take a crossover step when a drive forces a long retreat. Keep the
-    // same acceleration, fatigue, wrong-foot penalty and sprint ceiling.
+    // fatigue, wrong-foot penalty and sprint ceiling on the initial push.
     let backingUp = !bot && flight?.hitter == 1-side && flight?.isDeepDrive == true
       && (target.y-p.pos.y)*(side == 0 ? 1.0 : -1.0) > 0.35
     let base = bot ? settings.opponentRunSpeed(chasingDrop:flight?.hitter == 0 && flight?.kind == .drop) : (backingUp ? MatchPace.run.upperBound : 3.65)
     let forwardVelocity = p.velocity.x*(target.x-p.pos.x)+p.velocity.y*(target.y-p.pos.y)
     let braking = p.velocity.length > 1 && (forwardVelocity < 0 || distance < p.velocity.length*p.velocity.length/18)
     let traction = settings.surface == .clay ? (braking ? 0.71 : 0.96) : settings.surface == .hard ? 1.07 : (braking ? 0.89 : 1)
-    let acceleration = 11*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
+    let firstStep = settingDrive && flight?.isDeepDrive == true && flight?.hitter != side && distance > 1.35
+      && p.velocity.length < 3.5 && !turning
+    let acceleration = (firstStep ? 14.0 : 11)*(bot ? PracticeSettings.opponentMovementMultiplier : gait)*fatigue*traction
     let slowAssist = guidedPositioning && effort == MovementGuide.automaticPace
     let minimum = slowAssist ? 0 : MatchPace.run.lowerBound
     let maximum = bot ? settings.opponentRunCeiling : MatchPace.run.upperBound
@@ -88,6 +213,7 @@ extension PracticeEngine {
   /// Leave space on the racket side of the body before a reachable
   /// groundstroke. The original target stays valid for rushed or net replies.
   func forehandFootworkTarget(_ side: Int, incoming: BallFlight, toward target: Vec) -> Vec {
+    if let setup = incoming.driveSetup { return setup.mark }
     let player = players[side]
     guard demo == nil, incoming.hitter != side, incoming.fault == nil, incoming.power == nil,
           incoming.rallyDive == nil, player.netEffort == nil, incoming.kind != .lob,
@@ -135,7 +261,7 @@ extension PracticeEngine {
   /// to lift it. An ordinary stroke in racket reach keeps its input window.
   mutating func prepareJumpLob(_ side: Int, incoming: BallFlight, dt: Double) {
     let p = players[side]
-    guard demo == nil, queuedPower == nil, assist == nil, incoming.hitter != side,
+    guard incoming.driveSetup == nil, demo == nil, queuedPower == nil, assist == nil, incoming.hitter != side,
           incoming.fault == nil, incoming.power == nil, incoming.missedSwingWindow != true,
           p.netEffort == nil, incoming.progress < 0.98 else { return }
     let impact = incoming.kind == .drop ? 0.91 : 0.99
@@ -168,7 +294,7 @@ extension PracticeEngine {
   // A committed lateral or forward chase can finish in a dive beyond ordinary racket reach.
   mutating func attemptRunningDive(_ side: Int, incoming: BallFlight, guided: Bool = false) {
     let p = players[side]
-    guard demo == nil, assist == nil, queuedPower == nil, incoming.power == nil, incoming.fault == nil,
+    guard incoming.driveSetup == nil, demo == nil, assist == nil, queuedPower == nil, incoming.power == nil, incoming.fault == nil,
           !incoming.trainingApproach, incoming.opponentError == nil, incoming.dropReachable != false, (guided || incoming.kind != .drop),
           p.netEffort == nil, p.diveDecision != contactSerial, incoming.progress >= 0.84,
           (guided || !BallContactWindow.inServiceBox(p.pos, side: side)) else { return }

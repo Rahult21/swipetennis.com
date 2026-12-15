@@ -344,6 +344,8 @@ struct BallFlight: Codable {
   var tappedShot: Bool?
   var insideOutForehand: Bool?
   var rallyDriveStance: StrokeStance?
+  var driveSetup: DriveSetup?
+  var steppedIntoDrive: Bool?
   var receiverResetAtWhite: Bool?
   var racketContactGain: Double { (power?.contactGain ?? 1) * (insideOutForehand == true ? 1.2 : 1) }
   var racketImpactIntensity: Double {
@@ -623,6 +625,16 @@ struct PracticeEngine: Codable {
     if phase == .live, let incoming = flight, incoming.hitter == 1 - side,
        incoming.swipeFinishedAt == nil || players[side].swingStrength == nil {
       flight?.swipeFinishedAt = incoming.elapsed
+      // When the player commits early, the extra depth reserved for a
+      // late swipe is free. Take the shorter intercept before the last
+      // strides begin. Leave a locked bounce or manual route alone.
+      if let shot = flight, let old = shot.driveSetup, shot.time(at:0.8)-shot.elapsed > 0.44,
+         players[side].destination == old.mark, let setup = driveSetup(side,incoming:shot),
+         setup.stance == old.stance, setup.progress < old.progress {
+        flight?.driveSetup = setup
+        flight?.expectedContactTime = shot.time(at:setup.progress)
+        players[side].destination = setup.mark
+      }
     }
     players[side].swingStrength = 0.5
     players[side].kind = kind
@@ -646,6 +658,7 @@ struct PracticeEngine: Codable {
       let distance = hypot(dx, dy), speed = player.velocity.length
       if player.recoveryFlight == contactSerial { return player.destination }
       if let effort = player.netEffort, effort.serial == contactSerial { return effort.landing }
+      if let f = flight, f.hitter != side, let setup = f.driveSetup { return setup.mark }
       if player.receiveFlight == contactSerial { return player.destination }
       guard distance > 0.02, speed > 0.05,
         player.velocity.x * dx + player.velocity.y * dy >= 0.7 * speed * distance else { return player.pos }
@@ -654,7 +667,9 @@ struct PracticeEngine: Codable {
     flight?.bounceDestinations = routes
     for side in players.indices {
       players[side].destination = routes[side]
-      if routes[side] == players[side].pos { players[side].velocity = .zero }
+      if routes[side] == players[side].pos && (flight?.hitter == side || flight?.driveSetup == nil) {
+        players[side].velocity = .zero
+      }
     }
   }
 
@@ -706,6 +721,7 @@ struct PracticeEngine: Codable {
     approachAvailable[side] = false
     players[side].receiveFlight = nil
     players[side].recoveryFlight = contactSerial
+    if flight?.hitter == 1-side { flight?.driveSetup = nil }
     players[side].recoveryMark = nil
     players[side].destination = recoveryTarget(side)
   }
@@ -716,6 +732,7 @@ struct PracticeEngine: Codable {
     followingApproach[side] = false
     players[side].receiveFlight = nil
     players[side].recoveryFlight = nil
+    if flight?.hitter == 1-side { flight?.driveSetup = nil }
     players[side].destination = Self.own(side, point)
   }
   // Free steering can still chase an incoming ball or recover laterally after the bounce.
@@ -997,6 +1014,7 @@ struct PracticeEngine: Codable {
     guard let f = flight else { return players[side].pos }
     if let effort = players[side].netEffort, effort.serial == contactSerial { return effort.landing }
     if let planned = f.rallyDive, f.hitter != side { return planned.takeoff }
+    if let setup = f.driveSetup, f.hitter != side { return setup.mark }
     if side == 1, !settings.local, f.hitter == 0, let read = f.opponentIntercept {
       return f.progress <= read.progress ? read.point : f.contact
     }
@@ -1184,6 +1202,7 @@ struct PracticeEngine: Codable {
     guard demo == nil, queuedPower == nil, incoming.hitter != side,
           incoming.fault == nil, incoming.power == nil, incoming.rallyDive == nil,
           !incoming.defendedAttack, player.netEffort?.serial != contactSerial else { return nil }
+    if let setup = incoming.driveSetup { return setup.stance }
     let point = contact.courtPosition
     // An approaching player may intercept before the bounce. Until that
     // window opens, keep the close-range ready and volley reads together.
@@ -1229,7 +1248,7 @@ struct PracticeEngine: Codable {
     if side == 1 && f.opponentError == .unreachable { return }
     if side == 1 && f.dropReachable == false { return }
     let p = players[side]
-    let contact = volley ? ball : f.contact
+    let contact = volley ? ball : f.driveSetup?.mark ?? f.contact
     let gap = f.serve && !volley ? min(p.pos.distance(to: contact), p.pos.distance(to: ball)) : p.pos.distance(to: contact)
     let speed = p.velocity.length
     let bot = side == 1 && !settings.local
@@ -1495,6 +1514,7 @@ struct PracticeEngine: Codable {
     if p.tappedLanding != nil { flight?.tappedShot = true }
     if var outgoing = flight, outgoing.stroke == .groundstroke {
       outgoing.rallyDriveStance = driveStance
+      if f.driveSetup != nil && effort == nil { outgoing.steppedIntoDrive = true }
       if driveStance == .forehand, !f.serve, kind == .cross || kind == .angle, p.tappedLanding == nil, !miss,
          quality != .stretched, quality != .diving,
          isInsideOutForehand(side:side,player:p.pos,contact:outgoing.launchPosition,aim:aim) {
@@ -1633,6 +1653,18 @@ struct PracticeEngine: Codable {
         }
         continue
       }
+      // Let the lead leg receive the stroke before the automatic recovery.
+      // An explicit run or a follow-in remains available immediately.
+      if let outgoing = flight, outgoing.hitter == i, outgoing.steppedIntoDrive == true,
+         outgoing.elapsed < DriveSetup.followThrough, players[i].recoveryFlight != contactSerial,
+         players[i].destination == players[i].lastHittingPosition || (i == 1 && !settings.local),
+         !followingApproach[i] {
+        let v = players[i].velocity
+        let stop = min(1,dt*15/max(0.001,v.length))
+        players[i].velocity = Vec(x:v.x*(1-stop),y:v.y*(1-stop))
+        players[i].pos = Self.own(i,Vec(x:players[i].pos.x+v.x*dt*(1-stop),y:players[i].pos.y+v.y*dt*(1-stop)))
+        continue
+      }
       let route = (i == 0 || settings.local) ? committedRun(i) : nil
       let guided = players[i].receiveFlight == contactSerial
       if let flight, flight.hitter != i, let plan = flight.rallyDive, players[i].netEffort == nil {
@@ -1646,7 +1678,9 @@ struct PracticeEngine: Codable {
         players[i].destination = route
       }
       var p = players[i]
-      if i == humanReceiver { p.destination.y = receivingDepth(p.destination.y, side: i) }
+      if i == humanReceiver, flight?.driveSetup == nil {
+        p.destination.y = receivingDepth(p.destination.y, side: i)
+      }
       if let effort = p.netEffort {
         if time < effort.impactTime + effort.recovery {
           var next = Self.own(i, effort.position(at: time))
@@ -1664,8 +1698,9 @@ struct PracticeEngine: Codable {
         players[i].netEffort = nil
         p.netEffort = nil
       }
+      let setup = flight.flatMap { $0.hitter != i ? $0.driveSetup : nil }
       let d = p.pos.distance(to: p.destination)
-      let (maxSpeed,acceleration,effort) = runningLimits(i,toward:p.destination,distance:d)
+      let (maxSpeed,acceleration,effort) = runningLimits(i,toward:p.destination,distance:d,settingDrive:setup != nil)
       // A tap can split and queue a run together; the hop must not stall that run.
       let splitting = (!guided || d == 0) && d <= Self.contactRadius && time >= splitStarted[i] && time < splitStarted[i] + 0.18
       // Give a fast lateral receiver a longer braking runway for the
@@ -1676,25 +1711,31 @@ struct PracticeEngine: Codable {
           incoming.hitter != i && !incoming.serve && incoming.power == nil && incoming.fault == nil
             && incoming.duration-incoming.elapsed > d/maxSpeed+0.23
         } == true
-      let braking = acceleration*(earlyArrival ? 0.78 : 1)
-      let speed = splitting ? 0 : min(maxSpeed, sqrt(2 * braking * d))
-      let desired =
-        d > 0.02
-        ? Vec(
-          x: (p.destination.x - p.pos.x) / d * speed, y: (p.destination.y - p.pos.y) / d * speed)
-        : .zero
+      let desired: Vec
+      let rate: Double
+      if let setup, let incoming = flight, p.destination == setup.mark {
+        (desired,rate) = setup.velocity(for:p, incoming:incoming, bot:i == 1 && !settings.local,
+          distance:d, speedLimit:splitting ? 0 : maxSpeed, acceleration:acceleration, dt:dt)
+      } else {
+        let braking = acceleration*(earlyArrival ? 0.78 : 1)
+        let speed = splitting ? 0 : min(maxSpeed,sqrt(2*braking*d))
+        desired = d > 0.02 ? Vec(x:(p.destination.x-p.pos.x)*speed/d,y:(p.destination.y-p.pos.y)*speed/d) : .zero
+        rate = acceleration
+      }
       let change = p.velocity.distance(to: desired)
-      let fraction = change > 0 ? min(1, acceleration * dt / change) : 1
+      let fraction = change > 0 ? min(1, rate * dt / change) : 1
       p.velocity.x += (desired.x - p.velocity.x) * fraction
       p.velocity.y += (desired.y - p.velocity.y) * fraction
       let resetting = p.recoveryFlight == contactSerial || followingApproach[i]
-      if (guided || resetting || route != nil) && (d <= 0.02 || dt * (p.velocity.x * (p.destination.x - p.pos.x) + p.velocity.y * (p.destination.y - p.pos.y)) >= d * d) {
+      let crosses = dt * (p.velocity.x * (p.destination.x - p.pos.x) + p.velocity.y * (p.destination.y - p.pos.y)) >= d * d
+      let landed = setup == nil && (guided || resetting || route != nil) && (d <= 0.02 || crosses)
+      if landed {
         p.pos = p.destination
         p.velocity = .zero
       } else {
         p.pos = Self.own(i, Vec(x: p.pos.x + p.velocity.x * dt, y: p.pos.y + p.velocity.y * dt))
       }
-      if i == humanReceiver {
+      if i == humanReceiver, setup == nil {
         let allowed = receivingDepth(p.pos.y, side: i)
         if allowed != p.pos.y {
           p.pos.y = allowed
@@ -1745,19 +1786,22 @@ struct PracticeEngine: Codable {
     let receiver = 1 - flight!.hitter
     let humanReceiving = interactiveRally && (receiver == 0 || settings.local)
     let manualStrike = humanReceiving && flight!.power == nil && flight!.fault == nil && queuedPower == nil
-    if manualStrike && flight!.expectedContactTime == nil {
-      var shot = flight!
-      if shot.rallyDive == nil && shot.elapsed == 0 && !showsGoldenContact(receiver) {
+    if interactiveRally, var shot = flight, shot.elapsed == 0 {
+      if manualStrike, shot.rallyDive == nil, !showsGoldenContact(receiver) {
         shot.extendReceiveWindow(to: players[receiver].pos.y, side: receiver)
-        flight = shot
       }
+      shot.driveSetup = driveSetup(receiver,incoming:shot)
+      flight = shot
+    }
+    if manualStrike && flight!.expectedContactTime == nil {
+      let shot = flight!
       let mark = committedRun(receiver) ?? intercept(receiver)
       let target = Self.own(receiver,Vec(x:mark.x,y:receivingDepth(mark.y,side:receiver)))
       let stance = committedRun(receiver) == nil ? forehandFootworkTarget(receiver,incoming:shot,toward:target) : target
       players[receiver].destination = stance
       dropGestureEpoch[receiver] = contactSerial
       players[receiver].recoveryFlight = nil
-      let entry = BallContactWindow.next(flight:shot,player:stance,side:receiver)?.entry ?? 1
+      let entry = shot.driveSetup?.progress ?? BallContactWindow.next(flight:shot,player:stance,side:receiver)?.entry ?? 1
       flight?.expectedContactTime = shot.time(at: entry)
     }
     let current = flight!
@@ -1873,7 +1917,11 @@ struct PracticeEngine: Codable {
     if swingReady, let window, window.netStroke == nil,
       progress + 0.000001 >= window.entry
     {
-      if f.rallyReboundSurface != nil, progress > window.exit {
+      if let setup = f.driveSetup, current.progress <= setup.progress, window.entry <= setup.progress,
+         setup.progress <= window.exit, progress >= setup.progress {
+        flight!.elapsed = f.time(at:setup.progress)
+        ball = f.courtPosition(at:setup.progress)
+      } else if f.rallyReboundSurface != nil, progress > window.exit {
         flight!.elapsed = f.time(at:window.exit)
         ball = f.courtPosition(at:window.exit)
       }
@@ -1899,7 +1947,7 @@ struct PracticeEngine: Codable {
       return
     }
     let gap = players[receiver].pos.distance(to: f.contact)
-    if f.serve || (players[receiver].diveDecision == contactSerial && gap > Self.contactRadius) || gap > 1.35 || players[receiver].netEffort != nil || current.opponentError == .unreachable || current.dropReachable == false {
+    if f.serve || f.driveSetup != nil || (players[receiver].diveDecision == contactSerial && gap > Self.contactRadius) || gap > 1.35 || players[receiver].netEffort != nil || current.opponentError == .unreachable || current.dropReachable == false {
       if receiver == 1 && !settings.local { opponentErrors.resetAfterMiss() }
       end(
         f.hitter,

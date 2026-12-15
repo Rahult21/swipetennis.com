@@ -53,7 +53,7 @@ struct CourtFootwork {
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
     facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false, runningDrive: Float? = nil,
-    approach: (base: CourtPoint3D, lead: Float)? = nil) {
+    approach: (base: CourtPoint3D, lead: Float, baseline: Bool)? = nil) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     let forward = -velocity.z*facing
     let remaining = simd_distance(destination,centre)
@@ -70,7 +70,7 @@ struct CourtFootwork {
     } else { approachRun = 0 }
     let lastLeft = left, lastRight = right
     if let approach, let time = lateralDriveTime, !restarted,
-       approachStride(base:approach.base,lead:approach.lead,time:time,centre:centre,facing:facing,dt:dt) {
+       approachStride(base:approach.base,lead:approach.lead,baseline:approach.baseline,time:time,centre:centre,facing:facing,dt:dt) {
       shuffleLeft = left; shuffleRight = right; previous = centre
       return
     }
@@ -270,10 +270,10 @@ struct CourtFootwork {
     return step.lead > 0 ? 1 : 0
   }
 
-  private mutating func approachStride(base: CourtPoint3D, lead: Float, time: Float,
+  private mutating func approachStride(base: CourtPoint3D, lead: Float, baseline: Bool, time: Float,
     centre: CourtPoint3D, facing: Float, dt: Float) -> Bool {
     if approachStep == nil {
-      guard time >= -0.295, time < -0.11 else { return false }
+      guard time >= (baseline ? -0.34 : -0.295), time < -0.11 else { return false }
       let travel = base-centre
       let lane = CourtPoint3D(lead*facing*0.255,0,-0.195*facing)
       let brake = base-lane-travel*min(0.35,0.32/max(0.001,simd_length(travel)))
@@ -286,7 +286,7 @@ struct CourtFootwork {
     }
     guard var step = approachStep else { return false }
     leftSwings = step.lead > 0
-    guard time >= step.start-0.06, time < 0.145,
+    guard time >= step.start-0.06, time < (baseline ? 0.205 : 0.145),
           time < 0.055 || simd_distance(centre,step.mark) < 0.31 else { return false }
     if step.reach < 1 {
       let correction = base-step.mark
@@ -299,18 +299,29 @@ struct CourtFootwork {
       let u = min(1,max(0,(time-start)/(end-start)))
       return u*u*(3-2*u)
     }
-    step.reach = max(step.reach,phase(step.start,-0.060))
-    step.gather = max(step.gather,phase(-0.065,0.012))
+    // After a retreat the outside shoe brakes first. While it plants,
+    // bring the lead foot under the body, then step toward the net.
+    let loaded: Float = -0.19
+    let underHip = step.mark+lane+CourtPoint3D(0,0,0.32*facing)
+    // Let the foot with the longer trip start gathering first. Waiting
+    // for the short step to finish can force a slide during the swing.
+    let rearFirst = simd_distance(step.rear,step.mark-lane) > simd_distance(step.front,underHip)
+    let stagger: Float = 0.035
+    step.reach = max(step.reach,phase(baseline ? loaded : step.start,-0.060))
+    step.gather = max(step.gather,baseline ? phase(step.start+(rearFirst ? 0 : stagger),loaded) : phase(-0.065,0.012))
     func place(_ from: CourtPoint3D, _ to: CourtPoint3D, _ u: Float, _ lift: Float) -> CourtPoint3D {
       var sole = from+(to-from)*u
       sole.y += lift*sin(.pi*u)*min(1,simd_distance(from,to)/0.42)
       return sole
     }
-    let front = place(step.front,step.mark+lane,step.reach,0.085)
+    let gatherLead = phase(step.start+(rearFirst ? stagger : 0),loaded)
+    let leadStart = baseline ? place(step.front,underHip,gatherLead,0.036) : step.front
+    let front = place(leadStart,step.mark+lane,step.reach,0.085)
     // Break up a long reach with a short support step. Only roll the
     // back toe forward once the other shoe is taking the weight.
     let brake = phase(step.start,step.start*0.52)
-    let rear = brake < 1 ? place(step.rear,step.brake,brake,0.035)
+    let rear = baseline ? place(step.rear,step.mark-lane,step.gather,0.054)
+      : brake < 1 ? place(step.rear,step.brake,brake,0.035)
       : place(step.brake,step.mark-lane,step.gather,0.043)
     left = step.lead > 0 ? rear : front
     right = step.lead > 0 ? front : rear

@@ -85,6 +85,7 @@ extension BallFlight {
 
 /// One contact clock shared by the simulation, swing preparation and drawn ball.
 struct BallContactWindow {
+  static let driveReach = 1.05
   let entry: Double
   var exit: Double
   let volley: Bool
@@ -273,16 +274,17 @@ struct BallContactWindow {
       guard entry <= exit else { return nil }
       return Self(entry: entry, exit: exit, volley: false)
     }
-    if flight.isDeepDrive {
-      // The guide is a stance, not the ball. A retreating player can block
-      // the rise before planting, or catch the ball just past the hip.
+    if flight.isDeepDrive || flight.driveSetup != nil {
+      // Intersect the moving ball with the actual feet. Prefer the
+      // planned strike only inside this physically reachable interval.
       let end = flight.reboundPathEnd
-      guard let segment = intersection(from:flight.landing,to:end,player:player,radius:1.05) else { return nil }
+      guard let segment = intersection(from:flight.landing,to:end,player:player,radius:driveReach) else { return nil }
       let sign = flight.hitter == 1 ? 1.0 : -1.0
       let pastHip = ((player.y-flight.landing.y)*sign+0.65)/max(0.001,abs(end.y-flight.landing.y))
       let rise = flight.reboundRiseFraction
-      let entry = max(0.30*rise,segment.lowerBound)
       let exit = min(1.7*rise,segment.upperBound,pastHip)
+      let preferred = flight.driveSetup.map { min(exit,($0.progress-0.8)/0.2) } ?? 0
+      let entry = max(0.30*rise,segment.lowerBound,preferred)
       guard entry <= exit else { return nil }
       return Self(entry:0.8+0.2*entry,exit:0.8+0.2*exit,volley:false)
     }

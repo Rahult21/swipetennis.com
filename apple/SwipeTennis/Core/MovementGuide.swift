@@ -122,6 +122,7 @@ extension PracticeEngine {
           player.netEffort == nil, player.positioningAssistFlight != contactSerial else { return }
     // Let an overhead or volley finish its landing before starting a recovery run.
     if (flight.stroke == .overhead || flight.stroke == .volley) && flight.elapsed < 0.32 { return }
+    if flight.steppedIntoDrive == true && flight.elapsed < DriveSetup.followThrough { return }
     players[side].positioningAssistFlight = contactSerial
     guard player.recoveryFlight != contactSerial, !followingApproach[side],
           player.pos.distance(to:player.destination) < 0.20 || player.velocity.length < 0.05,
