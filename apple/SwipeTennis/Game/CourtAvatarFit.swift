@@ -1196,8 +1196,9 @@ extension AthleteModel {
       }
     case "Arms":
       return { p in
-        let fitted = raulTorso(p)+nicoArmOffset(p)+nicoForearmOffset(p)
-        return CourtGarmentFit.raulRightArm(CourtGarmentFit.raulElbow(fitted))
+        // Keep the waist adjustment off the forearm as it enters the band.
+        let upper = smoothRamp(p.y,1.245,1.285)
+        return CourtGarmentFit.raulArm(p+(raulTorso(p)-p+nicoArmOffset(p))*upper)
       }
     case "Legs": return { $0 }
     case "Neck": return { raulFace(raulNeckline($0)) }
@@ -1615,18 +1616,6 @@ extension AthleteModel {
     (0.55, 0.096, 0.085, 0.061),
     (0.62, 0.091, 0.079, 0.058)
   ]
-  // Forearm radii come from section planes between elbow and wrist,
-  // measured on CourtNico Skin and Raúl's Arms mesh.
-  private static let forearmSections: [ArmSection] = [
-    (0.08, 0.054, 0.046, 0.041),
-    (0.16, 0.062, 0.054, 0.044),
-    (0.26, 0.068, 0.057, 0.044),
-    (0.36, 0.067, 0.054, 0.042),
-    (0.48, 0.059, 0.048, 0.037),
-    (0.60, 0.046, 0.039, 0.031),
-    (0.72, 0.035, 0.034, 0.026)
-  ]
-
   private static func nicoTaper(at t: Float, right: Bool, sections: [ArmSection]) -> Float {
     let next = sections.firstIndex { $0.t >= t } ?? sections.count-1
     let a = sections[max(0,next-1)], b = sections[next]
@@ -1655,25 +1644,6 @@ extension AthleteModel {
     let outer = smoothRamp(radial,-0.016,0.037)
     let shave = radial*nicoTaper(at:t,right:side<0,sections:sleeve ? sleeveSections : upperArmSections)*blend*outer
     return -across*shave+[0,0,-(sleeve ? 0.06 : 0.13)*blend*(p.z-0.004)]
-  }
-
-  private static func nicoForearmOffset(_ p: CourtPoint3D) -> CourtPoint3D {
-    guard (1.057...1.270).contains(p.y) else { return .zero }
-    let side: Float = p.x < 0 ? -1 : 1
-    let span: Float = side < 0 ? 0.0623 : 0.030
-    let elbow = CourtPoint3D(side*0.2545,1.250,0)
-    let forearm = CourtPoint3D(side*span,-0.22,0.036)
-    let across = simd_normalize(CourtPoint3D(side*0.22,span,0))
-    let fromElbow = p-elbow
-    let t = simd_dot(fromElbow,forearm)/simd_length_squared(forearm)
-    let radial = simd_dot(fromElbow,across)
-    // Close the profile smoothly into the actual elbow and wrist so a bent
-    // arm has a continuous outline, including when the wristband is visible.
-    let blend = smoothRamp(t,-0.01,0.18)*(1-smoothRamp(t,0.66,0.87))
-      * smoothRamp(p.y,1.057,1.091)*(1-smoothRamp(p.y,1.247,1.270))
-    let outer = smoothRamp(radial,-0.016,0.035)
-    let shave = radial*nicoTaper(at:t,right:side<0,sections:forearmSections)*blend*outer
-    return -across*shave+[0,0,-0.12*blend*(p.z-0.036*t)]
   }
 
   private static func smoothRamp(_ p: Float, _ start: Float, _ end: Float) -> Float {

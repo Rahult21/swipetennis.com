@@ -23,20 +23,34 @@ enum CourtGarmentFit {
     return p + CourtPoint3D(p.x-axisX,0,p.z-axisZ)*amount
   }
 
-  // The two arm tapers stop on opposite sides of Raúl's elbow. Carry a
-  // single round section through the bend before sizing the racket arm.
-  static func raulElbow(_ p: CourtPoint3D) -> CourtPoint3D {
+  // Keep the rounded elbow and taper each arm continuously to the
+  // inside of its own angled wristband. Dimensions are in bind space.
+  static func raulArm(_ p: CourtPoint3D) -> CourtPoint3D {
+    let upper = raulRightArm(p)
+    let right = p.x < 0
+    let rim: Float = right ? 1.095 : 1.109
     let h = p.y-1.250
-    let blend = ramp(h,-0.130,-0.075)*(1-ramp(h,0.038,0.093))
-    guard blend > 0 else { return p }
-    let centerX: Float = p.x < 0 ? -0.254+0.23*h : 0.245-0.16*h
-    let centerZ: Float = 0.004-0.09*h+0.55*h*h
+    let blend = ramp(p.y,rim-0.023,rim-0.006)*(1-ramp(h,0.038,0.093))
+    guard blend > 0 else { return upper }
+
+    // Steer the section centre toward the band without bending the
+    // elbow axis. The grip and the wristband itself stay on the rig.
+    let reach = min(1,max(0,-h-0.040)/(1.210-rim))
+    let curve = reach*reach
+    let centerX: Float = right ? -0.254+0.23*h-0.0165*curve : 0.245-0.16*h+0.014*curve
+    let centerZ: Float = 0.004-0.09*h+0.55*h*h-(right ? 0.007 : 0.0035)*curve
     let radial = CourtPoint3D(p.x-centerX,0,p.z-centerZ)
     let distance = (radial.x*radial.x+radial.z*radial.z).squareRoot()
-    guard distance > 0.015 else { return p }
-    let radius = 0.0395+0.002*ramp(-h,0,0.052)+0.0035*ramp(h,0,0.080)
-      - 0.009*ramp(-h,0.052,0.139)
-    return p+radial*((radius/distance-1)*blend)
+    guard distance > 0.005 else { return upper }
+
+    let elbow = 0.0395+0.002*ramp(-h,0,0.052)+0.0035*ramp(h,0,0.080)
+    let full = elbow*(right ? 1.18 : 1)
+    let wrist: Float = right ? 0.0335 : 0.0345
+    // Leave room under the terry cloth when the wrist turns inward.
+    let clearance = 0.005*ramp(rim-p.y,0,0.013)
+    let radius = full+(wrist-full)*ramp(-h,0.052,1.250-rim)-clearance
+    let target = CourtPoint3D(centerX,p.y,centerZ)+radial*(radius/distance)
+    return upper+(target-upper)*blend
   }
 
   // Match each panel to a common oval at the seam. A small fraction of

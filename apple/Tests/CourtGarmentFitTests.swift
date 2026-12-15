@@ -163,19 +163,50 @@ final class CourtGarmentFitTests: XCTestCase {
         let h = Float(i)*0.01
         let x: Float = side < 0 ? -0.254+0.23*h : 0.245-0.16*h
         let center = CourtPoint3D(x,1.25+h,0.004-0.09*h+0.55*h*h)
-        let outer = CourtGarmentFit.raulElbow(center+[side*0.054,0,0])
-        let front = CourtGarmentFit.raulElbow(center+[0,0,0.046])
-        let inner = CourtGarmentFit.raulElbow(center-[side*0.035,0,0])
+        let outer = CourtGarmentFit.raulArm(center+[side*0.054,0,0])
+        let front = CourtGarmentFit.raulArm(center+[0,0,0.046])
+        let inner = CourtGarmentFit.raulArm(center-[side*0.035,0,0])
         let radius = simd_distance(outer,center)
         XCTAssertEqual(outer.y,center.y)
         XCTAssertEqual(radius,simd_distance(front,center),accuracy:0.0001)
         XCTAssertEqual(radius,simd_distance(inner,center),accuracy:0.0001)
-        XCTAssertTrue((0.039...0.044).contains(radius))
+        XCTAssertTrue((0.039...0.044).contains(radius/(side < 0 ? 1.18 : 1)))
         if let previous { XCTAssertLessThan(abs(radius-previous),0.001) }
         previous = radius
       }
-      for p: CourtPoint3D in [[side*0.24,1.35,0.04],[side*0.29,1.12,0.035]] {
-        XCTAssertEqual(CourtGarmentFit.raulElbow(p),p)
+      for p: CourtPoint3D in [[side*0.24,1.35,0.04],[side*0.29,1.055,0.035]] {
+        XCTAssertEqual(CourtGarmentFit.raulArm(p),CourtGarmentFit.raulRightArm(p))
+      }
+    }
+  }
+
+  func testRaulForearmsTaperGraduallyIntoTheWristbands() {
+    for right in [true,false] {
+      let rim: Float = right ? 1.095 : 1.109
+      let wristX: Float = right ? -0.306 : 0.282
+      let startX: Float = right ? -0.290 : 0.271
+      var previous: Float?
+      for i in 0...12 {
+        let t = Float(i)/12
+        let y = 1.198+(rim-1.198)*t
+        let center = CourtPoint3D(startX+(wristX-startX)*t,y,0.014+0.010*t)
+        let a = CourtGarmentFit.raulArm(center+[0.04,0,0])
+        let b = CourtGarmentFit.raulArm(center-[0.04,0,0])
+        let radius = (a.x-b.x)*0.5
+        XCTAssertEqual(a.y,y)
+        if let previous {
+          XCTAssertLessThanOrEqual(radius,previous+0.0001)
+          XCTAssertLessThan(previous-radius,0.0021)
+        }
+        if i == 6 { XCTAssertGreaterThan(radius,right ? 0.040 : 0.037) }
+        if i == 12 {
+          XCTAssertEqual((a.x+b.x)*0.5,wristX,accuracy:0.001)
+          XCTAssertTrue((0.033...0.035).contains(radius))
+          let covered = center-[0,0.012,0]
+          let skin = CourtGarmentFit.raulArm(covered+[0.034,0,0])
+          XCTAssertLessThan(simd_distance(skin,covered),0.032)
+        }
+        previous = radius
       }
     }
   }
