@@ -151,6 +151,62 @@ struct WomensCheekFit {
   }
 }
 
+/// Local corrections in the neutral head, before the expression rig moves.
+/// Keep the upper ridge and the hollow below it independently adjustable.
+struct CheekContour {
+  private let inset, lift, recess, fill: Float
+  let softness: Float
+
+  private init(_ inset: Float, _ lift: Float, _ recess: Float, _ fill: Float, _ softness: Float) {
+    self.inset = inset
+    self.lift = lift
+    self.recess = recess
+    self.fill = fill
+    self.softness = softness
+  }
+
+  static func profile(for player: AthleteModel) -> Self? {
+    // Per side in millimetres: narrow the ridge, add lower width,
+    // ease the forward peak and fill the hollow. Sylvie retains her width.
+    switch player {
+    case .sara:   Self(2.0, 2.6, 4.7, 2.0, 0.55)
+    case .bea:    Self(1.3, 2.8, 2.5, 1.9, 0.30)
+    case .zuri:   Self(1.0, 2.3, 2.2, 1.6, 0.27)
+    case .sylvie: Self(0, 0, 4.2, 0, 0.32)
+    default: nil
+    }
+  }
+
+  private func ramp(_ x: Float, _ start: Float, _ end: Float) -> Float {
+    let t = max(0,min(1,(x-start)/(end-start)))
+    return t*t*(3-2*t)
+  }
+
+  func fitted(_ point: CourtPoint3D) -> CourtPoint3D {
+    guard point.y > 1.563, point.y < 1.664, point.z < -0.058 else { return point }
+    let p = point*1000, x = abs(p.x)
+    // Exclude the eyes, ears, nose and lip corners. The ridge fades
+    // sooner near the nose so the lower eyelid retains its original fit.
+    let mask = ramp(-p.z,58,77)*ramp(x,25,44)*ramp(x,90,74)
+    let ridge = ramp(p.y,1604,1641)*ramp(p.y,1664,1641)
+    let lower = ramp(p.y,1563,1603)*ramp(p.y,1640,1603)
+    let dx = (lift*lower-inset*ridge)*ramp(x,32,59)
+    let dz = (recess*ridge-fill*lower)*ramp(x,76,54)
+    return point + CourtPoint3D(p.x < 0 ? -dx : dx,0,dz)*(0.001*mask)
+  }
+
+  // Diffuse the narrow highlight under the eye without flattening the
+  // silhouette. Keep the original lighting outside the moving cheek.
+  func normal(_ normal: CourtPoint3D, at p: CourtPoint3D) -> CourtPoint3D {
+    let x = abs(p.x)
+    let mix = softness*ramp(x,0.023,0.043)*ramp(x,0.075,0.058)
+      * ramp(p.y,1.586,1.627)*ramp(p.y,1.661,1.640)*ramp(-p.z,0.075,0.114)
+    guard mix > 0 else { return normal }
+    let round = simd_normalize(CourtPoint3D(13*p.x,11*(p.y-1.638),-1))
+    return simd_normalize(normal*(1-mix)+round*mix)
+  }
+}
+
 /// Coordinates in the unposed mesh, in metres. The first component is
 /// positive for arms, negative for legs. Its magnitude is 1 at the joint
 /// and increases towards the wrist or ankle. Zero excludes the face.

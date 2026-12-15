@@ -174,6 +174,11 @@ extension AthleteModel {
         if athlete == .sara, material == "Skin" || material == "SaraSkin" || material.hasSuffix("Lips") {
           refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
         }
+        // Only the roster head receives the final cheek pass. Sara has
+        // one skin atlas. Both shirt variants on the other women include a head.
+        let faceSkin = athlete == .sara ? (material == "Skin" || material == "SaraSkin")
+          : (material == "TankSkin" || material == "CrewSkin")
+        let contour = faceSkin && !personal ? CheekContour.profile(for:athlete) : nil
         let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
         let exposedArm = material == "TankSkin" || material == "CrewSkin"
@@ -181,6 +186,7 @@ extension AthleteModel {
         let lowerLeg = legs.count == 2 && (material == "Skin" || material == "SaraSkin" ||
           material.split(separator:"_").first == "Legs")
         if reshape(&part, using:{ p in
+          if let contour, p.y > 1.55 { return contour.fitted(fit(p)) }
           if lowerLeg, p.y < 0.72 {
             let right = athlete == .raul ? p.x < 0 : p.x > 0
             return legs[right ? 1 : 0].fitted(fit(p))
@@ -206,6 +212,11 @@ extension AthleteModel {
               * smoothRamp(-p.z,0.09,0.13)*smoothRamp(x,0.026,0.035)*0.76
             let round = simd_normalize(CourtPoint3D(12*p.x,9*(p.y-1.623),-1))
             return simd_normalize(n*(1-blend)+round*blend)
+          })
+        }
+        if let contour, let normals = part.normals {
+          part.normals = .init(zip(part.positions,normals).map { p,n in
+            p.y > 1.58 && p.y < 1.67 ? contour.normal(n,at:p) : n
           })
         }
         if athlete == .sara, material.hasSuffix("Skin") || material.hasSuffix("Eye") ||

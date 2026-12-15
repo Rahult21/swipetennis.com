@@ -2,6 +2,54 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testTourCheekContoursProtectMovingFeaturesAndOtherPlayers() throws {
+    let players: Set<AthleteModel> = [.sara,.bea,.zuri,.sylvie]
+    XCTAssertEqual(Set(AthleteModel.allCases.filter { CheekContour.profile(for:$0) != nil }),players)
+    for player in players {
+      let fit = try XCTUnwrap(CheekContour.profile(for:player))
+      for p: CourtPoint3D in [[0.022,1.606,-0.139],[0.034,1.665,-0.14],[0.015,1.64,-0.15],
+                               [0.078,1.63,-0.043],[0.064,1.692,-0.11],[0,1.561,-0.091]] {
+        XCTAssertEqual(fit.fitted(p),p)
+        XCTAssertEqual(fit.normal([0,0,-1],at:p),[0,0,-1])
+      }
+      let high = CourtPoint3D(0.051,1.641,-0.139)
+      let low = CourtPoint3D(0.060,1.603,-0.117)
+      XCTAssertGreaterThan(fit.fitted(high).z,high.z)
+      if player == .sylvie {
+        XCTAssertEqual(fit.fitted(low),low)
+        XCTAssertEqual(fit.fitted(high).x,high.x)
+      } else {
+        XCTAssertLessThan(fit.fitted(high).x,high.x)
+        XCTAssertGreaterThan(fit.fitted(low).x,low.x)
+        XCTAssertLessThan(fit.fitted(low).z,low.z)
+      }
+      let mirror = CourtPoint3D(-1,1,1)
+      XCTAssertEqual(fit.fitted(high*mirror),fit.fitted(high)*mirror)
+      for p in [high,low] {
+        let n = fit.normal([0,-0.6,-0.8],at:p)
+        XCTAssertEqual(n.x*n.x+n.y*n.y+n.z*n.z,1,accuracy:0.0001)
+        XCTAssertEqual(fit.fitted(p).y,p.y)
+      }
+    }
+  }
+
+  func testCheekContourKeepsSkinOrderedThroughTheTaper() throws {
+    for player: AthleteModel in [.sara,.bea,.zuri,.sylvie] {
+      let fit = try XCTUnwrap(CheekContour.profile(for:player))
+      for y in stride(from:1560,to:1670,by:4) {
+        for x in stride(from:22,to:92,by:3) {
+          for depth in stride(from:56,to:170,by:6) {
+            let p = CourtPoint3D(Float(x),Float(y),-Float(depth))*0.001
+            let q = fit.fitted(p)
+            let dx = fit.fitted(p+[0.001,0,0])-q
+            let dz = fit.fitted(p+[0,0,0.001])-q
+            XCTAssertGreaterThan((dx.x*dz.z-dx.z*dz.x)*1e6,0.45)
+          }
+        }
+      }
+    }
+  }
+
   func testWomensCheekFitPreservesBoneAndExpressionLandmarks() {
     let selected: Set<AthleteModel> = [.sylvie,.woman,.iconPlayer,.etta,.faye]
     for model in AthleteModel.allCases {
