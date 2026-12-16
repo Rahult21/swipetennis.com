@@ -234,6 +234,36 @@ final class SwipeTennisUITests: XCTestCase {
     return app
   }
 
+  func testLobbyNewMatchThenResumeSavedMatch() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-watchedQuickStartV1", "YES", "-sound", "NO"]
+    launchReady(app)
+    startConfiguredMatch(app)
+    let skip = app.buttons["skipMatchIntro"]
+    if skip.waitForExistence(timeout: 12) { skip.tap() }
+    let heads = app.buttons["coinHeads"]
+    waitForHitTarget(heads, timeout: 26)
+    heads.tap()
+    let serve = app.buttons["coinServe"]
+    waitForHitTarget(serve, timeout: 20)
+    serve.tap()
+    let pause = app.buttons["Pause practice"]
+    waitForHitTarget(pause, timeout: 25)
+    pause.tap()
+    let save = app.buttons["saveAndLeave"]
+    waitForHitTarget(save)
+    save.tap()
+    let resume = app.buttons["matchdayResume"]
+    waitForHitTarget(resume, timeout: 20)
+    resume.tap()
+    waitForHitTarget(pause, timeout: 25)
+    pause.tap()
+    waitForHitTarget(save)
+    XCTAssertEqual(app.state, .runningForeground)
+  }
+
   func testSkipIntroReachesToss() {
     let app = XCUIApplication()
     app.launchArguments = ["-sound","YES"]
