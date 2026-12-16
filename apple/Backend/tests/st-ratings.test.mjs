@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync, readdirSync} from 'node:fs';
 import {ratingFor, settleSTMatch} from '../src/st-ratings.mjs';
-import {attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from '../src/bot-profiles.mjs';
+import {career} from '../src/tour.mjs';
+import {settleLocalMatches, attachBotProfiles, eligibleBotMatch, observeBotSnapshot, settleBotMatch} from '../src/bot-profiles.mjs';
 import {attachAvatarBots, avatarBotProfiles} from '../src/avatar-bots.mjs';
 import {day} from '../src/st-rating-policy.mjs';
 
@@ -253,7 +254,7 @@ test('human matches fill their opponents’ tiers without filling a missing tier
   } finally { sql.close(); }
 });
 
-test('v3 weights longer tiebreaks and adapts faster after time away', async () => {
+test('rolling STR weights longer tiebreaks and adapts faster after time away', async () => {
   async function update(score, daysAway) {
     const {sql,db,cup,game} = fixture();
     try {
@@ -446,4 +447,79 @@ test('club titles count only the player’s club tournaments, excluding open cup
     assert.equal((await ratingFor(db,'a')).clubTitles,1);
     assert.equal((await ratingFor(db,'b')).clubTitles,0);
   } finally { sql.close(); }
+});
+
+test('duels stay neutral, later rounds and stronger opposition carry more weight for both outcomes', async () => {
+  async function run(size,id,opponent=4) {
+    const {db,sql,cup,game}=fixture();
+    try {
+      await ratingFor(db,'b');
+      sql.prepare("UPDATE st_ratings SET points=? WHERE user_id='b'").run(opponent);
+      const results=await settleSTMatch(db,{...cup,size,rankingVersion:2},{...game,id,score:[7,1]});
+      assert.equal(results[0].algorithmVersion,4);
+      assert.equal(results[0].after,(await ratingFor(db,'a')).points);
+      assert.equal(results[1].after,(await ratingFor(db,'b')).points);
+      return results.map(r=>r.after);
+    } finally { sql.close(); }
+  }
+  const scores=await Promise.all([[2,'final'],[8,'quarter-1'],[4,'semi-1'],[4,'final']].map(args=>run(...args)));
+  for (let i=1;i<scores.length;i++) {
+    assert(scores[i][0]>scores[i-1][0]);
+    assert(scores[i][1]<scores[i-1][1]);
+  }
+  const duel=await run(2,'final',8), final=await run(4,'final',8);
+  assert((final[0]-4)/(duel[0]-4) > (scores[3][0]-4)/(scores[0][0]-4));
+  assert.deepEqual(await run(4,'round-2-1'),scores[1]);
+  assert.deepEqual(await run(4,'bronze'),scores[1]);
+});
+
+test('recent wins outweigh early wins and late uploads replay by completion time', async () => {
+  async function simulate(winLast,reverse) {
+    const {db,sql,cup,game}=fixture();
+    try {
+      for (const n of reverse ? [1,0] : [0,1]) {
+        await settleSTMatch(db,{...cup,rankingVersion:2,code:'ORDER'+n},{...game,
+          completedAt:day+n,playerIDs:['a',n===0?'b':'c'],score:n===Number(winLast)?[7,0]:[0,7]});
+      }
+      return (await ratingFor(db,'a')).points;
+    } finally { sql.close(); }
+  }
+  assert(await simulate(true,false)>await simulate(false,false));
+  assert.equal(await simulate(true,false),await simulate(true,true));
+});
+
+test('one 30-result window combines sources, drops the oldest and preserves achievements and retries', async () => {
+  async function simulate(firstScore) {
+    const {db,sql,cup,game}=fixture();
+    const now=Date.UTC(2026,0,1);
+    const practice = n => ({id:'00000000-1111-4444-8888-'+String(n).padStart(12,'0'),source:'Practice',
+      level:'hard',rating:7,name:'Practice',playedAt:now+n,score:[7,4],displayScore:'7–4',won:true});
+    try {
+      cup.rankingVersion=2;
+      const first={...game,completedAt:now,score:firstScore};
+      const original=await settleSTMatch(db,cup,first);
+      for(let i=1;i<=29;i++) await settleLocalMatches(db,'a',[practice(i)],now+100);
+      const at30=(await ratingFor(db,'a')).points;
+      const last={...game,score:[7,1],completedAt:now+30,playerIDs:['c','a']};
+      await settleSTMatch(db,{...cup,code:'LAST'},last);
+      const current=await ratingFor(db,'a');
+      assert.equal(current.humanMatches,2);
+      assert.equal(current.wins,+(firstScore[0]>firstScore[1]));
+      assert.deepEqual(await settleSTMatch(db,cup,first),original);
+      await settleLocalMatches(db,'a',[{...practice(55),playedAt:now-1}],now+100);
+      assert.deepEqual(await ratingFor(db,'a'),current);
+      sql.exec("INSERT INTO tour_trophies VALUES('WIN44444','a','Final','Open',4,1)");
+      const profile=await career(db,'a');
+      assert.equal(profile.trophies.length,1);
+      assert.equal(profile.trend.length,30);
+      assert.equal(profile.trend.at(0).time,now+1);
+      assert.equal(profile.trend.at(-1).rating,current.points);
+      assert.equal(profile.summary.matches,2);
+      assert.equal((await ratingFor(db,'a')).points,current.points);
+      return [at30,current.points];
+    } finally { sql.close(); }
+  }
+  const win=await simulate([7,0]),loss=await simulate([0,7]);
+  assert(win[0]>loss[0]);
+  assert.equal(win[1],loss[1]);
 });

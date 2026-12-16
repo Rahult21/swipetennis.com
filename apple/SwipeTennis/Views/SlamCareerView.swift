@@ -338,6 +338,8 @@ struct SlamCelebration: View {
           Text(trophy.title).font(.title2.bold())
           Text("\(trophy.player.displayName)  ·  \(trophy.score) vs \(trophy.finalOpponent.displayName)").font(.headline.monospacedDigit())
           Text(trophy.inscription).font(.subheadline)
+          Text(trophy.editionLabel).font(.caption)
+          Text(trophy.edition.id).font(.caption2.monospaced()).textSelection(.enabled)
           Label("Saved in your trophy cabinet",systemImage:"checkmark.seal.fill").foregroundStyle(TennisTheme.lime)
           Button("Done") { dismiss() }.buttonStyle(.borderedProminent).controlSize(.large)
             .tint(.white).foregroundStyle(trophy.event.colors[0]).accessibilityIdentifier("closeCeremony")

@@ -2,43 +2,52 @@ import SwiftUI
 import RealityKit
 import Combine
 
-/// The cabinet keeps a still of each rendered award, so scrolling a long
-/// history never needs a continuously running 3D renderer for every row.
+/// One small sheet baked from the same meshes keeps long trophy lists off the GPU.
 struct CabinetSilverware: View {
-  let trophy: SlamTrophy
-  @State private var still: UIImage?
-  @MainActor private static let cache = NSCache<NSString,UIImage>()
-  private var key: NSString { trophy.event.rawValue as NSString }
-
+  let design: AwardDesign
+  init(trophy: SlamTrophy) { design = .journey(trophy.event) }
+  init(design: AwardDesign) { self.design = design }
+  private static let images: [AwardDesign:UIImage] = {
+    guard let atlas = UIImage(named:"AwardAtlas")?.cgImage else { return [:] }
+    let cell = atlas.width/4
+    var result: [AwardDesign:UIImage] = [:]
+    for (i,award) in AwardDesign.allCases.enumerated() {
+      let rect = CGRect(x:i%4*cell,y:i/4*cell,width:cell,height:cell)
+      if let crop = atlas.cropping(to:rect) { result[award] = UIImage(cgImage:crop) }
+    }
+    return result
+  }()
   var body: some View {
-    if let frame = still ?? Self.cache.object(forKey:key) {
-      Image(uiImage:frame).resizable().scaledToFit()
+    if let image = Self.images[design] {
+      Image(uiImage:image).resizable().scaledToFit().accessibilityLabel(design.rawValue)
     } else {
-      ZStack {
-        Image(systemName:"trophy.fill").font(.title).foregroundStyle(.yellow)
-        SlamSilverware(trophy:trophy) { frame in
-          Self.cache.setObject(frame,forKey:key)
-          still = frame
-        }
-      }
+      Image(systemName:"trophy.fill").foregroundStyle(.yellow)
     }
   }
 }
 
-/// Each city has one design shared by both draws, the ceremony and the cabinet.
 struct SlamSilverware: UIViewRepresentable {
-  let trophy: SlamTrophy
-  var ceremony = false
-  var ready: ((UIImage) -> Void)? = nil
+  let design: AwardDesign
+  let champion: SlamTrophy?
+  var ready: ((UIImage) -> Void)?
+  init(trophy: SlamTrophy, ceremony: Bool, ready: ((UIImage) -> Void)? = nil) {
+    design = .journey(trophy.event)
+    champion = ceremony ? trophy : nil
+    self.ready = ready
+  }
+  init(design: AwardDesign) {
+    self.design = design
+    champion = nil
+  }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var phase
 
   func makeUIView(context: Context) -> Stage {
-    let view = Stage(trophy,ceremony:ceremony)
+    let view = Stage(design,champion:champion)
     if let ready { view.captureFirstFrame(ready) }
     return view
   }
-  func updateUIView(_ stage: Stage, context: Context) { stage.animate(ceremony && !reduceMotion && phase == .active) }
+  func updateUIView(_ stage: Stage, context: Context) { stage.animate(!reduceMotion && phase == .active) }
   static func dismantleUIView(_ stage: Stage, coordinator: ()) {
     stage.stopCapture()
     stage.animate(false)
@@ -55,7 +64,7 @@ struct SlamSilverware: UIViewRepresentable {
     private var elapsed = 0.0
     private var lastDraw = 0.0
 
-    init(_ trophy: SlamTrophy, ceremony: Bool) {
+    init(_ design: AwardDesign, champion trophy: SlamTrophy?) {
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       backgroundColor = .clear
       environment.background = .color(.clear)
@@ -69,8 +78,8 @@ struct SlamSilverware: UIViewRepresentable {
       camera.camera.fieldOfViewInDegrees = 32
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       anchor.addChild(cup)
-      build(trophy)
-      if ceremony {
+      build(design)
+      if let trophy {
         let player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:CourtReplayView.shadowStamp(),
                                    kitOverride:AthleteKit.current(side:0,localSide:0,modelOverride:trophy.player))
         champion = player
@@ -149,91 +158,30 @@ struct SlamSilverware: UIViewRepresentable {
       plate.addChild(label)
     }
 
-    private func build(_ trophy: SlamTrophy) {
-      let gold = ReplayMeshLines()
-      let enamel = ReplayMeshLines()
-      func turn(_ mesh: ReplayMeshLines, _ profile: [(Float,Float)], sides: Int = 48) {
-        mesh.contour(.zero,rings:profile.map { ($0.0,$0.1,$0.1,0) },sectors:sides)
-      }
-      // Dark enamel foot with narrow brass steps. Keep all four designs within the same frame.
-      turn(enamel,[(0,0.001),(0,0.26),(0.10,0.25),(0.10,0.001)])
-      turn(gold,[(0.01,0.26),(0.03,0.27),(0.04,0.26),(0.04,0.24)])
-      turn(gold,[(0.09,0.26),(0.12,0.26),(0.14,0.18),(0.18,0.14),(0.18,0.001)])
-      let tint: UIColor
-      switch trophy.event {
-      case .australian:
-        // Two rising arcs cradle the morning sun above Harbor Glass.
-        tint = UIColor(red:0.05,green:0.69,blue:0.73,alpha:1)
-        for side: Float in [-1,1] {
-          var last = CourtPoint3D(side*0.07,0.15,0)
-          for i in 1...32 {
-            let t = Float(i)/32
-            let x = 0.07 + 0.22*sin(t*2.8) + 0.06*t
-            let next = CourtPoint3D(side*x,0.15+t*0.83,0)
-            gold.line(last,next,radius:0.055-0.04*t)
-            last = next
-          }
-        }
-        turn(gold,[(0.14,0.075),(0.44,0.037),(0.51,0.11)])
-        enamel.oval([0,0.64,0],radii:[0.19,0.19,0.19],sectors:32,rings:16)
-      case .french:
-        // A glazed clay bowl, with stepped terraces and a bronze rim.
-        tint = UIColor(red:0.78,green:0.25,blue:0.11,alpha:1)
-        turn(gold,[(0.16,0.14),(0.22,0.17),(0.30,0.10),(0.36,0.21)])
-        turn(enamel,[(0.32,0.12),(0.39,0.24),(0.49,0.31),(0.70,0.36),(0.88,0.39),
-                     (0.88,0.36),(0.69,0.32),(0.51,0.27),(0.43,0.17),(0.43,0.001)])
-        for (h,r): (Float,Float) in [(0.49,0.315),(0.55,0.331),(0.87,0.395)] {
-          turn(gold,[(h-0.015,r-0.01),(h,r+0.01),(h+0.018,r+0.01),(h+0.018,r-0.04)])
-        }
-      case .wimbledon:
-        // Three interwoven leaves, twisting around a single stem.
-        tint = UIColor(red:0.05,green:0.48,blue:0.40,alpha:1)
-        turn(gold,[(0.16,0.12),(0.28,0.04),(1.04,0.012)])
-        for leaf in 0..<3 {
-          let phase = Float(leaf)*2*Float.pi/3
-          var previous = CourtPoint3D(0,0.17,0)
-          for i in 1...36 {
-            let t = Float(i)/36
-            let a = phase + 2.5*t
-            let radius = 0.27*sin(Float.pi*t)
-            let next = CourtPoint3D(radius*cos(a),0.17+0.87*t,radius*sin(a))
-            enamel.line(previous,next,radius:0.018+0.062*sin(Float.pi*t))
-            let offset = CourtPoint3D(0.065*cos(a),0,0.065*sin(a))*sin(Float.pi*t)
-            gold.line(previous+offset,next+offset,radius:0.013)
-            previous = next
-          }
-        }
-      case .us:
-        // An octagonal midnight beacon with an illuminated crown.
-        tint = UIColor(red:0.15,green:0.26,blue:0.78,alpha:1)
-        turn(enamel,[(0.15,0.13),(0.29,0.19),(0.77,0.265),(0.96,0.15),(0.96,0.001)],sides:8)
-        for i in 0..<8 {
-          let a = Float(i)*Float.pi/4
-          let edge = CourtPoint3D(0.27*cos(a),0.77,0.27*sin(a))
-          gold.line([0.19*cos(a),0.29,0.19*sin(a)],edge,radius:0.012)
-          gold.line(edge,[0,1.07,0],radius:0.016)
-        }
-        turn(gold,[(0.93,0.18),(0.98,0.14),(1.07,0.001)],sides:8)
-      }
-      func finish(_ part: ReplayMeshLines, color: UIColor, metallic: Float) {
-        guard let mesh = try? MeshResource.generate(from:[part.descriptor()]) else { return }
+    private func build(_ design: AwardDesign) {
+      for part in design.sculpture() {
+        var descriptor = MeshDescriptor()
+        descriptor.positions = MeshBuffers.Positions(part.vertices)
+        descriptor.normals = MeshBuffers.Normals(part.normals)
+        descriptor.primitives = .triangles(part.indices)
+        guard let mesh = try? MeshResource.generate(from:[descriptor]) else { continue }
+        let rgb = part.tint
         var material = PhysicallyBasedMaterial()
-        material.baseColor = .init(tint:color)
-        material.metallic = .init(floatLiteral:metallic)
+        material.baseColor = .init(tint:UIColor(red:CGFloat(rgb.x),green:CGFloat(rgb.y),blue:CGFloat(rgb.z),alpha:1))
+        material.metallic = .init(floatLiteral:part.metallic)
         material.roughness = 0.23
         material.faceCulling = .none
         cup.addChild(ModelEntity(mesh:mesh,materials:[material]))
       }
-      finish(gold,color:UIColor(red:1,green:0.76,blue:0.34,alpha:1),metallic:0.72)
-      finish(enamel,color:tint,metallic:0.24)
     }
 
     private func pose(moving: Bool) {
       let yaw: Float = moving ? 0.46*sin(Float(elapsed)*1.3) : 0.15
       cup.orientation = simd_quatf(angle:yaw,axis:[0,1,0])
+      guard let champion else { return }
       var pose = AthletePose.winnerReaction(at:moving ? min(0.94,elapsed) : 0.94,celebration:.matchWin,expressive:true)
-      if champion?.model.leftHanded == true { pose = pose.reflectedForLeftHand(across:0) }
-      champion?.draw(pose)
+      if champion.model.leftHanded == true { pose = pose.reflectedForLeftHand(across:0) }
+      champion.draw(pose)
     }
 
     func animate(_ moving: Bool) {

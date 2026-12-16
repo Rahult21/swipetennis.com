@@ -12,7 +12,7 @@ struct ProTourLink: View {
           Text(tour == nil ? "Start Pro Tour" : tour?.complete == true ? "Pro Tour recap" : "Continue Pro Tour")
             .font(.headline)
           if let tour {
-            Text("\(tour.current?.stop.title ?? "Season complete") · #\(tour.rank) · \(tour.receipts.last?.total ?? 0) pts")
+            Text("\(tour.current?.stop.displayTitle ?? "Season complete") · #\(tour.rank) · \(tour.receipts.last?.total ?? 0) pts")
               .font(.subheadline).monospacedDigit()
           } else {
             Text("Choose two stops or a nine-stop Express season.").font(.subheadline)
@@ -49,8 +49,8 @@ private struct ProTourView: View {
       if let history = career.pastTours, !history.isEmpty {
         Section("Past seasons") {
           ForEach(history) { season in
-            DisclosureGroup("\(season.receipts.count == 9 ? "Express" : "Pilot") · \(season.player.displayName) · \(season.difficulty.rawValue) · \(season.receipts.last?.total ?? 0) pts") {
-              ForEach(season.receipts) { receipt($0) }
+            DisclosureGroup("\(career.seasonLabel(season.id)) · \(season.player.displayName) · \(season.difficulty.rawValue) · \(season.receipts.last?.total ?? 0) pts") {
+              ForEach(season.receipts) { receipt($0,seasonID:season.id) }
             }
           }
         }
@@ -81,7 +81,7 @@ private struct ProTourView: View {
       VStack(alignment:.leading,spacing:8) {
         Text("SUMMER  /  HARD COURTS").font(.caption.bold()).tracking(1).foregroundStyle(.cyan)
         Text("South Coast 250").font(.title.bold())
-        Text("Then Melbourne Major").font(.headline)
+        Text("Then \(ProTourStop.melbourne.title)").font(.headline)
         Text("One chance per draw. A loss ends the event. Keep your points and move on.").font(.subheadline)
       }.padding(.vertical,12).foregroundStyle(.white).listRowBackground(GrandSlam.australian.invitationArt)
       Button { pickingPlayer = true } label: {
@@ -137,7 +137,10 @@ private struct ProTourView: View {
             if tour?.current?.stop.id == stop.id {
               Image(systemName:"play.fill").foregroundStyle(TennisTheme.lime)
             }
-            Text(stop.title).font(.subheadline.bold())
+            if let design = AwardDesign.tour(stop.id) {
+              CabinetSilverware(design:design).frame(width:36,height:40)
+            }
+            Text(stop.displayTitle).font(.subheadline.bold())
             Spacer()
             Text(stop.surfaceName).font(.caption)
           }
@@ -191,9 +194,10 @@ private struct ProTourView: View {
   @ViewBuilder private func season(_ tour: ProTourSeason) -> some View {
     Section {
       VStack(alignment:.leading,spacing:9) {
+        Text(career.seasonLabel(tour.id)).font(.subheadline.bold())
         Text(tour.complete ? "SEASON COMPLETE" : "STOP \(tour.draws.count) OF \(tour.calendar.count)")
           .font(.caption.bold()).tracking(1).foregroundStyle(.cyan)
-        Text(tour.current?.stop.title ?? "Season recap").font(.title.bold())
+        Text(tour.current?.stop.displayTitle ?? "Season recap").font(.title.bold())
         HStack {
           DrawPortrait(player:tour.player,size:46)
           VStack(alignment:.leading) {
@@ -202,13 +206,13 @@ private struct ProTourView: View {
           }
         }
       }.padding(.vertical,9).foregroundStyle(.white).listRowBackground(artwork(tour).invitationArt)
-      if let last = tour.receipts.last { receipt(last) }
+      if let last = tour.receipts.last { receipt(last,seasonID:tour.id) }
       if let round = tour.scouting, let stop = tour.current?.stop {
         opponent(tour,round,stop)
         if tour.canSkip {
-          Button("Skip \(stop.title)",role:.destructive) { confirmingSkip = true }
+          Button("Skip \(stop.displayTitle)",role:.destructive) { confirmingSkip = true }
             .accessibilityIdentifier("skipTourStop")
-            .confirmationDialog("Skip \(stop.title)?",isPresented:$confirmingSkip,titleVisibility:.visible) {
+            .confirmationDialog("Skip \(stop.displayTitle)?",isPresented:$confirmingSkip,titleVisibility:.visible) {
               Button("Skip this event",role:.destructive) {
                 perform { try store.skipTourStop(owner:owner,id:tour.id,stopID:stop.id) }
               }
@@ -261,8 +265,8 @@ private struct ProTourView: View {
     }
     Section("Draws and results") {
       ForEach(tour.draws.reversed(),id:\.stop.id) { draw in
-        DisclosureGroup(draw.stop.title) {
-          if let result = draw.receipt { receipt(result) }
+        DisclosureGroup(draw.stop.displayTitle) {
+          if let result = draw.receipt { receipt(result,seasonID:tour.id) }
           ForEach(draw.matches) { game in
             VStack(alignment:.leading,spacing:4) {
               Text(game.stage.title).font(.caption).foregroundStyle(.secondary)
@@ -308,10 +312,14 @@ private struct ProTourView: View {
     }.padding(.vertical,6)
   }
 
-  private func receipt(_ result: ProTourSeason.Receipt) -> some View {
+  private func receipt(_ result: ProTourSeason.Receipt, seasonID: UUID) -> some View {
     VStack(alignment:.leading,spacing:5) {
-      Label("\(result.title) · +\(result.points) pts",systemImage:result.wonTitle ? "trophy.fill" : "checkmark.circle")
-        .font(.headline).foregroundStyle(TennisTheme.lime)
+      if result.wonTitle, let award = AwardDesign.tour(result.id) {
+        TourAwardButton(design:award,result:result,seasonID:seasonID,seasonLabel:career.seasonLabel(seasonID))
+      } else {
+        Label("\(result.displayTitle) · +\(result.points) pts",systemImage:"checkmark.circle")
+          .font(.headline).foregroundStyle(TennisTheme.lime)
+      }
       if let opponent = result.opponent {
         Text("\(result.finish) · \(result.score) vs \(opponent.displayName)")
       } else { Text(result.finish) }
@@ -331,7 +339,9 @@ struct ProTourCabinet: View {
         ForEach(seasons) { season in
           ForEach(season.receipts.filter(\.wonTitle)) { result in
             VStack(alignment:.leading,spacing:5) {
-              Label(result.title,systemImage:"trophy.fill").foregroundStyle(TennisTheme.lime).font(.headline)
+              if let award = AwardDesign.tour(result.id) {
+                TourAwardButton(design:award,result:result,seasonID:season.id,seasonLabel:career.seasonLabel(season.id))
+              } else { Text(result.displayTitle).font(.headline) }
               Text("\(season.player.displayName) · \(result.score) vs \(result.opponent?.displayName ?? "Opponent")").font(.subheadline)
               Text("\(season.difficulty.rawValue) · \(result.date.formatted(date:.abbreviated,time:.omitted))")
                 .font(.caption).foregroundStyle(.secondary)
@@ -339,6 +349,56 @@ struct ProTourCabinet: View {
           }
         }
       }
+    }
+  }
+}
+
+private struct TourAwardButton: View {
+  let design: AwardDesign
+  let result: ProTourSeason.Receipt
+  let seasonID: UUID
+  let seasonLabel: String
+  private var edition: AwardEdition { AwardEdition(series:"PRO",event:result.id,run:seasonID) }
+  @State private var presenting = false
+
+  var body: some View {
+    Button { presenting = true } label: {
+      HStack(spacing:10) {
+        CabinetSilverware(design:design).frame(width:56,height:66).accessibilityHidden(true)
+        VStack(alignment:.leading,spacing:3) {
+          Text(result.displayTitle).font(.headline).foregroundStyle(TennisTheme.lime)
+          Text(design.rawValue).font(.subheadline.bold()).foregroundStyle(.primary)
+          Text(seasonLabel).font(.caption)
+          Text(edition.shortID).font(.caption2.monospaced()).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+          if result.points > 0 { Text("+\(result.points) pts").font(.caption).monospacedDigit() }
+        }
+        Spacer(minLength:0)
+        Image(systemName:"view.3d").foregroundStyle(.secondary)
+      }.contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityHint("View trophy in 3D")
+    .sheet(isPresented:$presenting) {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing:12) {
+            Text(result.displayTitle).font(.headline).foregroundStyle(TennisTheme.lime)
+            Text(design.rawValue).font(.largeTitle.bold())
+            Text(seasonLabel).font(.subheadline)
+            Text(edition.id).font(.caption.monospaced()).textSelection(.enabled)
+            SlamSilverware(design:design).frame(height:300)
+              .accessibilityLabel(design.rawValue+" trophy")
+            Text(result.champion.displayName).font(.title2.bold())
+            if let opponent = result.opponent { Text("\(result.score) vs \(opponent.displayName)") }
+            Text(result.date.formatted(date:.long,time:.omitted)).foregroundStyle(.secondary)
+          }.padding().frame(maxWidth:.infinity).multilineTextAlignment(.center)
+        }
+        .navigationTitle("Pro Tour champion")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement:.confirmationAction) { Button("Done") { presenting = false } }
+        }
+      }.preferredColorScheme(.dark)
     }
   }
 }

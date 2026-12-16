@@ -359,9 +359,10 @@ struct STRankingHelp: View {
           Text("Finish two Easy, two Medium, and two Hard matches. Matches played in Practice, Quick Cup, and The Four Majors count, as do matches played against people. Wins and losses both count.")
         }
         Section("How results affect STR") {
-          Text("STR compares your share of points won with the share expected from the two ratings. Beating that expectation raises your rating. Falling short lowers it.")
-          Text("The first six qualifying scores estimate a starting STR for accounts with solo or local results. Rated online human results are the basis of STR for players who have them.")
-          Text("Online human results carry the most weight. Avatar results have a smaller effect. Easy counts least and Hard counts most. Repeat matches at the same difficulty carry less weight.")
+          Text("STR uses your latest 30 eligible matches, or all eligible matches if you have fewer. Recent results carry more weight. Your qualification progress and career totals stay with you.")
+          Text("STR compares your share of points with the expected share against that opponent. A close loss to a stronger player can help. An older result leaving the window can also move your rating.")
+          Text("In rated four- and eight-player Cups, stronger opponents and later knockout rounds carry extra weight. Winning a trophy adds no STR bonus. Offline Pro Tour results count only in your tour career.")
+          Text("Online human results carry the most weight. Practice has a limited effect, with Hard worth more than Medium or Easy. Repeated practice at the same level counts less.")
           Text("Longer ranked human tiebreaks carry more weight. New results can move your rating faster after a break. Time away by itself leaves your rating steady.")
         }
       }

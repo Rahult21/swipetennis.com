@@ -1,3 +1,4 @@
+import {latestSQL} from './str-window.mjs';
 import {alertFeed,registerDevice} from './club-alerts.mjs';
 import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
 import {maskEmail, publicPlayerName, validatePoint, validateSequence, demoEntries} from './rules.mjs';
@@ -67,6 +68,15 @@ export default {
       }
       if (path === '/health' && request.method === 'GET') {
         const health = {ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1};
+        if (url.searchParams.get('check') === 'str') {
+          try {
+            await env.DB.prepare(`SELECT w.rating,b.algorithm_version FROM (${latestSQL('NULL')}) w,
+              st_bot_results b LIMIT 0`).all();
+            return json({ok:true,stRatingAlgorithm:ratingAlgorithm});
+          } catch {
+            return json({ok:false,stRatingAlgorithm:null},503);
+          }
+        }
         if (url.searchParams.get('check') !== 'tour') return json(health);
         // Resolve the columns from migrations 0018 and 0019 without loading any member data.
         try {

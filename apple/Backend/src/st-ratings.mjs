@@ -1,8 +1,10 @@
 import {completedScore} from './cup-rules.mjs';
 
-import {avatarLevels, avatarMatchCount, avatarMatchesPerLevel, avatarTentativeSQL, curveSlope, day, expectedSQL, humanExperienceTentativeSQL, opponents, shown} from './st-rating-policy.mjs';
+import {avatarLevels, avatarMatchCount, avatarMatchesPerLevel, avatarTentativeSQL, curveSlope, day, expectedSQL, opponents, shown} from './st-rating-policy.mjs';
 
-export const ratingAlgorithm = 'weighted-score-share-v3';
+import {replaySTR, roundWeight} from './str-window.mjs';
+
+export const ratingAlgorithm = 'rolling-30-v4';
 export function publicRating(row) {
   const humanMatches = row?.human_matches ?? 0, verifiedOpponents = row?.verified_opponents ?? 0;
   const avatarMatches = Object.fromEntries(avatarLevels.map(level => [level, row?.[`avatar_${level}`] ?? 0]));
@@ -35,7 +37,7 @@ export async function settleSTMatch(db, cup, game, slope) {
   const [a, b] = game.playerIDs, id = `${cup.code}:${game.id}`, winner = game.score[0] > game.score[1] ? 0 : 1;
   const total = game.score[0] + game.score[1];
   const shares = game.score.map(points => points / total);
-  if (cup.rankingVersion === 2) await settleWeightedMatch(db, game, id, a, b, winner, shares[0], slope);
+  if (cup.rankingVersion === 2) await settleWeightedMatch(db, game, id, a, b, winner, roundWeight(cup,game), slope);
   else {
     const after = (me, other, share) => `ROUND(MAX(1,MIN(10,${me}.points +
       CASE WHEN ${me}.human_matches < 3 THEN 0.8 ELSE 0.4 END *
@@ -68,48 +70,32 @@ export async function settleSTMatch(db, cup, game, slope) {
     tentative: !!(row[`after_tentative${side}`] ?? (row[`matches${side}`] + 1 < threshold)), algorithmVersion: row.algorithm_version})) : [];
 }
 
-async function settleWeightedMatch(db, game, id, a, b, winner, share, slope) {
+async function settleWeightedMatch(db, game, id, a, b, winner, round, slope) {
   const time = game.completedAt ?? Date.now();
-  const slopeSQL = slope ?? "curve_slope";
-  const lengthWeight = Math.max(0.9, Math.min(1.25, Math.sqrt((game.score[0] + game.score[1])/10)));
-  const recent = id => `MAX(
-    COALESCE((SELECT MAX(created_at) FROM st_results WHERE player0=${id} AND applied=1),0),
-    COALESCE((SELECT MAX(created_at) FROM st_results WHERE player1=${id} AND applied=1),0)
-  )`;
-  const gain = side => `(CASE WHEN h${side} THEN 0.8 ELSE 0.4 END *
-    (CASE WHEN last${side}=0 THEN 1 ELSE 1 + MIN(0.5,MAX(0,?8-last${side})/${120*day}.0) END) * ${lengthWeight})`;
-  const anchor = (side, residual) => `ROUND(MAX(1,MIN(10,p${side}+${gain(side)}*(${residual}))),4)`;
-  // Record the visible forecast before the result. The human-only anchor updates
-  // from human opposition and remains independent of the capped practice offset.
+  const length = Math.max(0.9, Math.min(1.25, Math.sqrt((game.score[0]+game.score[1])/10)));
   await db.batch([
     db.prepare('INSERT OR IGNORE INTO st_ratings(user_id) SELECT id FROM users WHERE id IN (?,?)').bind(a,b),
     db.prepare(`WITH players AS (
-      SELECT a.points p0,b.points p1,a.practice_offset off0,b.practice_offset off1,
-        (SELECT slope FROM st_curve WHERE id=1) curve_slope,
+      SELECT ${shown('a.points','a.practice_offset')} v0,${shown('b.points','b.practice_offset')} v1,
         a.human_matches m0,b.human_matches m1,
-        ${opponents('a.user_id')} n0,${opponents('b.user_id')} n1,
-        ${recent('a.user_id')} last0,${recent('b.user_id')} last1,
         ${avatarTentativeSQL('a.user_id')} t0,${avatarTentativeSQL('b.user_id')} t1
       FROM st_ratings a JOIN st_ratings b ON b.user_id=?3 WHERE a.user_id=?2
-    ), inputs AS (
-      SELECT *, ${humanExperienceTentativeSQL('m0','n0')} h0,${humanExperienceTentativeSQL('m1','n1')} h1,
-        ${shown('p0','off0')} visible0,${shown('p1','off1')} visible1,
-        ?7 - ${expectedSQL('p0-p1',slopeSQL)} residual FROM players
-    ), updated AS (
-      SELECT *, ${anchor(0,'residual')} next0,${anchor(1,'-residual')} next1 FROM inputs
     )
     INSERT OR IGNORE INTO st_results
       (id,player0,player1,winner,score0,score1,before0,before1,after0,after1,matches0,matches1,created_at,
-       algorithm_version,tentative0,tentative1,after_tentative0,after_tentative1,expected0,anchor0,anchor1)
-    SELECT ?1,?2,?3,?4,?5,?6,visible0,visible1,
-      ${shown('next0','ROUND(off0*0.8,4)')},${shown('next1','ROUND(off1*0.8,4)')},m0,m1,?8,3,t0,t1,
-      t0,t1,${expectedSQL('visible0-visible1',slopeSQL)},next0,next1
-    FROM updated`).bind(id,a,b,winner,...game.score,share,time),
-    ...[a,b].map((player,side) => db.prepare(`UPDATE st_ratings SET
-      points=(SELECT anchor${side} FROM st_results WHERE id=?1),
-      practice_offset=ROUND(practice_offset*0.8,4),human_matches=human_matches+1,
-      wins=wins+(SELECT winner=${side} FROM st_results WHERE id=?1)
-      WHERE user_id=?2 AND EXISTS(SELECT 1 FROM st_results WHERE id=?1 AND applied=0)`).bind(id,player)),
+       algorithm_version,tentative0,tentative1,expected0,round_weight,length_weight)
+    SELECT ?1,?2,?3,?4,?5,?6,v0,v1,v0,v1,m0,m1,?7,4,t0,t1,
+      ${expectedSQL('v0-v1','COALESCE(?8,(SELECT slope FROM st_curve WHERE id=1))')},?9,?10
+    FROM players`).bind(id,a,b,winner,...game.score,time,slope ?? null,round,length),
+    ...[a,b].flatMap((player,side) => [
+      replaySTR(db,player,id,false,slope),
+      db.prepare(`UPDATE st_ratings SET human_matches=human_matches+1,
+        wins=wins+(SELECT winner=${side} FROM st_results WHERE id=?1)
+        WHERE user_id=?2 AND EXISTS(SELECT 1 FROM st_results WHERE id=?1 AND applied=0)`).bind(id,player),
+      db.prepare(`UPDATE st_results SET (anchor${side},after${side})=
+        (SELECT points,${shown('points','practice_offset')} FROM st_ratings WHERE user_id=?2)
+        WHERE id=?1 AND applied=0`).bind(id,player)
+    ]),
     qualifyHumanReceipt(db,id),
     db.prepare('UPDATE st_results SET applied=1 WHERE id=?').bind(id),
     ...(slope == null ? [fitCurve(db,time)] : [])
@@ -131,7 +117,7 @@ function fitCurve(db,time) {
     SELECT before0-before1 gap,score0*1.0/(score0+score1)-0.5 observed,
       ROW_NUMBER() OVER(PARTITION BY MIN(player0,player1),MAX(player0,player1) ORDER BY created_at DESC,id DESC) rank
     FROM st_results
-    WHERE algorithm_version=3 AND applied=1 AND tentative0=0 AND tentative1=0 AND ABS(before0-before1)>=0.5
+    WHERE algorithm_version>=3 AND applied=1 AND tentative0=0 AND tentative1=0 AND ABS(before0-before1)>=0.5
       AND created_at BETWEEN ?1-${180*day} AND ?1
       AND EXISTS(SELECT 1 FROM st_curve WHERE id=1 AND checked_at<=?1-${day})
   ), features AS (

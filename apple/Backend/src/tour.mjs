@@ -1,3 +1,4 @@
+import {latestSQL} from './str-window.mjs';
 import {cupError, division, eliminationTournament, validCode} from './cup-rules.mjs';
 import {publicPlayerName} from './rules.mjs';
 import {digest} from './apple-auth.mjs';
@@ -71,7 +72,7 @@ export async function career(db,id,now=Date.now()) {
   const [trophies,rivals,trend,summary] = await Promise.all([
     rows('SELECT code,title,division,size,won_at AS wonAt FROM tour_trophies WHERE owner=? ORDER BY won_at DESC',id),
     rows(history+'SELECT opponent AS id,u.email_mask AS name,p.display_name AS displayName, SUM(win) wins,COUNT(*)-SUM(win) losses FROM mine JOIN users u ON u.id=opponent LEFT JOIN player_profiles p ON p.user_id=u.id GROUP BY opponent ORDER BY COUNT(*) DESC,opponent',id),
-    rows(history+'SELECT created_at AS time,rating FROM mine ORDER BY created_at DESC LIMIT 30',id),
+    rows(`SELECT created_at AS time,rating FROM (${latestSQL('?1')}) ORDER BY created_at DESC,id DESC`,id),
     db.prepare(history+`SELECT COUNT(*) matches, COUNT(DISTINCT CAST(created_at/86400000 AS INTEGER)) activeDays,
       COUNT(CASE WHEN created_at>=?2 THEN 1 END) seasonMatches, COALESCE(SUM(CASE WHEN created_at>=?2 THEN win ELSE 0 END),0) seasonWins FROM mine`).bind(id,seasonStart).first()
   ]);

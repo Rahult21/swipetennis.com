@@ -728,3 +728,12 @@ test('Tour readiness checks both migrations without reading or returning player 
     } finally { sql.close(); }
   }
 });
+
+test('STR readiness checks both receipt tables without exposing player data', async () => {
+  const {sql,api} = await fixture();
+  try {
+    assert.deepEqual(await api(null,'/health?check=str'),{ok:true,stRatingAlgorithm:'rolling-30-v4'});
+    sql.exec('ALTER TABLE st_bot_results DROP COLUMN round_weight');
+    assert.deepEqual(await api(null,'/health?check=str',undefined,503),{ok:false,stRatingAlgorithm:null});
+  } finally { sql.close(); }
+});

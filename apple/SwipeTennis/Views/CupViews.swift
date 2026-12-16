@@ -281,7 +281,8 @@ struct CupHubView: View {
       if cup.rankedAvatar != true, let champion = cup.player(cup.championID) {
         Section {
           VStack(spacing: 8) {
-            Image(systemName: "trophy.fill").font(.system(size: 42)).foregroundStyle(TennisTheme.accent)
+            CupSilverware(code:cup.code).frame(width:94,height:100)
+            Text("CUP " + cup.code).font(.caption.monospaced().bold())
             Text(champion.id == account.identity?.userID ? "You won the cup!" : "\(champion.name) wins the cup!")
               .font(.title2.bold()).multilineTextAlignment(.center)
             Text(champion.isBot ? "AI champion · Try another cup" : "Cup champion").foregroundStyle(.secondary)
@@ -686,6 +687,49 @@ struct CupMatchView: View {
   }
 }
 
+/// Eight enamel facets encode the cup code in order, so a recurring name
+/// keeps a distinct set of colors in the cabinet and on the podium.
+private struct CupSilverware: View {
+  let code: String
+  var body: some View {
+    Canvas { context,size in
+      let scale = min(size.width/100,size.height/110)
+      context.translateBy(x:(size.width-100*scale)/2,y:(size.height-110*scale)/2)
+      context.scaleBy(x:scale,y:scale)
+      let metal = GraphicsContext.Shading.linearGradient(
+        Gradient(colors:[.orange,.yellow,.white,.yellow,.orange,.yellow]),
+        startPoint:CGPoint(x:10,y:0),endPoint:CGPoint(x:90,y:0))
+      func panel(_ vertices: [CGPoint], _ material: GraphicsContext.Shading) {
+        var path = Path()
+        path.addLines(vertices)
+        path.closeSubpath()
+        context.fill(path,with:material)
+      }
+      let letters = Array(code.uppercased().utf8)
+      let slant = CGFloat(letters.reduce(0) { $0 + Int($1) } % 13) - 6
+      for side: CGFloat in [-1,1] {
+        panel([.init(x:50,y:96),.init(x:50+45*side,y:19+side*slant),
+               .init(x:50+32*side,y:61),.init(x:50+8*side,y:96)],metal)
+      }
+      panel([.init(x:12,y:12),.init(x:88,y:12),.init(x:55,y:81),.init(x:45,y:81)],metal)
+      for (i,letter) in letters.enumerated() {
+        let x = 16+CGFloat(i)*68/CGFloat(letters.count)
+        let end = x+68/CGFloat(letters.count)-0.7
+        let hue = (Double(letter)*0.61803398875).truncatingRemainder(dividingBy:1)
+        let tint = Color(hue:hue,saturation:0.78,brightness:1)
+        let enamel = GraphicsContext.Shading.linearGradient(
+          Gradient(colors:[tint,.white,tint,tint.opacity(0.66)]),
+          startPoint:CGPoint(x:x,y:2),endPoint:CGPoint(x:50,y:72))
+        panel([.init(x:x,y:15),.init(x:end,y:15),.init(x:50+(end-50)*0.18,y:71),
+               .init(x:50+(x-50)*0.18,y:71)],enamel)
+      }
+      context.fill(Path(ellipseIn:CGRect(x:41,y:72,width:18,height:18)),with:metal)
+      context.fill(Path(roundedRect:CGRect(x:23,y:92,width:54,height:10),cornerRadius:4),with:metal)
+      context.fill(Path(roundedRect:CGRect(x:18,y:102,width:64,height:5),cornerRadius:2),with:.color(.gray))
+    }.accessibilityHidden(true)
+  }
+}
+
 private struct TourCareer: Decodable {
   struct Trophy: Decodable { let code, title, division: String; let size: Int; let wonAt: Double }
   struct Rival: Decodable, Identifiable { let id, name: String; let wins, losses: Int }
@@ -715,6 +759,8 @@ struct TourCareerView: View {
                 CabinetSilverware(trophy:trophy).frame(width:56,height:66).allowsHitTesting(false).accessibilityHidden(true)
                 VStack(alignment:.leading,spacing:4) {
                   Text(trophy.title).font(.headline).foregroundStyle(.primary)
+                  Text(AwardDesign.journey(trophy.event).rawValue).font(.subheadline.bold())
+                  Text(trophy.editionLabel).font(.caption).fixedSize(horizontal:false,vertical:true)
                   Text(trophy.inscription).font(.caption).foregroundStyle(.secondary)
                   Text("\(trophy.player.displayName) · \(trophy.score) vs \(trophy.finalOpponent.displayName)").font(.caption)
                 }
@@ -741,14 +787,14 @@ struct TourCareerView: View {
             }.onChange(of:emblem) { _, value in UserDefaults.standard.set(value,forKey:preference) }
             Text("Earn the star after three human matches and the trophy emblem with your first cup.").font(.caption)
           }
-          Section("Recent STR results") {
+          Section("Last 30 eligible STR results") {
             if c.trend.count >= 2 {
               Chart(Array(c.trend.enumerated()),id:\.offset) { i, sample in
                 LineMark(x:.value("Match",i+1),y:.value("STR",sample.rating))
                   .symbol(.circle)
               }.chartYScale(domain:1...10).frame(height:140).accessibilityLabel("STR over the last \(c.trend.count) ranked matches")
             }
-            if c.trend.isEmpty { Text("Complete a human match to see your first result.") }
+            if c.trend.isEmpty { Text("Complete an eligible match to see your first result.") }
             ForEach(Array(c.trend.suffix(10).reversed().enumerated()),id:\.offset) { _, sample in
               LabeledContent(Date(timeIntervalSince1970:sample.time/1000).formatted(date:.abbreviated,time:.shortened),value:"STR " + sample.rating.formatted())
             }
@@ -761,10 +807,14 @@ struct TourCareerView: View {
         Section("Trophy cabinet") {
           if c.trophies.isEmpty { Text("Win a cup to add your first trophy.") }
           ForEach(c.trophies,id:\.code) { trophy in
-            Label { VStack(alignment:.leading) {
-              Text(trophy.title)
-              Text("\(trophy.division) · \(trophy.size) players · " + Date(timeIntervalSince1970:trophy.wonAt/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption)
-            } } icon: { Image(systemName:"trophy.fill").foregroundStyle(.orange) }
+            HStack(spacing:12) {
+              CupSilverware(code:trophy.code).frame(width:52,height:58)
+              VStack(alignment:.leading,spacing:3) {
+                Text(trophy.title).font(.headline)
+                Text(AwardEdition.season(Date(timeIntervalSince1970:trophy.wonAt/1000)) + " · CUP " + trophy.code).font(.caption.bold()).textSelection(.enabled)
+                Text("\(trophy.division) · \(trophy.size) players · " + Date(timeIntervalSince1970:trophy.wonAt/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption)
+              }.fixedSize(horizontal:false,vertical:true)
+            }
           }
         }
         if !trophiesOnly {

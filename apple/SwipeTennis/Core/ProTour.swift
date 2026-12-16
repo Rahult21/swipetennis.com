@@ -9,12 +9,22 @@ struct ProTourStop: Codable, Identifiable {
   let points: [Int] // Qualifying loss, quarterfinal, semifinal, runner-up, title.
   static let coast = Self(id:"south_coast_250",title:"South Coast 250",venue:.harbor,
                           target:7,points:[0,25,75,150,250])
-  static let melbourne = Self(id:GrandSlam.australian.rawValue,title:GrandSlam.australian.title,
+  static let melbourne = Self(id:GrandSlam.australian.rawValue,title:majorName(.australian),
                               venue:.harbor,target:10,points:[0,200,600,1200,2000])
   static let rome = Self(id:"roman_clay_1000",title:"Roman Clay Classic",venue:.mesa,
                          target:7,points:[0,100,300,600,1000])
+  private static func majorName(_ event: GrandSlam) -> String {
+    switch event {
+    case .australian: "Melbourne Solar Major"
+    case .french: "Paris Copper Major"
+    case .wimbledon: "London Linden Major"
+    case .us: "New York Skyline Major"
+    }
+  }
+  // Saved draws keep their IDs and original rules. Present the current catalog name.
+  var displayTitle: String { Self.named(id)?.title ?? title }
   static func major(_ event: GrandSlam) -> Self {
-    Self(id:event.rawValue,title:event.title,venue:event.venue,target:10,points:melbourne.points)
+    Self(id:event.rawValue,title:majorName(event),venue:event.venue,target:10,points:melbourne.points)
   }
   static let meadow = Self(id:"meadow_500",title:"Meadow 500",venue:.lawn,
                            target:7,points:[0,50,150,300,500])
@@ -354,6 +364,10 @@ struct ProTourSeason: Codable, Identifiable {
     resolveDraw()
     return true
   }
+}
+
+extension ProTourSeason.Receipt {
+  var displayTitle: String { ProTourStop.named(id)?.title ?? title }
 }
 
 struct ProTourSummary: Codable, Identifiable {
