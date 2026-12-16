@@ -15,6 +15,32 @@ enum CourtBodyFrame {
   }
 }
 
+/// Feed from the fitted free hand to the underside of the first racket tap.
+enum LobbyTapFeed {
+  static let release: Float = 0.24
+  static let bounce: Float = 0.55
+  static let firstTap: Float = 0.86
+
+  static func position(at time: Float, from hand: CourtPoint3D, to strings: CourtPoint3D) -> CourtPoint3D {
+    if time <= release { return hand }
+    if time >= firstTap { return strings }
+    // Keep the same bearing, losing some horizontal speed at the court.
+    let fall = bounce-release, rise = firstTap-bounce
+    let retention: Float = 0.72
+    let elapsed = min(time,bounce)-release + retention*max(0,time-bounce)
+    var point = hand + (strings-hand)*(elapsed/(fall+retention*rise))
+
+    // Solve each arc from court contact outwards. Both have acceleration
+    // -9.81 m/s² and meet with the bottom of the felt on the floor.
+    let radius = Float(CourtNet.ballRadius)
+    let dt = abs(time-bounce)
+    let duration = time < bounce ? fall : rise
+    let height = time < bounce ? hand.y : strings.y
+    point.y = radius + dt*((height-radius)/duration + 4.905*(duration-dt))
+    return point
+  }
+}
+
 /// The two bounce lanes and the stroke height are authored in the unmirrored
 /// lobby clip. Resolve the directions on the actual skeleton after reflection.
 struct LobbyTapArm {

@@ -360,8 +360,8 @@ private enum LobbyPose {
 }
 
 private struct RacketTapSequence {
-  // Two ground bounces followed by three airborne lifts.
-  static let hits: [Float] = [0.86, 1.60, 2.72, 3.38, 4.04]
+  // The hand feed rebounds into two downward taps, then three airborne lifts.
+  static let hits: [Float] = [LobbyTapFeed.firstTap, 1.60, 2.72, 3.38, 4.04]
   private static let outsideBounce: Float = 1.94
   private static let catchTime: Float = 4.98
   let t: Float
@@ -392,10 +392,13 @@ private struct RacketTapSequence {
     let hand: CourtPoint3D = [0.27+0.125*outside-0.06*clear,
                               1.02+0.034*lift+0.68*downstroke+0.62*upstroke,-0.20+0.018*clear]
     LobbyPose.reach(&pose,right:true,hand:hand)
-    let holdY = 1.12-0.14*ramp(0.24,0.84)+0.13*ramp(4.29,Self.catchTime)
-    LobbyPose.reach(&pose,right:false,hand:[-0.08,holdY,-0.34])
+    // Lift briefly, then push down and across. Release mid-stroke so
+    // the open hand follows through and clears the falling ball.
+    let feed = ramp(0.09,LobbyTapFeed.release)*(1-ramp(LobbyTapFeed.release,0.61))
+    let holdY = 1.12+0.15*ramp(0,0.16)-0.29*ramp(0.16,0.35)+0.13*ramp(4.29,Self.catchTime)
+    LobbyPose.reach(&pose,right:false,hand:[-0.08+0.075*feed,holdY,-0.34-0.035*feed])
     pose.supportGrip = 0
-    LobbyPose.relaxArm(&pose, weight:ramp(0.24,0.91)*(1-ramp(3.94,4.65)), sway:sin(t*2))
+    LobbyPose.relaxArm(&pose, weight:ramp(0.30,0.91)*(1-ramp(3.94,4.65)), sway:sin(t*2))
     pose[.strings] = hand+[0.06+0.10*outside-0.167*clear,-0.13+0.095*lift+0.47*downstroke+0.38*upstroke,-0.475]
     pose[.racketEdge] = pose[.strings]+[0.14,0.006-0.061*clear,0.015]
     pose.fingerCurl = [0.29+0.15*ramp(4.52,Self.catchTime),0.80]
@@ -405,11 +408,11 @@ private struct RacketTapSequence {
     return pose
   }
 
-  func ball(contacts: [CourtPoint3D], held: CourtPoint3D) -> CourtPoint3D {
+  func ball(contacts: [CourtPoint3D], release: CourtPoint3D, held: CourtPoint3D) -> CourtPoint3D {
     let hits = Self.hits
+    if t < LobbyTapFeed.release { return held }
     if t < hits[0] {
-      let u = max(0,(t-0.24)/(hits[0]-0.24))
-      return held+(contacts[0]-held)*u+[0,0.06*sin(u * .pi),0]
+      return LobbyTapFeed.position(at:t,from:release,to:contacts[0])
     }
     let index = hits.lastIndex(where: { $0 <= t }) ?? 0
     let next = index+1
@@ -495,6 +498,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private let microphone = Entity()
     private let move: LobbyMove
     private var tapContacts: [CourtPoint3D] = []
+    private var tapRelease = CourtPoint3D.zero
     private var moveTime = 0.0
     private var ink: [ModelEntity] = []
     private var releasePosition: CourtPoint3D?
@@ -617,6 +621,11 @@ struct MatchdayPlayer: UIViewRepresentable {
       camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : 34
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
+        // Sample the exact release even when a frame skips over it or a
+        // preview seeks directly into the bounce.
+        let release = LobbyTapFeed.release
+        let pose = draw(RacketTapSequence(release).pose(),time:0,clip:release,moving:false)
+        tapRelease = heldTapBall(pose,at:release)
         tapContacts = RacketTapSequence.hits.enumerated().map { index, hit in
           draw(RacketTapSequence(hit).pose(), time: 0, clip:hit, moving: false)
           return player.stringContact(above:index >= 2)
@@ -706,6 +715,15 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
     }
 
+    private func heldTapBall(_ pose: AthletePose, at t: Float) -> CourtPoint3D {
+      let held = player.cuppedBall ?? (player.palm(right:model.leftHanded,pose:pose)+[0,0.04,-0.021])
+      guard t <= LobbyTapFeed.release else { return held }
+      // Roll off the edge of the opening palm before dropping past the fingers.
+      let roll = max(0,1+(t-LobbyTapFeed.release)/0.10)
+      let edge = CourtPoint3D(model.leftHanded ? -0.049 : 0.049,-0.009,-0.017)
+      return held + edge*(roll*roll)
+    }
+
     private func drawPose(at time: Double, moving: Bool) {
       let clipTime = reviewTime ?? (moving ? moveTime : move.stillTime)
       if move == .autograph {
@@ -740,9 +758,8 @@ struct MatchdayPlayer: UIViewRepresentable {
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
         let pose = draw(sequence, time: time, clip:t, moving: moving)
-        let palm = player.palm(right:model.leftHanded,pose:pose)
         ball.isEnabled = true
-        ball.position = taps.ball(contacts:tapContacts,held:player.cuppedBall ?? (palm+[0,0.04,-0.021]))
+        ball.position = taps.ball(contacts:tapContacts,release:tapRelease,held:heldTapBall(pose,at:t))
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
       } else {
         ball.isEnabled = false
@@ -811,9 +828,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
       let cup: Float = move == .racketTaps
-        ? 1-LobbyPose.ease(clip,0.20,0.37)+LobbyPose.ease(clip,4.92,5.05) : 0
+        ? 1-LobbyPose.ease(clip,LobbyTapFeed.release-0.08,LobbyTapFeed.release+0.03)+LobbyPose.ease(clip,4.92,5.05) : 0
       let up: Float = move == .racketTaps
-        ? 1-LobbyPose.ease(clip,0.24,0.50)+LobbyPose.ease(clip,4.48,4.80) : 0
+        ? 1-LobbyPose.ease(clip,LobbyTapFeed.release,0.40)+LobbyPose.ease(clip,4.48,4.80) : 0
       player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup,palmUp:up)
       return pose
     }

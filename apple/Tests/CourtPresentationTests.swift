@@ -67,6 +67,41 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testLobbyFeedBouncesOnceBeforeReachingTheUndersideOfTheRacket() {
+    let release = LobbyTapFeed.release, bounce = LobbyTapFeed.bounce, tap = LobbyTapFeed.firstTap
+    let radius = Float(CourtNet.ballRadius)
+    for side: Float in [-1,1] {
+      for height: Float in [0.74,0.85,0.96] {
+        let hand = CourtPoint3D(0.05*side,1.20,-0.40)
+        let strings = CourtPoint3D(0.59*side,height,-0.62)
+        func ball(_ t: Float) -> CourtPoint3D { LobbyTapFeed.position(at:t,from:hand,to:strings) }
+        XCTAssertEqual(ball(release),hand)
+        XCTAssertEqual(ball(bounce).y,radius)
+        XCTAssertEqual(ball(tap),strings)
+        let step: Float = 0.01
+        let incoming = (ball(bounce)-ball(bounce-step))/step
+        let outgoing = (ball(bounce+step)-ball(bounce))/step
+        XCTAssertLessThan(outgoing.y,-incoming.y)
+        XCTAssertLessThan(abs(outgoing.x),abs(incoming.x))
+        for (start,end) in [(release,bounce),(bounce,tap)] {
+          let mid = (start+end)/2
+          let acceleration = (ball(mid-step).y-2*ball(mid).y+ball(mid+step).y)/(step*step)
+          XCTAssertEqual(acceleration,-9.81,accuracy:0.01)
+          var previous = ball(start)
+          for frame in 1...120 {
+            let point = ball(start+(end-start)*Float(frame)/120)
+            XCTAssertGreaterThanOrEqual(point.y,radius)
+            XCTAssertGreaterThan((point.x-previous.x)*side,0)
+            XCTAssertLessThan(point.z,previous.z)
+            if start == release { XCTAssertLessThan(point.y,previous.y) }
+            else { XCTAssertGreaterThan(point.y,previous.y) }
+            previous = point
+          }
+        }
+      }
+    }
+  }
+
   func testLobbyTapKeepsTheElbowTuckedAndWristSlightlyLower() {
     // Cover the inside clearance, ground bounce, outside lift and catch
     // across a range of fitted limb lengths. The grip is still unmirrored.
