@@ -175,6 +175,10 @@ import UIKit
     playback.queue.async { [playback] in playback.announce(recording, volume:level, sequential:sequential) }
   }
 
+  func skipTossAudio() {
+    playback.queue.async { [playback] in playback.stopOpeningCalls() }
+  }
+
   func announceWelcome(for match: UUID) {
     guard let recording = matchVoices.opening(for:match) else { return }
     announceMatchOpening(recording)
@@ -431,6 +435,13 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
   private static let normalHitGain: Float = 0.5
 
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
+  func stopOpeningCalls() {
+    for (name, players) in textures where name.hasPrefix("toss-") || name.hasPrefix("match-open-") {
+      players.forEach { $0.stop() }
+    }
+    refereeEnd = 0
+  }
+
   private var refereeEnd: TimeInterval = 0
 
   func announce(_ recording: String, volume: Float, sequential: Bool, subdirectory: String? = nil) {

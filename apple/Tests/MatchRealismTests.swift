@@ -212,6 +212,28 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testSkipTossChoosesOnceBeforeOrDuringTheRevealAndPreservesExistingDecisions() throws {
+    for serving in [false,true] { for called in [false,true] {
+      var game = PracticeEngine(settings: .init(local:true))
+      game.beginCoinToss()
+      if called { game.callCoin(.tails, side:0, flip:{true}) }
+      game.skipOpeningToss(draw: { serving })
+      CupInput(kind:"skipToss").apply(to:&game,side:1)
+      game.skipOpeningToss(draw: { XCTFail("Rerolled"); return !serving })
+      var saved = try JSONDecoder().decode(PracticeEngine.self, from:JSONEncoder().encode(game))
+      saved.start()
+      XCTAssertEqual(saved.phase,.serving)
+      XCTAssertEqual(saved.scoring.server, serving ? 0 : 1)
+    } }
+    var game = PracticeEngine(settings:.init(local:true))
+    game.beginCoinToss()
+    game.callCoin(.heads,side:0,flip:{false})
+    game.chooseOpeningServe(true,side:1)
+    CupInput(kind:"skipToss").apply(to:&game,side:0)
+    XCTAssertEqual(game.scoring.server,1)
+    XCTAssertEqual(game.openingToss?.skipped,true)
+  }
+
   func testTossPersistsOneCallAndOnlyTheWinnerCanChooseOnSharedCourt() throws {
     for face in [CoinFace.heads, .tails] {
       for heads in [true,false] {
@@ -428,6 +450,31 @@ final class MatchRealismTests: XCTestCase {
         }
       }
     }
+  }
+
+  func testPostMatchWalkLowersTheSoleGentlyOnBothFeet() {
+    for woman in [false,true] { for side in 0...1 {
+      var previous = [Float](repeating:0,count:2)
+      var landings = [Int](repeating:0,count:2)
+      var peak: Float = 0
+      for tick in 0...600 {
+        let d = 1+Float(tick)*Float(CourtWalk.cruisingSpeed)/120
+        let pose = CourtWalk.pose(distance:d,total:9,travelYaw:0,side:side,at:[0,0,-d],
+          carryingLeft:true,womenStride:woman) { _ in 0 }
+        for (index,shoe) in [BodyJoint.leftShoe,.rightShoe].enumerated() {
+          let height = pose[shoe].y-0.06
+          peak = max(peak,height)
+          if height < 0.00001 && previous[index] >= 0.00001 {
+            landings[index] += 1
+            XCTAssertLessThan(previous[index]*120,0.05)
+          }
+          previous[index] = height
+        }
+      }
+      XCTAssertGreaterThan(peak,0.035)
+      XCTAssertLessThan(peak,0.046)
+      XCTAssertGreaterThanOrEqual(landings.min()!,4)
+    } }
   }
 
   func testWalkingHeelLeadsAtLandingAndRollsOntoTheToeBeforeLiftoff() {

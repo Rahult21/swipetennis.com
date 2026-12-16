@@ -3,6 +3,9 @@ import simd
 
 enum MatchViewpoint: String, CaseIterable {
   case baseline = "Player follow", wide = "Wide court"
+  case close = "Close baseline", courtside = "Over the shoulder"
+
+  var zoomLevel: Float { self == .courtside ? 2 : self == .close ? 1 : 0 }
 }
 
 /// A perspective camera fitted to playable positions. The close end may crop
@@ -16,10 +19,12 @@ struct PlayerCamera {
     let sign: Float = side == 0 ? 1 : -1
     let wide = min(1,max(0,(aspect-0.75)/0.55))
     let t = reduceMotion ? 1 : intro
+    let zoom = style.zoomLevel
     let broadcastTarget = CourtPoint3D(4.115,0.55,11.885+sign*(2.1+3.4*wide))
     let follow = reduceMotion ? 0 : min(0.95,max(-0.95,(trackedX-4.115)*0.23))
-    let direction = simd_normalize(CourtPoint3D(follow*0.11+(1-t)*0.38,0.75-0.17*wide+(1-t)*2.4,sign))
-    let baseline = style == .baseline && !reduceMotion
+    let fixedPitch: Float = 0.75-0.17*wide-(reduceMotion ? 0.08*zoom : 0)
+    let direction = simd_normalize(CourtPoint3D(follow*0.11+(1-t)*0.38,fixedPitch+(1-t)*2.4,sign))
+    let baseline = style != .wide && !reduceMotion
     let amount = baseline ? t*t*(3-2*t) : 0
     let own = player.world()
     // Frame the playable lane between the receiver and the next target. A
@@ -29,17 +34,18 @@ struct PlayerCamera {
     let nextX = Float((receiver ?? recovery ?? player).x)
     let lookAcross = max(-1.55,min(1.55,(nextX-own.x)*0.30))*(1-0.8*wide)
     let focusX = 4.115+(trackedX-4.115)*trackingWeight+lookAcross
-    let depth = serving ? 6.8+0.7*wide : 5.95+1.55*wide
+    let inset = zoom*1.05 + min(1,zoom)*wide*0.95
+    let depth = (serving ? 6.8+0.7*wide : 5.95+1.55*wide) - inset
     let closeTarget = CourtPoint3D(focusX,0.78,own.z-sign*depth)
     let goal = broadcastTarget+(closeTarget-broadcastTarget)*amount
-    let pitch = serving ? 0.535-0.06*wide : 0.455+0.02*wide
+    let pitch = (serving ? 0.535-0.06*wide : 0.455+0.02*wide) - zoom*(serving ? 0.058 : 0.070)
     let closeDir = simd_normalize(CourtPoint3D(0,pitch,sign))
     let view = simd_normalize(direction+(closeDir-direction)*amount)
     let followFOV: Float = serving ? 45+3*wide : 44+4*wide
-    let fov = (53+5*wide)*(1-amount)+followFOV*amount
+    let fov = (53+5*wide)*(1-amount)+(followFOV+zoom*(serving ? 2 : -2))*amount
     let xAxis = simd_normalize(simd_cross([0,1,0],view)), yAxis = simd_cross(view,xAxis)
     let tangent = tan(fov * .pi/360)
-    var distance: Float = baseline ? 7.0 : 12.0
+    var distance: Float = baseline ? 7.0-zoom*0.75 : 12.0
     func include(_ point: CourtPoint3D, margin: Float) {
       let local = point-goal
       let projected = max(abs(simd_dot(local,xAxis))/(max(0.29,aspect)*tangent),abs(simd_dot(local,yAxis))/tangent)
@@ -80,7 +86,9 @@ struct PlayerCamera {
       } }
     } else { include(ball,margin:1.12) }
     let opening = Self(eye:goal+view*(distance+(1-t)*2.8),target:goal,verticalFOV:fov)
-    guard aspect > 1, !reduceMotion else { return opening }
+    // Close angles follow the athlete in landscape too. Keep the same
+    // safe framing for the racket, toss, live ball and movement targets.
+    guard aspect > 1, !reduceMotion, zoom == 0 else { return opening }
     // From the baseline rail both courts stay in shot. Only the lateral
     // framing follows play, so rushing the net does not drag the lens forward.
     let centre: Float = 4.115

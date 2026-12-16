@@ -60,17 +60,19 @@ enum AthleteSpecialty: String, CaseIterable, Codable {
     }
   }
 
-  func followsToNet(serve: Bool, returningServe: Bool, shortBall: Bool, atNet: Bool) -> Bool {
-    switch self {
-    case .serveAndVolley: serve || shortBall || atNet
-    case .chipAndCharger: returningServe || shortBall || atNet
-    case .allCourt: shortBall || atNet
-    default: false
-    }
+  // Draw once per eligible opportunity. Carry that decision through
+  // contact so the chip and its follow-in cannot disagree.
+  static let signatureChance = 0.60
+
+  func followsToNet(serve: Bool, returningServe: Bool, shortBall: Bool, atNet: Bool, signature: Bool) -> Bool {
+    if serve { return self == .serveAndVolley && signature }
+    if atNet { return true }
+    if self == .chipAndCharger && returningServe { return signature }
+    return shortBall && signature && [.allCourt,.serveAndVolley,.chipAndCharger].contains(self)
   }
 
   func reply(incoming: BallFlight, contact: Vec, opponent: Vec, volley: Bool,
-             difficulty: Difficulty, riskScale: Double = 1, random: () -> Double) -> (Vec, ShotKind) {
+             difficulty: Difficulty, signature: Bool, riskScale: Double = 1, random: () -> Double) -> (Vec, ShotKind) {
     let width = PracticeEngine.width, end = PracticeEngine.length, net = PracticeEngine.net
     let center = width / 2
     let openX = opponent.x < center ? width - 0.85 : 0.85
@@ -83,6 +85,11 @@ enum AthleteSpecialty: String, CaseIterable, Codable {
       return (Vec(x: x, y: end - depth), kind)
     }
     if volley { return drive(openX, depth: opponent.y > end - 2.5 ? 5.8 : 1.9) }
+    // The remaining opportunities use a safe rally ball with margin.
+    guard signature else {
+      let target = center + (diagonalX-center)*(0.68+0.30*roll)
+      return drive(target, depth: 2.95+0.9*(1-roll))
+    }
     switch self {
     case .counterpuncher:
       if opponent.y < net + 4, roll < 0.45 { return (Vec(x: center, y: net + 4.5), .lob) }
@@ -90,7 +97,7 @@ enum AthleteSpecialty: String, CaseIterable, Codable {
     case .allCourt:
       return drive(driveX, depth: contact.y > net - 5 ? 1.8 : 2.8)
     case .aggressiveBaseliner:
-      return drive(driveX, depth: 1.1)
+      return drive(openX, depth: 1.1)
     case .serveAndVolley:
       return drive(driveX, depth: 2.3)
     case .bigServer:
@@ -102,12 +109,12 @@ enum AthleteSpecialty: String, CaseIterable, Codable {
       if roll < 0.48, contact.y > 3, opponent.y > net + 6 {
         return (Vec(x: openX, y: net + 2.1), .drop)
       }
-      return roll < 0.82 ? (Vec(x: diagonalX, y: end - 3.2), .slice) : drive(driveX, depth: 2.5)
+      return (Vec(x: diagonalX, y: end - 3.2), .slice)
     case .shotmaker:
       if roll < 0.38 * risk {
         return (Vec(x: openX < center ? 0.68 : width - 0.68, y: net + 5.4), .angle)
       }
-      return drive(roll < 0.72 * risk ? openX : diagonalX, depth: 1.35)
+      return drive(contact.x < center ? 0.82 : width-0.82, depth: 1.35)
     case .grinder:
       if opponent.y < net + 4.5, roll < 0.56 { return (Vec(x: center, y: net + 4.5), .lob) }
       return drive(center + (diagonalX - center) * 0.65, depth: 2.75)

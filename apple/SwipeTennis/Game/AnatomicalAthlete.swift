@@ -1461,7 +1461,7 @@ import UIKit
         let blend = t*t*(3-2*t)*(1-strideLoad*flat*flat)
         drop = projected+(drop-projected)*blend
       }
-      if p.walking && (handshake || (woman && i == 1)) {
+      if p.walking && (handshake || i == 1) {
         // Round the handoff between the two reach limits. A sharp max
         // makes the seat change vertical direction in a single frame
         // as the leading heel arrives. The extra flex keeps both marks.

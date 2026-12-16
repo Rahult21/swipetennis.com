@@ -68,7 +68,7 @@ import SwiftUI
 
   func pending(_ game: PracticeEngine) -> Bool {
     guard let toss = game.openingToss else { return false }
-    return toss.call == nil && completed != game.coach.sessionID
+    return toss.server == nil && toss.call == nil && completed != game.coach.sessionID
   }
 
   func run(_ id: UUID) async {
@@ -206,13 +206,11 @@ struct MatchIntroduction: View {
             }.frame(width:17,height:17)
             Text("Coin toss in \(max(1,Int(ceil(MatchFlyover.duration-time))))s")
               .font(.subheadline.weight(.semibold).monospacedDigit())
-            if cup == nil {
-              Divider().frame(height:16).overlay(.white.opacity(0.45))
-              Button { clock.finish(game.coach.sessionID) } label: {
-                Label("Skip",systemImage:"forward.end.fill").font(.subheadline.bold())
-                  .frame(minHeight:44).contentShape(Rectangle())
-              }.buttonStyle(.plain).accessibilityIdentifier("skipMatchIntro")
-            }
+            Divider().frame(height:16).overlay(.white.opacity(0.45))
+            Button { clock.finish(game.coach.sessionID) } label: {
+              Label("Skip",systemImage:"forward.end.fill").font(.subheadline.bold())
+                .frame(minHeight:44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("skipMatchIntro")
           }.padding(.horizontal,16).frame(minHeight:44).background(.black.opacity(0.65),in:Capsule())
             .frame(maxHeight:.infinity,alignment:.bottom).padding(.bottom,16)
         }.foregroundStyle(.white).frame(width:geo.size.width,height:geo.size.height)

@@ -344,6 +344,8 @@ struct CourtFootwork {
   private var landing: Landing?
   private var recoveringRun = false
   var brakingDrive: Bool { landing != nil }
+  // Keep the outside toe planted until the opening step can take weight.
+  var openingRecovery: Bool { plantedSide != 0 && firstStep > 0 && firstStep < 0.76 }
 
   private mutating func closeStride(wing: Float, time: Float, centre: CourtPoint3D,
     destination: CourtPoint3D, velocity: CourtPoint3D, facing: Float, dt: Float, surface: CourtSurface) -> Bool {

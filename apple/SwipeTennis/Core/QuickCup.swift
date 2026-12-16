@@ -386,6 +386,7 @@ struct CupInput: Codable {
     if let point, !point.x.isFinite || !point.y.isFinite || abs(point.x) > 10000 || abs(point.y) > 10000 { return }
     var action: PracticeGestureAction?
     switch kind {
+    case "skipToss": engine.skipOpeningToss()
     case "callHeads", "callTails":
       engine.callCoin(kind == "callHeads" ? .heads : .tails, side: side)
     case "openServe", "openReceive":

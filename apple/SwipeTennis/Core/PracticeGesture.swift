@@ -565,8 +565,6 @@ extension PracticeEngine {
     guard phase == .live, let flight, flight.hitter == side, flight.fault == nil else { return nil }
     if side == 0, demo?.stage == .rallyRecovery, players[side].recoveryFlight == contactSerial,
        let target = demo?.recoveryTarget { return target }
-    let player = players[side]
-    if player.recoveryFlight == contactSerial, let mark = player.recoveryMark { return mark }
     return recoveryTarget(side)
   }
 }

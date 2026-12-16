@@ -117,11 +117,11 @@ extension PracticeEngine {
     }
     if atBounce {
       noteDemoSplit(side)
-      if side == 0 {
-        updateCoachRecovery()
-        if let white = coach.recovery?.white, players[0].pos.distance(to: white) <= Self.contactRadius {
-          coach.noteRecoverySplit()
-        }
+      updateCoachRecovery()
+      if let white = side == 0 ? coach.recovery?.white : guestCoach?.recovery?.white,
+         players[side].pos.distance(to: white) <= Self.contactRadius {
+        if side == 0 { coach.noteRecoverySplit() }
+        else { guestCoach?.noteRecoverySplit() }
       }
     }
     guard planting || time - splitStarted[side] >= 0.28 else {

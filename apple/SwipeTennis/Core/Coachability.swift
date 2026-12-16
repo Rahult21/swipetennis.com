@@ -101,6 +101,25 @@ struct CoachJournalStats: Codable {
   }
 }
 
+extension CoachJournalStats {
+  // Rank rates across all opportunities, using volume to settle ties.
+  // Keep the two groups distinct, even in a very short match.
+  var matchPoints: Int { rules.reduce(0) { $0 + 2*$1.followed - $1.missed } }
+
+  var highlights: [RuleResult] {
+    Array(strongestFirst.filter { $0.followed > 0 }.prefix(2))
+  }
+
+  var practiceNext: [RuleResult] {
+    let featured = Set(highlights.map(\.rule))
+    return Array(rules.filter { $0.missed > 0 && !featured.contains($0.rule) }.sorted {
+      if $0.rate != $1.rate { return $0.rate < $1.rate }
+      if $0.missed != $1.missed { return $0.missed > $1.missed }
+      return $0.rule.rawValue < $1.rule.rawValue
+    }.prefix(2))
+  }
+}
+
 struct MatchJournal {
   static let limit = 30
 
@@ -255,24 +274,57 @@ struct Coachability: Codable {
     if gameDone { gameScore = 0; gameIndex += 1 }
   }
 
+  // A reconnect needs totals for prior points plus one detailed record.
+  // Never fold the latest record into both.
+  private var priorRules: [CoachJournalStats.RuleResult]?
+
+  private func combined(_ points: [CoachPointRecord]) -> CoachJournalStats {
+    var stats = CoachJournalStats(points: points)
+    if let priorRules {
+      var prior = CoachJournalStats(points: [])
+      prior.rules = priorRules
+      stats.include(prior)
+      stats.highestMatch = stats.matchPoints
+    }
+    return stats
+  }
+
+  var matchStats: CoachJournalStats { combined(records) }
+
   var cupSnapshot: Coachability {
+    guard records.count > 1 else { return self }
     var copy = self
-    // Only the latest winner is needed by point explanations. Cup games do not
-    // submit Coachability records, so old points need not cross the network.
+    copy.priorRules = combined(Array(records.dropLast())).rules
     copy.records = Array(records.suffix(1))
     return copy
   }
 }
 
 extension PracticeEngine {
+  // Only live human matches need a second set of coaching opportunities.
+  private subscript(coaching side: Int) -> Coachability {
+    get { side == 0 ? coach : guestCoach ?? Coachability() }
+    set {
+      if side == 0 { coach = newValue }
+      else { guestCoach = newValue }
+    }
+  }
+
   mutating func registerCoachFlight() {
     guard demo == nil else { return }
+    registerCoachFlight(for: 0)
+    if isLiveCup { registerCoachFlight(for: 1) }
+    updateCoachRecovery()
+  }
+
+  private mutating func registerCoachFlight(for side: Int) {
     guard let f = flight else { return }
-    if f.hitter == 0 {
-      coach.recovery = f.fault == nil ? CoachRecovery(white: recoveryTarget(0),
-        from: players[0].pos, exempt: f.stroke == .volley || f.stroke == .overhead
-          || (attacking[0] && players[0].pos.y < Self.net + 5.5)) : nil
-      updateCoachRecovery()
+    var coach = self[coaching: side]
+    defer { self[coaching: side] = coach }
+    if f.hitter == side {
+      coach.recovery = f.fault == nil ? CoachRecovery(white: recoveryTarget(side),
+        from: players[side].pos, exempt: f.stroke == .volley || f.stroke == .overhead
+          || (attacking[side] && abs(players[side].pos.y - Self.net) < 5.5)) : nil
       if f.serve && f.serveNumber == 1 {
         coach.firstServeWasWide = f.fault == nil && min(f.landing.x, Self.width - f.landing.x) <= 1.2
       }
@@ -281,23 +333,25 @@ extension PracticeEngine {
     coach.finishApproaches(time: time)
     guard f.fault == nil else { coach.firstServeWasWide = nil; coach.recovery = nil; return }
     if !f.serve { coach.recovery?.receivedReply = true }
-    let yellow = intercept(0)
+    let yellow = intercept(side)
     coach.receiving = CoachReceiving(opportunity: contactSerial,
-      shortBall: Self.isShortBall(f, receiving: 0),
-      deepBall: !f.serve && yellow.y > Self.length,
+      shortBall: Self.isShortBall(f, receiving: side),
+      deepBall: !f.serve && (side == 0 ? yellow.y > Self.length : yellow.y < 0),
       serveNumber: f.serve ? f.serveNumber : nil, wideServe: f.serve ? nil : coach.firstServeWasWide)
     coach.firstServeWasWide = nil
   }
 
-  mutating func assessCoachReturn(incoming f: BallFlight, aim: Vec, kind: ShotKind, clean: Bool, explicit: Bool) {
+  mutating func assessCoachReturn(side: Int = 0, incoming f: BallFlight, aim: Vec, kind: ShotKind, clean: Bool, explicit: Bool) {
     guard demo == nil else { return }
     updateCoachRecovery()
+    var coach = self[coaching: side]
+    defer { self[coaching: side] = coach }
     coach.finishRecoveryCycle()
     if let incoming = coach.receiving {
       if incoming.shortBall {
         if clean {
           coach.approaches.append(CoachApproach(rule: .shortBallApproach, opportunity: incoming.opportunity,
-            from: players[0].pos, createdAt: time))
+            from: players[side].pos, createdAt: time))
         } else { coach.record(.shortBallApproach, opportunity: incoming.opportunity, success: false, time: time,
           detail: "Your short-ball return missed before you could follow it in.") }
       }
@@ -308,19 +362,19 @@ extension PracticeEngine {
       }
       if incoming.serveNumber == 1 {
         coach.record(.firstServeBody, opportunity: incoming.opportunity,
-          success: clean && abs(aim.x - players[1].pos.x) <= 0.85, time: time,
+          success: clean && abs(aim.x - players[1-side].pos.x) <= 0.85, time: time,
           detail: !clean ? "Your first-serve return missed." : nil)
       }
       if incoming.serveNumber == 2 {
-        let reachedYellow = players[0].pos.distance(to: f.contact) <= Self.contactRadius + 0.000001
-        let inside = players[0].pos.y < Self.length
-        let atBall = players[0].pos.distance(to: ball) <= Self.contactRadius + 0.000001
+        let reachedYellow = players[side].pos.distance(to: f.contact) <= Self.contactRadius + 0.000001
+        let inside = side == 0 ? players[side].pos.y < Self.length : players[side].pos.y > 0
+        let atBall = players[side].pos.distance(to: ball) <= Self.contactRadius + 0.000001
         coach.record(.secondServeRise, opportunity: incoming.opportunity,
           success: clean && inside && (reachedYellow || atBall),
           time: time, detail: !clean ? "Your second-serve return missed." : nil)
       }
       if let wide = incoming.wideServe {
-        let cross = (players[0].pos.x - Self.width / 2) * (aim.x - Self.width / 2) < 0
+        let cross = (players[side].pos.x - Self.width / 2) * (aim.x - Self.width / 2) < 0
         coach.record(.wideServeCross, opportunity: incoming.opportunity,
           success: wide && clean && kind == .cross && cross, time: time,
           detail: !wide ? "Your first serve was not wide." : !clean ? "Your shot after the wide serve missed." : nil)
@@ -328,10 +382,10 @@ extension PracticeEngine {
       coach.receiving = nil
     }
     if explicit && !f.serve {
-      if CourtTactics.redirects(from: f.from, at: players[0].pos, to: aim) {
+      if CourtTactics.redirects(from: f.from, at: players[side].pos, to: aim) {
         if clean {
           coach.approaches.append(CoachApproach(rule: .changeDirectionApproach, opportunity: contactSerial,
-            from: players[0].pos, createdAt: time))
+            from: players[side].pos, createdAt: time))
         } else {
           coach.record(.changeDirectionApproach, opportunity: contactSerial, success: false, time: time,
             detail: "Your change of direction missed before you could follow it in.")
@@ -341,22 +395,36 @@ extension PracticeEngine {
   }
 
   mutating func updateCoachRecovery() {
-    if coach.recovery != nil, let white = recoveryGuide(0) { coach.recovery?.white = white }
+    if coach.recovery != nil { updateCoachRecovery(for: 0) }
+    if guestCoach?.recovery != nil { updateCoachRecovery(for: 1) }
+  }
+
+  private mutating func updateCoachRecovery(for side: Int) {
+    var coach = self[coaching: side]
+    defer { self[coaching: side] = coach }
+    if let white = recoveryGuide(side) { coach.recovery?.white = white }
     guard let recovery = coach.recovery else { return }
-    if players[0].pos.distance(to: recovery.white) <= Self.contactRadius {
+    if players[side].pos.distance(to: recovery.white) <= Self.contactRadius {
       coach.recovery?.reachedWhite = true
     }
-    let advanced = recovery.from.y - players[0].pos.y >= 0.5
-    let atNet = abs(players[0].pos.y - Self.net) <= 3.3
-    if followingApproach[0] && (advanced || atNet) { coach.recovery?.exempt = true }
+    let advanced = (recovery.from.y - players[side].pos.y) * (side == 0 ? 1 : -1) >= 0.5
+    let atNet = abs(players[side].pos.y - Self.net) <= 3.3
+    if followingApproach[side] && (advanced || atNet) { coach.recovery?.exempt = true }
     // Settle the baseline cycle when the next return is assessed.
   }
 
   mutating func updateCoachApproaches() {
+    if !coach.approaches.isEmpty { updateCoachApproaches(for: 0) }
+    if guestCoach?.approaches.isEmpty == false { updateCoachApproaches(for: 1) }
+  }
+
+  private mutating func updateCoachApproaches(for side: Int) {
+    var coach = self[coaching: side]
+    defer { self[coaching: side] = coach }
     var waiting: [CoachApproach] = []
     for pending in coach.approaches {
-      let advanced = pending.from.y - players[0].pos.y >= 0.5
-      let atNet = abs(players[0].pos.y - Self.net) <= 3.3
+      let advanced = (pending.from.y - players[side].pos.y) * (side == 0 ? 1 : -1) >= 0.5
+      let atNet = abs(players[side].pos.y - Self.net) <= 3.3
       if pending.commanded && (advanced || atNet) {
         coach.record(pending.rule, opportunity: pending.opportunity, success: true, time: time)
       } else { waiting.append(pending) }

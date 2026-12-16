@@ -85,11 +85,13 @@ final class PlayerCameraTests: XCTestCase {
         let ring = Vec(x:8.23-nearX,y:feet.y)
         let white = Vec(x:4.115,y:side == 0 ? 24.1 : -0.33)
         let ball = ring.world(height:1.6)
-        let view = PlayerCamera.frame(side:side,player:feet,trackedX:Float(nearX),receiver:ring,recovery:white,
-                                      ball:ball,aspect:aspect,intro:1,reduceMotion:false,style:.baseline)
-        for point in [feet.world(),feet.world(height:2.95),ball,ring.world(),white.world()] {
-          let projected = view.projected(point,aspect:aspect)
-          XCTAssertLessThan(max(abs(projected.x),abs(projected.y)),1)
+        for style in [MatchViewpoint.baseline, .close, .courtside] {
+          let view = PlayerCamera.frame(side:side,player:feet,trackedX:Float(nearX),receiver:ring,recovery:white,
+                                        ball:ball,aspect:aspect,intro:1,reduceMotion:false,style:style)
+          for point in [feet.world(),feet.world(height:2.95),ball,ring.world(),white.world()] {
+            let projected = view.projected(point,aspect:aspect)
+            XCTAssertLessThan(max(abs(projected.x),abs(projected.y)),1)
+          }
         }
       } }
     } }
@@ -151,6 +153,21 @@ final class PlayerCameraTests: XCTestCase {
     XCTAssertGreaterThan(height(view(.baseline)),height(view(.wide))*1.5)
     XCTAssertEqual(view(.baseline,motion:true).eye,view(.wide,motion:true).eye)
   }
+  func testCloserAnglesIncreasePlayerSizeOnBothEnds() {
+    for side in 0...1 { for aspect: Float in [0.46,0.62,1.6,2.18] {
+      let feet = Vec(x:4.115,y:side == 0 ? 24.3 : -0.53)
+      for serving in [false,true] {
+        func size(_ style: MatchViewpoint) -> Float {
+          let view = PlayerCamera.frame(side:side,player:feet,trackedX:4.115,receiver:nil,recovery:nil,
+            ball:feet.world(height:1),aspect:aspect,intro:1,reduceMotion:false,style:style,serving:serving)
+          return abs(view.projected(feet.world(height:1.8),aspect:aspect).y-view.projected(feet.world(),aspect:aspect).y)
+        }
+        XCTAssertGreaterThan(size(.close),size(.baseline)*1.06)
+        XCTAssertGreaterThan(size(.courtside),size(.close)*1.06)
+      }
+    } }
+  }
+
   func testBaselineAndWideViewsFrameTheBallBehindEitherBaseline() {
     for aspect: Float in [0.43,2.18] { for side in 0...1 {
       let feet = Vec(x:5.8,y:side == 0 ? 23.2 : 0.57)

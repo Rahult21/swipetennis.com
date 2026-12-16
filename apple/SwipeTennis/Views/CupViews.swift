@@ -445,7 +445,9 @@ struct CupMatchView: View {
   }
   private var game: PracticeEngine { session.game }
   private var returnToDraw: Bool {
-    session.result != nil && highlightFinished && review == nil && !rematching && scenePhase == .active
+    // Give both players time to read their coaching and choose a rematch.
+    session.result != nil && session.result?.reason != "played" && highlightFinished
+      && review == nil && !rematching && scenePhase == .active
   }
   var body: some View {
     courtContent.statusBarHidden(true)
@@ -518,13 +520,16 @@ struct CupMatchView: View {
           ClubCheerSign(message: message, top: 54)
         }
         if let result = session.result, highlightFinished {
-          courtCard {
+          resultCard {
             Image(systemName: result.winnerID == gamePlayerID ? "trophy.fill" : "tennisball").font(.largeTitle)
             Text(result.winnerID == gamePlayerID ? "You win!" : "Match complete").font(.title2.bold())
             Text("\(result.score[session.side])–\(result.score[1 - session.side])\(result.reason == "disconnect" ? " · Disconnection" : result.reason == "forfeit" ? " · Forfeit" : "")")
             if let change = result.ratingChanges?.first(where: { $0.userID == gamePlayerID }) {
               Text(change.summary).font(.headline)
             } else if !game.settings.local { Text("AI match · STR unchanged").font(.subheadline) }
+            if result.reason == "played", let coach = session.side == 0 ? game.coach : game.guestCoach {
+              MatchCoachRecap(stats: coach.matchStats, onLightBackground: true)
+            }
             replayButton
             if result.reason == "played", let requestRematch {
               Button("Rematch") {
@@ -551,7 +556,8 @@ struct CupMatchView: View {
         } else if let toss = game.openingToss {
           MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,wins:rankedWins ?? drawWins,
                          recordTitle:rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",
-                         introCup: introCup, introIDs: introIDs, viewer:session.side,announce:session.scene.announceToss) { face in
+                         introCup: introCup, introIDs: introIDs, viewer:session.side,announce:session.scene.announceToss,
+                         skip: { session.input(CupInput(kind: "skipToss")) }) { face in
             session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))
           } choose: { serve in
             session.input(CupInput(kind: serve ? "openServe" : "openReceive"))
@@ -607,8 +613,11 @@ struct CupMatchView: View {
           }.padding(.horizontal, 12).frame(maxHeight: .infinity, alignment: .bottom)
         }
         if !showCourtMenu && session.result == nil {
-          Button { showCourtMenu = true } label: { CourtControlIcon(symbol: game.settings.local ? "ellipsis" : "pause.fill") }
-            .buttonStyle(.plain).accessibilityLabel(game.settings.local ? "Cup match menu" : "Pause cup match")
+          VStack(spacing: 0) {
+            Button { showCourtMenu = true } label: { CourtControlIcon(symbol: game.settings.local ? "ellipsis" : "pause.fill") }
+              .buttonStyle(.plain).accessibilityLabel(game.settings.local ? "Cup match menu" : "Pause cup match")
+            if game.phase.isPlaying { MatchCameraMenu(scene: session.scene) }
+          }
             .padding(.top, 2).padding(.trailing, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -642,6 +651,13 @@ struct CupMatchView: View {
     }
   }
   private var gamePlayerID: String? { session.result?.playerIDs[session.side] }
+  private func resultCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    ViewThatFits(in: .vertical) {
+      courtCard(content: content).fixedSize(horizontal: false, vertical: true)
+      ScrollView { courtCard(content: content) }
+    }
+  }
+
   private func courtCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
     VStack(spacing: 16, content: content).multilineTextAlignment(.center)
       .padding(24).frame(maxWidth: 340)

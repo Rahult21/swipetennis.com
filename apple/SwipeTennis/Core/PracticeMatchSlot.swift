@@ -49,10 +49,11 @@ struct SavedPracticeMatch: Codable, Identifiable {
                         difficulty: Difficulty = .easy, player: AthleteModel = .selected,
                         opponent: AthleteModel? = nil, profile: AvatarBotProfile? = nil,
                         playerRating: STRating? = nil) -> Self {
-    var settings = PracticeSettings(difficulty: difficulty, style: opponent?.playStyle.baseStyle ?? .baseline,
+    let rival = profile?.avatar ?? opponent ?? AthleteModel.roster(localSide: 0, selected: player)[1]
+    var settings = PracticeSettings(difficulty: difficulty, style: rival.playStyle.baseStyle,
                                     surface: preferences.surface, allCourtTraining: false, scoring: .tiebreak,
                                     playerName: name, opponentName: opponent?.displayName ?? "")
-    settings.opponentSpecialty = opponent?.playStyle
+    settings.opponentSpecialty = rival.playStyle
     settings.avatarBot = opponent
     if let profile {
       profile.apply(to: &settings)
@@ -60,7 +61,7 @@ struct SavedPracticeMatch: Codable, Identifiable {
     }
     settings.venue = preferences.matchVenue
     var engine = PracticeEngine(settings: settings)
-    if let opponent { engine.playerModels = [player, opponent] }
+    engine.playerModels = [player, rival]
     return Self(owner: owner, engine: engine)
   }
 

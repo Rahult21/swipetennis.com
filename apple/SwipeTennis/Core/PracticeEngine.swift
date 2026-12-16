@@ -398,7 +398,7 @@ struct PracticeEngine: Codable {
     case serveExplanation, landingSerial, ball, rally, bestRally, time, reactAt, approach, balanced, attempts, feedback
     case history, contactSerial, bounceSerial, attacking, followingApproach, approachAvailable
     case splitStarted, splitTimed, tactics, opponentErrors, lastLobPlacement, coach, dropGestureEpoch, dropReturns
-    case scoutedReplies, rivalReads, matchToss
+    case scoutedReplies, rivalReads, matchToss, guestCoach
     case inventory, powerEarnedThisPoint, queuedPower, assist, momentum
   }
 
@@ -453,6 +453,7 @@ struct PracticeEngine: Codable {
   var opponentErrors = OpponentErrors()
   var lastLobPlacement: Int?
   var coach = Coachability()
+  var guestCoach: Coachability?
   var dropGestureEpoch: [Int?] = [nil, nil]
   var dropReturns = DropShotReturns()
   var inventory = PowerInventory()
@@ -560,37 +561,22 @@ struct PracticeEngine: Codable {
 
   private static func coverAcross(from x: Double) -> Double {
     let center = width / 2
+    if abs(center - x) < 0.000001 { return center }
     return center + clamp(center - x, -recoveryOffsetLimit, recoveryOffsetLimit)
   }
 
   static func recovery(_ side: Int, _ opponent: Vec) -> Vec {
-    let baseline = side == 0 ? length : 0
-    let end = side == 0 ? 1.0 : -1.0
-    let x = coverAcross(from:opponent.x)
-    let distance = length + 4 * 0.3048
-    let lateral = abs(x - opponent.x)
-    let separation = sqrt(max(0, distance * distance - lateral * lateral))
-    let opponentDepth = side == 0 ? opponent.y : length - opponent.y
-    let fromBaseline = opponentDepth + separation - length
-    // Keep the ring on the requested side of the baseline when the depth
-    // constraint and the desired separation cannot both be met.
-    let offset = opponentDepth < 0
-      ? clamp(fromBaseline, ServeGeometry.serviceLine - net, -0.08)
-      : max(0.08, fromBaseline)
-    return own(side, Vec(x: x, y: baseline + end * offset))
+    Vec(x: coverAcross(from: opponent.x), y: side == 0 ? length : 0)
   }
 
   func recoveryTarget(_ side: Int) -> Vec {
     let opponent = players[1-side]
-    var position = opponent.lastHittingPosition ?? opponent.pos
+    // Match the receiver's predicted interception, including early volleys
+    // and redirects where the bounce and the strike straddle the center.
     if let shot = flight, shot.hitter == side, shot.fault == nil {
-      // This is where the opponent can meet the ball currently in flight.
-      // The previous contact may be on the other side after a redirection.
-      if (position.x - Self.width / 2) * (shot.landing.x - Self.width / 2) <= 0 {
-        position.x = shot.landing.x
-      }
+      return Self.recovery(side, intercept(1-side))
     }
-    return Self.recovery(side, position)
+    return Self.recovery(side, opponent.lastHittingPosition ?? opponent.pos)
   }
 
   private static let lobTargets = [
@@ -784,6 +770,10 @@ struct PracticeEngine: Codable {
     phase = .serving
     serveExplanation = nil
     coach.startPoint()
+    if isLiveCup {
+      if guestCoach == nil { guestCoach = Coachability() }
+      guestCoach?.startPoint()
+    }
     powerEarnedThisPoint = nil
     flight = nil
     pointResolution = nil
@@ -815,7 +805,11 @@ struct PracticeEngine: Codable {
       receiver: players[receiver].pos, server: server, fromRight: fromRight,leftHanded:athleteModel(server).leftHanded)
     servePreparation = ServePreparation(server: server, target: initial, destination: target,
       placement: choice)
-    if bot { servePreparation?.customProfile = settings.opponentSpecialty?.serveProfile(number: 1) }
+    if bot, let style = settings.opponentSpecialty {
+      // A big server mixes in a safer spin serve between flat first serves.
+      servePreparation?.customProfile = style == .bigServer && random() >= AthleteSpecialty.signatureChance
+        ? ServeProfile(speed: .medium, spin: .high) : style.serveProfile(number: 1)
+    }
     ball = players[server].pos
     feedback = Coaching(title: "Set up the serve.",
       reason: "Blue is the serve's bounce target. Yellow is the receiver's contact position.",
@@ -826,7 +820,8 @@ struct PracticeEngine: Codable {
   mutating func launch(
     _ side: Int, aim: Vec, kind: ShotKind, fault: String? = nil, explanation: String = "",
     serve: Bool = false, serveNumber: Int = 1, serveProfile: ServeProfile? = nil, stroke: TennisStrokeStyle = .groundstroke,
-    trainingApproach: Bool = false, trainingReply: Bool = false, finalizeFlight: Bool = true
+    trainingApproach: Bool = false, trainingReply: Bool = false, finalizeFlight: Bool = true,
+    signaturePlay: Bool = false
   ) {
     let receiver = 1 - side
     let recovery = players[receiver]
@@ -951,16 +946,16 @@ struct PracticeEngine: Codable {
     if bot {
       if let specialty = settings.opponentSpecialty {
         approach = fault == nil && specialty.followsToNet(serve: serve, returningServe: !serve && returningServe,
-          shortBall: returnedShort || from.y >= Self.net - 5, atNet: from.y >= Self.net - 3.2)
-        // Earlier opponents need a shorter ball to commit to a net rush.
-        if settings.slamRound != nil, approach {
-          approach = serve || from.y >= 4.0 - 5.5*settings.slamExperience
-        }
+          shortBall: returnedShort || from.y >= Self.net - 5, atNet: from.y >= Self.net - 3.2, signature: signaturePlay)
         attacking[1] = approach
       } else {
-        approach = settings.style == .volley || (settings.style == .allcourt && from.y > 3)
+        approach = settings.style == .volley && (!serve || signaturePlay) || (settings.style == .allcourt && from.y > 3)
+        if serve { attacking[1] = approach && fault == nil }
       }
-      if returnedShort && !serve && fault == nil && flight?.stroke == .groundstroke && !trainingApproach {
+      // Finish a forced short pickup forward. All-court players can
+      // deliberately reset on the baseline when they decline an attack.
+      if returnedShort && !serve && fault == nil && flight?.stroke == .groundstroke && !trainingApproach,
+         settings.opponentSpecialty != .allCourt {
         approach = true
         attacking[1] = true
       }
@@ -1005,7 +1000,7 @@ struct PracticeEngine: Codable {
       let landing = Vec(x: from.x, y: ServeGeometry.landingDepth(side))
       serveLanding = ServeLanding(server: side, from: from, to: landing)
       if !bot { players[side].destination = landing }
-      else if !approach || settings.opponentSpecialty == nil {
+      else if !approach {
         players[side].destination = Vec(x:from.x, y:ServeGeometry.recoveryDepth(side))
       }
     }
@@ -1165,6 +1160,11 @@ struct PracticeEngine: Codable {
     scoring.award(winner)
     if !settings.local && scoring.lastAward != .point { momentum.completedOpponentGame() }
     coach.finishPoint(award: scoring.lastAward, winner: winner, format: scoring.format, time: time)
+    if isLiveCup {
+      guestCoach?.finishPoint(award: scoring.lastAward, winner: winner, format: scoring.format, time: time)
+      coach = coach.cupSnapshot
+      guestCoach = guestCoach?.cupSnapshot
+    }
     phase = scoring.winner == nil ? .point : .finished
     // Net exchanges never consumed a gameplay draw. Keep future rallies
     // deterministic by using a separate byte of the shared point ID.
@@ -1269,6 +1269,8 @@ struct PracticeEngine: Codable {
     let ordinaryBot = bot && !jumpLob && !smash && !defense
     let netReply = ordinaryBot ? f.approachReply : nil
     let dropReply = ordinaryBot && f.kind == .drop
+    let signature = ordinaryBot && specialty != nil && !volley && !dropReply && netReply == nil
+      && random() < AthleteSpecialty.signatureChance
     var aim = p.aim ?? Self.preset(side, p.kind, p.pos)
     var kind = p.kind
     if smash {
@@ -1297,9 +1299,11 @@ struct PracticeEngine: Codable {
       }
     } else if ordinaryBot, let specialty {
       (aim, kind) = specialty.reply(incoming: f, contact: p.pos, opponent: players[0].pos,
-                                    volley: volley, difficulty: settings.difficulty, riskScale: settings.botRiskScale, random: random)
-      (aim, kind) = settings.slamReply((aim, kind), incoming:f, contact:p.pos, opponent:players[0].pos,
-                                       volley:volley, random:random)
+                                    volley: volley, difficulty: settings.difficulty, signature: signature, riskScale: settings.botRiskScale, random: random)
+      if !signature {
+        (aim, kind) = settings.slamReply((aim, kind), incoming:f, contact:p.pos, opponent:players[0].pos,
+                                         volley:volley, random:random)
+      }
     } else if easyBot && ordinaryBot {
       aim = Self.preset(side, .cross, p.pos)
       kind = .cross
@@ -1516,7 +1520,7 @@ struct PracticeEngine: Codable {
       side, aim: aim, kind: kind, fault: fault,
       explanation: reason,
       stroke: defense ? .lob : overhead ? .overhead : quality == .diving ? .lob : volley ? .volley : kind == .lob ? .lob : .groundstroke,
-      trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false)
+      trainingApproach: lineApproach && !miss, trainingReply: netReply != nil || dropReply, finalizeFlight:false, signaturePlay:signature)
     if p.tappedLanding != nil { flight?.tappedShot = true }
     if var outgoing = flight, outgoing.stroke == .groundstroke {
       outgoing.rallyDriveStance = driveStance
@@ -1619,8 +1623,8 @@ struct PracticeEngine: Codable {
         flight = drive
       } else { flight?.setRallySpeed(mph:speed,scale:scale) }
     }
-    if side == 0 {
-      assessCoachReturn(incoming:f,aim:aim,kind:kind,clean:flight?.fault == nil,explicit:p.aim != nil)
+    if side == 0 || isLiveCup {
+      assessCoachReturn(side:side,incoming:f,aim:aim,kind:kind,clean:flight?.fault == nil,explicit:p.aim != nil)
     }
     planNetPlay()
     registerCoachFlight()
@@ -1682,6 +1686,14 @@ struct PracticeEngine: Codable {
         if route != nil { flight?.bounceDestinations?[i] = players[i].destination }
       } else if let route {
         players[i].destination = route
+      }
+      // Only a run explicitly targeting white follows a revised intercept.
+      // Never pull a manual destination or a net approach back to the line.
+      if players[i].recoveryFlight == contactSerial, let mark = players[i].recoveryMark,
+         players[i].destination == mark, let white = recoveryGuide(i), white != mark {
+        players[i].destination = white
+        players[i].recoveryMark = white
+        if flight?.bounceDestinations != nil { flight?.bounceDestinations?[i] = white }
       }
       var p = players[i]
       if i == humanReceiver, flight?.driveSetup == nil {
@@ -1911,6 +1923,8 @@ struct PracticeEngine: Codable {
         pointResolution = PointResolution(impact: FaultImpact(flight: f))
         coach.receiving = nil
         coach.firstServeWasWide = nil
+        guestCoach?.receiving = nil
+        guestCoach?.firstServeWasWide = nil
         finishFaultFootwork()
         for side in players.indices { players[side].netEffort = nil }
         return

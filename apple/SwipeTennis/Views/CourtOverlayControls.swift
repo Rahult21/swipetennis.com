@@ -12,6 +12,27 @@ struct CourtControlIcon: View {
   }
 }
 
+struct MatchCameraMenu: View {
+  let scene: TennisScene
+  @AppStorage("matchViewpoint") private var selected = MatchViewpoint.baseline.rawValue
+
+  var body: some View {
+    Menu {
+      ForEach(MatchViewpoint.allCases, id: \.self) { view in
+        Button {
+          scene.matchCamera = view
+          selected = view.rawValue
+        } label: {
+          if view == scene.matchCamera { Label(view.rawValue, systemImage: "checkmark") }
+          else { Text(view.rawValue) }
+        }
+      }
+    } label: { CourtControlIcon(symbol: "camera.fill") }
+    .accessibilityLabel("Match camera").accessibilityValue(scene.matchCamera.rawValue)
+    .accessibilityIdentifier("matchCameraMenu")
+  }
+}
+
 struct ServeControlStatus: View {
   let game: PracticeEngine
 

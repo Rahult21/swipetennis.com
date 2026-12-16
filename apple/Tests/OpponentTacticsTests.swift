@@ -45,7 +45,7 @@ final class OpponentTacticsTests: XCTestCase {
       var serve = PracticeEngine(settings: .init(difficulty: level, style: .volley))
       serve.settings.opponentSpecialty = .serveAndVolley
       serve.phase = .live
-      serve.launch(1, aim: Vec(x: 2.1, y: 17), kind: .cross, serve: true)
+      serve.launch(1, aim: Vec(x: 2.1, y: 17), kind: .cross, serve: true, signaturePlay: true)
       XCTAssertTrue(serve.attacking[1])
       XCTAssertGreaterThan(serve.players[1].destination.y, PracticeEngine.net - 3)
       let away = serve.players[1].pos.y
@@ -62,6 +62,67 @@ final class OpponentTacticsTests: XCTestCase {
         game.returnBall(1, volley: true, random: { roll })
         XCTAssertEqual(game.flight?.fault != nil, miss, level.title)
       }
+    }
+  }
+
+  func testEveryAvatarMixesItsSpecialtyWithRallyBalls() throws {
+    for avatar in AthleteModel.allCases {
+      let style = avatar.playStyle
+      var signatureCount = 0
+      for sample in 0..<100 {
+        var game = incoming(.tough)
+        game.settings.opponentSpecialty = style
+        game.settings.avatarBot = avatar
+        game.players[1].settled = 0.3
+        game.settings.style = style.baseStyle
+        game.playerModels = [.sara, avatar]
+        let roll = (Double(sample)+0.5)/100
+        if style == .serveAndVolley || style == .bigServer {
+          game.phase = .ready
+          game.start(random: { roll })
+          if style == .bigServer {
+            if game.servePreparation?.profile.speed == .high { signatureCount += 1 }
+          } else {
+            game.servePreparation?.tossElapsed = ServePreparation.tossDuration
+            var first = true
+            game.stepServe(1/120) {
+              defer { first = false }
+              return first ? 0.99 : roll
+            }
+            XCTAssertEqual(game.flight?.serve,true)
+            XCTAssertNil(game.flight?.fault)
+            if game.attacking[1] {
+              XCTAssertGreaterThan(game.players[1].destination.y, PracticeEngine.net-3)
+              signatureCount += 1
+            }
+          }
+          continue
+        }
+        game.flight?.opponentReplyPrepared = true
+        if style == .chipAndCharger { game.flight?.serve = true }
+        if style == .allCourt { game.flight?.landing.y = 6 }
+        game.returnBall(1, volley:false, random: { roll })
+        let reply = try XCTUnwrap(game.flight)
+        if style == .chipAndCharger {
+          XCTAssertEqual(game.attacking[1],reply.kind == .slice && reply.fault == nil)
+        }
+        if style == .allCourt { XCTAssertEqual(game.attacking[1],roll < 0.6 && reply.fault == nil) }
+        let depth = PracticeEngine.length - reply.landing.y
+        let signature: Bool
+        switch style {
+        case .counterpuncher: signature = reply.landing.x > PracticeEngine.width/2
+        case .allCourt: signature = game.attacking[1]
+        case .chipAndCharger: signature = reply.kind == .slice && game.attacking[1]
+        case .pusher: signature = depth >= 4
+        case .junkballer: signature = [.lob,.slice,.drop].contains(reply.kind)
+        case .shotmaker: signature = reply.kind == .line || reply.kind == .angle
+        case .aggressiveBaseliner: signature = depth < 1.5 && reply.landing.x > PracticeEngine.width/2
+        case .grinder: signature = depth < 2.9
+        case .bigServer, .serveAndVolley: continue
+        }
+        if signature { signatureCount += 1 }
+      }
+      XCTAssertEqual(signatureCount,60,avatar.rawValue)
     }
   }
 

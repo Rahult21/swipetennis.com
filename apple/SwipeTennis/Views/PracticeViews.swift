@@ -95,7 +95,7 @@ struct PracticeSetupView: View {
       } header: { Text("Match") } footer: { Text(settings.scoring.detail) }
       Section {
         Button { showGuide = true } label: { Label("How to play", systemImage: "hand.draw") }
-      } footer: { Text("Tap your half or make a small swipe to run to yellow, then swipe again to aim your return. A longer flick hits deeper and harder. After contact, tap or swipe to your reset spot. White suggests coverage diagonally opposite your opponent. Choose a spot near the net to follow your shot in.") }
+      } footer: { Text("Tap your half or make a small swipe to run to yellow, then swipe again to aim your return. A longer flick hits deeper and harder. After contact, tap or swipe to your reset spot. White marks the baseline opposite the predicted contact, within three feet of center. Choose a spot near the net to follow your shot in.") }
     }.navigationTitle("Play & practice")
       .fullScreenCover(item:$training) { TrainingCourtView($0,surface:settings.surface) }
       .safeAreaInset(edge: .bottom) {
@@ -130,10 +130,21 @@ struct PracticeSetupView: View {
     let owner = account.identity?.userID ?? DemoProgressArchive.guest
     var matchSettings = settings
     if !matchSettings.local {
+      switch matchSettings.style {
+      case .baseline: matchSettings.opponentSpecialty = .counterpuncher
+      case .aggressive: matchSettings.opponentSpecialty = .aggressiveBaseliner
+      case .volley: matchSettings.opponentSpecialty = .serveAndVolley
+      case .allcourt: matchSettings.opponentSpecialty = .allCourt
+      case .retriever: matchSettings.opponentSpecialty = .grinder
+      }
       matchSettings.botST = selectedBot?.rating
       matchSettings.botCapabilities = selectedBot?.capabilities
     }
-    presentedMatch = SavedPracticeMatch(owner: owner, engine: PracticeEngine(settings: matchSettings))
+    var engine = PracticeEngine(settings: matchSettings)
+    if !matchSettings.local, let opponent = matchSettings.opponentSpecialty?.singlesOpponent(for: .selected) {
+      engine.playerModels = [.selected, opponent]
+    }
+    presentedMatch = SavedPracticeMatch(owner: owner, engine: engine)
   }
   private func takeCourt(using selected: PracticeSettings) {
     demos.activate(userID: account.identity?.userID)
@@ -165,10 +176,6 @@ struct PracticeGameView: View {
     game.phase == .point && !offersReplay && (finishedBreak != game.feedback.id || !game.showsPointResult)
   }
   private var highlightFinished: Bool { !offersReplay || shownHighlight == game.feedback.id }
-  private var returnsToCourt: Bool {
-    startImmediately && game.phase == .finished && game.showsPointResult && highlightFinished
-      && replayReview == nil && !session.paused && !showPointDetails && training == nil && scenePhase == .active
-  }
   @EnvironmentObject private var career: SoloCareerStore
   @EnvironmentObject private var slot: PracticeMatchSlot
   @State private var leaving = false
@@ -281,8 +288,11 @@ struct PracticeGameView: View {
             .id(event.id)
         }
         if !session.paused && (game.phase != .ready || game.openingToss != nil) && !game.showsPointResult {
-          Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
-            .buttonStyle(.plain).accessibilityLabel("Pause practice")
+          VStack(spacing: 0) {
+            Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
+              .buttonStyle(.plain).accessibilityLabel("Pause practice")
+            if game.phase.isPlaying { MatchCameraMenu(scene: session.scene) }
+          }
             .padding(.trailing, 6).padding(.top, 2)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -293,7 +303,10 @@ struct PracticeGameView: View {
       .overlay(alignment: .bottom) {
         if let toss = game.openingToss, !session.paused {
           MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,
-                         wins:journal.wins(for:game),viewer:nil,announce:session.scene.announceToss,finish:advance) { face in
+                         wins:journal.wins(for:game),viewer:nil,announce:session.scene.announceToss,finish:advance,skip: {
+            session.scene.engine.skipOpeningToss()
+            advance()
+          }) { face in
             session.scene.engine.callCoin(face, side: 0)
             session.snapshot = session.scene.engine
             checkpoint()
@@ -353,12 +366,6 @@ struct PracticeGameView: View {
           }.navigationTitle("Point details").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPointDetails = false } } }
         }.presentationDragIndicator(.visible)
-      }
-      .task(id: returnsToCourt) {
-        guard returnsToCourt else { return }
-        do { try await Task.sleep(for: .seconds(6)) } catch { return }
-        guard !Task.isCancelled, returnsToCourt else { return }
-        advance()
       }
       .onAppear {
         session.scene.announcesScores = true
@@ -759,6 +766,75 @@ struct PointResultOverlay: View {
   }
 }
 
+private extension CoachRule {
+  var matchStrength: String {
+    switch self {
+    case .shortBallApproach: "Followed short balls in"
+    case .deepCenterLob: "Lobbed deep balls to center"
+    case .firstServeBody: "Returned to the server’s feet"
+    case .secondServeRise: "Took second serves early"
+    case .wideServeCross: "Served wide, then hit crosscourt"
+    case .changeDirectionApproach: "Changed direction and moved in"
+    case .recoveryAndSplit: "Recovered and split all point"
+    }
+  }
+
+  var matchTip: String {
+    switch self {
+    case .shortBallApproach: "Follow short balls to the net"
+    case .deepCenterLob: "Lob deep balls up the middle"
+    case .firstServeBody: "Aim first returns at the server"
+    case .secondServeRise: "Step in on second serves"
+    case .wideServeCross: "Serve wide, then go crosscourt"
+    case .changeDirectionApproach: "Move in after changing direction"
+    case .recoveryAndSplit: "Reach white, then tap to split"
+    }
+  }
+}
+
+struct MatchCoachRecap: View {
+  let stats: CoachJournalStats
+  var onLightBackground = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Text("Match coachability").font(.headline)
+        Spacer()
+        Text("\(stats.matchPoints) CP")
+          .font(.subheadline.bold().monospacedDigit())
+      }
+      if !stats.rules.isEmpty {
+        Text("Successful plays out of all chances").font(.caption).opacity(0.8)
+      }
+      group("Keep it up", symbol: "checkmark.circle.fill", rows: stats.highlights)
+      group("Try next match", symbol: "scope", rows: stats.practiceNext, focus: true)
+      if stats.rules.isEmpty {
+        Text("No coaching chances this match. Look for a short ball to follow in next time.")
+          .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+      }
+    }.multilineTextAlignment(.leading).accessibilityIdentifier("matchCoachRecap")
+  }
+
+  @ViewBuilder private func group(_ title: String, symbol: String, rows: [CoachJournalStats.RuleResult], focus: Bool = false) -> some View {
+    if !rows.isEmpty {
+      VStack(alignment: .leading, spacing: 5) {
+        Label(title, systemImage: symbol).font(.subheadline.bold())
+          .foregroundStyle(onLightBackground ? TennisTheme.ink : TennisTheme.lime)
+        ForEach(rows) { row in
+          HStack(alignment: .firstTextBaseline) {
+            Text(focus ? row.rule.matchTip : row.rule.matchStrength)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Text("\(row.followed) of \(row.total)").monospacedDigit().bold()
+              .fixedSize().accessibilityLabel("\(row.followed) of \(row.total) successful")
+          }.font(.subheadline).accessibilityElement(children: .combine)
+        }
+      }
+    }
+  }
+}
+
 /// A single-screen recap, with a bounded row per rule rather than a scrolling event log.
 struct PointResultCard: View {
   @AppStorage("showPointResults") private var showPointResults = true
@@ -790,19 +866,23 @@ struct PointResultCard: View {
             Label("Power earned · \(power.rawValue)", systemImage: power.symbol)
               .font(.caption.bold()).foregroundStyle(.mint)
           }
-          Text(game.feedback.reason).font(.caption).foregroundStyle(.white.opacity(0.85))
-            .fixedSize(horizontal: false, vertical: true)
-          Text(game.pointSplitSummary).font(.caption.weight(.semibold)).foregroundStyle(.mint)
-            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("pointSplitBonus")
+          if game.phase != .finished {
+            Text(game.feedback.reason).font(.caption).foregroundStyle(.white.opacity(0.85))
+              .fixedSize(horizontal: false, vertical: true)
+            Text(game.pointSplitSummary).font(.caption.weight(.semibold)).foregroundStyle(.mint)
+              .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("pointSplitBonus")
+          }
         }
         Spacer(minLength: 0)
         Button(action: onContinue) { Image(systemName: "xmark").frame(width: 44, height: 44) }
           .buttonStyle(.plain).accessibilityLabel(nextTitle).accessibilityIdentifier("closePointResult")
       }
-      Toggle("Show point results", isOn: $showPointResults).font(.subheadline)
-      if let note = game.changeoverNote { Label(note,systemImage:"binoculars.fill").font(.caption) }
-      if let contact { Text("Last contact · " + contact).font(.caption.monospacedDigit()) }
-      if let onRetry { Button("Retry this ball",systemImage:"arrow.uturn.backward",action:onRetry).font(.subheadline).buttonStyle(.bordered) }
+      if game.phase != .finished {
+        Toggle("Show point results", isOn: $showPointResults).font(.subheadline)
+        if let note = game.changeoverNote { Label(note,systemImage:"binoculars.fill").font(.caption) }
+        if let contact { Text("Last contact · " + contact).font(.caption.monospacedDigit()) }
+        if let onRetry { Button("Retry this ball",systemImage:"arrow.uturn.backward",action:onRetry).font(.subheadline).buttonStyle(.bordered) }
+      }
       VStack(spacing: 3) {
         Text(game.scoreSummary).font(.caption.weight(.semibold))
           .accessibilityIdentifier(game.scoring.format == .tiebreak ? "resultScore" : "resultGames")
@@ -813,39 +893,43 @@ struct PointResultCard: View {
         }
       }.monospacedDigit().foregroundStyle(TennisTheme.lime).multilineTextAlignment(.center)
       Rectangle().fill(.white.opacity(0.16)).frame(height: 1)
-      HStack {
-        Text("Coachability").font(.subheadline.weight(.semibold))
-        if landscape || !rows.isEmpty {
-          Button(action: onDetails) {
-            Image(systemName: landscape ? "plus.circle" : "info.circle").frame(width: 44, height: 44)
+      if game.phase == .finished {
+        MatchCoachRecap(stats: game.coach.matchStats)
+      } else {
+        HStack {
+          Text("Coachability").font(.subheadline.weight(.semibold))
+          if landscape || !rows.isEmpty {
+            Button(action: onDetails) {
+              Image(systemName: landscape ? "plus.circle" : "info.circle").frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain).accessibilityLabel("All Coachability actions for this point")
+            .accessibilityIdentifier("pointCoachDetails")
           }
-          .buttonStyle(.plain).accessibilityLabel("All Coachability actions for this point")
-          .accessibilityIdentifier("pointCoachDetails")
+          Spacer()
+          Text("\(game.coach.pointScore >= 0 ? "+" : "")\(game.coach.pointScore) CP")
+            .font(.headline.monospacedDigit()).foregroundStyle(TennisTheme.lime)
         }
-        Spacer()
-        Text("\(game.coach.pointScore >= 0 ? "+" : "")\(game.coach.pointScore) CP")
-          .font(.headline.monospacedDigit()).foregroundStyle(TennisTheme.lime)
-      }
-      if !landscape {
-        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
-          if rows.isEmpty {
-            Text("No CP opportunities this point.").font(.subheadline).foregroundStyle(.white.opacity(0.8))
-          }
-          ForEach(rows) { row in
-            HStack(alignment: .top, spacing: 10) {
-              Text(row.score).font((compact ? Font.caption : .subheadline).weight(.bold).monospacedDigit())
-                .foregroundStyle(row.misses == 0 ? TennisTheme.lime : row.successes == 0 ? Color(red: 1, green: 0.66, blue: 0.62) : .white)
-                .frame(width: 68, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(row.reason).font(compact ? .caption : .subheadline)
-                  .fixedSize(horizontal: false, vertical: true)
-                if let tally = row.tally {
-                  Text(tally).font(.caption2).foregroundStyle(.white.opacity(0.7))
+        if !landscape {
+          VStack(alignment: .leading, spacing: compact ? 7 : 10) {
+            if rows.isEmpty {
+              Text("No CP opportunities this point.").font(.subheadline).foregroundStyle(.white.opacity(0.8))
+            }
+            ForEach(rows) { row in
+              HStack(alignment: .top, spacing: 10) {
+                Text(row.score).font((compact ? Font.caption : .subheadline).weight(.bold).monospacedDigit())
+                  .foregroundStyle(row.misses == 0 ? TennisTheme.lime : row.successes == 0 ? Color(red: 1, green: 0.66, blue: 0.62) : .white)
+                  .frame(width: 68, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(row.reason).font(compact ? .caption : .subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                  if let tally = row.tally {
+                    Text(tally).font(.caption2).foregroundStyle(.white.opacity(0.7))
+                  }
                 }
-              }
-            }.accessibilityElement(children: .combine)
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("pointCoachSummary")
+              }.accessibilityElement(children: .combine)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("pointCoachSummary")
+        }
       }
       HStack(spacing: 10) {
         if let onReplay {
@@ -948,6 +1032,7 @@ struct MatchTossPanel: View {
   let viewer: Int?
   let announce: (CoinFace?) -> Void
   var finish: (() -> Void)? = nil
+  let skip: () -> Void
   let call: (CoinFace) -> Void
   let choose: (Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -974,6 +1059,17 @@ struct MatchTossPanel: View {
   private var tossContent: some View {
     VStack(spacing: 0) {
       if toss.server == nil || !sound { panel }
+      Button {
+        intro.stopToss()
+        skip()
+      } label: {
+        Label("Skip", systemImage: "forward.end.fill").font(.subheadline.bold())
+          .padding(.horizontal, 16).frame(minHeight: 44)
+          .background(.black.opacity(0.72), in: Capsule())
+      }
+      .buttonStyle(.plain).foregroundStyle(.white).padding(.bottom, 6)
+      .accessibilityHint(toss.server == nil ? "Randomly choose who serves first" : "Start the match")
+      .accessibilityIdentifier("skipMatchToss")
     }
     .task(id: toss.server) {
       guard toss.server != nil, let finish else { return }

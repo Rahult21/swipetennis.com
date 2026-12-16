@@ -14,6 +14,7 @@ import SwiftUI
     engine.restoreCourtFootwork()
     snapshot = engine
     scene = TennisScene(settings: engine.settings)
+    if engine.settings.local { scene.matchCamera = .wide }
     scene.engine = engine
     scene.interactiveRally = interactiveRally
     scene.restorePresentation()
@@ -93,7 +94,7 @@ import SwiftUI
   var isIntroducingCourt: Bool { !reduceMotion && entrance < Self.entranceDuration }
   private var cameraPlayerX: Float = 4.115
   private var visualAids = CourtVisualAids()
-  private let matchCamera = MatchViewpoint(rawValue:UserDefaults.standard.string(forKey:"matchViewpoint") ?? "") ?? .baseline
+  var matchCamera = MatchViewpoint(rawValue:UserDefaults.standard.string(forKey:"matchViewpoint") ?? "") ?? .baseline
   private var aimPreview: (cue: ShotDirection, epoch: Int?)?
   var controlledSide: Int?
   var spectating = false
@@ -167,15 +168,17 @@ import SwiftUI
         }
       }
       let distance = from.distance(to:destination)
-      let duration = longWalk && t < 0.85 ? max(1,distance/1.5) : 1.8
-      let elapsed = longWalk && t >= 0.85 ? (t-0.85)*2 : t
+      let arriving = longWalk && t >= 0.85
+      let duration = longWalk && !arriving ? CourtWalk.duration(distance)
+        : min(arriving ? 1.55 : 2.35, CourtWalk.duration(distance))
+      let elapsed = arriving ? t-0.85 : t
       let fraction = CourtWalk.travel(at:elapsed,duration:duration)
       let root = from.world()+(destination.world()-from.world())*Float(fraction)
       let yaw = Float(atan2(from.x-destination.x,from.y-destination.y))
       var pose = CourtWalk.pose(distance:Float(distance*fraction),total:Float(distance),
-        travelYaw:yaw,side:side,at:root) { _ in yaw }
+        travelYaw:yaw,side:side,at:root,womenStride:formation.athleteModel(side).isWoman) { _ in yaw }
       pose.applyBreeze(at:engine.time+t,position:root.courtPosition,side:side,venue:engine.settings.matchVenue,reduceMotion:reduceMotion)
-      let arrival = distance < 0.01 ? 0.0 : 1.80
+      let arrival = (arriving ? 0.85 : 0) + duration
       let standing = t - arrival
       if standing >= 0 {
         let beat = max(0,standing-0.20-Double(side)*0.09)
@@ -692,9 +695,15 @@ import SwiftUI
     announcedOpeningGame = nil
   }
 
+  private var skippedOpening: UUID?
+
   private func announceOpening(_ game: PracticeEngine) {
     prepareTossAudio(for:game)
     guard !spectating, game.demo == nil else { return }
+    if game.matchToss?.skipped == true, skippedOpening != game.coach.sessionID {
+      skippedOpening = game.coach.sessionID
+      Immersion.shared.skipTossAudio()
+    }
     let games = game.scoring.games.reduce(0,+)
     let atLoveAll = game.scoring.points == [0, 0]
     let firstServe = game.phase == .serving && games == 0 && atLoveAll
@@ -867,8 +876,7 @@ import SwiftUI
       stadium.showCoinToss(engine.openingToss, frame:frame,time:animationTime,
                            tossTime:introduction.tossSeconds(for:engine.coach.sessionID),reduceMotion:reduceMotion)
       if engine.openingToss != nil { return }
-      let sharedScreen = engine.settings.local && controlledSide == nil
-      let style: MatchViewpoint = spectating || sharedScreen || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
+      let style: MatchViewpoint = spectating || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
       stadium.showCheer(spectatorCheer, side: perspectiveSide)
       stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),

@@ -384,7 +384,10 @@ extension PracticeEngine {
       let fault = miss ? ["net", "wide", "long"][Int(clamp(random(), 0, 0.999999) * 3)] : nil
       let receivingRun = players[receiver].receiveFlight == contactSerial
       launch(serve.server, aim: serve.intendedLanding, kind: .cross, fault: fault, serve: true,
-        serveNumber: serve.number, serveProfile: profile)
+        serveNumber: serve.number, serveProfile: profile,
+        signaturePlay: fault == nil && serve.server == 1 && !settings.local
+          && (settings.opponentSpecialty == .serveAndVolley || (settings.opponentSpecialty == nil && settings.style == .volley))
+          && random() < AthleteSpecialty.signatureChance)
       if queuedPower == .ace { commitPowerFlight(.ace, random: random) }
       else if fault == nil && receivingRun { players[receiver].receiveFlight = contactSerial }
       flight?.servePlacement = serve.target

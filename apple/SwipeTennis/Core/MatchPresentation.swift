@@ -51,7 +51,7 @@ struct TossAnnouncer {
   mutating func finish(_ toss: MatchCoinToss?) -> Bool {
     guard toss?.server != nil, !greeted else { return false }
     greeted = true
-    return true
+    return toss?.skipped != true
   }
 
   mutating func call(for toss: MatchCoinToss, revealing face: CoinFace?) -> RefereeCall? {
@@ -194,6 +194,7 @@ struct MatchCoinToss: Codable, Equatable {
   var result: CoinFace?
   var server: Int?
   var guestDefers: Bool?
+  var skipped: Bool?
   var winner: Int? {
     guard let call, let result else { return nil }
     return call == result ? 0 : 1
@@ -215,7 +216,7 @@ extension PracticeEngine {
   }
 
   mutating func callCoin(_ face: CoinFace, side: Int, flip: () -> Bool = { Bool.random() }) {
-    guard side == 0, let toss = openingToss, toss.call == nil else { return }
+    guard side == 0, let toss = openingToss, toss.call == nil, toss.server == nil else { return }
     matchToss?.call = face
     matchToss?.result = flip() ? .heads : .tails
   }
@@ -225,6 +226,18 @@ extension PracticeEngine {
     // The solo opponent and Cup guests on versions without a toss screen
     // defer their choice. Two current players can each win the decision.
     return settings.local && openingToss?.guestDefers != true ? winner : 0
+  }
+
+  // The authority draws once. A repeated skip or a late request during
+  // the welcome can shorten the presentation but cannot reroll the server.
+  mutating func skipOpeningToss(draw: () -> Bool = { Bool.random() }) {
+    guard let toss = openingToss, toss.skipped != true else { return }
+    if toss.server == nil {
+      let server = draw() ? 0 : 1
+      matchToss?.server = server
+      scoring.chooseOpeningServer(server)
+    }
+    matchToss?.skipped = true
   }
 
   mutating func chooseOpeningServe(_ serve: Bool, side: Int) {
@@ -470,7 +483,7 @@ struct PointBroadcast {
 /// Walk between fixed footprints, including the first push-off and final gathering step.
 enum CourtWalk {
   static let hipHeight: Float = 0.966
-  static let strideLength: Float = 1.38
+  static let strideLength: Float = 1.31
   static let cruisingSpeed = 1.25
   static let rampTime = 0.44
   static func duration(_ distance: Double, pace: Double = 1) -> Double {
@@ -483,14 +496,6 @@ enum CourtWalk {
     if t < ramp { return t*t/(2*ramp*(duration-ramp)) }
     if t > duration-ramp { let left = duration-t; return 1-left*left/(2*ramp*(duration-ramp)) }
     return (t-ramp/2)/(duration-ramp)
-  }
-
-  private static func sample(_ track: [CourtPoint3D], phase: Float, loops: Bool = true) -> CourtPoint3D {
-    let count = track.count
-    let position = phase*Float(loops ? count : count-1)
-    let index = Int(position)
-    let a = track[index % count], b = track[loops ? (index+1)%count : min(index+1,count-1)]
-    return a+(b-a)*(position-Float(index))
   }
 
   // The capture has 26 keys per stride. A periodic cubic B-spline keeps
@@ -528,11 +533,11 @@ enum CourtWalk {
     // Keep the captured cadence. Land the next heel closer under the body
     // so the leading knee can take weight without pulling the torso down.
     let lead: Float = womenStride ? 0.210 : 0.18
-    let toeOff: Float = womenStride ? 0.574 : 83.0/130
+    let toeOff: Float = womenStride ? 0.567 : 0.582
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
-      womenStride || carryingLeft ? walkingSample(track,phase:phase) : sample(track,phase:phase)
+      walkingSample(track,phase:phase)
     }
     let turn = cyclic(WalkingCapture.turn,phase:phase)
     let tilt = cyclic(WalkingCapture.tilt,phase:phase)
@@ -540,19 +545,19 @@ enum CourtWalk {
     let yaw = headingAt(distance)
     let rotation = simd_quatf(angle:yaw,axis:[0,1,0])
     let forward = CourtPoint3D(-sin(travelYaw),0,-cos(travelYaw))
-    var weightShift = CourtPoint3D(pelvis.x,0.18*pelvis.y-0.012,pelvis.z)
+    var weightShift = CourtPoint3D(pelvis.x,0.26*pelvis.y-0.009,0.62*pelvis.z)
     if womenStride {
       // Weight passes over the standing leg before the opposite heel
       // lands. Leave the footprints fixed through the gather and turn.
       let support = cos(2*Float.pi*(phase-0.31))
       weightShift.x = 0.70*pelvis.x-0.018*support
-      weightShift.y = -0.029+0.011*(2*support*support-1)
+      weightShift.y = -0.015+0.008*(2*support*support-1)
       weightShift.z *= 0.40
     }
     let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
     let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
       * simd_quatf(angle:tilt.x*effort,axis:[0,0,1])
-    let counter = womenStride ? -0.040*sin(2*Float.pi*(phase-0.12)) : 0
+    let counter: Float = (womenStride ? -0.040 : -0.027)*sin(2*Float.pi*(phase-0.12))
     let chest = simd_quatf(angle:(turn.y-0.019+counter)*effort,axis:[0,1,0])
       * simd_quatf(angle:tilt.y*effort,axis:[0,0,1])
     let shoulders = center + CourtPoint3D(-pelvis.x*0.45*effort,0.49,-0.027*effort)
@@ -575,7 +580,6 @@ enum CourtWalk {
       let liftOff = max(0,collecting ? path-lead*stride : mark+(toeOff-lead)*stride)
       let landing = min(path,mark+(1-lead)*stride)
       let swing = max(0,min(1,(clock-liftOff)/max(0.001,landing-liftOff)))
-      let flight = sample(WalkingCapture.swing,phase:swing,loops:false)
       let step = min(1,(to-from)/(0.60*stride))
       // Open the first free foot toward the chair while the supporting
       // heel is still square to the net. The torso follows over the step.
@@ -591,7 +595,7 @@ enum CourtWalk {
       // The captured toe advances in small bursts near the heel strike.
       // Give the sole one continuous path with level speed at mid-swing
       // and zero speed at each fixed footprint.
-      let progress = womenStride || carryingLeft ? swing*swing*(3-2*swing) : flight.x
+      let progress = swing*swing*(3-2*swing)
       var foot = back+(front-back)*progress
       let arc = max(0,sin(.pi*swing))
       if turningOut {
@@ -603,28 +607,18 @@ enum CourtWalk {
       p[hip] = center+hips.act([sign*0.10,0,0])
       // The shoe marker is the footprint. The rig rolls the sole around
       // its heel on landing and around its forefoot during toe-off.
-      // Roll off the planted forefoot as the other heel lands. Both ends
-      // of this interval rejoin the recorded angle and angular velocity.
-      let transfer = max(0,min(1,(footPhase-0.27)/0.45))
-      let roll = sin(.pi*transfer)
-      let pitch: Float
-      if womenStride {
-        // Unload the heel before toe-off. Let it lead the next landing,
-        // keeping the foot level during the loaded part of the stance.
-        func ease(_ start: Float, _ end: Float) -> Float {
-          Float(StrokeAnimation.ease(Double((footPhase-start)/(end-start))))
-        }
-        let heel = ease(0.30,0.61)*(1-ease(0.63,0.89))
-        let toe = 1-ease(0,0.13)+ease(0.81,0.985)
-        pitch = (0.73*heel-0.135*toe)*effort
-      } else {
-        pitch = cyclic(WalkingCapture.turn,phase:footPhase+0.09*roll*roll).z*effort
+      // Release the heel gradually during double support. Keep the toes
+      // up across the loop seam, then lower the forefoot under load.
+      func ease(_ start: Float, _ end: Float) -> Float {
+        Float(StrokeAnimation.ease(Double((footPhase-start)/(end-start))))
       }
+      let heel = ease(0.29,0.59)*(1-ease(0.61,0.88))
+      let toe = 1-ease(0,0.16)+ease(0.81,0.985)
+      let pitch = (0.72*heel-(womenStride ? 0.15 : 0.29)*toe)*effort
       p.footRoll[i] = pitch
-      let clearance: Float
-      if womenStride { clearance = (0.034+0.030*(1-swing))*arc*arc*step }
-      else if carryingLeft { clearance = (0.047+0.012*(1-swing))*arc*arc*step }
-      else { clearance = (flight.y+0.007*sin(.pi*swing))*step }
+      // Low swing with zero vertical velocity at lift-off and heel strike.
+      let lift: Float = womenStride ? 0.035 : 0.039
+      let clearance = (lift+0.009*(1-swing))*arc*arc*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
       p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
@@ -633,7 +627,7 @@ enum CourtWalk {
       func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
         var measured = cyclic(track,phase:footPhase)
         if right { measured.x = -measured.x }
-        let amplitude: Float = womenStride ? (carry ? 0.50 : 0.78) : (carry ? 0.66 : 1)
+        let amplitude: Float = womenStride ? (carry ? 0.50 : 0.78) : (carry ? 0.56 : 0.86)
         return simd_normalize(rest+(measured-rest)*(effort*amplitude))
       }
       let upper = armRay(WalkingCapture.upperArm,rest:[sign*0.17,-0.98,0.06])

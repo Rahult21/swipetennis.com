@@ -111,10 +111,7 @@ extension PracticeEngine {
       return MovementGuide(kind:.approach,from:feet,to:target)
     }
     guard let white = recoveryGuide(side) else { return nil }
-    let player = players[side]
-    let coveringWhite = player.recoveryFlight == contactSerial &&
-      (player.runPace == MovementGuide.automaticPace || player.runPace == MovementGuide.boostedPace)
-    return MovementGuide(kind:.recover,from:feet,to:coveringWhite ? player.destination : white)
+    return MovementGuide(kind:.recover,from:feet,to:white)
   }
 
   mutating func startAssistedMovement(_ side: Int) {
@@ -147,7 +144,7 @@ extension PracticeEngine {
   func offersSwipeApproach(_ side: Int) -> Bool {
     guard canFollowShot(side), let flight else { return false }
     return isApproachDrive(flight) || flight.returnedShortBall == true || flight.trainingApproach || demo != nil
-      || (side == 0 && !coach.approaches.isEmpty)
+      || (side == 0 ? !coach.approaches.isEmpty : guestCoach?.approaches.isEmpty == false)
   }
 
   mutating func followShot(_ side: Int, pace: Double? = nil) {
@@ -169,6 +166,8 @@ extension PracticeEngine {
     followingApproach[side] = true
     if side == 0 {
       for index in coach.approaches.indices { coach.approaches[index].commanded = true }
+    } else if let indices = guestCoach?.approaches.indices {
+      for index in indices { guestCoach?.approaches[index].commanded = true }
     }
     let target = Self.own(side,CourtTactics.netCoverage(side:side,opponentContact:flight.contact))
     players[side].destination = target

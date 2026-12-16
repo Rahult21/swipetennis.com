@@ -417,19 +417,30 @@ private struct CupMessage: Decodable {
     game = scene.engine
   }
   private func finishOpeningTossWhenReady() {
-    guard isAuthority, ready, openingTossTask == nil, scene.engine.openingToss?.server != nil else { return }
+    guard isAuthority, ready, scene.engine.openingToss?.server != nil else { return }
+    if scene.engine.openingToss?.skipped == true {
+      openingTossTask?.cancel()
+      openingTossTask = nil
+      startAfterToss()
+      return
+    }
+    guard openingTossTask == nil else { return }
     openingTossTask = Task { [weak self] in
       do { try await Task.sleep(for:MatchCoinToss.welcomeDuration) } catch { return }
       guard let self else { return }
       openingTossTask = nil
-      guard ready, result == nil, scene.engine.openingToss?.server != nil else { return }
-      scene.engine.start()
-      scene.resetRallyPresentation()
-      scene.resetClock()
-      waitingForNext = false
-      game = scene.engine
-      sendSnapshot(scene.engine)
+      startAfterToss()
     }
+  }
+
+  private func startAfterToss() {
+    guard ready, result == nil, scene.engine.openingToss?.server != nil else { return }
+    scene.engine.start()
+    scene.resetRallyPresentation()
+    scene.resetClock()
+    waitingForNext = false
+    game = scene.engine
+    sendSnapshot(scene.engine)
   }
 
   private func announceTossControls() {

@@ -2724,7 +2724,7 @@ struct AthleteMotion {
     var supportFoot: Int?
     if let foot = feet.approachSupport {
       supportFoot = foot
-    } else if feet.brakingDrive, feet.plantedSide != 0, game.settings.surface != .clay {
+    } else if feet.brakingDrive || feet.openingRecovery, feet.plantedSide != 0, game.settings.surface != .clay {
       supportFoot = feet.plantedSide > 0 ? 1 : 0
     } else if saraDrive && stepIn > 0.5 && time >= -0.045 && time <= 0.105 && speed < 1.7 {
       supportFoot = 0
@@ -2748,7 +2748,7 @@ struct AthleteMotion {
         let ankle = pose.ankleTarget(i)
         let locked = CourtPoint3D(mark.sole.x,ankle.y,mark.sole.z)
         let extended = simd_distance(locked,pose[i == 0 ? .leftHip : .rightHip]) > 0.937
-        if drift > 0.055 && (lift > 0.012 || extended) {
+        if drift > 0.055 && (lift > 0.012 || extended) && !feet.openingRecovery {
           releasedSupport = i
           supportFoot = nil
         }

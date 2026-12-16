@@ -163,6 +163,28 @@ final class SwipeTennisUITests: XCTestCase {
     add(view)
   }
 
+  func testSkipToCourtAndChangeBothCloseCameraAngles() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-sound","YES","-matchViewpoint","Player follow"]
+    launchReady(app)
+    startConfiguredMatch(app)
+    for id in ["skipMatchIntro", "skipMatchToss"] {
+      let skip = app.buttons[id]
+      XCTAssertTrue(skip.waitForExistence(timeout: 15))
+      skip.tap()
+    }
+    for angle in ["Close baseline", "Over the shoulder", "Player follow"] {
+      let camera = app.buttons["matchCameraMenu"]
+      XCTAssertTrue(camera.waitForExistence(timeout: 10))
+      camera.tap()
+      let option = app.buttons[angle]
+      XCTAssertTrue(option.waitForExistence(timeout: 3))
+      option.tap()
+      XCTAssertEqual(camera.value as? String, angle)
+    }
+  }
+
   func testCallCoinAndChooseToServeOnTheMatchCourt() {
     let app = XCUIApplication()
     app.launchArguments = ["-sound","NO","-athleteModel","Bea"]
@@ -378,6 +400,8 @@ final class SwipeTennisUITests: XCTestCase {
     let result = app.buttons["nextPracticePoint"]
     XCTAssertTrue(result.waitForExistence(timeout: 45))
     XCTAssertEqual(result.label, "Return to Court")
+    XCTAssertTrue(app.staticTexts["Match coachability"].exists)
+    result.tap()
     XCTAssertTrue(app.buttons["matchdayQuickMatch"].waitForExistence(timeout: 16))
     XCTAssertFalse(app.buttons["matchdayResume"].exists)
   }

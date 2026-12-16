@@ -2,6 +2,58 @@ import XCTest
 @testable import TennisCore
 
 final class CoachabilityTests: XCTestCase {
+  func testMatchRecapCombinesEveryPointAcrossReconnectsWithoutDuplicatingTheLastPoint() throws {
+    var coach = Coachability()
+    for point in 0..<10 {
+      coach.startPoint()
+      for (rule, successes) in [(CoachRule.deepCenterLob, 9), (.firstServeBody, 8),
+        (.recoveryAndSplit, 1), (.secondServeRise, 3), (.wideServeCross, 5)] {
+        coach.record(rule, opportunity: point, success: point < successes, time: Double(point))
+      }
+      coach.finishPoint(award: .point, winner: 0, format: .tiebreak, time: Double(point))
+      coach = try JSONDecoder().decode(Coachability.self,from: JSONEncoder().encode(coach.cupSnapshot))
+    }
+    let stats = coach.matchStats
+    XCTAssertEqual(stats.highlights.map(\.rule), [.deepCenterLob,.firstServeBody])
+    XCTAssertEqual(stats.highlights.map(\.followed), [9,8])
+    XCTAssertEqual(stats.practiceNext.map(\.rule), [.recoveryAndSplit,.secondServeRise])
+    XCTAssertEqual(stats.practiceNext.map(\.missed), [9,7])
+    XCTAssertTrue(stats.rules.allSatisfy { $0.total == 10 })
+    XCTAssertEqual(stats.matchPoints, 28)
+    XCTAssertEqual(stats.highestMatch, 28)
+    XCTAssertEqual(coach.records.count,1)
+  }
+
+  func testSparseRecapsOnlyShowEarnedStrengthsAndRealPracticeOpportunities() {
+    var stats = CoachJournalStats(points: [])
+    XCTAssertTrue(stats.highlights.isEmpty && stats.practiceNext.isEmpty)
+    stats.rules = [.init(rule:.deepCenterLob, followed:2), .init(rule:.firstServeBody, missed:1)]
+    XCTAssertEqual(stats.highlights.map(\.rule), [.deepCenterLob])
+    XCTAssertEqual(stats.practiceNext.map(\.rule), [.firstServeBody])
+    stats.rules = [.init(rule:.recoveryAndSplit, followed:1, missed:1)]
+    XCTAssertTrue(stats.practiceNext.isEmpty)
+  }
+
+  func testOnlineGuestEarnsOwnReturnAndRecoveryCredit() throws {
+    var settings = PracticeSettings(local:true,scoring:.tiebreak)
+    settings.tournament = true
+    var engine = PracticeEngine(settings:settings)
+    engine.phase = .live
+    engine.launch(0,aim:Vec(x:2,y:6),kind:.cross,serve:true)
+    let serve = try XCTUnwrap(engine.flight)
+    engine.assessCoachReturn(side:1,incoming:serve,aim:engine.players[0].pos,kind:.line,clean:true,explicit:true)
+    XCTAssertEqual(engine.guestCoach?.events.first?.rule,.firstServeBody)
+    XCTAssertEqual(engine.guestCoach?.pointScore,2)
+    XCTAssertEqual(engine.coach.pointScore,0)
+    engine.launch(1,aim:Vec(x:6,y:22),kind:.cross)
+    engine.players[1].pos = try XCTUnwrap(engine.recoveryGuide(1))
+    let bounce = try XCTUnwrap(engine.flight).time(at:0.8)
+    engine.flight?.elapsed = bounce
+    engine.beginSplit(1)
+    XCTAssertEqual(engine.guestCoach?.recovery?.splitAfterRecovery,true)
+    XCTAssertEqual(engine.coach.recovery?.splitAfterRecovery, false)
+  }
+
   func testJournalUsesNewestThirtyMatchesForHistoryAndRuleRates() throws {
     var passed = CoachJournalStats(points: [])
     passed.rules = [.init(rule: .deepCenterLob, followed: 3)]
