@@ -151,6 +151,35 @@ struct WomensCheekFit {
   }
 }
 
+/// Keep Sara's original cheekbones, jaw and chin. Only align the
+/// moving features and their skin with the eye, nose and mouth details.
+enum SaraFaceFit {
+  static func fitted(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard p.y > 1.55, p.y < 1.73, p.z < -0.035 else { return p }
+    // Use the same continuous displacement for the face, lids, eye patches,
+    // nostrils and mouth. Sara faces -Z. All distances are in bind metres.
+    func falloff(_ value: Float, at center: Float, radius: Float) -> Float {
+      let t = max(0,1-abs(value-center)/radius)
+      return t*t*(3-2*t)
+    }
+    let x = abs(p.x)
+    let front = falloff(p.z,at:-0.121,radius:0.086)
+    let orbit = falloff(x,at:0.033,radius:0.029)
+    let socket = orbit*falloff(p.y,at:1.671,radius:0.021)
+    let brow = orbit*falloff(p.y,at:1.689,radius:0.022)
+    let lid = orbit*falloff(p.y,at:1.678,radius:0.0055)
+    let rim = orbit*falloff(p.y,at:1.663,radius:0.008)
+    let bridge = falloff(x,at:0,radius:0.016)*falloff(p.y,at:1.658,radius:0.035)
+    let wing = falloff(x,at:0.014,radius:0.009)*falloff(p.y,at:1.635,radius:0.012)
+    let corner = falloff(x,at:0.022,radius:0.012)*falloff(p.y,at:1.606,radius:0.011)
+    let lip = falloff(x,at:0,radius:0.023)*falloff(p.y,at:1.602,radius:0.006)
+    let eyeDepth: Float = 0.0024*socket-0.0017*brow-0.00085*lid-0.00065*rim
+    let midDepth: Float = -0.0015*bridge+0.00085*wing
+    let lowerDepth: Float = 0.0016*corner-0.00085*lip
+    return p+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
+  }
+}
+
 /// Local corrections in the neutral head, before the expression rig moves.
 /// Keep the upper ridge and the hollow below it independently adjustable.
 struct CheekContour {
@@ -169,7 +198,6 @@ struct CheekContour {
     // Per side in millimetres: narrow the ridge, add lower width,
     // ease the forward peak and fill the hollow. Sylvie retains her width.
     switch player {
-    case .sara:   Self(2.0, 2.6, 4.7, 2.0, 0.55)
     case .bea:    Self(1.3, 2.8, 2.5, 1.9, 0.30)
     case .zuri:   Self(1.0, 2.3, 2.2, 1.6, 0.27)
     case .sylvie: Self(0, 0, 4.2, 0, 0.32)

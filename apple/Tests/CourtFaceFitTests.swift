@@ -2,8 +2,41 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testSaraRetainsAuthoredCheeksAndJawOnBothSides() {
+    XCTAssertNil(CheekContour.profile(for:.sara))
+    XCTAssertNil(WomensCheekFit(.sara))
+    // Bind points sampled from CourtSara, from the jaw through the
+    // cheekbone. Preserve the local slopes as well as the silhouette.
+    for point: CourtPoint3D in [[0,1.582,-0.122],[0.0546,1.6001,-0.0934],
+                               [0.055,1.6196,-0.1094],[0.0341,1.6402,-0.1343],
+                               [0.0551,1.6404,-0.1199],[0.0556,1.6499,-0.1188]] {
+      for sign: Float in [-1,1] {
+        let p = point*CourtPoint3D(sign,1,1)
+        for delta: CourtPoint3D in [.zero,[0.001,0,0],[0,0.001,0],[0,0,0.001]] {
+          let sample = p+delta
+          let q = SaraFaceFit.fitted(sample)
+          XCTAssertEqual(q.x,sample.x)
+          XCTAssertEqual(q.y,sample.y)
+          // The highest sample crosses the socket fade by 0.9 mm.
+          XCTAssertEqual(q.z,sample.z,accuracy:sample.y > 1.650 ? 0.000002 : 0)
+        }
+      }
+    }
+  }
+
+  func testSaraPreservesFeatureAlignmentWithoutStretchingTheMouth() {
+    for p: CourtPoint3D in [[0.033,1.671,-0.121],[0,1.658,-0.121],
+                             [0.022,1.606,-0.132],[0,1.602,-0.14]] {
+      let fitted = SaraFaceFit.fitted(p)
+      XCTAssertEqual(fitted.x,p.x)
+      XCTAssertEqual(fitted.y,p.y)
+      XCTAssertNotEqual(fitted.z,p.z)
+      XCTAssertLessThan(abs(fitted.z-p.z),0.003)
+    }
+  }
+
   func testTourCheekContoursProtectMovingFeaturesAndOtherPlayers() throws {
-    let players: Set<AthleteModel> = [.sara,.bea,.zuri,.sylvie]
+    let players: Set<AthleteModel> = [.bea,.zuri,.sylvie]
     XCTAssertEqual(Set(AthleteModel.allCases.filter { CheekContour.profile(for:$0) != nil }),players)
     for player in players {
       let fit = try XCTUnwrap(CheekContour.profile(for:player))
@@ -34,7 +67,7 @@ final class CourtFaceFitTests: XCTestCase {
   }
 
   func testCheekContourKeepsSkinOrderedThroughTheTaper() throws {
-    for player: AthleteModel in [.sara,.bea,.zuri,.sylvie] {
+    for player: AthleteModel in [.bea,.zuri,.sylvie] {
       let fit = try XCTUnwrap(CheekContour.profile(for:player))
       for y in stride(from:1560,to:1670,by:4) {
         for x in stride(from:22,to:92,by:3) {

@@ -174,10 +174,9 @@ extension AthleteModel {
         if athlete == .sara, material == "Skin" || material == "SaraSkin" || material.hasSuffix("Lips") {
           refineSaraFeatures(&part,lips:material.hasSuffix("Lips"))
         }
-        // Only the roster head receives the final cheek pass. Sara has
-        // one skin atlas. Both shirt variants on the other women include a head.
-        let faceSkin = athlete == .sara ? (material == "Skin" || material == "SaraSkin")
-          : (material == "TankSkin" || material == "CrewSkin")
+        // Only the shared roster heads need contour correction. Sara's
+        // dedicated mesh already carries the natural cheek and jaw profile.
+        let faceSkin = material == "TankSkin" || material == "CrewSkin"
         let contour = faceSkin && !personal ? CheekContour.profile(for:athlete) : nil
         let armPanel = !athlete.isWoman && athlete != .raul && arms.count == 2 &&
           ["Skin","CrewSkin","TankSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge"].contains(material)
@@ -741,12 +740,6 @@ extension AthleteModel {
         }
         continue
       }
-      // Round the malar plane into the outer cheek before it meets the jaw.
-      if !lips, p.z < -0.080 {
-        let cheek = falloff(abs(p.x),at:0.050,radius:0.028)*falloff(p.y,at:1.647,radius:0.024)
-        points[i].z -= 0.0028*cheek
-        normals[i] = simd_normalize(normals[i]+CourtPoint3D(p.x < 0 ? -0.10 : 0.10,0.16,-0.06)*cheek)
-      }
       if !lips, p.z < -0.114 {
         // Blend the lip bed and philtrum across the split centre vertices.
         let mouth = falloff(abs(p.x),at:0,radius:0.033)*falloff(p.y,at:1.608,radius:0.021)
@@ -983,7 +976,7 @@ extension AthleteModel {
         let y = 1.60575+0.00056*sin(abs(u)*3.14)
         let z = -0.1405+0.0105*u*u
         for lower in [false,true] {
-          let point = saraFace([x,y+(lower ? -0.00055 : 0.00055),z])
+          let point = SaraFaceFit.fitted([x,y+(lower ? -0.00055 : 0.00055),z])
           points.append(point)
           bind(point.x,lower:lower)
         }
@@ -1095,40 +1088,28 @@ extension AthleteModel {
                              hipHeight: Float, personal: Bool, lobbySara: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
-      case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
+      case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(SaraFaceFit.fitted(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
       case "Hair", "SaraHair": return { saraSweep(saraCrown(hair($0, sara:true))) }
       case "DetailBrows_9", "SaraDetailBrows_9":
         return { p in
           let arch = falloff(abs(p.x),at:0.036,radius:0.023)
           let inner = falloff(abs(p.x),at:0.015,radius:0.019)
-          return saraFace(p)+[0,-0.0023*arch-0.0007*inner,0.0012*arch]
+          return SaraFaceFit.fitted(p)+[0,-0.0023*arch-0.0007*inner,0.0012*arch]
         }
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
         return { saraSnugFabric($0,hipHeight:hipHeight,lobby:lobbySara) }
-      case "Eye", "SaraEye": return saraFace
-      case "Lips", "SaraLips":
-        return { p in
-          // Expand each lip away from its closed seam. Keep the width
-          // and corner anchors so the smile and jaw can still articulate.
-          let lateral = min(1,abs(p.x)/0.0225)
-          let taper = max(0,(lateral-0.34)/0.66)
-          let body = 1-taper*taper*(3-2*taper)
-          let height = p.y-1.6057
-          let upper = height > 0
-          let arch = falloff(abs(p.x),at:0.006,radius:0.006)
-          let stretch: Float = upper ? 1.56+0.16*arch : 0.98+0.35*lateral
-          let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
-          let projection = body*t*(0.0008+0.0044*(1-t))
-          return saraFace(p)+[0,height*stretch*body,-projection]
-        }
+      case "Eye", "SaraEye": return SaraFaceFit.fitted
+      // The authored lips and seam move together. The rose tint lives
+      // in the material and does not require expanding the lip mesh.
+      case "Lips", "SaraLips": return SaraFaceFit.fitted
       case "DetailLidMargin_6", "SaraDetailLidMargin_6":
         return { p in
           // Seat the rounded margin just below the aperture. Retain the
           // authored taper and let the ends sink into the skin.
           let span = falloff(abs(p.x),at:0.0335,radius:0.018)
-          return saraFace(p)+[0,-0.00018*span,0.00016-0.00030*span]
+          return SaraFaceFit.fitted(p)+[0,-0.00018*span,0.00016-0.00030*span]
         }
-      case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return saraFace
+      case _ where material.hasPrefix("Detail") || material.hasPrefix("SaraDetail"): return SaraFaceFit.fitted
       default: return nil
       }
     }
@@ -1269,31 +1250,6 @@ extension AthleteModel {
     let hip = falloff(p.y,at:0.850,radius:0.138)*falloff(abs(p.x),at:0.194,radius:0.100)
     let skirtClearance = p.x*0.174*hip
     return p+delta-[skirtClearance,0,0]
-  }
-
-  private static func saraFace(_ p: CourtPoint3D) -> CourtPoint3D {
-    guard p.y > 1.55, p.y < 1.73, p.z < -0.035 else { return p }
-    // Use the same continuous displacement for the face, lids, eye patches,
-    // nostrils and mouth. Sara faces -Z. All distances are in bind metres.
-    let x = abs(p.x)
-    let front = falloff(p.z,at:-0.121,radius:0.086)
-    let cheek = falloff(p.y,at:1.644,radius:0.047)*falloff(x,at:0.043,radius:0.045)
-    let orbit = falloff(x,at:0.033,radius:0.029)
-    let socket = orbit*falloff(p.y,at:1.671,radius:0.021)
-    let brow = orbit*falloff(p.y,at:1.689,radius:0.022)
-    let lid = orbit*falloff(p.y,at:1.678,radius:0.0055)
-    let rim = orbit*falloff(p.y,at:1.663,radius:0.008)
-    let bridge = falloff(x,at:0,radius:0.016)*falloff(p.y,at:1.658,radius:0.035)
-    let wing = falloff(x,at:0.014,radius:0.009)*falloff(p.y,at:1.635,radius:0.012)
-    let jaw = falloff(p.y,at:1.595,radius:0.043)*falloff(x,at:0.057,radius:0.039)
-    let chin = falloff(p.y,at:1.582,radius:0.018)*falloff(x,at:0,radius:0.034)
-    let corner = falloff(x,at:0.022,radius:0.012)*falloff(p.y,at:1.606,radius:0.011)
-    let lip = falloff(x,at:0,radius:0.023)*falloff(p.y,at:1.602,radius:0.006)
-    let eyeDepth: Float = 0.0024*socket-0.0017*brow-0.00085*lid-0.00065*rim
-    let midDepth: Float = -0.0028*cheek-0.0015*bridge+0.00085*wing
-    let lowerDepth: Float = 0.0016*corner-0.00085*lip-0.0019*chin
-    let width: Float = 0.021*cheek-0.058*jaw
-    return p+CourtPoint3D(p.x*width,0.0016*jaw,(eyeDepth+midDepth+lowerDepth))*front
   }
 
   // The lateral canthus is 3 mm higher and 15 mm farther back than the
