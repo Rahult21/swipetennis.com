@@ -2,6 +2,11 @@ import {completedScore, cupError} from './cup-rules.mjs';
 import {settleAvatarBotMatch} from './avatar-bots.mjs';
 import {avatarLevels, avatarMatchesPerLevel, avatarTentativeSQL, day, expectedSQL, practiceLimit, practiceWeights, qualificationResultsSQL, shown} from './st-rating-policy.mjs';
 
+const tourTargets = new Map([
+  ['south_coast_250',7],['roman_clay_1000',7],['meadow_500',7],['ohio_valley_1000',7],
+  ['major_01',10],['major_02',10],['major_03',10],['major_04',10],['season_finals',10]
+]);
+
 const capabilityKeys = ['run', 'pace', 'reaction', 'error', 'risk'];
 
 const displayRating = value => Math.round(value * 100) / 100;
@@ -96,7 +101,7 @@ export async function settleLocalMatches(db,user,matches,now=Date.now()) {
     const display = m.displayScore.split('–').map(Number);
     const high = Math.max(...display), low = Math.min(...display);
     if (m.source === 'Tour') {
-      const target = m.eventID === 'south_coast_250' ? 7 : m.eventID === 'major_01' ? 10 : null;
+      const target = tourTargets.get(m.eventID);
       if (!target || high < target || high - low < 2 || (high > target && high - low !== 2)
           || m.won !== (display[0] > display[1]) || m.score.join('–') !== m.displayScore) {
         throw cupError(400,'Invalid Tour event or tiebreak score.');

@@ -181,7 +181,7 @@ struct SoloCareer: Codable {
     try write(updated,onBackgroundFailure:failure)
   }
 
-  func startTour(owner: String, player: AthleteModel, difficulty: Difficulty) throws {
+  func startTour(owner: String, player: AthleteModel, difficulty: Difficulty, express: Bool = false) throws {
     var career = progress(for:owner)
     if let previous = career.tour {
       guard previous.complete else { return }
@@ -189,7 +189,14 @@ struct SoloCareer: Codable {
         difficulty:previous.difficulty,receipts:previous.receipts)
       career.pastTours = [summary] + (career.pastTours ?? [])
     }
-    career.tour = ProTourSeason(player:player,difficulty:difficulty)
+    let previousOrder = career.tour.flatMap { $0.express ? $0.standings.map(\.id) : nil } ?? []
+    career.tour = ProTourSeason(player:player,difficulty:difficulty,express:express,priorOrder:previousOrder)
+    try saveCareer(career,owner:owner)
+  }
+
+  func skipTourStop(owner: String, id: UUID, stopID: String) throws {
+    var career = progress(for:owner)
+    guard career.tour?.id == id, career.tour?.skip(stopID:stopID) == true else { return }
     try saveCareer(career,owner:owner)
   }
 

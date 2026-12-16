@@ -2172,6 +2172,36 @@ final class SwipeTennisUITests: XCTestCase {
     captureCareer("Larger draw",app)
   }
 
+  func testExpressSkipSurvivesRelaunch() throws {
+    #if targetEnvironment(simulator)
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    func tap(_ button: XCUIElement) {
+      XCTAssertTrue(button.waitForExistence(timeout:12))
+      for _ in 0..<4 where !button.isHittable { app.swipeUp() }
+      waitForHitTarget(button)
+      button.tap()
+    }
+    func openTour() {
+      launchReady(app)
+      tap(app.buttons["soloCareer"])
+      tap(app.buttons["proTour"])
+    }
+    openTour()
+    tap(app.buttons["Express · 9 stops"])
+    tap(app.buttons["enterProTour"])
+    tap(app.buttons["skipTourStop"])
+    tap(app.buttons["Skip this event"])
+    XCTAssertTrue(app.staticTexts["STOP 2 OF 9"].waitForExistence(timeout:10))
+    app.terminate()
+    openTour()
+    XCTAssertTrue(app.staticTexts["STOP 2 OF 9"].waitForExistence(timeout:10))
+    XCTAssertTrue(app.staticTexts["Melbourne Major"].firstMatch.exists)
+    #else
+    throw XCTSkip("Uses an isolated simulator career save.")
+    #endif
+  }
+
   func testTourDrawSurvivesReturningFromTheCourt() {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString

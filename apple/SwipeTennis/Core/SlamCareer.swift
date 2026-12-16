@@ -56,7 +56,7 @@ enum GrandSlam: String, Codable, CaseIterable {
 
   static func journalTitle(source: String, event: SoloEventContext? = nil) -> String {
     if source == "Tour" {
-      return ProTourStop.pilot.first { $0.id == event?.eventID }?.title ?? "Pro Tour"
+      return ProTourStop.named(event?.eventID)?.title ?? "Pro Tour"
     }
     guard source == journalSource || source == "Major" else { return source }
     return event?.major?.title ?? "Major"

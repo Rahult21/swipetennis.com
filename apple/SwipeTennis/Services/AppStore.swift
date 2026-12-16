@@ -140,8 +140,7 @@ struct SavedData: Codable {
   private func uploadSTRMatches(_ account: CoachAccountStore, owner: String) async throws {
     struct Upload: Encodable { let matches: [PlayedSTRMatch] }
     struct Receipt: Decodable { let accepted: [UUID] }
-    struct Features: Decodable { var tourJournal: Bool? }
-    var tourEnabled = false
+    var support: TourJournalSupport?
     while self.owner == owner, account.identity?.userID == owner {
       let synced = data.syncedSTRMatches ?? []
       let pending = (data.practiceHistory ?? []).compactMap { entry -> PlayedSTRMatch? in
@@ -153,12 +152,12 @@ struct SavedData: Codable {
       }
       // Drain older sources first. Leave Tour results queued on pre-pilot servers.
       let regular = pending.filter { $0.source != "Tour" }
-      if regular.isEmpty && !pending.isEmpty && !tourEnabled {
-        let features: Features = try await account.request("me",authenticated:true)
-        guard features.tourJournal == true, self.owner == owner, account.identity?.userID == owner else { return }
-        tourEnabled = true
+      if regular.isEmpty && !pending.isEmpty && support == nil {
+        support = try await account.request("me",authenticated:true)
+        guard self.owner == owner, account.identity?.userID == owner else { return }
       }
-      let batch = Array((regular.isEmpty ? pending : regular).prefix(12))
+      let eligible = regular.isEmpty ? pending.filter { support?.accepts($0.eventID) == true } : regular
+      let batch = Array(eligible.prefix(12))
       guard !batch.isEmpty else { return }
       let receipt: Receipt = try await account.request("me/match-results", method: "POST",
         body: JSONEncoder().encode(Upload(matches: batch)), authenticated: true)

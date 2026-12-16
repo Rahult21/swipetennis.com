@@ -403,18 +403,27 @@ test('Tour results retry privately without changing STR or club records', async 
   try {
     const before = await api('a','/me');
     assert.equal(before.tourJournal,true);
+    assert.equal(before.expressJournal,true);
     const make = (eventID,score) => ({source:'Tour',id:crypto.randomUUID(),playedAt:Date.now()-1000,
       level:'hard',rating:8.4,score,displayScore:score.join('–'),won:score[0]>score[1],name:'Bea',eventID});
-    const matches = [make('south_coast_250',[7,1]),make('major_01',[11,13]),make('major_01',[10,3])];
-    for (const bad of [make('major_01',[7,1]),make('major_02',[10,0]),make('south_coast_250',[10,3]),
+    const matches = [make('south_coast_250',[7,1]),make('major_01',[11,13]),make('major_01',[10,3]),
+      make('roman_clay_1000',[8,6]),make('major_02',[10,8]),make('meadow_500',[2,7]),
+      make('major_03',[10,4]),make('ohio_valley_1000',[7,0]),make('major_04',[9,11]),make('season_finals',[15,13])];
+    for (const bad of [make('major_01',[7,1]),make('major_05',[10,0]),make('season_finals',[7,2]),make('meadow_500',[10,1]),make('south_coast_250',[10,3]),
         {...matches[1],won:true},{...matches[1],score:[4,10]}]) {
       await api('a','/me/match-results',{matches:[matches[0],bad]},400);
     }
     assert.equal((await api('a','/journal')).matches.length,0);
     for (let i=0;i<2;i++) await api('a','/me/match-results',{matches});
     const rows = (await api('a','/journal')).matches;
-    assert.equal(rows.length,3);
+    assert.equal(rows.length,matches.length);
     assert.ok(rows.every(m=>m.source==='Tour'));
+    for (const match of matches) {
+      const row = rows.find(r=>r.id==='practice:'+match.id.toLowerCase());
+      assert.equal(row.eventID,match.eventID);
+      assert.equal(row.displayScore,match.displayScore);
+      assert.equal(row.won,match.won);
+    }
     assert.equal(rows.find(m=>m.eventID==='south_coast_250').displayScore,'7–1');
     assert.equal((await api('b','/journal')).matches.length,0);
     assert.deepEqual((await api('a','/me')).stRating,before.stRating);
@@ -705,4 +714,17 @@ test('night rotations cover every pair once including odd fields and series stop
   const postponed=nightCard(series,[{slot:0,code:'OLD',status:'lobby',expires_at:1000}],2000);
   assert.equal(postponed.fixtures.length,1);
   assert.equal(postponed.fixtures[0].code,undefined);
+});
+
+test('Tour readiness checks both migrations without reading or returning player data', async () => {
+  for (const table of ['club_nights','tour_journal']) {
+    const {sql,api} = await fixture();
+    try {
+      assert.deepEqual(await api(null,'/health?check=tour'),{
+        ok:true, rulesVersion:3, clubsVersion:3, journalVersion:1, tourReady:true, expressJournal:true
+      });
+      sql.exec('DROP TABLE '+table);
+      assert.deepEqual(await api(null,'/health?check=tour',undefined,503),{ok:false,tourReady:false});
+    } finally { sql.close(); }
+  }
 });

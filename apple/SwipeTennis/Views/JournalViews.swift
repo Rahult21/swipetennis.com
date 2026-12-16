@@ -29,6 +29,11 @@ struct HistoryView: View {
 
   private typealias Entry = MatchJournal.Entry
 
+  private var pendingTourResults: Int {
+    let synced = store.data.syncedSTRMatches ?? []
+    return (store.data.practiceHistory ?? []).filter { $0.kind == "Tour" && !synced.contains($0.id) }.count
+  }
+
   private var entries: [Entry] {
     let history = store.data.practiceHistory ?? []
     let synced = Dictionary(uniqueKeysWithValues: (online?.matches ?? []).map { ($0.id, $0) })
@@ -50,7 +55,7 @@ struct HistoryView: View {
     let ranked = (online?.matches ?? []).filter { !personalIDs.contains($0.id) }.map { match in
       Entry(id:match.id, date:Date(timeIntervalSince1970:match.playedAt/1000), opponent:match.opponent,
         score:match.displayScore ?? "\(match.ownScore)–\(match.otherScore)", kind:match.source == "Tour"
-          ? (ProTourStop.pilot.first { $0.id == match.eventID }?.title ?? "Pro Tour")
+          ? (ProTourStop.named(match.eventID)?.title ?? "Pro Tour")
           : GrandSlam.journalTitle(source:match.source ?? "Ranked"),
         won:match.won, change:match.source == "Tour" ? nil : match.after-match.before)
     }
@@ -135,7 +140,11 @@ struct HistoryView: View {
             }
           } else { row(entry) }
         }
-        if loadFailed { Button("Refresh online results") { Task { await reload() } } }
+        if account.isSignedIn && pendingTourResults > 0 {
+          Label("Pro Tour results saved on this phone and waiting to sync · \(pendingTourResults)",systemImage:"icloud.and.arrow.up")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+        if loadFailed || (account.isSignedIn && pendingTourResults > 0) { Button("Refresh online results") { Task { await reload() } } }
       }
     }.navigationTitle("Journal").listStyle(.insetGrouped)
       .toolbar {

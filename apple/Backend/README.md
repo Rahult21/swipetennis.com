@@ -96,10 +96,11 @@ The weekly meeting repeats every seven days in UTC. RSVP and the optional in-app
 
 ## Pro Tour pilot
 
-Apply 0018 and 0019 before the updated Worker. The app checks the optional tourJournal flag on GET /me before sending Tour results and drains older sources first. A pre-pilot Worker leaves the Tour queue intact. Each result is private to its owner and keyed by match UUID. Only completed South Coast 250 and Melbourne Major tiebreaks are accepted. Tour rows appear in /journal and bypass rating, coaching and human club results. The draw, season points and titles live in the device career save.
+Apply 0018 and 0019 before the updated Worker. The app checks the optional tourJournal flag on GET /me before sending Tour results and drains older sources first. A pre-pilot Worker leaves the Tour queue intact. Each result is private to its owner and keyed by match UUID. Pilot servers accept South Coast 250 and Melbourne Major. Express servers also advertise `expressJournal` on GET /me. The client leaves newer results on the device until the server supports them. All four supporting stops use seven points. Majors and Season Finals use ten. Every match requires a two-point margin, including extended tiebreaks. Skipped stops and simulated matches never upload. Tour rows appear in /journal and bypass rating, coaching and human club results. The draw, season points and titles live in the device career save.
 
 ## Verify the deployed result
 
+- [Tour readiness](https://swipetennis.com/api/health?check=tour) requires both tourReady and expressJournal to be true. Missing fields mean the prior Worker is still serving requests. A 503 means the required tables could not be verified. This read-only check does not exercise account sync.
 - [API health](https://swipetennis.com/api/health) returns `{"ok":true,"rulesVersion":3}`.
 - [Point standings](https://swipetennis.com/api/leaderboard?metric=point) returns ten clearly marked example entries before real results exist. This request also verifies that D1 tables are available.
 - Open SwipeTennis on the iPhone, choose **Play & practice**, then complete **Sign in with Apple**. The first sign-in creates the private Apple subject record in D1. Completing a point sends its Coachability events. Complete a game/set to rank in those categories.

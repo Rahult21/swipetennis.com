@@ -14,7 +14,7 @@ import XCTest
     XCTAssertTrue(game.settings.tourMatch)
     XCTAssertEqual(game.settings.soloEvent?.seasonID,season.id)
     XCTAssertEqual(game.settings.eventTitle,stop.title)
-    XCTAssertEqual(game.settings.slamEvent,stop.id == "major_01" ? .australian : nil)
+    XCTAssertEqual(game.settings.slamEvent,GrandSlam(rawValue:stop.id))
     XCTAssertEqual(game.settings.careerTarget,stop.target)
     let side = winning ? 0 : 1
     for _ in 1..<stop.target { game.scoring.award(0); game.scoring.award(1) }
@@ -122,5 +122,132 @@ import XCTest
     XCTAssertEqual(next.pastTours?.first?.receipts.map(\.total),[250,2250])
     XCTAssertNotEqual(next.tour?.id,id)
     XCTAssertEqual(next.tour?.receipts.count,0)
+  }
+  func testPilotAndExpressServerCompatibility() throws {
+    let decoder = JSONDecoder()
+    let old = try decoder.decode(TourJournalSupport.self,from:Data("{}".utf8))
+    let pilot = try decoder.decode(TourJournalSupport.self,from:Data(#"{"tourJournal":true}"#.utf8))
+    let express = TourJournalSupport(tourJournal:true,expressJournal:true)
+    for stop in ProTourStop.express {
+      XCTAssertFalse(old.accepts(stop.id))
+      XCTAssertEqual(pilot.accepts(stop.id),ProTourStop.pilot.map(\.id).contains(stop.id))
+      XCTAssertTrue(express.accepts(stop.id))
+      XCTAssertEqual(GrandSlam.journalTitle(source:"Tour",event:.init(eventID:stop.id,mode:.tour,division:.men,seasonID:UUID())),stop.title)
+    }
+    XCTAssertFalse(express.accepts("unknown"))
+  }
+
+  func testExpressSweepAndFinalsKeepRaceFrozen() async throws {
+    for player in [AthleteModel.sara,.raul] {
+      var tour = ProTourSeason(player:player,difficulty:.medium,seed:21,express:true)
+      XCTAssertEqual(tour.calendar.map(\.target),[7,10,7,10,7,10,7,10,10])
+      XCTAssertEqual(tour.calendar.map(\.venue),[.harbor,.harbor,.mesa,.mesa,.lawn,.lawn,.night,.night,.night])
+      for _ in 0..<32 where tour.receipts.count < 8 {
+        let next = tour.nextOpponents
+        let game = try XCTUnwrap(tour.enter())
+        XCTAssertFalse(tour.canSkip)
+        XCTAssertEqual(game.settings.matchVenue,tour.current?.stop.venue)
+        try play(&tour,winning:true)
+        if !next.isEmpty {
+          XCTAssertTrue(next.contains(try XCTUnwrap(tour.scouting?.opponent)))
+          XCTAssertFalse(tour.canSkip)
+        }
+        tour = try JSONDecoder().decode(ProTourSeason.self,from:JSONEncoder().encode(tour))
+      }
+      XCTAssertTrue(tour.sweep)
+      XCTAssertEqual(tour.receipts.map(\.points),[250,2000,1000,2000,500,2000,1000,2000])
+      let race = tour.standings
+      XCTAssertEqual(tour.rank,1)
+      XCTAssertEqual(tour.current?.seeds,Array(race.prefix(4).map(\.id)))
+      XCTAssertEqual(tour.current?.matches.map(\.right),[race[3].id,race[2].id])
+      XCTAssertFalse(tour.canSkip)
+      try play(&tour,winning:true)
+      try play(&tour,winning:true)
+      XCTAssertTrue(tour.complete)
+      XCTAssertEqual(tour.receipts.last?.total,10750)
+      XCTAssertEqual(tour.receipts.last?.wonTitle,true)
+      XCTAssertEqual(tour.standings.map(\.points),race.map(\.points))
+      XCTAssertEqual(tour.standings.map(\.id),race.map(\.id))
+      XCTAssertEqual(tour.standings.map(\.titles),race.map(\.titles))
+    }
+  }
+
+  func testExpressSkipsReseedNineAndSimulateFinals() async throws {
+    var tour = ProTourSeason(player:.woman,difficulty:.easy,seed:79,express:true)
+    for stop in tour.calendar.dropLast() {
+      let order = tour.standings.map(\.id).filter { $0 != tour.player }
+      XCTAssertTrue(tour.skip(stopID:stop.id))
+      XCTAssertFalse(tour.skip(stopID:stop.id))
+      let draw = try XCTUnwrap(tour.draws.first { $0.stop.id == stop.id })
+      XCTAssertEqual(draw.seeds,order)
+      XCTAssertEqual(draw.matches.count,8)
+      XCTAssertEqual(draw.matches.first?.left,order[7])
+      XCTAssertEqual(draw.matches.first?.right,order[8])
+      XCTAssertEqual(draw.matches[4].right,order[6])
+      XCTAssertNil(draw.receipt?.opponent)
+      XCTAssertEqual(draw.receipt?.points,0)
+    }
+    XCTAssertTrue(tour.complete)
+    XCTAssertEqual(tour.receipts.last?.finish,"Outside the top four")
+    XCTAssertEqual(tour.draws.last?.matches.compactMap(\.winner).count,3)
+    XCTAssertTrue(tour.played.isEmpty)
+    XCTAssertFalse(tour.sweep)
+    XCTAssertNil(tour.enter())
+    let next = ProTourSeason(player:.woman,difficulty:.easy,express:true,priorOrder:tour.standings.map(\.id))
+    XCTAssertEqual(next.current?.seeds,tour.standings.map(\.id))
+    XCTAssertTrue(next.field.allSatisfy { $0.points == 0 })
+  }
+
+  func testExpressAcrossRosterAndSaveReload() async throws {
+    for (i,player) in AthleteModel.allCases.enumerated() {
+      var tour = ProTourSeason(player:player,difficulty:.tough,seed:UInt64(i+1),express:true)
+      for step in 0..<36 where !tour.complete {
+        let stop = try XCTUnwrap(tour.current?.stop)
+        if tour.canSkip && (step+i)%5 == 0 {
+          XCTAssertTrue(tour.skip(stopID:stop.id))
+        } else {
+          let game = try XCTUnwrap(tour.enter())
+          let copy = try JSONDecoder().decode(ProTourSeason.self,from:JSONEncoder().encode(tour))
+          XCTAssertEqual(copy.active?.coach.sessionID,game.coach.sessionID)
+          XCTAssertEqual(copy.scouting?.opponent,tour.scouting?.opponent)
+          XCTAssertEqual(copy.randomState,tour.randomState)
+          tour = copy
+          try play(&tour,winning:(step+i)%3 != 0)
+        }
+      }
+      XCTAssertTrue(tour.complete)
+      XCTAssertEqual(Set(tour.receipts.map(\.id)).count,9)
+      XCTAssertEqual(tour.receipts.last?.total,tour.receipts.reduce(0){ $0+$1.points })
+      XCTAssertEqual(tour.draws.last?.seeds,Array(tour.standings.map(\.id).prefix(4)))
+      XCTAssertTrue(tour.draws.flatMap(\.matches).allSatisfy { $0.winner != nil })
+    }
+  }
+
+  func testPilotRelaunchAfterLossAndExpressOptIn() async throws {
+    let url = saveURL()
+    let store = SoloCareerStore(file:url)
+    try store.startTour(owner:"A",player:.woman,difficulty:.medium)
+    let id = try XCTUnwrap(store.progress(for:"A").tour?.id)
+    for _ in 0..<2 {
+      var game = try XCTUnwrap(store.enterTour(owner:"A",id:id)?.engine)
+      for _ in 0..<game.settings.careerTarget { game.scoring.award(1) }
+      try store.checkpoint(game,owner:"A")
+      let expected = try XCTUnwrap(store.progress(for:"A").tour)
+      let resumed = try XCTUnwrap(SoloCareerStore(file:url).progress(for:"A").tour)
+      XCTAssertEqual(resumed.receipts.map(\.score),expected.receipts.map(\.score))
+      XCTAssertEqual(resumed.scouting?.opponent,expected.scouting?.opponent)
+      XCTAssertEqual(resumed.standings.map(\.points),expected.standings.map(\.points))
+      XCTAssertEqual(resumed.calendar.count,2)
+      XCTAssertFalse(resumed.canSkip)
+    }
+    try store.startTour(owner:"A",player:.sara,difficulty:.easy,express:true)
+    let newID = try XCTUnwrap(store.progress(for:"A").tour?.id)
+    try store.skipTourStop(owner:"A",id:id,stopID:ProTourStop.coast.id)
+    XCTAssertEqual(store.progress(for:"A").tour?.receipts.count,0)
+    try store.skipTourStop(owner:"A",id:newID,stopID:ProTourStop.coast.id)
+    let saved = SoloCareerStore(file:url).progress(for:"A")
+    XCTAssertEqual(saved.tour?.current?.stop.id,"major_01")
+    XCTAssertEqual(saved.pastTours?.first?.receipts.count,2)
+    XCTAssertEqual(saved.tour?.calendar.count,9)
   }
 }

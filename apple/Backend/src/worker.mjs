@@ -65,7 +65,20 @@ export default {
           : 'signin:' + (request.headers.get('CF-Connecting-IP') ?? 'local');
         if (!(await env.API_LIMITER.limit({key})).success) throw fail(429, 'Please wait a minute and retry');
       }
-      if (path === '/health' && request.method === 'GET') return json({ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1});
+      if (path === '/health' && request.method === 'GET') {
+        const health = {ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1};
+        if (url.searchParams.get('check') !== 'tour') return json(health);
+        // Resolve the columns from migrations 0018 and 0019 without loading any member data.
+        try {
+          await env.DB.prepare(`SELECT n.roster, f.slot, w.starts, r.remind, c.completed, h.reported,
+              t.event, t.user_id, t.id, t.score0, t.score1, t.opponent, t.played_at
+            FROM club_nights n, club_fixtures f, club_weekly w, club_rsvp r,
+              club_champions c, club_cheers h, tour_journal t LIMIT 0`).all();
+          return json({...health, tourReady:true, expressJournal:true});
+        } catch {
+          return json({ok:false, tourReady:false},503);
+        }
+      }
       if (path === '/cups/bots' && request.method === 'GET') return json(await botProfiles(env.DB));
       if (path === '/cups/avatars' && request.method === 'GET') return json(await avatarBotProfiles(env.DB));
       if (path === '/cups/capabilities' && request.method === 'GET') return json({version: 2, players: 4, drawSizes: [2,4,8], liveInvites: true, fourPlayerFormats: ['elimination', 'roundRobin'],
@@ -203,7 +216,7 @@ export default {
       }
       if (path === '/me' && request.method === 'GET') {
         const account = await user(request, env);
-        return json({tourJournal:true, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
+        return json({tourJournal:true, expressJournal:true, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
       }
       if (path === '/me/match-results' && request.method === 'POST') {
         const account = await user(request, env), data = await body(request);
