@@ -1099,9 +1099,21 @@ extension AthleteModel {
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
         return { saraSnugFabric($0,hipHeight:hipHeight,lobby:lobbySara) }
       case "Eye", "SaraEye": return SaraFaceFit.fitted
-      // The authored lips and seam move together. The rose tint lives
-      // in the material and does not require expanding the lip mesh.
-      case "Lips", "SaraLips": return SaraFaceFit.fitted
+      case "Lips", "SaraLips":
+        return { p in
+          // Expand each lip away from its closed seam. Keep the width
+          // and corner anchors so the smile and jaw can still articulate.
+          let lateral = min(1,abs(p.x)/0.0225)
+          let taper = max(0,(lateral-0.34)/0.66)
+          let body = 1-taper*taper*(3-2*taper)
+          let height = p.y-1.6057
+          let upper = height > 0
+          let arch = falloff(abs(p.x),at:0.006,radius:0.006)
+          let stretch: Float = upper ? 1.56+0.16*arch : 0.98+0.35*lateral
+          let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
+          let projection = body*t*(0.0008+0.0044*(1-t))
+          return SaraFaceFit.fitted(p)+[0,height*stretch*body,-projection]
+        }
       case "DetailLidMargin_6", "SaraDetailLidMargin_6":
         return { p in
           // Seat the rounded margin just below the aperture. Retain the

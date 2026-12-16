@@ -515,9 +515,12 @@ void saraLips(realitykit::surface_parameters p) {
     const float depth = max(0.006f,(uv.y>0.118f ? 0.087f : 0.101f)*(1.0f-powr(span,1.55f)));
     const half edge = half(smoothstep(0.45f,1.02f,abs(uv.y-0.118f)/depth));
     const half3 skin = saraMouthSkin(p.textures().base_color(),atlas,0.25f+(uv.x-0.375f)*0.56f,
-                                      0.658f+(uv.y-0.118f)*0.16f);
+                                      0.658f+(uv.y-0.118f)*0.33f);
     const half3 rose = mix(skin*half3(1.015h,0.69h,0.84h),half3(0.31h,0.143h,0.139h),0.40h);
-    const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease);
+    // A broad, diffuse highlight describes the lower pad at lobby scale.
+    const float lowerPad = (uv.y-0.077f)/0.033f;
+    const half light = half((1.0f-span*span)*exp(-lowerPad*lowerPad));
+    const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease)*(1.0h+0.105h*light);
     const half bow = half((1.0f-smoothstep(0.22f,0.54f,span))*smoothstep(0.124f,0.178f,uv.y));
     surface.set_base_color(mix(lip,skin,(0.38h+0.19h*bow)*edge)*half3(p.material_constants().base_color_tint()));
     surface.set_opacity(0.91h*(1.0h-edge));
@@ -592,7 +595,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         half3 perioral = saraMouthSkin(pigment,atlas,st.x,st.y);
         // Preserve a diffuse lower-lip shadow; remove the smaller painted lips
         // under the animated patch, including their obsolete corner marks.
-        const half shadow = portraitZone(face,float2(0.0f,0.637f),float2(0.049f,0.016f));
+        const half shadow = portraitZone(face,float2(0.0f,0.622f),float2(0.048f,0.014f));
         perioral *= 1.0h-0.075h*shadow;
         // Carry the outer wash of vermilion onto the skin under the feathered
         // geometry. The tapered corners follow the smile; only the mesh carries
@@ -600,8 +603,8 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const float lateral = saturate(face.x / 0.070f);
         const float mid = 0.658f + 0.002f*lateral*lateral;
         const float span = max(0.002f,1.0f-lateral*lateral);
-        const float upper = 0.018f + 0.004f*exp(-((lateral-0.27f)*(lateral-0.27f))/0.0361f);
-        const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.024f);
+        const float upper = 0.032f + 0.006f*exp(-((lateral-0.27f)*(lateral-0.27f))/0.0361f);
+        const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.038f);
         const half coverage = half(1.0f-smoothstep(0.36f,1.26f,abs(vertical)/span))
                             * half(1.0f-smoothstep(0.87f,1.0f,lateral));
         const half3 roseSkin = perioral*half3(1.015h,0.69h,0.84h);
