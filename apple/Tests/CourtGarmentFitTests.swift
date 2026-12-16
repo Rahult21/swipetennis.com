@@ -3,6 +3,39 @@ import simd
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
+  func testSaraLobbyDressHasRoomAcrossChestAndInsideSleeves() {
+    let fit = CourtGarmentFit.saraLobbyDrape
+    for p: CourtPoint3D in [[0,1.35,-0.14],[0.12,1.314,-0.117],[0.195,1.37,-0.067]] {
+      let q = fit(p)
+      XCTAssertLessThan(q.z,p.z-0.002)
+      XCTAssertLessThan(simd_distance(q,p),0.011)
+      XCTAssertEqual(fit([-p.x,p.y,p.z]),[-q.x,q.y,q.z])
+    }
+    for p: CourtPoint3D in [[0.102,1.48,-0.05],[0.204,1.336,-0.029],
+                            [0.242,1.362,-0.081],[0.125,1.14,-0.1],[0.15,0.89,0]] {
+      XCTAssertEqual(fit(p),p)
+    }
+  }
+
+  func testSaraLobbySleeveBlendsAcrossUVSplitWithoutLockingChestOrMovingCuff() {
+    let seam = CourtPoint3D(0.133,1.357,-0.104)
+    let points: [CourtPoint3D] = [[0.055,1.36,-0.14],seam,[0.134,1.34,-0.101],
+                                  seam,[0.164,1.396,-0.087],[0.204,1.336,-0.029]]
+    // Imported influence order here is chest, clavicle, deltoid, arm.
+    let original: [SIMD4<Float>] = [[1,0,0,0],[0.49,0,0.07,0.44],[0.6,0,0.05,0.35],
+                                    [0.49,0,0.07,0.44],[0.22,0.05,0.49,0.24],[0,0,0,1]]
+    let result = CourtGarmentFit.saraLobbyWeights(points,triangles:[0,1,2,3,4,2,2,4,5],original:original)
+    XCTAssertEqual(result[0],original[0])
+    XCTAssertEqual(result[1],result[3])
+    XCTAssertEqual(result[5],original[5])
+    XCTAssertGreaterThan(result[1].x,original[1].x)
+    XCTAssertGreaterThan(result[1].z+result[1].w,0.08)
+    for row in result {
+      XCTAssertEqual(row.sum(),1,accuracy:0.00001)
+      XCTAssertGreaterThanOrEqual(row.min(),0)
+    }
+  }
+
   func testDressPanelsMeetAtWaistWithoutChangingLinerOrPleats() {
     let hip: Float = 0.9145
     func fit(_ p: CourtPoint3D) -> CourtPoint3D { CourtGarmentFit.dressWaist(p,hip:hip) }

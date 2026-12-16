@@ -122,7 +122,7 @@ extension AthleteModel {
           changed = true
           return panel
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal) else { return original }
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else { return original }
         var part = original
         // Project both sleeve variants before tailoring so the pattern stays
         // attached to the limb even as the silhouette or pose changes.
@@ -278,6 +278,9 @@ extension AthleteModel {
           })
         }
         let dress = athlete == .sara && ["Fabric","SaraFabric","Piping","SaraPiping"].contains(material)
+        if speakingSara, dress, material.hasSuffix("Fabric") {
+          drapeSaraSleeves(&part,joints:joints)
+        }
         if athlete.isWoman, dress || ["Tank","Shirt","SidePanel"].contains(material),
            let pelvis = joints.firstIndex(of:"pelvis") {
           anchorShirtHem(&part,hip:hipHeight,pelvis:pelvis,dress:dress)
@@ -788,6 +791,39 @@ extension AthleteModel {
     part.normals = .init(normals)
   }
 
+  @available(iOS 18, *)
+  private static func drapeSaraSleeves(_ part: inout MeshResource.Part, joints: [String]) {
+    guard let skin = part.jointInfluences, let triangles = part.triangleIndices,
+          skin.influences.count == 4*part.positions.count,
+          let chest = joints.firstIndex(of:"chest") else { return }
+    func panel(_ side: String) -> [Int] {
+      [chest]+["clav","deltoid","upperArm"].compactMap { joints.firstIndex(of:$0+side) }
+    }
+    let left = panel("L"), right = panel("R")
+    guard left.count == 4, right.count == 4 else { return }
+    let points = Array(part.positions)
+    var skinning = Array(skin.influences)
+    var original = [SIMD4<Float>](repeating:.zero,count:points.count)
+    for (i,p) in points.enumerated() where p.y > 1.21 && abs(p.x) > 0.05 {
+      let bones = p.x > 0 ? right : left
+      var row = SIMD4<Float>.zero
+      for slot in (4*i)..<(4*i+4) where skinning[slot].weight > 0 {
+        guard let k = bones.firstIndex(of:skinning[slot].jointIndex) else { row = .zero; break }
+        row[k] += skinning[slot].weight
+      }
+      if abs(row.sum()-1) < 0.001 { original[i] = row }
+    }
+    let fitted = CourtGarmentFit.saraLobbyWeights(points,triangles:Array(triangles),original:original)
+    for i in points.indices where fitted[i] != original[i] {
+      let bones = points[i].x > 0 ? right : left
+      for k in 0..<4 {
+        skinning[4*i+k].jointIndex = bones[k]
+        skinning[4*i+k].weight = fitted[i][k]
+      }
+    }
+    part.jointInfluences = .init(influences:.init(skinning),influencesPerVertex:4)
+  }
+
   // The lower armhole was almost entirely bound to the swinging arm.
   // Transfer a small share to the ribcage across all three sewn surfaces.
   @available(iOS 18, *)
@@ -1056,7 +1092,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float, personal: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, personal: Bool, lobbySara: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(saraFace(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
@@ -1068,7 +1104,7 @@ extension AthleteModel {
           return saraFace(p)+[0,-0.0023*arch-0.0007*inner,0.0012*arch]
         }
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
-        return { saraSnugFabric($0,hipHeight:hipHeight) }
+        return { saraSnugFabric($0,hipHeight:hipHeight,lobby:lobbySara) }
       case "Eye", "SaraEye": return saraFace
       case "Lips", "SaraLips":
         return { p in
@@ -1686,8 +1722,11 @@ extension AthleteModel {
     return p+[0,0,-fold*cloth*waist*0.0068]
   }
 
-  private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float) -> CourtPoint3D {
+  private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float, lobby: Bool) -> CourtPoint3D {
     if p.y < 1.0 { return straightSkort(p,hipHeight:hipHeight,athlete:.sara) }
+    // The court seam correction pulls the right side down and out.
+    // In portraits use a symmetric drape and keep the waist gathers.
+    if lobby && p.y >= 1.275 { return CourtGarmentFit.saraLobbyDrape(snugTop(p)) }
     let fold = saraFabric(p)-p
     let ease = 0.028*falloff(p.y,at:0.995,radius:0.085)
     let top = snugTop(p)+fold*0.70+CourtPoint3D(p.x,0,p.z+0.024)*ease
@@ -1699,7 +1738,8 @@ extension AthleteModel {
     let edge = min(1,max(0,(p.y-1.012)/0.006))
     let tuck = band*inner*inner*(3-2*inner)*edge*edge*(3-2*edge)
     let tucked = top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
-    return CourtGarmentFit.dressWaist(CourtGarmentFit.gatheredTop(tucked,hip:hipHeight),hip:hipHeight)
+    let dress = CourtGarmentFit.dressWaist(CourtGarmentFit.gatheredTop(tucked,hip:hipHeight),hip:hipHeight)
+    return lobby ? CourtGarmentFit.saraLobbyDrape(dress) : dress
   }
 
   static func straightSkort(_ p: CourtPoint3D, hipHeight: Float, athlete: AthleteModel) -> CourtPoint3D {

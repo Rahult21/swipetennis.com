@@ -328,6 +328,95 @@ enum CourtGarmentFit {
     return gatheredTop(fitted,hip:hip)
   }
 
+  // Sara's short sleeves are sewn directly to the chest. In the lobby,
+  // soften the transition across the join once, before caching the mesh.
+  // Channels are chest, clavicle, deltoid and upper arm on the same side.
+  // A zero vector marks points outside this part of the skeleton.
+  static func saraLobbyWeights(_ points: [CourtPoint3D], triangles: [UInt32],
+                               original: [SIMD4<Float>]) -> [SIMD4<Float>] {
+    guard points.count == original.count, triangles.count.isMultiple(of:3) else { return original }
+    var weights = original
+    var blend = [Float](repeating:0,count:points.count)
+    var active = [Int]()
+    // UV cuts may duplicate a sewn vertex. Share its neighbors so the
+    // two copies cannot separate when the shoulder turns forward.
+    var sewn = [CourtPoint3D:Int]()
+    var copies = [(Int,Int)]()
+    var index = Array(points.indices)
+    for (i,p) in points.enumerated() where original[i] != .zero {
+      let x = abs(p.x)
+      guard x > 0.060, x < 0.256, p.y > 1.25, p.y < 1.50 else { continue }
+      if let first = sewn[p] {
+        index[i] = first
+        copies.append((i,first))
+        continue
+      }
+      sewn[p] = i
+      // Leave the slanted cuff on the arm. Across the lower armhole
+      // give part of the arm's pull back to the ribs, retaining rotation.
+      let cuff = ramp(x-1.44*max(0,p.y-1.336),0.203,0.177)
+      let side = ramp(x,0.070,0.108)*ramp(x-0.48*max(0,p.y-1.350),0.193,0.103)
+      let share = 0.72*side*ramp(p.y,1.475,1.365)*ramp(p.y,1.26,1.29)*cuff
+      let w = original[i]
+      weights[i] = w+SIMD4(w.z+w.w,0,-w.z,-w.w)*share
+      blend[i] = 0.86*ramp(p.y,1.29,1.34)*ramp(p.y,1.50,1.45)
+        * ramp(x,0.067,0.12)*ramp(x,0.256,0.205)*cuff
+      if blend[i] > 0 { active.append(i) }
+    }
+    guard triangles.allSatisfy({ Int($0) < points.count }) else { return original }
+    var neighbors = [[(Int,Float)]](repeating:[],count:points.count)
+    func connect(_ a: Int, _ b: Int) {
+      guard blend[a] > 0, original[b] != .zero, a != b else { return }
+      let d = points[a]-points[b]
+      let distance = sqrt(d.x*d.x+d.y*d.y+d.z*d.z)
+      neighbors[a].append((b,1/max(0.003,distance)))
+    }
+    for i in stride(from:0,to:triangles.count,by:3) {
+      let a = index[Int(triangles[i])], b = index[Int(triangles[i+1])], c = index[Int(triangles[i+2])]
+      connect(a,b); connect(b,a)
+      connect(b,c); connect(c,b)
+      connect(c,a); connect(a,c)
+    }
+    // Diffuse over the sewn surface only. Nearby cloth on opposite
+    // sides of a fold must remain independently movable.
+    var next = weights
+    for _ in 0..<16 {
+      for i in active {
+        var sum = SIMD4<Float>.zero, total: Float = 0
+        for (j,w) in neighbors[i] { sum += weights[j]*w; total += w }
+        if total > 0 { next[i] = weights[i]+(sum/total-weights[i])*blend[i] }
+      }
+      swap(&weights,&next)
+    }
+    for (i,first) in copies { weights[i] = weights[first] }
+    return weights
+  }
+
+  // Give the fabric a little room over the ribs and a soft diagonal fold
+  // near each underarm. Use the same displacement on the trim and cloth.
+  static func saraLobbyDrape(_ p: CourtPoint3D) -> CourtPoint3D {
+    let x = abs(p.x)
+    let panel = ramp(p.y,1.205,1.294)*ramp(p.y,1.456,1.348)*ramp(x,0.198,0.142)
+    var fitted = p
+    if panel > 0 {
+      let side = ramp(x,0.045,0.140)
+      let fold = sin(66*(p.y-1.29-0.36*x))*side
+      let ease = panel*(0.0045+0.0018*fold)
+      fitted += CourtPoint3D(p.x/0.16,0,(p.z+0.024)/0.125)*ease
+    }
+    // Give the bent upper arm room inside the sleeve. Expand around
+    // its own bind axis and stop before the piping at the cuff.
+    let width = abs(fitted.x)
+    let cuff = ramp(width-1.44*(p.y-1.336),0.202,0.167)
+    let roll = cuff*ramp(width,0.151,0.192)*ramp(width,0.256,0.214)*ramp(p.y,1.45,1.39)
+    guard roll > 0 else { return fitted }
+    let sign: Float = p.x < 0 ? -1 : 1
+    let axis = CourtPoint3D(sign*0.66,-0.75,0)
+    let offset = fitted-CourtPoint3D(sign*0.166,1.43,-0.023)
+    let along = (offset*axis).sum()/(axis*axis).sum()
+    return fitted+(offset-axis*along)*(0.14*roll)
+  }
+
   // Sara's one-piece dress has several overlapping rows at the waist.
   // Keep their heights and skinning while continuing the same tapered
   // profile from the bodice into the pleats.
