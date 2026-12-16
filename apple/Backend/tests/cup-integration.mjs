@@ -147,7 +147,10 @@ async function play(cup, match, loserPoints = 0, spectator, modernBot = false) {
       assert.match((await watcher.receive('error')).message, /10 words/);
       watcher.send({type:'cheer',point:1,text:'  What   a point!  '});
       const cheer = {type:'cheer',point:1,text:'What a point!'};
-      assert.deepEqual(await host.receive('cheer'), cheer);
+      const received=await host.receive('cheer');
+      assert.match(received.cheerID,/^[a-f0-9-]{36}$/i);
+      cheer.cheerID=received.cheerID;
+      assert.deepEqual(received,cheer);
       if (guest) assert.deepEqual(await guest.receive('cheer'), cheer);
       assert.deepEqual(await watcher.receive('cheer'), cheer);
       assert.equal((await watcher.receive('cheer-sent')).point, 1);

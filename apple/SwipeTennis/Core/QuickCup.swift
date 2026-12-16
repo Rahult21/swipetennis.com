@@ -57,6 +57,7 @@ struct PlayedSTRMatch: Codable {
   let name: String
   var avatar: AthleteModel?
   var rating: Double?
+  var eventID: String?
 
   static func savedAvatar(id: UUID, date: Date, name: String, model: AthleteModel?,
                           score: String, won: Bool) -> Self? {

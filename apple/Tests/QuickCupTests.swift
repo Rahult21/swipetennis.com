@@ -347,3 +347,24 @@ extension QuickCupTests {
     XCTAssertTrue(try series(0,0).stakes.contains("First meeting"))
   }
 }
+
+extension QuickCupTests {
+  func testPartnershipsIgnoreRepeatFinalAndConcessionAndTrackSwappedPartner() {
+    var book = ClubPartnerships()
+    func add(_ event: String, _ seats: [String], _ reason: String? = "played") {
+      book.add(event:event,match:"final",seats:seats,winner:0,reason:reason,score:[7,4])
+    }
+    add("old",["a","b","c","d"],nil)
+    add("bye",["a","b","c","d"],"conceded")
+    add("first",["a","b","c","d"])
+    add("first",["a","b","c","d"])
+    add("second",["b","a","c","d"])
+    add("third",["a","c","b","d"])
+    XCTAssertEqual(book.records.count,4)
+    XCTAssertEqual(book.records.first?.id,["a","b"])
+    XCTAssertEqual(book.records.first?.wins,2)
+    XCTAssertEqual(book.records.first?.against,8)
+    XCTAssertEqual(book.records.first { $0.id == ["a","c"] }?.wins,1)
+    XCTAssertEqual(book.records.first { $0.id == ["c","d"] }?.losses,2)
+  }
+}

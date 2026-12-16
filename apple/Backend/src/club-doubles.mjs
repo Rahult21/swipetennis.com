@@ -25,8 +25,11 @@ export function startTeams(event,user,random=Math.random) {
     [match('semi-1',draw[0],draw[1]),match('semi-2',draw[2],draw[3])];
   event.status='playing';
 }
-export function finishTeamMatch(event,game,side) {
+export function finishTeamMatch(event,game,side,reason='played') {
   if (game.winner !== null) return;
+  game.reason=reason;
+  game.completedAt=Date.now();
+  game.pairs=[game.seats.slice(0,2).sort(),game.seats.slice(2).sort()];
   game.winner = game.teams[side];
   if (game.id === 'final') { event.champion=game.winner; event.status='complete'; }
   else if (event.matches.every(m => m.winner !== null)) {
@@ -96,7 +99,7 @@ export class ClubDoubles {
     else if (action==='concede') {
       const game=event.matches.find(m=>m.id===gameID);
       check(game && game.seats.includes(user),'Only a player on this court can concede.',403);
-      finishTeamMatch(event,game,1-Math.floor(game.seats.indexOf(user)/2));
+      finishTeamMatch(event,game,1-Math.floor(game.seats.indexOf(user)/2),'conceded');
     } else throw cupError(404,'Unknown tournament action.');
     await this.ctx.storage.put(key(id),event);
     if (action==='concede') this.end(id+'/'+gameID,event);

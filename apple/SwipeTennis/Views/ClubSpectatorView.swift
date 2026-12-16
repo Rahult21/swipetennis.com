@@ -23,7 +23,7 @@ struct ClubSpectatorView: View {
         .accessibilityLabel("Live tournament court")
         .accessibilityValue(session.game.scoreSummary)
       if let message = session.spectatorBoard {
-        ClubCheerSign(message: message, top: 100)
+        ClubCheerSign(session:session,message:message,top:100)
       }
       VStack(spacing: 8) {
         HStack {
@@ -41,6 +41,12 @@ struct ClubSpectatorView: View {
 
       VStack(alignment: .leading, spacing: 5) {
         HStack {
+          Menu {
+            ForEach(["Great shot!", "What a rally!", "Let’s go!", "Nice serve!"],id: \.self) { phrase in
+              Button(phrase) { session.sendCheer(phrase) }
+            }
+          } label: { Image(systemName:"hands.clap.fill") }
+            .disabled(!session.canCheer).accessibilityLabel("Quick cheers")
           TextField("Cheer for the players", text: $cheer).textFieldStyle(.roundedBorder)
             .accessibilityIdentifier("clubCheerText").submitLabel(.send)
             .onSubmit { if canSend { session.sendCheer(message) } }
@@ -71,17 +77,31 @@ struct ClubSpectatorView: View {
 
 /// A readable view of the wall sign when the live camera crops the sideline.
 struct ClubCheerSign: View {
+  @ObservedObject var session: CupMatchSession
+  @EnvironmentObject private var account: CoachAccountStore
+  @State private var notice: String?
+  @State private var report: String?
   let message: String
   let top: CGFloat
 
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text("FROM THE CLUB STANDS")
-        .font(.caption2.bold()).tracking(1).foregroundStyle(TennisTheme.lime)
-      Text(message)
+      HStack {
+        Text(session.muted ? "CHEERS MUTED" : "CLUB STANDS")
+          .font(.caption2.bold()).tracking(1).foregroundStyle(TennisTheme.lime)
+        Menu {
+          Button(session.muted ? "Unmute cheers" : "Mute cheers") { session.muted.toggle() }
+          if let id = session.cheerID { Button("Report cheer",role:.destructive) { report = id } }
+        } label: { Image(systemName:"ellipsis.circle").foregroundStyle(.white).padding(5) }
+          .accessibilityLabel("Cheer options")
+      }
+      if !session.muted {
+        Text(message)
         .font(.title3.weight(.heavy))
         .foregroundStyle(.white)
-        .fixedSize(horizontal: false, vertical: true)
+          .fixedSize(horizontal:false,vertical:true)
+      }
+      if let notice { Text(notice).font(.caption).foregroundStyle(.white) }
     }
     .padding(12)
     .frame(maxWidth: 240, alignment: .leading)
@@ -92,8 +112,21 @@ struct ClubCheerSign: View {
     .padding(.trailing, 12)
     .padding(.top, top)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-    .allowsHitTesting(false)
-    .accessibilityElement(children: .combine)
+    .confirmationDialog("Report this cheer to the club admin?",isPresented:Binding(
+      get:{ report != nil },set:{ if !$0 { report = nil } }),titleVisibility:.visible,presenting:report) { key in
+        Button("Report",role:.destructive) {
+          guard let club = session.clubID else { return }
+          Task {
+            struct Ack: Decodable { let ok: Bool }
+            do {
+              let _: Ack = try await account.clubWrite("clubs/"+club+"/nights",["action":"report","id":key])
+              notice = "Reported to the club admin."
+              session.muted = true
+            } catch { notice = error.localizedDescription }
+          }
+        }
+    }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("clubCheerSign")
   }
 }

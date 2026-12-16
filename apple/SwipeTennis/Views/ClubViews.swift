@@ -23,6 +23,14 @@ struct ClubsView: View {
   var body: some View {
     CourtMenu(.list) {
       if account.isSignedIn {
+        ForEach(clubs.directory.reminders ?? []) { reminder in
+          if let club = clubs.directory.clubs.first(where:{ $0.id == reminder.clubID }) {
+            CourtMenuLink { ClubView(id:club.id,name:club.name) } label: {
+              Label(club.name + " · Club Night at " + Date(timeIntervalSince1970:reminder.starts/1000)
+                .formatted(date:.omitted,time:.shortened),systemImage:"bell.fill")
+            }
+          }
+        }
         if !clubs.directory.challenges.isEmpty {
           Section("Match invitations") {
             ForEach(clubs.directory.challenges) { challenge in
@@ -243,6 +251,8 @@ private struct ClubView: View {
   @State private var busy = false
   @State private var transfer: ClubPerson?
   @State private var showAlerts = false
+  @State private var manage = false
+  @State private var deleted = false
   @State private var confirmLeave = false
   @State private var cupCode: String?
   @State private var tournament = false
@@ -264,10 +274,18 @@ private struct ClubView: View {
       if let error { Text(error).foregroundStyle(.red) }
     }
     .disabled(busy)
-    .navigationTitle(name)
+    .navigationTitle(detail?.club.name ?? name)
     .toolbar {
       Button("Club alerts", systemImage: "bell") { showAlerts = true }
         .accessibilityIdentifier("clubAlerts")
+    }
+    .sheet(isPresented:$manage,onDismiss:{
+      if deleted { dismiss() }
+      Task { try? await clubs.refresh(account); if !deleted { await load() } }
+    }) {
+      if let detail, detail.club.adminID == me {
+        ClubAdminView(detail:detail) { removed in deleted = removed; manage = false }
+      } else { Text("Administration has changed.") }
     }
     .sheet(isPresented: $showAlerts) { ClubAlertSettings(id: id, name: name) }
     .task(id: account.owner) {
@@ -321,8 +339,13 @@ private struct ClubView: View {
         }
       }
     }
+    CourtMenuLink { ClubNightsView(detail:detail) } label: {
+      Label("Club Nights",systemImage:"calendar.badge.clock")
+    }.accessibilityIdentifier("clubNights")
     if let me { RivalryShortcut(me:me,detail:detail) }
     if let me, me == detail.club.adminID {
+      Button("Manage club",systemImage:"gearshape") { manage = true }
+        .accessibilityIdentifier("manageClub")
       Section("Invite friends") { ClubInviteSharing(club: detail.club).id(me) }
     }
     let current = detail.draws.filter { $0.kind == "tournament" && $0.status != "abandoned" }
@@ -459,12 +482,14 @@ private struct ClubView: View {
       if let player = board.recap.player {
         LabeledContent("Player of the Week", value: "\(player.name) · \(player.upsetWins) upset wins")
       }
-      if let upset = board.recap.biggest {
-        LabeledContent("Biggest upset") {
-          Text(upset.summary + (upset.upset.map { " · STR +" + $0.formatted() } ?? ""))
-        }
+      if let first = board.recap.firstWin {
+        highlight("First club win · " + first.players[first.winner],first,detail)
       }
-      if let close = board.recap.closest { LabeledContent("Closest match", value: close.summary) }
+      if let tied = board.recap.tied { highlight("Drew level",tied,detail) }
+      if let upset = board.recap.biggest {
+        highlight("Biggest upset" + (upset.upset.map { " · STR +" + $0.formatted() } ?? ""),upset,detail)
+      }
+      if let close = board.recap.closest { highlight("Closest match",close,detail) }
       if board.recap.closest == nil { Text("No completed human club matches this week.").foregroundStyle(.secondary) }
     }
     Section("Match history") {
@@ -490,6 +515,19 @@ private struct ClubView: View {
       }
       if matches.more { Button("More matches") { Task { await nextMatches() } } }
     }
+  }
+
+  @ViewBuilder private func highlight(_ title: String, _ match: ClubBoard.Recap.Match, _ detail: ClubDetails) -> some View {
+    let row = VStack(alignment:.leading) {
+      Text(title).font(.headline)
+      Text(match.summary)
+      if let stamp = match.completedAt {
+        Text(Date(timeIntervalSince1970:stamp/1000).formatted(date:.abbreviated,time:.shortened)).font(.caption)
+      }
+    }
+    if let ids = match.ids, ids.count == 2, ids.allSatisfy({ key in detail.members.contains { $0.id == key } }) {
+      CourtMenuLink { ClubRivalry(clubID:id,left:ids[0],right:ids[1]) } label: { row }
+    } else { row }
   }
 
   private func seasonLabel(_ start: Double) -> String {
@@ -609,7 +647,16 @@ private struct ClubMemberView: View {
   }
 }
 
-private struct ClubTournamentForm: View {
+struct ClubTournamentForm: View {
+  init(error: Binding<String?>, familySize: Int? = nil, suggestedSurface: String = "hard",
+       create: @escaping ([String:Any]) async -> Void) {
+    _error = error
+    _title = State(initialValue:familySize == nil ? "" : familySize == 4 ? "Family Cup" : "Club Night")
+    _size = State(initialValue:(familySize ?? 4) > 4 ? 8 : 4)
+    _format = State(initialValue:familySize == 4 ? .roundRobin : .elimination)
+    _surface = State(initialValue:suggestedSurface)
+    self.create = create
+  }
   @Binding var error: String?
   @Environment(\.dismiss) private var dismiss
   @State private var title = ""

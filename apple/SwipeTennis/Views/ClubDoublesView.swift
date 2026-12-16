@@ -11,7 +11,7 @@ struct ClubDoublesEvent: Decodable, Identifiable {
     let id: String
     let teams, seats: [String]
     let score: [Int]
-    let winner: String?
+    let winner, reason: String?
     var title: String { id == "final" ? "Final" : "Semifinal " + String(id.suffix(1)) }
   }
   let id, title, status, host: String
@@ -45,6 +45,17 @@ struct ClubDoublesView: View {
     e.teams.first { $0.id == id }?.players.map(name).joined(separator: " & ") ?? "Team"
   }
 
+  private var partnerships: [ClubPartnerships.Record] {
+    var book = ClubPartnerships()
+    for event in events {
+      for game in event.matches {
+        guard let winner = game.winner, let side = game.teams.firstIndex(of:winner) else { continue }
+        book.add(event:event.id,match:game.id,seats:game.seats,winner:side,reason:game.reason,score:game.score)
+      }
+    }
+    return book.records
+  }
+
   var body: some View {
     CourtMenu(.list) {
       if let e = event {
@@ -65,7 +76,9 @@ struct ClubDoublesView: View {
             ForEach(m.teams.indices, id: \.self) { i in
               LabeledContent(team(m.teams[i], in: e), value: String(m.score[i]))
             }
-            if let winner = m.winner { Text("Winner · " + team(winner, in: e)) }
+            if let winner = m.winner {
+              Text((m.reason == "conceded" ? "Won by concession · " : "Winner · ") + team(winner, in:e))
+            }
             else if m.seats.contains(me) {
               Button("Play doubles", systemImage: "tennis.racket") { court = m }
               Button("Concede match", role: .destructive) { conceding = m }
@@ -76,6 +89,18 @@ struct ClubDoublesView: View {
       } else {
         Button("Create doubles tournament", systemImage: "person.2.fill") {
           partner = ""; title = ""; requestID = UUID(); problem = nil; creating = true
+        }
+        Section("Partnership records") {
+          ForEach(partnerships) { pair in
+            LabeledContent {
+              Text("\(pair.wins)–\(pair.losses)").monospacedDigit()
+            } label: {
+              Text(pair.id.map(name).joined(separator:" & "))
+              Text("\(pair.points)–\(pair.against) points").font(.caption)
+            }
+          }
+          Text("Played doubles only. Concessions and older matches with an unknown finish are excluded.")
+            .font(.caption).foregroundStyle(.secondary)
         }
         ForEach(events) { e in
           Button { selected = e.id; partner = ""; problem = nil } label: {

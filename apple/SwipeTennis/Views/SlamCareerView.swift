@@ -33,7 +33,7 @@ extension GrandSlam {
   }
 }
 
-private struct DrawPortrait: View {
+struct DrawPortrait: View {
   let player: AthleteModel
   let size: CGFloat
 
@@ -85,6 +85,11 @@ struct SlamCareerView: View {
 
   var body: some View {
     CourtMenu(.list) {
+      Section {
+        ProTourLink(owner:owner)
+      } footer: {
+        Text("Chase the Four lets you retry any round for a trophy. Only Pro Tour awards season points.")
+      }
       if let journey = career.slam { draw(journey) } else { invitation }
       if let message = error ?? store.loadError {
         Label(message,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
@@ -120,44 +125,7 @@ struct SlamCareerView: View {
       Button("Keep playing",role:.cancel) {}
     } message: { _ in Text("The draw and saved match will be removed. Your trophies and club career are safe.") }
     .sheet(isPresented:$pickingPlayer) {
-      NavigationStack {
-        ScrollView {
-          VStack(alignment:.leading,spacing:18) {
-            Text("Pick a look you like. You decide how to play. Your opponents come from the same singles draw.")
-              .font(.callout).foregroundStyle(.secondary)
-            ForEach([true,false],id:\.self) { women in
-              Text(women ? "Women’s singles" : "Men’s singles").font(.headline)
-              LazyVGrid(columns:[GridItem(.adaptive(minimum:104),spacing:8)],spacing:8) {
-                ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { model in
-                  let selected = model == player
-                  Button {
-                    player = model
-                    pickingPlayer = false
-                  } label: {
-                    VStack(spacing:6) {
-                      DrawPortrait(player:model,size:68)
-                      Text(model.displayName).font(.subheadline.weight(.semibold))
-                        .lineLimit(2).minimumScaleFactor(0.84)
-                    }
-                    .padding(.vertical,10).frame(maxWidth:.infinity)
-                    .foregroundStyle(selected ? TennisTheme.courtside : Color.white)
-                    .background(selected ? TennisTheme.lime : Color.white.opacity(0.10),
-                                in:RoundedRectangle(cornerRadius:16))
-                    .overlay(alignment:.topTrailing) {
-                      if selected {
-                        Image(systemName:"checkmark.circle.fill").foregroundStyle(TennisTheme.courtside)
-                          .padding(5).accessibilityHidden(true)
-                      }
-                    }
-                  }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                }
-              }
-            }
-          }.padding()
-        }.courtMenuSurface()
-          .navigationTitle("Choose your player").navigationBarTitleDisplayMode(.inline)
-          .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { pickingPlayer = false } } }
-      }
+      CareerPlayerPicker(player:$player,pickingPlayer:$pickingPlayer)
     }
     .fullScreenCover(item:$match,onDismiss:{
       if let id = playingFinal { celebration = career.slamTrophies?.first { $0.id == id } }
@@ -393,5 +361,50 @@ struct SlamCelebration: View {
         }.allowsHitTesting(false).ignoresSafeArea().accessibilityHidden(true)
       }
     }.sensoryFeedback(.success,trigger:start).onAppear { start = .now }
+  }
+}
+
+struct CareerPlayerPicker: View {
+  @Binding var player: AthleteModel
+  @Binding var pickingPlayer: Bool
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment:.leading,spacing:18) {
+          Text("Pick a look you like. You decide how to play. Your opponents come from the same singles draw.")
+            .font(.callout).foregroundStyle(.secondary)
+          ForEach([true,false],id:\.self) { women in
+            Text(women ? "Women’s singles" : "Men’s singles").font(.headline)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:104),spacing:8)],spacing:8) {
+              ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { model in
+                let selected = model == player
+                Button {
+                  player = model
+                  pickingPlayer = false
+                } label: {
+                  VStack(spacing:6) {
+                    DrawPortrait(player:model,size:68)
+                    Text(model.displayName).font(.subheadline.weight(.semibold))
+                      .lineLimit(2).minimumScaleFactor(0.84)
+                  }
+                  .padding(.vertical,10).frame(maxWidth:.infinity)
+                  .foregroundStyle(selected ? TennisTheme.courtside : Color.white)
+                  .background(selected ? TennisTheme.lime : Color.white.opacity(0.10),
+                              in:RoundedRectangle(cornerRadius:16))
+                  .overlay(alignment:.topTrailing) {
+                    if selected {
+                      Image(systemName:"checkmark.circle.fill").foregroundStyle(TennisTheme.courtside)
+                        .padding(5).accessibilityHidden(true)
+                    }
+                  }
+                }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+              }
+            }
+          }
+        }.padding()
+      }.courtMenuSurface()
+        .navigationTitle("Choose your player").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Cancel") { pickingPlayer = false } } }
+    }
   }
 }

@@ -55,6 +55,9 @@ enum GrandSlam: String, Codable, CaseIterable {
   }
 
   static func journalTitle(source: String, event: SoloEventContext? = nil) -> String {
+    if source == "Tour" {
+      return ProTourStop.pilot.first { $0.id == event?.eventID }?.title ?? "Pro Tour"
+    }
     guard source == journalSource || source == "Major" else { return source }
     return event?.major?.title ?? "Major"
   }
@@ -68,6 +71,7 @@ struct SoloEventContext: Codable, Equatable {
   let mode: Mode
   let division: Division
   let seasonID: UUID?
+  var target: Int? = nil
 
   static func journey(_ event: GrandSlam, player: AthleteModel) -> Self {
     .init(eventID:event.rawValue,mode:.journey,division:player.isWoman ? .women : .men,seasonID:nil)

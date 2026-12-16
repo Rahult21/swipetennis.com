@@ -203,7 +203,7 @@ export default {
       }
       if (path === '/me' && request.method === 'GET') {
         const account = await user(request, env);
-        return json({userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
+        return json({tourJournal:true, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
       }
       if (path === '/me/match-results' && request.method === 'POST') {
         const account = await user(request, env), data = await body(request);

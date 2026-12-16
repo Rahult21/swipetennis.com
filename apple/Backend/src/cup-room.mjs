@@ -105,6 +105,12 @@ export class CupRoom {
       throw cupError(409, 'You can send one cheer per point.');
     }
     const text = cheerText(message.text);
+    const cheerID=crypto.randomUUID();
+    await this.env.DB.batch([
+      this.env.DB.prepare('DELETE FROM club_cheers WHERE created<? AND reported<>1').bind(Date.now()-86400000),
+      this.env.DB.prepare('INSERT INTO club_cheers(id,code,author,message,created) VALUES(?,?,?,?,?)')
+        .bind(cheerID,this.cup.code,meta.userID,text,Date.now())
+    ]);
     // Keep the current billboard through WebSocket reconnects and room hibernation.
     const matches = this.cup.matches.map(match => match === game ? {...game, latestCheer: text} : match);
     await this.ctx.storage.put('cup', {...this.cup, matches});
@@ -113,7 +119,7 @@ export class CupRoom {
     if (!this.cheers.has(game.id)) this.cheers.set(game.id, new Map());
     this.cheers.get(game.id).set(meta.userID, point);
     ws.serializeAttachment({...meta, cheerPoint: point});
-    this.broadcast({type: 'cheer', point, text}, game.id);
+    this.broadcast({type: 'cheer', point, text, cheerID}, game.id);
     this.send(ws, {type: 'cheer-sent', point});
   }
   async presence(game) {
@@ -213,6 +219,10 @@ export class CupRoom {
           return json(publicCup(this.cup));
         }
         if (!this.cup) throw cupError(404, 'Cup not found. Check the eight-character invite code.');
+        // A deleted club has no draw index. Never treat its persisted room as a public cup.
+        if (this.cup.clubID && path!=='/delete-account' && !await this.env.DB.prepare(
+          'SELECT 1 FROM club_members WHERE club_id=? AND user_id=?').bind(this.cup.clubID,user.id).first())
+          throw cupError(404,'Club membership required.');
         await this.expireIfIdle();
         if (path === '/join') {
           if (this.cup.size === 8 && data.clientVersion !== 3) throw cupError(409, 'Update SwipeTennis for eight-player cups.');

@@ -1,3 +1,4 @@
+import {nightHub,nightAction,linkSeriesRematch} from './club-nights.mjs';
 import {preferences} from './club-alerts.mjs';
 import {digest,randomToken} from './apple-auth.mjs';
 import {cupError,tournamentFormat} from './cup-rules.mjs';
@@ -126,7 +127,7 @@ async function rivalry(db, club, params, now) {
 }
 
 async function directory(db, id, now) {
-  const [clubs, invitations, requests, challenges, scheduled] = await Promise.all([
+  const [clubs, invitations, requests, challenges, scheduled, reminders] = await Promise.all([
     rows(db, `SELECT ${clubFields},
       COUNT(CASE WHEN h.completed_at>=? THEN 1 END) AS activity, MAX(h.completed_at) AS latestMatch
       FROM club_members m JOIN clubs c ON c.id=m.club_id
@@ -140,9 +141,11 @@ async function directory(db, id, now) {
       COALESCE(p.display_name,'Club member') AS challenger FROM club_draws d
       JOIN clubs c ON c.id=d.club_id JOIN club_members m ON m.club_id=c.id AND m.user_id=?
       LEFT JOIN player_profiles p ON p.user_id=d.host_id WHERE d.kind='challenge' AND d.opponent_id=? AND d.status='lobby' AND d.expires_at>? ORDER BY d.created_at DESC`, id, id, now),
-    plans(db,id,now)
+    plans(db,id,now),
+    rows(db,`SELECT r.club_id clubID,r.starts FROM club_rsvp r JOIN club_weekly w ON w.club_id=r.club_id
+      WHERE r.user_id=? AND r.remind=1 AND r.starts BETWEEN ? AND ?`,id,now,now+1800000)
   ]);
-  return {clubs, invitations, requests: requests.map(r => r.id), challenges, scheduled};
+  return {clubs, invitations, requests: requests.map(r => r.id), challenges, scheduled, reminders};
 }
 async function search(db, query) {
   if (!query.trim()) return [];
@@ -151,16 +154,20 @@ async function search(db, query) {
     WHERE visibility='public' AND instr(search_key,?)
     ORDER BY name,id LIMIT 40`, term.toLowerCase());
 }
-async function create(db, id, data, now) {
+function clubSettings(data) {
   const name = field(data?.name, 'Club name');
   const location = (value,label) => data.visibility==='private' &&
     (value==null || (typeof value==='string' && !value.trim())) ? '' : field(value,label);
   const city = location(data.city,'City');
   const state = location(data.state, 'State'), country = location(data.country, 'Country');
   if (!['public','private'].includes(data.visibility)) throw cupError(400, 'Choose Public or Private.');
+  return {name,city,state,country,visibility:data.visibility,searchKey:[name,city,state,country].join('\n').toLowerCase()};
+}
+async function create(db, id, data, now) {
+  const {name,city,state,country,visibility,searchKey}=clubSettings(data);
   const club = crypto.randomUUID();
   const result = await db.prepare('INSERT OR IGNORE INTO clubs VALUES(?,?,?,?,?,?,?,?,?)')
-    .bind(club, name, city, state, country, data.visibility, id, now, [name,city,state,country].join('\n').toLowerCase()).run();
+    .bind(club, name, city, state, country, visibility, id, now, searchKey).run();
   if (!result.meta.changes) throw cupError(409, 'Transfer your current club before creating another.');
   return {id: club};
 }
@@ -240,12 +247,19 @@ async function stats(db, club, now, start, week) {
         AND player0 IN (SELECT user_id FROM club_members WHERE club_id=h.club_id)
         AND player1 IN (SELECT user_id FROM club_members WHERE club_id=h.club_id)
       GROUP BY leftID,rightID ORDER BY matches DESC,leftID,rightID`, ...bounds),
-    rows(db, `SELECT h.code,h.match_id AS matchID,h.score0,h.score1,h.player0,h.player1,h.winner,h.completed_at,
+    rows(db, `WITH games AS (
+      SELECT *, ROW_NUMBER() OVER(PARTITION BY CASE winner WHEN 0 THEN player0 ELSE player1 END
+        ORDER BY completed_at,code,match_id) AS winNumber,
+        SUM(CASE WHEN (winner=0 AND player0<player1) OR (winner=1 AND player1<player0) THEN 1 ELSE -1 END)
+          OVER(PARTITION BY min(player0,player1),max(player0,player1) ORDER BY completed_at,code,match_id
+               ROWS UNBOUNDED PRECEDING) AS lead
+      FROM club_human_results WHERE club_id=?1 AND completed_at<?3)
+      SELECT h.winNumber,h.lead,h.code,h.match_id AS matchID,h.score0,h.score1,h.player0,h.player1,h.winner,h.completed_at,
       COALESCE(p.display_name,h.name0) name0,COALESCE(q.display_name,h.name1) name1,
       CASE h.winner WHEN 0 THEN rank1-rank0 ELSE rank0-rank1 END AS upset
-      FROM club_human_results h LEFT JOIN player_profiles p ON p.user_id=h.player0
+      FROM games h LEFT JOIN player_profiles p ON p.user_id=h.player0
       LEFT JOIN player_profiles q ON q.user_id=h.player1
-      WHERE club_id=? AND completed_at>=? AND completed_at<? ORDER BY completed_at DESC,h.code,h.match_id`, club, week, week + 7 * day),
+      WHERE completed_at>=?2 ORDER BY completed_at DESC,h.code,h.match_id`, club, week, week + 7 * day),
     rows(db, `SELECT DISTINCT strftime('%Y',completed_at/1000,'unixepoch') AS year,
       ((CAST(strftime('%m',completed_at/1000,'unixepoch') AS INTEGER)-1)/3)*3 AS month
       FROM club_human_results WHERE club_id=? ORDER BY year DESC,month DESC`, club)
@@ -263,12 +277,14 @@ async function stats(db, club, now, start, week) {
     earned.set(id,player);
   }
   const awarded = [...earned.values()].sort((a,b)=>b.points-a.points || b.upsetWins-a.upsetWins || a.id.localeCompare(b.id))[0];
-  const card = match => match ? {players:[match.name0,match.name1],score:[match.score0,match.score1],winner:match.winner,
+  const card = match => match ? {ids:[match.player0,match.player1],completedAt:match.completed_at,players:[match.name0,match.name1],score:[match.score0,match.score1],winner:match.winner,
     upset: match.upset > 0 ? Math.round(match.upset*100)/100 : null} : null;
+  const firstWin=weeks.find(r=>r.winNumber===1);
+  const tied=weeks.find(r=>r.lead===0);
   const closest = weeks.sort((a,b)=>Math.abs(a.score0-a.score1)/(a.score0+a.score1)-Math.abs(b.score0-b.score1)/(b.score0+b.score1))[0];
   return {wins:leaders.filter(p=>p.wins>0).slice(0,10),ratio,head,minimumMatches,
     season: quarter(now), seasons: [...new Set([quarter(now),...seasons.map(r=>Date.UTC(Number(r.year),r.month,1))])],
-    recap:{week,biggest:card(upsets[0]),closest:card(closest),player:awarded ?? null}};
+    recap:{week,firstWin:card(firstWin),tied:card(tied),biggest:card(upsets[0]),closest:card(closest),player:awarded ?? null}};
 }
 async function history(db, id, offset, liveAt = null) {
   const result = await rows(db, `SELECT h.code,h.match_id AS matchID,h.player0,h.player1,h.bot0,h.bot1,h.score0,h.score1,
@@ -353,6 +369,7 @@ export async function registerRematch(db, actor, source, match, code) {
   const opponent = match.playerIDs.find(id=>id!==actor);
   await Promise.all(match.playerIDs.map(id=>member(db,source.clubID,id)));
   await registerDraw(db,{code,clubID:source.clubID,host:actor,opponent,kind:'challenge',title:'Club rematch',now:Date.now()});
+  if (match.reason==='played') await linkSeriesRematch(db,source.clubID,source.code,code,actor);
 }
 export async function writeClubMatches(db, cup) {
   const commands = [db.prepare('UPDATE club_draws SET status=?,expires_at=? WHERE code=? AND club_id=?')
@@ -375,8 +392,51 @@ export async function writeClubMatches(db, cup) {
         game.startedAt ?? null,game.completedAt ?? null,game.clubRanks?.[0] ?? null,game.clubRanks?.[1] ?? null,
         Date.now(),cup.code,cup.clubID));
   }
+  const final=cup.matches.find(g=>g.id==='final');
+  if (cup.status==='complete' && cup.participants.length>=4 && cup.participants.every(p=>p.kind==='human')
+      && final?.reason==='played' && final.winnerID && final.completedAt) {
+    commands.push(db.prepare(`INSERT OR IGNORE INTO club_champions
+      SELECT d.code,u.id,? FROM club_draws d JOIN users u ON u.id=?
+      WHERE d.code=? AND d.club_id=? AND d.kind='tournament'`)
+      .bind(final.completedAt,final.winnerID,cup.code,cup.clubID));
+  }
   await db.batch(commands);
 }
+async function guardDoubles(room,club,player) {
+  const response=await room('club-doubles:'+club,'/doubles');
+  if (!response.ok) throw cupError(409,'Could not verify active doubles. Try again.');
+  const events=await response.json();
+  if (events.some(e=>e.status==='playing' && (!player || e.teams.some(t=>t.players.includes(player)))))
+    throw cupError(409,'Finish active doubles before changing membership.');
+}
+
+async function adminChange(db,club,user,action,data,room,now) {
+  if (action==='edit') {
+    const {name,city,state,country,visibility,searchKey}=clubSettings(data);
+    const result=await db.prepare(`UPDATE clubs SET name=?,city=?,state=?,country=?,visibility=?,search_key=?
+      WHERE id=? AND admin_id=?`).bind(name,city,state,country,visibility,searchKey,club.id,user).run();
+    if (!result.meta.changes) throw cupError(403,'Only the current admin can edit this club.');
+  } else if (action==='remove') {
+    const player=field(data?.player,'Player ID');
+    if (player===user) throw cupError(409,'Transfer administration before leaving.');
+    await guardDoubles(room,club.id,player);
+    const result=await db.prepare(`DELETE FROM club_members WHERE club_id=?1 AND user_id=?2
+      AND EXISTS(SELECT 1 FROM clubs WHERE id=?1 AND admin_id=?3)
+      AND NOT EXISTS(SELECT 1 FROM club_draws d LEFT JOIN cup_memberships m ON m.cup_code=d.code
+        WHERE d.club_id=?1 AND d.status IN ('creating','lobby','playing') AND d.expires_at>?4
+        AND (d.host_id=?2 OR d.opponent_id=?2 OR m.user_id=?2))`).bind(club.id,player,user,now).run();
+    if (!result.meta.changes) throw cupError(409,'Check membership and finish or leave active draws before removal.');
+  } else {
+    if (data?.confirm!==club.name) throw cupError(400,'Enter the current club name to confirm deletion.');
+    await guardDoubles(room,club.id,null);
+    const result=await db.prepare(`DELETE FROM clubs WHERE id=? AND admin_id=? AND name=?
+      AND NOT EXISTS(SELECT 1 FROM club_draws WHERE club_id=? AND status IN ('creating','lobby','playing') AND expires_at>?)`)
+      .bind(club.id,user,club.name,club.id,now).run();
+    if (!result.meta.changes) throw cupError(409,'Refresh your club and finish or cancel active draws before deleting.');
+  }
+  return ok;
+}
+
 export async function clubRoute(db, account, url, method, read, room, now=Date.now()) {
   const [, , clubID, action, extra] = url.pathname.split('/');
   if (extra != null) throw cupError(404,'Club action not found.');
@@ -395,6 +455,9 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
     return admit(db,clubID,id,id,'invite',(await read())?.accept===true,now);
   }
   const club = await member(db,clubID,id);
+  if (action==='nights' && method==='GET') return nightHub(db,club,id,now);
+  if (action==='nights' && method==='POST') return nightAction(db,club,id,await read(),now,
+    fields=>openDraw(db,club,id,fields,now,room));
   if (method==='GET' && action==='rivalry') return rivalry(db,clubID,url.searchParams,now);
   if (method==='POST' && action==='schedule') return schedule(db,club,id,await read(),now,room);
   if (action==='alerts' && ['GET','POST'].includes(method)) return preferences(db,clubID,id,method==='POST'?await read():null);
@@ -412,6 +475,7 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
   if (method==='POST' && action==='draw') return openDraw(db,club,id,await read(),now,room);
   if (method==='POST' && action==='leave') {
     if (club.adminID===id) throw cupError(409,'Transfer club administration before leaving.');
+    await guardDoubles(room,clubID,id);
     const result = await db.prepare(`DELETE FROM club_members WHERE club_id=? AND user_id=?
       AND NOT EXISTS(SELECT 1 FROM club_draws d JOIN cup_memberships c ON c.cup_code=d.code
         WHERE d.club_id=? AND c.user_id=? AND d.expires_at>? AND d.status IN ('lobby','playing'))`)
@@ -420,6 +484,8 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
     return ok;
   }
   if (club.adminID!==id) throw cupError(403,'Only the club admin can do that.');
+  if (method==='POST' && ['edit','remove','delete'].includes(action))
+    return adminChange(db,club,id,action,await read(),room,now);
   if (method==='POST' && action==='invite-link') return makeInviteLink(db,clubID,id,now);
   if (method==='GET' && action==='players') {
     const term = field(url.searchParams.get('q'),'Search');

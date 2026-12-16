@@ -130,6 +130,10 @@ struct MatchIntroduction: View {
         let played = cup.matches.filter { $0.complete && $0.winnerID != nil && $0.playerIDs.contains(id) }
         record = .init(wins: played.filter { $0.winnerID == id }.count, matches: played.count, scope: "Cup")
       }
+    } else if game.settings.tourMatch {
+      let athlete = game.athleteModel(side)
+      let played = progress.tour?.played.filter { $0.includes(athlete) } ?? []
+      record = .init(wins:played.filter { $0.winner == athlete }.count,matches:played.count,scope:"Pro Tour")
     } else if story, let draw = progress.slam {
       let rounds = draw.rounds.filter { mine || $0.opponent == game.athleteModel(side) }
       let played = rounds.reduce(0) { $0 + $1.attempts }

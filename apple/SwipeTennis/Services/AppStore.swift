@@ -70,6 +70,10 @@ struct SavedData: Codable {
     let opponent = game.name(1)
     let unnamed = game.settings.opponentName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
     return (data.practiceHistory ?? []).reduce(into:[0,0]) { wins, entry in
+      if game.settings.tourMatch || entry.kind == "Tour" {
+        guard game.settings.tourMatch, entry.kind == "Tour",
+              game.settings.soloEvent?.seasonID == entry.soloEvent?.seasonID else { return }
+      }
       guard entry.opponent.caseInsensitiveCompare(opponent) == .orderedSame else { return }
       // Old anonymous "Opponent" entries have no reliable identity.
       if unnamed && entry.opponentModel != game.athleteModel(1) { return }
@@ -89,7 +93,7 @@ struct SavedData: Codable {
     var entries = data.practiceHistory ?? []
     guard !entries.contains(where: { $0.id == id }) else { return false }
     let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
-    let kind = match.settings.slamRound != nil ? GrandSlam.journalSource
+    let kind = match.settings.tourMatch ? "Tour" : match.settings.slamRound != nil ? GrandSlam.journalSource
       : match.settings.clubEncounter != nil ? "Career"
       : match.settings.pressureDay != nil ? "Daily challenge"
       : match.settings.local ? "Local human" : "Practice"
@@ -108,7 +112,8 @@ struct SavedData: Codable {
     let strMatch = PlayedSTRMatch(id: id, playedAt: Int(playedAt.timeIntervalSince1970 * 1000),
       level: level,
       score: points, displayScore: displayScore, won: winner == 0, source: kind, name: String(match.name(1).prefix(60)),
-      avatar: namedAvatar, rating: match.settings.local ? 4 : match.settings.botST)
+      avatar: namedAvatar, rating: match.settings.local ? 4 : match.settings.botST,
+      eventID: match.settings.tourMatch ? match.settings.soloEvent?.eventID : nil)
     entries.append(.init(id: id, playedAt: playedAt, opponent: match.name(1), opponentModel:match.athleteModel(1),
       avatarUpset: upset, strMatch: strMatch,
       score: displayScore, won: winner == 0, kind: kind, soloEvent: match.settings.soloEvent, coaching: coaching))
@@ -135,6 +140,8 @@ struct SavedData: Codable {
   private func uploadSTRMatches(_ account: CoachAccountStore, owner: String) async throws {
     struct Upload: Encodable { let matches: [PlayedSTRMatch] }
     struct Receipt: Decodable { let accepted: [UUID] }
+    struct Features: Decodable { var tourJournal: Bool? }
+    var tourEnabled = false
     while self.owner == owner, account.identity?.userID == owner {
       let synced = data.syncedSTRMatches ?? []
       let pending = (data.practiceHistory ?? []).compactMap { entry -> PlayedSTRMatch? in
@@ -144,7 +151,14 @@ struct SavedData: Codable {
         return PlayedSTRMatch.savedAvatar(id: entry.id, date: entry.playedAt, name: entry.opponent,
                                           model: entry.opponentModel, score: entry.score, won: entry.won)
       }
-      let batch = Array(pending.prefix(12))
+      // Drain older sources first. Leave Tour results queued on pre-pilot servers.
+      let regular = pending.filter { $0.source != "Tour" }
+      if regular.isEmpty && !pending.isEmpty && !tourEnabled {
+        let features: Features = try await account.request("me",authenticated:true)
+        guard features.tourJournal == true, self.owner == owner, account.identity?.userID == owner else { return }
+        tourEnabled = true
+      }
+      let batch = Array((regular.isEmpty ? pending : regular).prefix(12))
       guard !batch.isEmpty else { return }
       let receipt: Receipt = try await account.request("me/match-results", method: "POST",
         body: JSONEncoder().encode(Upload(matches: batch)), authenticated: true)

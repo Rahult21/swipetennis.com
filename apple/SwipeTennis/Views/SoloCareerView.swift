@@ -65,6 +65,7 @@ struct SoloCareerView: View {
           Label("Regional entry earned", systemImage: "rosette").font(.headline)
           Text("You won all three selection matches. Your club debut is complete.")
         }.accessibilityIdentifier("careerComplete")
+        ProTourLink(owner:owner)
       }
       if let last = career.results.last {
         Section("Last result") {

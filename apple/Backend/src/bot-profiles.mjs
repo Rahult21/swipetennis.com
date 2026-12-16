@@ -84,7 +84,7 @@ export async function settleLocalMatches(db,user,matches,now=Date.now()) {
   for (const m of matches) {
     if (!m || typeof m.id!=='string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(m.id)
         || !Number.isSafeInteger(m.playedAt) || m.playedAt<Date.UTC(2020,0,1) || m.playedAt>now+300000
-        || !['Practice','Grand Slam','Major','Career','Daily challenge','Local human'].includes(m.source)
+        || !['Practice','Grand Slam','Major','Tour','Career','Daily challenge','Local human'].includes(m.source)
         || typeof m.name!=='string' || !m.name.trim() || m.name.length>60 || typeof m.won!=='boolean'
         || typeof m.displayScore!=='string' || !/^\d{1,4}–\d{1,4}$/.test(m.displayScore)
         || !Array.isArray(m.score) || m.score.length!==2
@@ -95,6 +95,14 @@ export async function settleLocalMatches(db,user,matches,now=Date.now()) {
     }
     const display = m.displayScore.split('–').map(Number);
     const high = Math.max(...display), low = Math.min(...display);
+    if (m.source === 'Tour') {
+      const target = m.eventID === 'south_coast_250' ? 7 : m.eventID === 'major_01' ? 10 : null;
+      if (!target || high < target || high - low < 2 || (high > target && high - low !== 2)
+          || m.won !== (display[0] > display[1]) || m.score.join('–') !== m.displayScore) {
+        throw cupError(400,'Invalid Tour event or tiebreak score.');
+      }
+      continue;
+    }
     const completeSet = high === 6 ? low <= 4 : high > 6 && high - low === 2;
     if ((!completedScore(display) && !completeSet) || m.won !== (display[0] > display[1])) {
       throw cupError(400,'The score does not describe a finished match.');
@@ -104,6 +112,11 @@ export async function settleLocalMatches(db,user,matches,now=Date.now()) {
     }
   }
   for (const m of [...matches].sort((a,b)=>a.playedAt-b.playedAt || a.id.localeCompare(b.id))) {
+    if (m.source === 'Tour') {
+      await db.prepare(`INSERT OR IGNORE INTO tour_journal(user_id,id,played_at,opponent,score0,score1,event)
+        VALUES(?,?,?,?,?,?,?)`).bind(user,m.id.toLowerCase(),m.playedAt,m.name,...m.score,m.eventID).run();
+      continue;
+    }
     const profile = m.source==='Practice' ? profiles.get(m.avatar) : undefined;
     const level = profile?.level ?? m.level;
     const bot = {

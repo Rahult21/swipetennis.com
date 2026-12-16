@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {digest} from '../src/apple-auth.mjs';
 import {sendClubPushes} from '../src/club-alerts.mjs';
 import worker from '../src/worker.mjs';
+import {nightCard} from '../src/club-nights.mjs';
 import {CupRoom} from '../src/cup-room.mjs';
 import {startCup, recordResult} from '../src/cup-rules.mjs';
 
@@ -37,7 +38,9 @@ async function fixture() {
   const rooms = new Map();
   const env = {DB:db,CUPS:{idFromName:code=>code,get:code=>{
     if (!rooms.has(code)) {
-      const storage = {get:async()=>null,put:async()=>{},setAlarm:async()=>{}};
+      const saved=new Map();
+      const storage = {get:async k=>structuredClone(saved.get(k)),put:async(k,v)=>saved.set(k,structuredClone(v)),
+        list:async ({prefix})=>new Map([...saved].filter(([k])=>k.startsWith(prefix))),setAlarm:async()=>{}};
       rooms.set(code,new CupRoom({storage,blockConcurrencyWhile:fn=>fn(),getWebSockets:()=>[]},env));
     }
     return rooms.get(code);
@@ -329,6 +332,7 @@ test('Club round robin uses the normal draw, history and human-only stats endpoi
     assert.deepEqual(new Set(result.podium), new Set(result.participants.map(p => p.id)));
     const detail = await api('a',club);
     assert.equal(detail.history.matches.length,8);
+    assert.equal((await api('a',club+'/nights')).champions.length,0);
     assert(detail.history.matches.find(game => game.matchID==='bronze'));
     const human = result.matches.filter(game => game.reason==='played' && ['a','b'].every(id => game.playerIDs.includes(id)));
     assert.equal(detail.board.wins.reduce((total,player) => total+player.wins,0),human.length);
@@ -393,6 +397,31 @@ test('completed local Practice and Grand Slam results combine with human Cup mat
   } finally { sql.close(); }
 });
 
+
+test('Tour results retry privately without changing STR or club records', async () => {
+  const {sql,api} = await fixture();
+  try {
+    const before = await api('a','/me');
+    assert.equal(before.tourJournal,true);
+    const make = (eventID,score) => ({source:'Tour',id:crypto.randomUUID(),playedAt:Date.now()-1000,
+      level:'hard',rating:8.4,score,displayScore:score.join('–'),won:score[0]>score[1],name:'Bea',eventID});
+    const matches = [make('south_coast_250',[7,1]),make('major_01',[11,13]),make('major_01',[10,3])];
+    for (const bad of [make('major_01',[7,1]),make('major_02',[10,0]),make('south_coast_250',[10,3]),
+        {...matches[1],won:true},{...matches[1],score:[4,10]}]) {
+      await api('a','/me/match-results',{matches:[matches[0],bad]},400);
+    }
+    assert.equal((await api('a','/journal')).matches.length,0);
+    for (let i=0;i<2;i++) await api('a','/me/match-results',{matches});
+    const rows = (await api('a','/journal')).matches;
+    assert.equal(rows.length,3);
+    assert.ok(rows.every(m=>m.source==='Tour'));
+    assert.equal(rows.find(m=>m.eventID==='south_coast_250').displayScore,'7–1');
+    assert.equal((await api('b','/journal')).matches.length,0);
+    assert.deepEqual((await api('a','/me')).stRating,before.stRating);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_human_results').get().n,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM st_bot_results').get().n,0);
+  } finally { sql.close(); }
+});
 
 test('major sync accepts either source and preserves the original result across upgrade retries', async () => {
   const {sql,api} = await fixture();
@@ -508,4 +537,172 @@ test('name-only private club, scheduled counter, exclusive court and private H2H
     assert.deepEqual(await inbox('a'),[]);
     await api('a',series,undefined,404);
   } finally { sql.close(); }
+});
+
+test('admin-only editing, removal, visibility, transfer, deletion and retired codes',async()=>{
+  const {sql,api,rooms}=await fixture();
+  try {
+    const {id}=await create(api,'a','Court');
+    const path='/clubs/'+id;
+    await join(api,id,'b','a');
+    await join(api,id,'c','a');
+    await api('d',path+'/request',{});
+    const data={name:'New club',visibility:'private'};
+    for (const action of ['edit','remove','delete']) await api('b',path+'/'+action,{...data,player:'c',confirm:'Court'},403);
+    await api('a',path+'/edit',{name:'Missing location',visibility:'public'},400);
+    await api('a',path+'/edit',data);
+    assert.equal((await api('a',path)).requests.length,0);
+    assert.deepEqual(await api('e','/clubs/search?q=New'),[]);
+    await api('a',path+'/edit',clubFields('New Courts'));
+    assert.equal((await api('d','/clubs/search?q=New'))[0].city,'Portland');
+    await api('a',path+'/remove',{player:'a'},409);
+    const starts=Date.now()+600000;
+    await api('c',path+'/nights',{action:'weekly',starts},403);
+    await api('a',path+'/nights',{action:'weekly',starts});
+    await api('b',path+'/nights',{action:'rsvp',starts,available:true,remind:true});
+    assert.deepEqual((await api('b','/clubs')).reminders,[{clubID:id,starts}]);
+    const duel=await api('b',path+'/draw',{opponent:'c',requestID:crypto.randomUUID()});
+    await api('a',path+'/remove',{player:'b'},409);
+    await api('a',path+'/delete',{confirm:'New Courts'},409);
+    await api('c','/cups/'+duel.code+'/join',{});
+    const room=rooms.get(duel.code);
+    recordResult(room.cup,'final',room.cup.matches[0].authorityID,[7,4]); await room.announce();
+    await api('a',path+'/remove',{player:'b'});
+    assert.deepEqual((await api('b','/clubs')).reminders,[]);
+    await api('b',path+'/nights',undefined,404);
+    await api('b','/cups/'+duel.code,undefined,404);
+    assert.equal((await api('a',path)).history.matches.length,1);
+    await api('a',path+'/transfer',{player:'c'});
+    await api('a',path+'/edit',data,403);
+    const invite=await api('c',path+'/invite-link',{});
+    await api('c',path+'/delete',{confirm:'Court'},400);
+    await api('c',path+'/delete',{confirm:'New Courts'});
+    await api(null,'/club-invites/'+invite.token,undefined,404);
+    await api('c','/cups/'+duel.code,undefined,404);
+    await api('c','/cups/'+duel.code+'/join',{},404);
+    assert.deepEqual((await api('c','/clubs')).clubs,[]);
+    assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(),[]);
+    await create(api,'c','A new start');
+  } finally { sql.close(); }
+});
+
+test('a member hosts a series and three-person rotation, resumes a fixture and gets a shared tie',async()=>{
+  const {sql,api,rooms}=await fixture();
+  try {
+    const {id}=await create(api,'a','Night');
+    const path='/clubs/'+id+'/nights';
+    for (const who of ['b','c','d']) await join(api,id,who,'a');
+    const createNight=async players=>{
+      const body={id:crypto.randomUUID(),players,surface:'grass',action:'create'};
+      await api('b',path,body);
+      await api('b',path,body);
+      return body.id;
+    };
+    const get=async id=>(await api('b',path)).nights.find(n=>n.id===id);
+    const play=async(id,slot,winner)=>{
+      const game=(await get(id)).fixtures[slot];
+      const body={id,slot,action:'open'};
+      await api('d',path,body,403);
+      const {code}=await api(game.a,path,body);
+      assert.equal((await api(game.b,path,body)).code,code);
+      await api(game.b,'/cups/'+code+'/join',{});
+      const room=rooms.get(code), m=room.cup.matches[0];
+      recordResult(room.cup,m.id,m.authorityID,m.playerIDs[0]===winner?[7,5]:[5,7]);
+      await room.announce(); await room.announce();
+    };
+    const series=await createNight(['a','b']);
+    await play(series,0,'a');
+    const first=(await get(series)).fixtures[0];
+    const [source]=[...rooms.values()].filter(room=>room.cup?.matches[0]?.winnerID===first.winner);
+    const rematch=await api('a','/cups/rematch',{code:source.cup.code,match:'final'});
+    assert.equal((await get(series)).fixtures[1].code,rematch.code);
+    await play(series,1,'b');
+    assert.equal((await get(series)).leaders.length,0);
+    assert.equal((await api('a','/clubs/'+id)).board.recap.tied.players.length,2);
+    await play(series,2,'b');
+    assert.deepEqual((await get(series)).leaders,['b']);
+    assert.equal((await api('b','/clubs/'+id)).board.head[0].matches,3);
+    const triangle=await createNight(['a','b','c']);
+    assert.equal((await get(triangle)).fixtures.length,3);
+    for(const game of (await get(triangle)).fixtures) {
+      const winner=game.a==='a' && game.b==='c'?'c':game.a==='c' && game.b==='a'?'c':[game.a,game.b].sort()[0];
+      await play(triangle,game.slot,winner);
+    }
+    assert.equal((await get(triangle)).leaders.length,3);
+    const table=(await get(triangle)).table;
+    assert.ok(table.every(p=>p.played===2 && p.difference===0));
+    assert.equal((await api('b',path)).champions.length,0);
+    await api('c','/clubs/'+id+'/leave',{});
+    assert.equal(await get(triangle),undefined);
+  } finally {sql.close();}
+});
+
+test('members host singles and doubles, one all-human Club Champion, concessions are explicit',async()=>{
+  const {sql,api,rooms}=await fixture();
+  try {
+    const {id}=await create(api,'a','Family Cup');
+    for (const p of ['b','c','d']) await join(api,id,p,'a');
+    const path='/clubs/'+id;
+    const draw=await api('b',path+'/draw',{title:'Family Cup',size:4,requestID:crypto.randomUUID()});
+    const cups='/cups/'+draw.code;
+    for (const user of ['a','c','d']) {
+      await api(user,cups+'/join',{});
+      await api(user,cups+'/ready',{ready:true});
+    }
+    await api('b',cups+'/start',{});
+    const room=rooms.get(draw.code);
+    while (room.cup.status==='playing') {
+      const game=room.cup.matches.find(g=>g.status==='waiting');
+      recordResult(room.cup,game.id,game.authorityID,[7,4]);
+    }
+    await room.announce();await room.announce();
+    const hub=(await api('a',path+'/nights'));
+    assert.equal(hub.champions.length,1);
+    assert.equal(hub.champions[0].player,room.cup.championID);
+    const game=room.cup.matches.find(m=>m.id==='final');
+    const viewer=room.cup.participants.find(p=>!game.playerIDs.includes(p.id));
+    const meta={watching:true,userID:viewer.id};
+    let delivered;
+    room.broadcast=value=>{delivered=value;};
+    await room.cheer({serializeAttachment(){},send(){}},meta,game,{text:'Great shot!',point:game.score[0]+game.score[1]});
+    const report={action:'report',id:delivered.cheerID};
+    await api('e',path+'/nights',report,404);
+    await api('b',path+'/nights',report);
+    assert.equal((await api('a',path+'/nights')).reports[0].message,'Great shot!');
+    assert.deepEqual((await api('b',path+'/nights')).reports,[]);
+    await api('b',path+'/nights',{...report,action:'dismiss'},403);
+    await api('a',path+'/nights',{...report,action:'dismiss'});
+    assert.deepEqual((await api('a',path+'/nights')).reports,[]);
+    const doubles=await api('c',path+'/doubles',{title:'Pairs',size:2,requestID:crypto.randomUUID(),partner:'b'});
+    const pair=path+'/doubles/'+doubles.id;
+    await api('b',pair+'/confirm',{});
+    await api('a',pair+'/enter',{partner:'d'});
+    await api('d',pair+'/confirm',{});
+    await api('c',pair+'/start',{});
+    await api('a',path+'/remove',{player:'b'},409);
+    const event=await api('c',pair+'/concede/final',{});
+    assert.equal(event.matches[0].reason,'conceded');
+    assert.deepEqual(event.matches[0].pairs.flat().sort(),['a','b','c','d']);
+    await api('a',path+'/remove',{player:'b'});
+  } finally {sql.close();}
+});
+
+test('night rotations cover every pair once including odd fields and series stop at two wins',()=>{
+  for (let count=3;count<=8;count++) {
+    const roster=Array.from('abcdefgh').slice(0,count);
+    const {fixtures}=nightCard({roster:JSON.stringify(roster)},[],Date.now());
+    assert.equal(fixtures.length,count*(count-1)/2);
+    assert.equal(new Set(fixtures.map(g=>[g.a,g.b].sort().join())).size,fixtures.length);
+    for (const p of roster) assert.equal(fixtures.filter(g=>g.a===p || g.b===p).length,count-1);
+  }
+  const series={roster:'["a","b"]'};
+  const links=[0,1].map(slot=>({slot,player0:'b',player1:'a',winner:1,score0:5,score1:7}));
+  const result=nightCard(series,links,Date.now());
+  assert.equal(result.fixtures.length,2);
+  assert.deepEqual(result.leaders,['a']);
+  assert.equal(result.table[0].difference,4);
+  assert.equal(result.table[0].points,14);
+  const postponed=nightCard(series,[{slot:0,code:'OLD',status:'lobby',expires_at:1000}],2000);
+  assert.equal(postponed.fixtures.length,1);
+  assert.equal(postponed.fixtures[0].code,undefined);
 });

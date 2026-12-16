@@ -468,7 +468,7 @@ struct PracticeEngine: Codable {
   init(settings: PracticeSettings) {
     self.settings = settings
     scoring = settings.clubEncounter?.openingScore
-      ?? PracticeScore(format:settings.scoring, tiebreakTarget:settings.slamRound == nil ? nil : 10)
+      ?? PracticeScore(format:settings.scoring, tiebreakTarget:settings.slamRound == nil ? nil : settings.careerTarget)
     if let day = settings.pressureDay, settings.scoring == .tiebreak {
       for _ in 0..<5 { scoring.award(0); scoring.award(1) }
       switch day % 3 {

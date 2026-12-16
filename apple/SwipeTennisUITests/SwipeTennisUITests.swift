@@ -2172,6 +2172,27 @@ final class SwipeTennisUITests: XCTestCase {
     captureCareer("Larger draw",app)
   }
 
+  func testTourDrawSurvivesReturningFromTheCourt() {
+    let app = XCUIApplication()
+    app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
+    app.launchArguments += ["-athleteModel","Raul"]
+    launchReady(app)
+    for identifier in ["soloCareer","proTour","enterProTour","playTour"] {
+      let control = app.buttons[identifier]
+      XCTAssertTrue(control.waitForExistence(timeout:12))
+      if !control.isHittable { app.swipeUp() }
+      waitForHitTarget(control)
+      control.tap()
+    }
+    waitForHitTarget(app.buttons["startPractice"])
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'First to 7'")).firstMatch.exists)
+    let leave = app.buttons["returnToDraw"].exists ? app.buttons["returnToDraw"] : app.buttons["saveAndLeave"]
+    waitForHitTarget(leave)
+    leave.tap()
+    waitForHitTarget(app.buttons["playTour"])
+    XCTAssertEqual(app.buttons["playTour"].label,"Resume match")
+  }
+
   func testGrandSlamDrawResumeAndAbandon() {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
@@ -2775,6 +2796,35 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(family.waitForExistence(timeout: 10))
     XCTAssertTrue(older.exists)
     XCTAssertLessThan(family.frame.minY, older.frame.minY)
+  }
+
+  func testClubNightAndAdminAccess() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["CLUB_TEST_USER"], let token = env["CLUB_TEST_TOKEN"],
+          let title = env["CLUB_TEST_NAME"], let role = env["CLUB_TEST_ROLE"] else {
+      throw XCTSkip("Requires a local admin or member fixture.")
+    }
+    let app = XCUIApplication()
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER":user,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    launchReady(app)
+    app.buttons["yourClubs"].tap()
+    let club = app.staticTexts[title].firstMatch
+    XCTAssertTrue(club.waitForExistence(timeout:10))
+    club.tap()
+    let nights = app.buttons["clubNights"]
+    XCTAssertTrue(nights.waitForExistence(timeout:10))
+    let settings = app.buttons["manageClub"]
+    if role == "admin" {
+      XCTAssertTrue(settings.exists)
+      settings.tap()
+      XCTAssertTrue(app.buttons["saveClubSettings"].waitForExistence(timeout:8))
+      app.buttons["Close"].firstMatch.tap()
+    } else {
+      XCTAssertFalse(settings.exists)
+    }
+    nights.tap()
+    XCTAssertTrue(app.staticTexts["Weekly meetup"].firstMatch.waitForExistence(timeout:10))
   }
 
   func testPrivateClubNeedsOnlyAName() throws {

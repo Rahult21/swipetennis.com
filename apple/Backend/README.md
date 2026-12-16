@@ -86,6 +86,18 @@ The authenticated clubs directory includes pending and accepted times for the si
 
 GET \`/clubs/{id}/rivalry?left=PLAYER&right=PLAYER&period=all&offset=0\` returns a first-player-oriented record plus 20 results per page. The optional \`season\` period uses the current UTC calendar quarter. The caller and both players must be current members. Only completed human singles in the club count. The closest score uses smallest point margin, then largest total points, then newest match. Historical surfaces may be unknown.
 
+## Club Nights and administration
+
+All members can create singles tournaments, confirmed doubles draws, best-of-three series and human rotations. Tournament hosts retain the start controls. The club admin can edit details, change visibility, remove members, delete the club, set the weekly meetup and review reported cheers. One account can administer one club. Changing to private clears open join requests. Deletion requires the current name and an explicit confirmation. Active draws can block removal or deletion. Removed members can join again through the normal admission process.
+
+Club Nights uses the authenticated nights endpoint. Selecting players defines a series or rotation. For a tournament it suggests a format and members still enroll themselves. A scheduled pairing opens a normal challenge only when a player taps Play. A disconnected or conceded match can be replayed. An expired court does not end a series. Use Rematch immediately after a played series match or open the next fixture from Club Nights. A rematch after the series is decided is a separate challenge.
+
+The weekly meeting repeats every seven days in UTC. RSVP and the optional in-app reminder apply to the next occurrence. Membership removal and leaving clear them. An opted-in player sees a reminder in My Clubs during the last 30 minutes. Doubles rooms persist completed scores and the reason under each club, event and match. Partnership records group both player IDs and exclude unknown and conceded finishes. Only an all-human singles tournament with four or more players and a played final awards a Club Champion record. A unique draw code prevents repeat titles.
+
+## Pro Tour pilot
+
+Apply 0018 and 0019 before the updated Worker. The app checks the optional tourJournal flag on GET /me before sending Tour results and drains older sources first. A pre-pilot Worker leaves the Tour queue intact. Each result is private to its owner and keyed by match UUID. Only completed South Coast 250 and Melbourne Major tiebreaks are accepted. Tour rows appear in /journal and bypass rating, coaching and human club results. The draw, season points and titles live in the device career save.
+
 ## Verify the deployed result
 
 - [API health](https://swipetennis.com/api/health) returns `{"ok":true,"rulesVersion":3}`.

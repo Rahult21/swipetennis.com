@@ -106,6 +106,7 @@ private struct CupMessage: Decodable {
   var message: String?
   var text: String?
   var watching: Bool?
+  var cheerID: String?
 }
 
 @MainActor final class CupMatchSession: ObservableObject {
@@ -123,6 +124,11 @@ private struct CupMessage: Decodable {
   @Published private(set) var reconnectDeadline: Date?
   @Published private(set) var sentCheerForPoint: Int?
   @Published private(set) var spectatorBoard: String?
+  @Published private(set) var cheerID: String?
+  @Published var muted = false {
+    didSet { scene.setCheer(muted ? nil : spectatorBoard) }
+  }
+  let clubID: String?
   @Published private(set) var networkNotice: String?
   let scene: TennisScene
   let watching: Bool
@@ -183,6 +189,7 @@ private struct CupMessage: Decodable {
 
   init(cup: QuickCup, match: CupMatch, identity: CoachIdentity, watching: Bool = false, onCup: @escaping (QuickCup) -> Void) {
     self.identity = identity; self.onCup = onCup; self.watching = watching
+    clubID = cup.clubID
     cupCode = cup.code; matchID = match.id
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
     isAuthority = !watching && match.authorityID == identity.userID
@@ -346,8 +353,10 @@ private struct CupMessage: Decodable {
         }
       }
     case "spectator-board":
+      if message.text != spectatorBoard || message.watching != true { cheerID = nil }
       setSpectatorBoard(message.watching == true ? message.text ?? "Spectators are watching" : nil)
     case "cheer":
+      cheerID = message.cheerID
       if let text = message.text { setSpectatorBoard(text) }
     case "cheer-sent":
       sentCheerForPoint = message.point
@@ -391,7 +400,7 @@ private struct CupMessage: Decodable {
   private func setSpectatorBoard(_ text: String?) {
     guard spectatorBoard != text else { return }
     spectatorBoard = text
-    scene.setCheer(text)
+    scene.setCheer(muted ? nil : text)
   }
   var canCheer: Bool {
     let point = game.scoring.points.reduce(0, +)

@@ -216,7 +216,7 @@ struct HomeView: View {
 
   private var shortcuts: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-      let pending = clubs.directory.challenges.count + clubs.directory.invitations.count
+      let pending = (clubs.directory.reminders?.count ?? 0) + clubs.directory.challenges.count + clubs.directory.invitations.count
         + (clubs.directory.scheduled?.filter { $0.needsReply || $0.ready }.count ?? 0)
       NavigationLink { ClubsView() } label: {
         LobbyShortcut(pending == 0 ? "My Clubs" : "Clubs (\(pending))",

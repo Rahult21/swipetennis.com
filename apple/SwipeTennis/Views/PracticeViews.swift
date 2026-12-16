@@ -574,11 +574,11 @@ struct PracticeSessionSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           VStack(alignment: .leading, spacing: 10) {
-            if let slam = game.settings.slamEvent, let round = game.settings.slamRound {
-              Text(slam.title + " · " + (beforeOpening ? slam.venue.rawValue : round))
+            if let eventTitle = game.settings.eventTitle, let round = game.settings.slamRound {
+              Text(eventTitle + " · " + (beforeOpening ? game.settings.matchVenue.rawValue : round))
                 .font(.headline).foregroundStyle(.white)
             }
-            Label("\(game.settings.surface.rawValue) court · \(game.settings.isCareer ? "First to 10 · Win by two" : game.scoring.format == .tennis ? "One set" : "Tiebreak")",
+            Label("\(game.settings.surface.rawValue) court · \(game.settings.isCareer ? "First to \(game.settings.careerTarget) · Win by two" : game.scoring.format == .tennis ? "One set" : "Tiebreak")",
               systemImage: "tennisball").font(.subheadline.weight(.semibold)).foregroundStyle(TennisTheme.lime)
             ForEach(0..<2) { side in
               HStack {

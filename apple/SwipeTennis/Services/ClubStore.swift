@@ -74,6 +74,8 @@ struct ClubBoard: Decodable {
   }
   struct Recap: Decodable {
     struct Match: Decodable {
+      let ids: [String]?
+      let completedAt: Double?
       let players: [String]
       let score: [Int]
       let winner: Int
@@ -84,7 +86,7 @@ struct ClubBoard: Decodable {
     }
     struct Player: Decodable { let name: String; let upsetWins: Int }
     let week: Double
-    let biggest, closest: Match?
+    let biggest, closest, firstWin, tied: Match?
     let player: Player?
   }
   let wins, ratio: [ClubRecord]
@@ -109,6 +111,12 @@ struct ClubDirectory: Decodable {
   var invitations: [ClubSummary] = []
   var requests: [String] = []
   var challenges: [ClubChallenge] = []
+  struct Reminder: Decodable, Identifiable {
+    let clubID: String
+    let starts: Double
+    var id: String { clubID }
+  }
+  var reminders: [Reminder]?
   var scheduled: [ClubPlan]?
 }
 

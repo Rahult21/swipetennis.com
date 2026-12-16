@@ -223,6 +223,12 @@ struct CupHubView: View {
         Spacer()
         Text("\(cup.surface.capitalized) court").foregroundStyle(.secondary)
       }
+      if cup.clubID != nil && cup.capacity >= 4 {
+        let humans = cup.participants.filter { !$0.isBot }.count
+        let bots = max(0,cup.capacity - humans)
+        Text("\(humans) human · \(bots) AI" + (cup.isLobby && bots > 0 ? " if started now" : ""))
+          .font(.subheadline)
+      }
       if cup.capacity == 4 { Text((cup.format ?? .elimination).title).font(.headline) }
       Text("First to 7 · Win by 2 · No powers").font(.subheadline).foregroundStyle(.secondary)
     }
@@ -528,7 +534,7 @@ struct CupMatchView: View {
         .accessibilityAction(named: "Approach the net") { session.input(CupInput(kind: "approach")) }
       if review == nil {
         if let message = session.spectatorBoard {
-          ClubCheerSign(message: message, top: 54)
+          ClubCheerSign(session:session,message:message,top:54)
         }
         if let result = session.result, highlightFinished {
           resultCard {
@@ -700,6 +706,7 @@ struct TourCareerView: View {
   private var preference: String { "tour.emblem." + (account.identity?.userID ?? "guest") }
   var body: some View {
     CourtMenu(.list) {
+      ProTourCabinet(career:solo.progress(for:account.owner))
       if let trophies = solo.progress(for:account.owner).slamTrophies, !trophies.isEmpty {
         Section(GrandSlam.series) {
           ForEach(trophies) { trophy in
