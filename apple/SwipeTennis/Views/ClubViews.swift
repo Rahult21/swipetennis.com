@@ -541,6 +541,7 @@ private struct ClubView: View {
       var payload = fields
       payload["requestID"] = requestID.uuidString
       let cup: QuickCup = try await account.clubWrite(base + "/draw", payload)
+      if fields["opponent"] != nil { ClubInvitePilot.record(.challenged,clubID:id,code:cup.code) }
       requestID = UUID()
       error = nil
       if tournament {
@@ -711,6 +712,7 @@ struct ClubInvitationView: View {
     do {
       let result: ClubInvitationPreview = try await account.request(path, authenticated: account.isSignedIn)
       guard account.owner == owner, !Task.isCancelled else { return }
+      if account.isSignedIn { ClubInvitePilot.record(.authenticated) }
       preview = result
       error = nil
     } catch {
@@ -729,7 +731,10 @@ struct ClubInvitationView: View {
         preview = result
         justJoined = accept && result.status == .member
         error = nil
-        if justJoined { try? await clubs.refresh(account) }
+        if justJoined {
+          ClubInvitePilot.record(.joined,clubID:result.club.id)
+          try? await clubs.refresh(account)
+        } else { ClubInvitePilot.cancel() }
       } catch {
         if account.identity?.userID == owner { self.error = error.localizedDescription }
       }

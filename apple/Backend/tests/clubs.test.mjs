@@ -202,6 +202,35 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
   } finally { sql.close(); }
 });
 
+test('a private invite leads to one shared rivalry result, even after retry and rematch creation', async () => {
+  const {sql,api,rooms} = await fixture();
+  try {
+    const {id} = await create(api,'a','Family','private');
+    const club = '/clubs/'+id;
+    const {token} = await api('a',club+'/invite-link',{});
+    const preview = '/club-invites/'+token;
+    assert.equal((await api(null,preview)).status,'pending');
+    assert.equal((await api('b',preview,{accept:true})).status,'member');
+    const challenge = await api('b',club+'/draw',{opponent:'a',requestID:crypto.randomUUID()});
+    const duel = await api('a','/cups/'+challenge.code+'/join',{});
+    assert.equal(duel.status,'playing');
+    const room = rooms.get(duel.code);
+    const match = room.cup.matches[0];
+    recordResult(room.cup,match.id,match.authorityID,[9,7]);
+    await room.announce();
+    await room.announce();
+    await api('a','/cups/rematch',{code:duel.code,match:match.id});
+    const left = await api('a',club), right = await api('b',club);
+    assert.deepEqual(left.board.head,right.board.head);
+    assert.equal(left.board.head.length,1);
+    const pair = left.board.head[0];
+    assert.equal(pair.matches,1);
+    assert.equal(pair.leftWins,Number(pair.leftID===match.winnerID));
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_human_results').get().n,1);
+    await api('c',club,undefined,404);
+  } finally { sql.close(); }
+});
+
 test('share links preview private clubs and accept, decline, expire and revoke once', async () => {
   const {sql,api} = await fixture();
   try {
@@ -348,6 +377,26 @@ test('completed local Practice and Grand Slam results combine with human Cup mat
   } finally { sql.close(); }
 });
 
+
+test('major sync accepts either source and preserves the original result across upgrade retries', async () => {
+  const {sql,api} = await fixture();
+  try {
+    await api('a','/me');
+    const match = (source) => ({source,id:crypto.randomUUID(),playedAt:Date.now()-1000,
+      level:'hard',rating:8.4,score:[10,8],displayScore:'10–8',won:true,name:'Bea'});
+    const matches = [match('Grand Slam'),match('Major')];
+    await api('a','/me/match-results',{matches});
+    const first = (await api('a','/me')).stRating;
+    const retry = matches.map(m=>({...m,source:'Major'}));
+    await api('a','/me/match-results',{matches:retry});
+    assert.deepEqual((await api('a','/me')).stRating,first);
+    const journal = (await api('a','/journal')).matches;
+    assert.equal(journal.length,2);
+    assert.deepEqual(journal.map(row=>row.source).sort(),['Grand Slam','Major']);
+    assert.equal(first.humanMatches,0);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_human_results').get().n,0);
+  } finally { sql.close(); }
+});
 
 test('club pushes target active subscribed sessions and advance the device cursor', async t => {
   const {sql,api,env} = await fixture();

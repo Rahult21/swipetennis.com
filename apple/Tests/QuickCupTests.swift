@@ -231,6 +231,21 @@ final class QuickCupTests: XCTestCase {
       XCTAssertEqual(game.tactics[side].splitSteps, 0)
     }
   }
+  func testInviteTraceKeepsOneClubAndOneMatchThroughReconnects() {
+    var trace = ClubInviteTrace()
+    XCTAssertFalse(trace.record(.joined,clubID:"a"))
+    XCTAssertTrue(trace.record(.authenticated))
+    XCTAssertTrue(trace.record(.joined,clubID:"a"))
+    XCTAssertFalse(trace.record(.challenged,clubID:"b",code:"room"))
+    XCTAssertTrue(trace.record(.challenged,clubID:"a",code:"room"))
+    for stage in [ClubInviteTrace.Stage.ready,.firstPoint,.saved] {
+      XCTAssertFalse(trace.record(stage,code:"other"))
+      XCTAssertTrue(trace.record(stage,code:"room"))
+      XCTAssertFalse(trace.record(stage,code:"room"))
+    }
+    XCTAssertNotEqual(trace.id,ClubInviteTrace().id)
+  }
+
   func testInviteLinksAcceptOnlyOurHostAndUnambiguousCodes() {
     XCTAssertEqual(QuickCup.inviteCode(from: " abcdefgh "), "ABCDEFGH")
     XCTAssertEqual(QuickCup.inviteCode(from: "https://swipetennis.com/cup/ABCDEFGH"), "ABCDEFGH")

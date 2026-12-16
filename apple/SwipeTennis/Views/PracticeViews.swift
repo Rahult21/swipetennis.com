@@ -575,7 +575,7 @@ struct PracticeSessionSheet: View {
         VStack(alignment: .leading, spacing: 16) {
           VStack(alignment: .leading, spacing: 10) {
             if let slam = game.settings.slamEvent, let round = game.settings.slamRound {
-              Text(slam.rawValue + " · " + (beforeOpening ? slam.city : round))
+              Text(slam.title + " · " + (beforeOpening ? slam.venue.rawValue : round))
                 .font(.headline).foregroundStyle(.white)
             }
             Label("\(game.settings.surface.rawValue) court · \(game.settings.isCareer ? "First to 10 · Win by two" : game.scoring.format == .tennis ? "One set" : "Tiebreak")",

@@ -114,7 +114,11 @@ private struct CupMessage: Decodable {
   @Published private(set) var connected = false
   @Published private(set) var ready = false
   @Published private(set) var waitingForNext = false
-  @Published private(set) var result: CupMatch?
+  @Published private(set) var result: CupMatch? {
+    didSet {
+      if !watching, result?.reason == "played" { ClubInvitePilot.record(.saved,code:cupCode) }
+    }
+  }
   @Published private(set) var error: String?
   @Published private(set) var reconnectDeadline: Date?
   @Published private(set) var sentCheerForPoint: Int?
@@ -306,6 +310,7 @@ private struct CupMessage: Decodable {
       reconnectDeadline = message.deadline.map { Date(timeIntervalSince1970: $0 / 1000) }
       scene.suspended = !ready
       if wasReady != ready { scene.resetClock() }
+      if ready && !watching { ClubInvitePilot.record(.ready,code:cupCode) }
       connection = ready ? (watching ? "Live match" : "Connected")
         : (watching ? "Waiting for players…" : "Waiting for your opponent…")
       if ready, message.restartPoint != nil, notifiedEpoch != pointEpoch {
@@ -335,7 +340,10 @@ private struct CupMessage: Decodable {
           waitingForNext = false
         }
         if watching { scene.queueSpectatorFrame(snapshot) }
-        else { scene.receiveCupSnapshot(snapshot) }
+        else {
+          if snapshot.phase == .point { ClubInvitePilot.record(.firstPoint,code:cupCode) }
+          scene.receiveCupSnapshot(snapshot)
+        }
       }
     case "spectator-board":
       setSpectatorBoard(message.watching == true ? message.text ?? "Spectators are watching" : nil)
@@ -469,6 +477,7 @@ private struct CupMessage: Decodable {
   func forfeit() { send(["type": "forfeit"]) }
   private func sendSnapshot(_ engine: PracticeEngine) {
     guard isAuthority, ready, connected, result == nil else { return }
+    if engine.phase == .point { ClubInvitePilot.record(.firstPoint,code:cupCode) }
     var state = engine
     state.history = []; state.coach = engine.coach.cupSnapshot
     enqueue(.snapshot(state, pointEpoch))

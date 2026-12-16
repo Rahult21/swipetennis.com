@@ -84,7 +84,7 @@ export async function settleLocalMatches(db,user,matches,now=Date.now()) {
   for (const m of matches) {
     if (!m || typeof m.id!=='string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(m.id)
         || !Number.isSafeInteger(m.playedAt) || m.playedAt<Date.UTC(2020,0,1) || m.playedAt>now+300000
-        || !['Practice','Grand Slam','Career','Daily challenge','Local human'].includes(m.source)
+        || !['Practice','Grand Slam','Major','Career','Daily challenge','Local human'].includes(m.source)
         || typeof m.name!=='string' || !m.name.trim() || m.name.length>60 || typeof m.won!=='boolean'
         || typeof m.displayScore!=='string' || !/^\d{1,4}–\d{1,4}$/.test(m.displayScore)
         || !Array.isArray(m.score) || m.score.length!==2

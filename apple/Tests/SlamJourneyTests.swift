@@ -8,6 +8,88 @@ import XCTest
     return url
   }
 
+  func testBuild319UpgradeKeepsActiveDrawAndCabinetAcrossAllVenues() async throws {
+    let legacy = ["Australian Open","Roland-Garros","Wimbledon","US Open"]
+    let titles = ["Melbourne Major","Paris Major","London Major","New York Major"]
+    for (i,event) in GrandSlam.allCases.enumerated() {
+      let url = file()
+      let player: AthleteModel = i.isMultiple(of:2) ? .sara : .raul
+      let owner = "a"
+      var career = SoloCareer()
+      var journey = SlamJourney(player:player,event:event,length:.short)
+      var game = try XCTUnwrap(journey.enter(0))
+      game.scoring.award(0)
+      game.settings.soloEvent = nil // No match context on disk in build 319.
+      var json = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(journey)) as? [String:Any])
+      json["active"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(game))
+      json["event"] = legacy[i]
+      let oldTrophy = SlamTrophy(id:UUID(),event:event,player:player,wonAt:Date(timeIntervalSince1970:100),
+                                finalOpponent:game.athleteModel(1),score:"10–6")
+      var award = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(oldTrophy)) as? [String:Any])
+      award["event"] = legacy[i]
+      var save = try XCTUnwrap(JSONSerialization.jsonObject(with:JSONEncoder().encode(career)) as? [String:Any])
+      save["slam"] = json
+      save["slamTrophies"] = [award]
+      let original = try JSONSerialization.data(withJSONObject:[owner:save])
+      try original.write(to:url)
+      let store = SoloCareerStore(file:url)
+      XCTAssertNil(store.loadError)
+      XCTAssertEqual(try Data(contentsOf:url),original)
+      let active = try XCTUnwrap(store.enterSlam(owner:owner,id:journey.id,round:0)?.engine)
+      XCTAssertEqual(active.scoring.points,[1,0])
+      XCTAssertEqual(active.coach.sessionID,game.coach.sessionID)
+      XCTAssertEqual(active.playerModels,game.playerModels)
+      XCTAssertEqual(active.settings.soloEvent,.journey(event,player:player))
+      XCTAssertEqual(active.settings.soloEvent?.eventID,"major_0\(i+1)")
+      XCTAssertEqual(active.settings.matchVenue,event.venue)
+      let upgraded = try String(contentsOf:url,encoding:.utf8)
+      XCTAssertFalse(upgraded.contains(legacy[i]))
+      XCTAssertTrue(upgraded.contains(event.rawValue))
+      let restored = SoloCareerStore(file:url)
+      career = restored.progress(for:owner)
+      XCTAssertEqual(career.slam?.id,journey.id)
+      XCTAssertEqual(career.slamTrophies?.count,1)
+      let trophy = try XCTUnwrap(career.slamTrophies?.first)
+      XCTAssertEqual(trophy.id,oldTrophy.id)
+      XCTAssertEqual(trophy.wonAt,oldTrophy.wonAt)
+      XCTAssertEqual(trophy.finalOpponent,oldTrophy.finalOpponent)
+      XCTAssertEqual(trophy.score,oldTrophy.score)
+      XCTAssertTrue(trophy.title.contains(titles[i]))
+      XCTAssertEqual(GrandSlam.journalTitle(source:"Grand Slam",event:active.settings.soloEvent),titles[i])
+      XCTAssertNil(restored.progress(for:"b").slam)
+    }
+  }
+
+  func testExplicitIdentityPreventsSharedCourtAndCrossModeAwards() async throws {
+    var draw = SlamJourney(player:.sara,event:.us,length:.short)
+    var game = try XCTUnwrap(draw.enter(0))
+    game.settings.venue = .harbor
+    XCTAssertEqual(game.settings.slamEvent,.us)
+    game.settings.soloEvent = .init(eventID:"warmup_01",mode:.tour,division:.women,seasonID:UUID())
+    XCTAssertNil(game.settings.slamEvent)
+    for _ in 0..<10 { game.scoring.award(0) }
+    XCTAssertNil(draw.checkpoint(game))
+    XCTAssertEqual(draw.wins,0)
+    XCTAssertNotNil(draw.active)
+    game.settings.soloEvent = .journey(.australian,player:.sara)
+    XCTAssertNil(draw.checkpoint(game))
+    XCTAssertEqual(draw.wins,0)
+    XCTAssertEqual(GrandSlam.journalTitle(source:"Grand Slam"),"Major")
+    XCTAssertEqual(GrandSlam.journalTitle(source:"Practice"),"Practice")
+  }
+
+  func testUnknownEventCannotOverwriteOriginalCareer() async throws {
+    let url = file()
+    let store = SoloCareerStore(file:url)
+    try store.startSlam(owner:"guest",player:.sara,event:.us,length:.short)
+    let broken = try String(contentsOf:url,encoding:.utf8).replacingOccurrences(of:"major_04",with:"future_05")
+    try Data(broken.utf8).write(to:url)
+    let restored = SoloCareerStore(file:url)
+    XCTAssertNotNil(restored.loadError)
+    XCTAssertThrowsError(try restored.startSlam(owner:"guest",player:.sara,event:.us,length:.short))
+    XCTAssertEqual(try String(contentsOf:url,encoding:.utf8),broken)
+  }
+
   func testAllPlayersSurfacesLengthsAndDraws() async throws {
     for player in AthleteModel.allCases {
       for event in GrandSlam.allCases {

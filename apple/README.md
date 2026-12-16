@@ -4,11 +4,30 @@ SwipeTennis uses RealityKit for its 3D court and athletes, SpriteKit for court g
 
 For a physical device, choose your Apple development team under Signing & Capabilities and use a unique bundle identifier if needed. The project deliberately contains no personal signing team. The app has not been submitted to TestFlight or the App Store.
 
-## Road to a Grand Slam
+## Chase the Four
+
+Build 320 presents The Four Majors. The journey, cabinet, celebration and journal share the event definitions in `Core/SlamCareer.swift`.
+
+| Save ID | Working title | Venue | Award |
+| --- | --- | --- | --- |
+| major_01 | Melbourne Major | Harbor Glass | Rising arcs |
+| major_02 | Paris Major | Copper Terraces | Glazed bowl |
+| major_03 | London Major | Linden Gardens | Interwoven leaves |
+| major_04 | New York Major | Midnight Pier | Beacon |
+
+The four historical strings remain readable. Opening a build 319 draw restores its match identity in memory. A normal save writes stable IDs atomically. Keep a separate copy of a test archive before downgrading to 319, which cannot read the new IDs. Unknown or conflicting identities block writes. A fresh install does not restore local draws. The cabinet counts distinct events across both divisions while preserving every trophy.
+
+The rating upload still uses the original source string and match UUID. The backend also accepts `Major`. Shipping this client requires no new database or environment settings. Keep the existing human H2H query independent of these scores. The future tour may reuse courts by supplying explicit event and season IDs. No season scoring is enabled here.
+
+For the private invitation pilot, filter local device logs by subsystem `com.swipetennis.app` and category `ClubInvitePilot`. Open a fresh link, sign in, accept, challenge a member, play a point and finish. Check one sequence of opened, authenticated, joined, challenged, ready, firstPoint and saved. The log contains a random per-invitation ID and stages only. Measure time between OS timestamps on the same device. Relaunching ends the trace. No remote analytics are sent.
+
+Before public distribution, review the working names, event art, audio, store copy and screenshots for launch markets. Record permissions for any licensed assets.
+
+### Journey rules
 
 Open Career, pick a player and event, then choose a 10, 15 or 20-match journey. The invitation gives the main character a story STR of 9.5. Account STR, avatar specialties and saved match powers have no effect on the human player. Each round is a first-to-ten tiebreak, won by two.
 
-The last ten matches are three qualifiers and seven main-draw rounds. Longer journeys add five or ten warm-ups. Each draw uses the selected player’s division. A shuffled bag keeps all ten championship opponents distinct and avoids consecutive repeats across warm-ups. Career bot STR is a scripted difficulty target from 3 to 9.5, independent of live bot ratings. It sets reaction time, running speed, pace, risk and errors alongside each opponent’s specialty. Early opponents allow more room inside the lines. Advanced players also change pace and direction when they receive a short ball or catch the player out of position. These changes apply only to the computer side of a Grand Slam journey.
+The last ten matches are three qualifiers and seven main-draw rounds. Longer journeys add five or ten warm-ups. Each draw uses the selected player’s division. A shuffled bag keeps all ten championship opponents distinct and avoids consecutive repeats across warm-ups. Career bot STR is a scripted difficulty target from 3 to 9.5, independent of live bot ratings. It sets reaction time, running speed, pace, risk and errors alongside each opponent’s specialty. Early opponents allow more room inside the lines. Advanced players also change pace and direction when they receive a short ball or catch the player out of position. These changes apply only to the computer side of a major journey.
 
 The local solo-career archive stores one journey per profile alongside Club debut. It saves the draw on creation, the match on entry, checkpoints at scored points and on backgrounding, and commits the trophy with the winning result. Rematches keep the current draw and any previous win. Ending a journey removes its draw and active match. The championship entry remains in the trophy cabinet. Career data stays on this device.
 

@@ -5,16 +5,16 @@ extension GrandSlam {
     switch self {
     case .australian: [Color(red:0.01,green:0.18,blue:0.46), Color(red:0.01,green:0.46,blue:0.73)]
     case .french: [Color(red:0.36,green:0.10,blue:0.06), Color(red:0.74,green:0.30,blue:0.15)]
-    case .wimbledon: [Color(red:0.22,green:0.09,blue:0.36), Color(red:0.04,green:0.36,blue:0.22)]
+    case .wimbledon: [Color(red:0.02,green:0.19,blue:0.20), Color(red:0.06,green:0.42,blue:0.39)]
     case .us: [Color(red:0.04,green:0.08,blue:0.25), Color(red:0.09,green:0.21,blue:0.60)]
     }
   }
   var accent: Color {
-    switch self { case .australian: .cyan; case .french: .orange; case .wimbledon: .mint; case .us: .yellow }
+    switch self { case .australian: .cyan; case .french: .orange; case .wimbledon: Color(red:1,green:0.95,blue:0.79); case .us: .yellow }
   }
   var backdrop: LinearGradient { LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing) }
 
-  var stadium: Image { Image("Slam"+city.replacingOccurrences(of:" ",with:"")) }
+  var stadium: Image { Image(presentation.stadiumAsset) }
 
   var invitationArt: some View {
     GeometryReader { size in
@@ -91,7 +91,12 @@ struct SlamCareerView: View {
       }
       Section {
         NavigationLink { TourCareerView(trophiesOnly:true) } label: {
-          Label("Trophy cabinet",systemImage:"trophy")
+          HStack {
+            Label("Trophy cabinet",systemImage:"trophy")
+            Spacer()
+            let collected = Set((career.slamTrophies ?? []).map(\.event)).count
+            Text("\(collected) of 4 majors").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          }
         }.accessibilityIdentifier("slamCabinet")
         NavigationLink { SoloCareerView(owner:owner) } label: {
           Label(career.active == nil && career.results.isEmpty ? "Club debut" : "Continue club debut",systemImage:"figure.tennis")
@@ -107,7 +112,7 @@ struct SlamCareerView: View {
         }
       }
     }
-    .navigationTitle("Road to a Grand Slam").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(GrandSlam.journey).navigationBarTitleDisplayMode(.inline)
     .onChange(of:owner,initial:true) { _, id in perform { try store.claimGuest(for:id) } }
     .confirmationDialog("End this journey?",isPresented:Binding(get:{ abandoning != nil },set:{ if !$0 { abandoning = nil } }),
                         titleVisibility:.visible,presenting:abandoning) { id in
@@ -180,9 +185,9 @@ struct SlamCareerView: View {
     Section {
       HStack(spacing:0) {
         VStack(alignment:.leading,spacing:8) {
-          Text("QUALIFYING INVITATION").font(.caption2.bold()).tracking(1.1).foregroundStyle(event.accent)
-          Text(event.rawValue).font(.title.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.70)
-          Text("\(event.city) · \(event.venue.surface.rawValue)").font(.subheadline.weight(.medium))
+          Text(GrandSlam.series.uppercased()).font(.caption2.bold()).tracking(1.1).foregroundStyle(event.accent)
+          Text(event.title).font(.title.bold()).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.70)
+          Text("\(event.venue.rawValue) · \(event.venue.surface.rawValue)").font(.subheadline.weight(.medium))
           Text("\(player.displayName), you’ve reached STR 9.5. We’ve saved you a place in qualifying.")
             .font(.callout)
         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -196,8 +201,8 @@ struct SlamCareerView: View {
           Image(systemName:"chevron.up.chevron.down").font(.caption)
         }.contentShape(Rectangle())
       }.accessibilityIdentifier("slamAvatar")
-      Picker("Grand Slam",selection:$event) {
-        ForEach(GrandSlam.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+      Picker("Major",selection:$event) {
+        ForEach(GrandSlam.allCases,id:\.self) { Text($0.title).tag($0) }
       }.accessibilityIdentifier("slamEvent")
       VStack(alignment:.leading,spacing:8) {
         if typeSize.isAccessibilitySize {
@@ -224,9 +229,9 @@ struct SlamCareerView: View {
   @ViewBuilder private func draw(_ journey: SlamJourney) -> some View {
     Section {
       VStack(alignment:.leading,spacing:9) {
-        Text("\(journey.event.city.uppercased())   /   \(journey.player.displayName.uppercased())   /   STR 9.5")
+        Text("\(journey.event.venue.rawValue.uppercased())   /   \(journey.player.displayName.uppercased())   /   STR 9.5")
           .font(.caption.bold()).tracking(1).foregroundStyle(journey.event.accent)
-        Text(journey.event.rawValue).font(.title.bold())
+        Text(journey.event.title).font(.title.bold())
         Text(journey.chapter).font(.subheadline)
         ProgressView(value:Double(journey.wins),total:Double(journey.rounds.count)).tint(.white)
         Text("\(journey.wins) of \(journey.rounds.count) won · \(journey.player.isWoman ? "Women’s" : "Men’s") singles")
@@ -333,13 +338,13 @@ struct SlamCelebration: View {
       ScrollView {
         VStack(spacing:15) {
           VStack(spacing:12) {
-            Text(trophy.event.city.uppercased()).font(.caption.bold()).tracking(4).foregroundStyle(trophy.event.accent)
+            Text(trophy.event.title.uppercased()).font(.caption.bold()).tracking(4).foregroundStyle(trophy.event.accent)
             Text(trophy.event.victory).font(.title3.weight(.medium))
             Text("Champion").font(.system(size:48,weight:.bold,design:.serif)).minimumScaleFactor(0.64).lineLimit(1)
             SlamSilverware(trophy:trophy,ceremony:true) { _ in trophyReady = true }
               .frame(height:310).shadow(color:.black.opacity(0.40),radius:6,y:4)
               .accessibilityElement(children:.ignore)
-              .accessibilityLabel(trophy.player.displayName + " with the " + trophy.event.rawValue + " trophy")
+              .accessibilityLabel(trophy.player.displayName + " with the " + trophy.event.title + " trophy")
               .accessibilityValue(trophyReady ? "Ready" : "Loading")
               .accessibilityIdentifier("championPresentation")
           }

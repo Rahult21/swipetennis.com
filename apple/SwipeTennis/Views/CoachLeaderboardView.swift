@@ -356,7 +356,7 @@ struct STRankingHelp: View {
       CourtMenu(.list) {
         Section("Establishing your STR") {
           Text("Swipe Tennis Ranking runs from 1 to 10. Everyone starts at 4t. The t means tentative.")
-          Text("Finish two Easy, two Medium, and two Hard matches. Matches played in Practice, Quick Cup, and Grand Slam count, as do matches played against people. Wins and losses both count.")
+          Text("Finish two Easy, two Medium, and two Hard matches. Matches played in Practice, Quick Cup, and The Four Majors count, as do matches played against people. Wins and losses both count.")
         }
         Section("How results affect STR") {
           Text("STR compares your share of points won with the share expected from the two ratings. Beating that expectation raises your rating. Falling short lowers it.")

@@ -35,7 +35,7 @@ struct HistoryView: View {
       let id = "practice:" + match.id.uuidString.lowercased()
       let change = synced[id].map { $0.after - $0.before }
       return Entry(id:id, date:match.playedAt, opponent:match.opponent,
-        score:match.score, kind:match.kind, won:match.won, change:change, coaching:match.coaching)
+        score:match.score, kind:GrandSlam.journalTitle(source:match.kind,event:match.soloEvent), won:match.won, change:change, coaching:match.coaching)
     }
     let manual = store.data.history.compactMap { match -> Entry? in
       guard match.players.count == 2, let winner = match.winner else { return nil }
@@ -48,7 +48,7 @@ struct HistoryView: View {
     let personalIDs = Set(personal.map(\.id))
     let ranked = (online?.matches ?? []).filter { !personalIDs.contains($0.id) }.map { match in
       Entry(id:match.id, date:Date(timeIntervalSince1970:match.playedAt/1000), opponent:match.opponent,
-        score:match.displayScore ?? "\(match.ownScore)–\(match.otherScore)", kind:match.source ?? "Ranked",
+        score:match.displayScore ?? "\(match.ownScore)–\(match.otherScore)", kind:GrandSlam.journalTitle(source:match.source ?? "Ranked"),
         won:match.won, change:match.after-match.before)
     }
     var result = personal + manual + ranked

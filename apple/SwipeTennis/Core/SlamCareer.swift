@@ -1,35 +1,85 @@
 import Foundation
 
+/// These IDs belong to the save format. Copy, venues and artwork can change independently.
 enum GrandSlam: String, Codable, CaseIterable {
-  case australian = "Australian Open", french = "Roland-Garros", wimbledon = "Wimbledon", us = "US Open"
+  case australian = "major_01", french = "major_02", wimbledon = "major_03", us = "major_04"
 
-  var venue: TennisVenue {
-    switch self { case .australian: .harbor; case .french: .mesa; case .wimbledon: .lawn; case .us: .night }
+  static let series = "The Four Majors"
+  static let journey = "Chase the Four"
+  // Build 319 and the deployed rating service use this source. Never send a display name.
+  static let journalSource = "Grand Slam"
+
+  struct Presentation {
+    let title: String
+    let venue: TennisVenue
+    let stadiumAsset: String
+    let scene: String
+    let victory: String
   }
-  var city: String {
-    switch self { case .australian: "Melbourne"; case .french: "Paris"; case .wimbledon: "London"; case .us: "New York" }
-  }
-  var scene: String {
+
+  var presentation: Presentation {
     switch self {
-    case .australian: "The blue courts shimmer in the Melbourne sun."
-    case .french: "Your shoes leave their first marks on the red clay of Paris."
-    case .wimbledon: "Fresh stripes run the length of the grass in London."
-    case .us: "The lights come on over New York. You can hear the crowd from the tunnel."
+    case .australian:
+      .init(title:"Melbourne Major", venue:.harbor, stadiumAsset:"SlamMelbourne",
+            scene:"The blue courts shimmer in the Melbourne sun.", victory:"Melbourne rises to its feet")
+    case .french:
+      .init(title:"Paris Major", venue:.mesa, stadiumAsset:"SlamParis",
+            scene:"Your shoes leave their first marks on the red clay of Paris.", victory:"Your footprints are the last ones on the clay")
+    case .wimbledon:
+      .init(title:"London Major", venue:.lawn, stadiumAsset:"SlamLondon",
+            scene:"Fresh stripes run the length of the grass in London.", victory:"A standing ovation at Linden Gardens")
+    case .us:
+      .init(title:"New York Major", venue:.night, stadiumAsset:"SlamNewYork",
+            scene:"The lights come on over New York. You can hear the crowd from the tunnel.", victory:"New York lights up for you")
     }
   }
-  var victory: String {
-    switch self {
-    case .australian: "Melbourne rises to its feet"
-    case .french: "Your footprints are the last ones on the clay"
-    case .wimbledon: "A standing ovation on Centre Court"
-    case .us: "New York lights up for you"
+  var title: String { presentation.title }
+  var venue: TennisVenue { presentation.venue }
+  var scene: String { presentation.scene }
+  var victory: String { presentation.victory }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let value = try container.decode(String.self)
+    switch value {
+    case "Australian Open": self = .australian
+    case "Roland-Garros": self = .french
+    case "Wimbledon": self = .wimbledon
+    case "US Open": self = .us
+    default:
+      guard let event = Self(rawValue:value) else {
+        throw DecodingError.dataCorruptedError(in:container,debugDescription:"Unrecognized championship ID")
+      }
+      self = event
     }
   }
+
+  static func journalTitle(source: String, event: SoloEventContext? = nil) -> String {
+    guard source == journalSource || source == "Major" else { return source }
+    return event?.major?.title ?? "Major"
+  }
+}
+
+/// A court may host several events. Identity is independent of venue, account and match UUID.
+struct SoloEventContext: Codable, Equatable {
+  enum Mode: String, Codable { case journey, tour }
+  enum Division: String, Codable { case women, men }
+  let eventID: String
+  let mode: Mode
+  let division: Division
+  let seasonID: UUID?
+
+  static func journey(_ event: GrandSlam, player: AthleteModel) -> Self {
+    .init(eventID:event.rawValue,mode:.journey,division:player.isWoman ? .women : .men,seasonID:nil)
+  }
+  var major: GrandSlam? { GrandSlam(rawValue:eventID) }
 }
 
 extension PracticeSettings {
   var slamEvent: GrandSlam? {
     guard slamRound != nil else { return nil }
+    if let soloEvent { return soloEvent.major }
+    // Before build 320 the four journey venues had a one-to-one relationship to majors.
     return GrandSlam.allCases.first { $0.venue == matchVenue }
   }
 }
@@ -47,7 +97,7 @@ struct SlamTrophy: Identifiable, Codable {
   let finalOpponent: AthleteModel
   let score: String
   var title: String {
-    "Swipe Tennis \(event.rawValue) \(player.isWoman ? "Women’s" : "Men’s") Champion"
+    "Swipe Tennis \(event.title) \(player.isWoman ? "Women’s" : "Men’s") Champion"
   }
   var inscription: String { "\(wonAt.formatted(date:.long, time:.omitted)) · vs bots" }
 }
@@ -96,6 +146,7 @@ struct SlamRound: Codable, Identifiable {
       surface:event.venue.surface, allCourtTraining:false, scoring:.tiebreak,
       playerName:player.displayName, opponentName:opponent.displayName)
     settings.slamRound = title
+    settings.soloEvent = .journey(event,player:player)
     settings.tournament = true
     settings.venue = event.venue
     settings.opponentSpecialty = opponent.playStyle
@@ -189,6 +240,16 @@ struct SlamJourney: Codable, Identifiable {
     rounds = draw.reversed()
   }
 
+  // Upgrade only in memory. The next ordinary atomic save persists the stable ID.
+  mutating func restoreEventContext() throws {
+    guard let settings = active?.settings else { return }
+    let expected = SoloEventContext.journey(event,player:player)
+    guard settings.slamEvent == event, settings.soloEvent == nil || settings.soloEvent == expected else {
+      throw DecodingError.dataCorrupted(.init(codingPath:[],debugDescription:"Mismatched career event"))
+    }
+    active?.settings.soloEvent = expected
+  }
+
   mutating func enter(_ index: Int) -> PracticeEngine? {
     guard rounds.indices.contains(index), index <= wins else { return nil }
     if let active { return playing == index ? active : nil }
@@ -199,6 +260,7 @@ struct SlamJourney: Codable, Identifiable {
 
   mutating func checkpoint(_ game: PracticeEngine) -> SlamTrophy? {
     guard let index = playing, rounds.indices.contains(index), active?.coach.sessionID == game.coach.sessionID,
+          game.settings.soloEvent == .journey(event,player:player),
           game.settings.slamRound == rounds[index].title, game.playerModels == [player,rounds[index].opponent]
     else { return nil }
     guard let winner = game.scoring.winner else { active = game; return nil }

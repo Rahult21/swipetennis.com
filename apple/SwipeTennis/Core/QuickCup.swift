@@ -317,6 +317,34 @@ struct QuickCup: Codable, Identifiable {
   }
 }
 
+/// An invitation pilot spans only this app session. Never store the invitation itself.
+/// The anonymous log contains only a fresh trace ID and stage names. The OS timestamps it.
+struct ClubInviteTrace {
+  enum Stage: Int, CaseIterable { case opened, authenticated, joined, challenged, ready, firstPoint, saved }
+  let id = UUID()
+  private(set) var stage = Stage.opened
+  private var club: String?
+  private var room: String?
+
+  mutating func record(_ next: Stage, clubID: String? = nil, code: String? = nil) -> Bool {
+    guard next.rawValue == stage.rawValue + 1 else { return false }
+    switch next {
+    case .opened: return false
+    case .authenticated: break
+    case .joined:
+      guard let clubID else { return false }
+      club = clubID
+    case .challenged:
+      guard club == clubID, let code else { return false }
+      room = code
+    case .ready, .firstPoint, .saved:
+      guard room == code else { return false }
+    }
+    stage = next
+    return true
+  }
+}
+
 struct ClubInviteLink: Identifiable, Equatable {
   let token: String
   var id: String { token }

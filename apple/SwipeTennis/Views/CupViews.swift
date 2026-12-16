@@ -50,7 +50,7 @@ struct STRQualificationSection: View {
           }.accessibilityIdentifier("rankedAvatar-\(level.rawValue)")
         }
       } header: { Text("Establish your STR") }
-        footer: { Text("Finish two matches at each difficulty. Practice, Quick Cup, Grand Slam, and human matches count. Wins and losses both count.") }
+        footer: { Text("Finish two matches at each difficulty. Practice, Quick Cup, The Four Majors, and human matches count. Wins and losses both count.") }
     }
   }
 }
@@ -687,7 +687,7 @@ struct TourCareerView: View {
   var body: some View {
     CourtMenu(.list) {
       if let trophies = solo.progress(for:account.owner).slamTrophies, !trophies.isEmpty {
-        Section("Grand Slam champions") {
+        Section(GrandSlam.series) {
           ForEach(trophies) { trophy in
             Button { selectedTrophy = trophy } label: {
               HStack(spacing:12) {

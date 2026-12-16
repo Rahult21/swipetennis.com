@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SwiftUI
 
 struct ClubSummary: Decodable, Identifiable {
@@ -142,5 +143,26 @@ struct ClubInvitationPreview: Decodable {
 extension CoachAccountStore {
   func clubWrite<T: Decodable>(_ path: String, _ fields: [String: Any]) async throws -> T {
     try await request(path, method: "POST", body: JSONSerialization.data(withJSONObject: fields), authenticated: true)
+  }
+}
+
+/// Local diagnostic events only. Nothing is uploaded or written to a player profile.
+@MainActor enum ClubInvitePilot {
+  private static let logger = Logger(subsystem:"com.swipetennis.app",category:"ClubInvitePilot")
+  private static var trace: ClubInviteTrace?
+
+  static func opened() {
+    let next = ClubInviteTrace()
+    trace = next
+    log(next)
+  }
+  static func cancel() { trace = nil }
+  static func record(_ stage: ClubInviteTrace.Stage, clubID: String? = nil, code: String? = nil) {
+    guard trace?.record(stage,clubID:clubID,code:code) == true, let updated = trace else { return }
+    log(updated)
+    if stage == .saved { cancel() }
+  }
+  private static func log(_ trace: ClubInviteTrace) {
+    logger.info("Invite \(trace.id.uuidString,privacy:.public) \(String(describing:trace.stage),privacy:.public)")
   }
 }

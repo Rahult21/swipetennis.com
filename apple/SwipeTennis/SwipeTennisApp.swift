@@ -30,7 +30,7 @@ import SwiftUI
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(session.uuidString)
       let store = SoloCareerStore(file:url)
       let owner = CupAPI.localTestIdentity?.userID ?? DemoProgressArchive.guest
-      if let value = environment["SWIPETENNIS_TEST_TITLE"], let event = GrandSlam(rawValue:value),
+      if let value = environment["SWIPETENNIS_TEST_TITLE"], let event = GrandSlam.allCases.first(where: { $0.title == value || $0.rawValue == value }),
          store.progress(for:owner).slam == nil {
         do {
           try store.startSlam(owner:owner,player:.selected,event:event,length:.short)
@@ -200,13 +200,15 @@ import SwiftUI
           demos.activate(userID: id)
           LocalPlayerMedia.shared.activate(coachAccount.owner)
         }
-        .onChange(of: coachAccount.identity?.userID) { _, _ in
+        .onChange(of: coachAccount.identity?.userID) { old, _ in
+          if old != nil { ClubInvitePilot.cancel() }
           lobbyMove = Self.nextLobbyMove()
         }
         .onChange(of: coachAccount.profile) { _, profile in store.activate(userID: coachAccount.identity?.userID, profile: profile) }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in cups.reset(owner: id) }
         .onOpenURL { url in
           if let invite = ClubInviteLink(url: url) {
+            ClubInvitePilot.opened()
             cups.pendingInvite = nil
             clubs.pendingInvitation = invite
           } else if let code = QuickCup.inviteCode(from: url.absoluteString) {

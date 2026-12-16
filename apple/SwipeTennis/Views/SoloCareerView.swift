@@ -14,7 +14,7 @@ struct SoloCareerLink: View {
               .tint(TennisTheme.lime).padding(.horizontal,12).accessibilityHidden(true)
           }
         }
-        .accessibilityValue(run.map { "\($0.event.rawValue), \($0.wins) wins" } ?? "")
+        .accessibilityValue(run.map { "\($0.event.title), \($0.wins) wins" } ?? "")
     }.accessibilityIdentifier("soloCareer")
   }
 }
@@ -103,81 +103,42 @@ struct SoloCareerView: View {
 
 private extension GrandSlam {
   func drawTrophy(in context: GraphicsContext) {
-    func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> Path {
-      Path(ellipseIn: CGRect(x: x, y: y, width: w, height: h))
-    }
-
-    func stroke(_ width: CGFloat = 1.55, _ draw: (inout Path) -> Void) {
-      context.stroke(Path(draw), with: .foreground,
-                     style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-    }
-
-    func handles(_ draw: (inout Path, (CGFloat) -> CGFloat) -> Void) {
-      for direction in [-1.0, 1.0] {
-        stroke(1.4) { path in draw(&path) { 8 + direction * $0 } }
-      }
-    }
-
+    let style = StrokeStyle(lineWidth:1.55,lineCap:.round,lineJoin:.round)
+    var path = Path()
+    path.move(to:CGPoint(x:4,y:14.5))
+    path.addLine(to:CGPoint(x:12,y:14.5))
     switch self {
-    case .wimbledon:
-      context.stroke(oval(1.6, 1.6, 12.8, 12.8), with: .foreground, lineWidth: 1.65)
-      context.stroke(oval(4.5, 4.5, 7, 7), with: .foreground, lineWidth: 1)
-      context.fill(oval(7, 7, 2, 2), with: .foreground)
-
     case .australian:
-      context.fill(oval(7.15, 0.8, 1.7, 1.7), with: .foreground)
-      stroke { path in
-        path.move(to: CGPoint(x: 4.1, y: 4.7))
-        path.addQuadCurve(to: CGPoint(x: 11.9, y: 4.7), control: CGPoint(x: 8, y: 1.1))
-        path.closeSubpath()
-        path.move(to: CGPoint(x: 4.1, y: 4.7))
-        path.addQuadCurve(to: CGPoint(x: 8, y: 11.1), control: CGPoint(x: 4.3, y: 11.1))
-        path.addQuadCurve(to: CGPoint(x: 11.9, y: 4.7), control: CGPoint(x: 11.7, y: 11.1))
-        path.move(to: CGPoint(x: 8, y: 11.1))
-        path.addLine(to: CGPoint(x: 8, y: 14.6))
-        path.move(to: CGPoint(x: 5.7, y: 14.6))
-        path.addLine(to: CGPoint(x: 10.3, y: 14.6))
+      for x: CGFloat in [2,14] {
+        path.move(to:CGPoint(x:8,y:14))
+        path.addQuadCurve(to:CGPoint(x:x,y:1),control:CGPoint(x:x == 2 ? -1 : 17,y:9))
       }
-      handles { path, x in
-        path.move(to: CGPoint(x: x(3.8), y: 5.4))
-        path.addCurve(to: CGPoint(x: x(3.1), y: 9), control1: CGPoint(x: x(6.5), y: 3.7), control2: CGPoint(x: x(7.3), y: 7))
-      }
-
+      context.fill(Path(ellipseIn:CGRect(x:5.6,y:3.1,width:4.8,height:4.8)),with:.foreground)
     case .french:
-      context.fill(oval(7.2, 1.9, 1.6, 1.6), with: .foreground)
-      stroke { path in
-        path.move(to: CGPoint(x: 3.5, y: 5.7))
-        path.addQuadCurve(to: CGPoint(x: 12.5, y: 5.7), control: CGPoint(x: 8, y: 2.5))
-        path.closeSubpath()
-        path.move(to: CGPoint(x: 3.5, y: 5.7))
-        path.addQuadCurve(to: CGPoint(x: 8, y: 11.3), control: CGPoint(x: 3.1, y: 11.3))
-        path.addQuadCurve(to: CGPoint(x: 12.5, y: 5.7), control: CGPoint(x: 12.9, y: 11.3))
+      path.move(to:CGPoint(x:8,y:14))
+      path.addLine(to:CGPoint(x:8,y:10))
+      path.addQuadCurve(to:CGPoint(x:2,y:2),control:CGPoint(x:2,y:10))
+      path.addLine(to:CGPoint(x:14,y:2))
+      path.addQuadCurve(to:CGPoint(x:8,y:10),control:CGPoint(x:14,y:10))
+      path.move(to:CGPoint(x:3,y:5))
+      path.addLine(to:CGPoint(x:13,y:5))
+    case .wimbledon:
+      for x: CGFloat in [1.5,8,14.5] {
+        path.move(to:CGPoint(x:8,y:14))
+        path.addCurve(to:CGPoint(x:8,y:1),control1:CGPoint(x:x,y:10),control2:CGPoint(x:x,y:5))
       }
-      context.fill(Path(roundedRect: CGRect(x: 4.2, y: 12.6, width: 7.6, height: 2.1), cornerRadius: 0.45),
-                   with: .foreground)
-      handles { path, x in
-        path.move(to: CGPoint(x: x(4), y: 9.6))
-        path.addCurve(to: CGPoint(x: x(4.7), y: 5.5), control1: CGPoint(x: x(7.7), y: 9.2), control2: CGPoint(x: x(7.7), y: 4.3))
-      }
-
     case .us:
-      context.fill(oval(7.2, 0.8, 1.6, 1.6), with: .foreground)
-      stroke { path in
-        path.move(to: CGPoint(x: 4.7, y: 4.5))
-        path.addQuadCurve(to: CGPoint(x: 11.3, y: 4.5), control: CGPoint(x: 8, y: 1.3))
-        path.closeSubpath()
-        path.move(to: CGPoint(x: 4.7, y: 4.5))
-        path.addQuadCurve(to: CGPoint(x: 6.4, y: 11.5), control: CGPoint(x: 3.5, y: 9.4))
-        path.addLine(to: CGPoint(x: 5.1, y: 14.5))
-        path.addLine(to: CGPoint(x: 10.9, y: 14.5))
-        path.addLine(to: CGPoint(x: 9.6, y: 11.5))
-        path.addQuadCurve(to: CGPoint(x: 11.3, y: 4.5), control: CGPoint(x: 12.5, y: 9.4))
+      path.move(to:CGPoint(x:8,y:1))
+      for point in [CGPoint(x:14,y:5),CGPoint(x:11,y:14),CGPoint(x:5,y:14),CGPoint(x:2,y:5)] {
+        path.addLine(to:point)
       }
-      handles { path, x in
-        path.move(to: CGPoint(x: x(3.8), y: 5.4))
-        path.addCurve(to: CGPoint(x: x(3.4), y: 10), control1: CGPoint(x: x(8), y: 4.2), control2: CGPoint(x: x(7), y: 9.3))
-      }
+      path.closeSubpath()
+      path.move(to:CGPoint(x:2,y:5))
+      path.addLine(to:CGPoint(x:14,y:5))
+      path.move(to:CGPoint(x:8,y:1))
+      path.addLine(to:CGPoint(x:8,y:14))
     }
+    context.stroke(path,with:.foreground,style:style)
   }
 }
 

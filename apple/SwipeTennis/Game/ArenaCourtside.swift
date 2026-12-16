@@ -96,7 +96,7 @@ import UIKit
         Self.fill(ctx,0,0,1000,51,UIColor(red:0.06,green:0.26,blue:0.23,alpha:1))
         let event = s.format == .tiebreak ? "TIEBREAK" : "SINGLES"
         if let slam = game.settings.slamEvent, let round = value.round {
-          Self.type((slam.rawValue + "  ·  " + round).uppercased(),24,18,8,578,38,.white)
+          Self.type((slam.title + "  ·  " + round).uppercased(),24,18,8,578,38,.white)
         } else {
           Self.type(event+"  ·  "+game.settings.matchVenue.rawValue.uppercased(),28,18,8,578,38,.white)
         }

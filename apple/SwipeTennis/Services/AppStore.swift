@@ -10,6 +10,7 @@ struct PracticeJournalEntry: Codable, Identifiable {
   let score: String
   let won: Bool
   let kind: String
+  var soloEvent: SoloEventContext?
   let coaching: CoachJournalStats?
 }
 
@@ -88,7 +89,7 @@ struct SavedData: Codable {
     var entries = data.practiceHistory ?? []
     guard !entries.contains(where: { $0.id == id }) else { return false }
     let scoreboard = match.scoring.format == .tiebreak ? match.scoring.points : match.scoring.games
-    let kind = match.settings.slamRound != nil ? "Grand Slam"
+    let kind = match.settings.slamRound != nil ? GrandSlam.journalSource
       : match.settings.clubEncounter != nil ? "Career"
       : match.settings.pressureDay != nil ? "Daily challenge"
       : match.settings.local ? "Local human" : "Practice"
@@ -110,7 +111,7 @@ struct SavedData: Codable {
       avatar: namedAvatar, rating: match.settings.local ? 4 : match.settings.botST)
     entries.append(.init(id: id, playedAt: playedAt, opponent: match.name(1), opponentModel:match.athleteModel(1),
       avatarUpset: upset, strMatch: strMatch,
-      score: displayScore, won: winner == 0, kind: kind, coaching: coaching))
+      score: displayScore, won: winner == 0, kind: kind, soloEvent: match.settings.soloEvent, coaching: coaching))
     if let storageError { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: storageError]) }
     var next = data
     next.practiceHistory = entries

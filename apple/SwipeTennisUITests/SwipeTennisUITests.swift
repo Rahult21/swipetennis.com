@@ -990,7 +990,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     for (shortcut, title) in [("lobbyPractice","Practice"), ("yourClubs","Clubs"),
-                              ("playerOutfits","Avatar"), ("soloCareer","Road to a Grand Slam"),
+                              ("playerOutfits","Avatar"), ("soloCareer","Chase the Four"),
                               ("quickCup","Quick Cup"), ("lobbyJournal","Journal"), ("lobbyAudio","Audio"),
                               ("lobbyTrophies","Trophies won"), ("lobbyStats","Stats"), ("lobbyProfile","Settings")] {
       let entry = app.buttons[shortcut]
@@ -2235,7 +2235,7 @@ final class SwipeTennisUITests: XCTestCase {
     captureCareer("Choose a player",app)
     sara.tap()
     app.buttons["slamEvent"].tap()
-    app.buttons["Roland-Garros"].tap()
+    app.buttons["Paris Major"].tap()
     app.buttons["Long · 20"].tap()
     waitForStage("invitedAthlete",in:app)
     captureCareer("Paris invitation",app)
@@ -2251,7 +2251,7 @@ final class SwipeTennisUITests: XCTestCase {
     play.tap()
     waitForHitTarget(app.buttons["startPractice"])
     XCTAssertTrue(app.staticTexts["Sara"].exists)
-    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'Roland-Garros'")).firstMatch.exists)
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format:"label CONTAINS 'Paris Major'")).firstMatch.exists)
     captureCareer("Paris match",app)
     let back = app.buttons["returnToDraw"]
     if !back.isHittable { app.swipeUp() }
@@ -2419,7 +2419,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testTitlePointToPermanentTrophy() {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
-    app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = "Wimbledon"
+    app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = "London Major"
     app.launchEnvironment["SWIPETENNIS_TEST_SLAM_POINT"] = "1"
     app.launchArguments = ["-athleteModel","Sara"]
     launchReady(app)
@@ -2449,7 +2449,7 @@ final class SwipeTennisUITests: XCTestCase {
     let cabinet = app.buttons["slamCabinet"]
     scrollToLockerRow(cabinet,in:app)
     cabinet.tap()
-    let trophy = app.buttons.containing(NSPredicate(format:"label CONTAINS 'Wimbledon' AND label CONTAINS 'Champion'")).firstMatch
+    let trophy = app.buttons.containing(NSPredicate(format:"label CONTAINS 'London Major' AND label CONTAINS 'Champion'")).firstMatch
     waitForHitTarget(trophy)
     waitForRender(app,in:[CGRect(x:0.119,y:0.229,width:0.117,height:0.055)])
     captureCareer("Trophy cabinet",app)
@@ -2460,7 +2460,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testSlamTrophyCeremonies() {
     let app = XCUIApplication()
-    for (player,event) in [("Raul","Australian Open"),("Sara","Wimbledon"),("Mara","Roland-Garros"),("Ilan","US Open")] {
+    for (player,event) in [("Raul","Melbourne Major"),("Sara","London Major"),("Mara","Paris Major"),("Ilan","New York Major")] {
       app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
       app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = event
       app.launchArguments = ["-athleteModel",player]

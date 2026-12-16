@@ -231,7 +231,7 @@ struct MatchIntroduction: View {
       line("Losses", players.map { $0.record.map { String($0.losses) } ?? "—" }, compact)
       line("STR", players.map { $0.rating }, compact, highlight:true)
       line("Club trophies", players.map { $0.clubs.map(String.init) ?? "—" }, compact)
-      line("GS trophies", players.map { $0.slams.map(String.init) ?? "—" }, compact)
+      line("Major titles", players.map { $0.slams.map(String.init) ?? "—" }, compact)
     }
     .padding(.vertical,compact ? 5 : 13)
     .background(.black.opacity(0.72), in:RoundedRectangle(cornerRadius:16))

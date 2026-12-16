@@ -122,6 +122,7 @@ struct PracticeSettings: Codable {
   var avatarMatchPlayerSTR: Double?
   var clubEncounter: ClubEncounter?
   var slamRound: String?
+  var soloEvent: SoloEventContext?
   var isCareer: Bool { clubEncounter != nil || slamRound != nil }
   var pressureDay: Int?
   var botSpeed: Double {
@@ -213,7 +214,7 @@ struct PracticeSettings: Codable {
   var opponentName = ""
 
   enum CodingKeys: String, CodingKey {
-    case local, tournament, botST, rallyRatings, botCapabilities, avatarBot, avatarMatchPlayerSTR, pressureDay, clubEncounter, slamRound, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
+    case local, tournament, botST, rallyRatings, botCapabilities, avatarBot, avatarMatchPlayerSTR, pressureDay, clubEncounter, slamRound, soloEvent, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName
   }
   init(
     local: Bool = false, difficulty: Difficulty = .easy, style: BotStyle = .baseline,
@@ -237,6 +238,7 @@ struct PracticeSettings: Codable {
     botCapabilities = try values.decodeIfPresent(BotCapabilities.self, forKey: .botCapabilities)
     avatarBot = try values.decodeIfPresent(AthleteModel.self, forKey: .avatarBot)
     avatarMatchPlayerSTR = try values.decodeIfPresent(Double.self, forKey: .avatarMatchPlayerSTR)
+    soloEvent = try values.decodeIfPresent(SoloEventContext.self, forKey: .soloEvent)
     slamRound = try values.decodeIfPresent(String.self, forKey: .slamRound)
     clubEncounter = try values.decodeIfPresent(ClubEncounter.self, forKey: .clubEncounter)
     pressureDay = try values.decodeIfPresent(Int.self, forKey: .pressureDay)

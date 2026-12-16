@@ -138,7 +138,10 @@ struct SoloCareer: Codable {
     do {
       var loaded = try JSONDecoder().decode([String: SoloCareer].self, from: Data(contentsOf: file))
       var upgraded = false
-      for owner in Array(loaded.keys) where loaded[owner]?.upgradeScoring() == true { upgraded = true }
+      for owner in Array(loaded.keys) {
+        try loaded[owner]?.slam?.restoreEventContext()
+        if loaded[owner]?.upgradeScoring() == true { upgraded = true }
+      }
       if upgraded { try write(loaded) } else { saves = loaded }
     }
     catch let error as CocoaError where error.code == .fileReadNoSuchFile { }
