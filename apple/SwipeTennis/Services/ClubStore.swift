@@ -109,6 +109,7 @@ struct ClubDirectory: Decodable {
   var invitations: [ClubSummary] = []
   var requests: [String] = []
   var challenges: [ClubChallenge] = []
+  var scheduled: [ClubPlan]?
 }
 
 struct ClubInvitationPreview: Decodable {
@@ -164,5 +165,23 @@ extension CoachAccountStore {
   }
   private static func log(_ trace: ClubInviteTrace) {
     logger.info("Invite \(trace.id.uuidString,privacy:.public) \(String(describing:trace.stage),privacy:.public)")
+  }
+}
+
+struct ClubPlan: Decodable, Identifiable {
+  let id, clubID, clubName, opponent, opponentName, proposer, surface: String
+  let startsAt: Double
+  let accepted: Int
+  var date: Date { Date(timeIntervalSince1970: startsAt / 1000) }
+  var needsReply: Bool { accepted == 0 && proposer == opponent }
+  var ready: Bool { accepted == 1 && (-1800...600).contains(date.timeIntervalSinceNow) }
+}
+
+extension CoachAccountStore {
+  func series(club: String, left: String, right: String, period: String = "all", offset: Int = 0) async throws -> ClubSeries {
+    var query = URLComponents()
+    query.queryItems = [URLQueryItem(name:"left",value:left), URLQueryItem(name:"right",value:right),
+                        URLQueryItem(name:"period",value:period), URLQueryItem(name:"offset",value:String(offset))]
+    return try await request("clubs/\(club)/rivalry?" + (query.percentEncodedQuery ?? ""), authenticated:true)
   }
 }

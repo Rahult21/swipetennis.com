@@ -1,7 +1,7 @@
 import {digest} from './apple-auth.mjs';
 import {cupError} from './cup-rules.mjs';
 
-const kinds = ['created','started','live'];
+const kinds = ['created','started','live','challenge'];
 const latest = 'COALESCE((SELECT MAX(id) FROM club_alert_events),0)';
 
 export async function preferences(db,club,user,change) {
@@ -34,7 +34,8 @@ export async function alertFeed(db,user,after) {
     JOIN club_alert_preferences p ON p.club_id=d.club_id AND p.kind=e.kind AND p.user_id=?1 AND e.id>p.after_id
     LEFT JOIN club_matches m ON m.code=e.code AND m.match_id=e.match_id
     WHERE e.id>?2 AND e.id<=?3 AND d.expires_at>?4 AND e.created_at>?5 AND
-    ((e.kind='created' AND d.status='lobby') OR (e.kind='started' AND d.status='playing') OR
+    ((e.kind='challenge' AND d.status='lobby' AND d.opponent_id=?1) OR
+     (e.kind='created' AND d.status='lobby') OR (e.kind='started' AND d.status='playing') OR
      (e.kind='live' AND d.status='playing' AND m.status='live' AND ?1 IS NOT m.player0 AND ?1 IS NOT m.player1))
     ORDER BY e.id LIMIT 32`).bind(user,after,cursor,now,now-3600000).all();
   return {cursor:results.length===32 ? results.at(-1).id : cursor,events:results};
@@ -69,7 +70,7 @@ export async function sendClubPushes(env) {
       while (event.kind==='live' && group.length<3 && feed.events[index+1]?.kind==='live' &&
              feed.events[index+1].clubID===event.clubID) group.push(feed.events[++index]);
       const live = event.kind==='live';
-      const message = group.length>1 ? group.length+' matches are live.' : live ? event.name0+' vs '+event.name1+' is live.' : event.title+(event.kind==='started'?' starts now.':' is open.');
+      const message = event.kind==='challenge' ? 'You have a new singles challenge.' : group.length>1 ? group.length+' matches are live.' : live ? event.name0+' vs '+event.name1+' is live.' : event.title+(event.kind==='started'?' starts now.':' is open.');
       const payload = JSON.stringify({aps:{alert:{title:event.clubName,body:message},sound:'default',
         category:live?'CLUB_MATCH':'CLUB_DRAW','thread-id':event.clubID},events:group.map(({name0,name1,...item})=>({...item,name0:name0?.slice(0,40),name1:name1?.slice(0,40)})),owner:device.user_id});
       const send = async test => fetch('https://api.'+(test?'sandbox.':'')+'push.apple.com/3/device/'+device.token,{

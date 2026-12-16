@@ -17,11 +17,27 @@ struct ClubsView: View {
   @State private var found: [ClubSummary] = []
   @State private var error: String?
   @State private var busy = false
+  @State private var creating = false
   @State private var draw: String?
 
   var body: some View {
     CourtMenu(.list) {
       if account.isSignedIn {
+        if !clubs.directory.challenges.isEmpty {
+          Section("Match invitations") {
+            ForEach(clubs.directory.challenges) { challenge in
+              Button { draw = challenge.code } label: { Label(challenge.challenger + " · " + challenge.clubName + " · " + challenge.title, systemImage: "tennis.racket") }
+            }
+          }
+        }
+        if let plans = clubs.directory.scheduled, !plans.isEmpty {
+          Section("Play later · Local time") {
+            ForEach(plans) { plan in PlanRow(plan:plan,draw:$draw) }
+          }
+        }
+        if !clubs.directory.clubs.contains(where: { $0.adminID == account.identity?.userID }) {
+          Button("Create a club",systemImage:"person.2.badge.plus") { creating = true }.accessibilityIdentifier("createClub")
+        }
         if !clubs.directory.clubs.isEmpty {
           Section("Your Clubs") {
             ForEach(clubs.directory.clubs) { club in
@@ -43,12 +59,9 @@ struct ClubsView: View {
             }
           }
         }
-        if !clubs.directory.challenges.isEmpty {
-          Section("Match invitations") {
-            ForEach(clubs.directory.challenges) { challenge in
-              Button { draw = challenge.code } label: { Label(challenge.challenger + " · " + challenge.clubName + " · " + challenge.title, systemImage: "tennis.racket") }
-            }
-          }
+        if let managed = clubs.directory.clubs.first(where: { $0.adminID == account.identity?.userID }) {
+          Text("You manage " + managed.name + ". To create another club, transfer the admin role to an eligible member first.")
+            .font(.caption).foregroundStyle(.secondary)
         }
         Section("Find public clubs") {
           TextField("Club name, city, state or country", text: $query)
@@ -67,9 +80,6 @@ struct ClubsView: View {
             }
           }
         }
-        if !clubs.directory.clubs.contains(where: { $0.adminID == account.identity?.userID }) {
-          CourtMenuLink("Create a club") { CreateClubView() }.accessibilityIdentifier("createClub")
-        }
       } else {
         Section {
           Text("Sign in with Apple to create or join clubs.")
@@ -80,6 +90,7 @@ struct ClubsView: View {
     }
     .disabled(busy)
     .navigationTitle("Clubs")
+    .navigationDestination(isPresented:$creating) { CreateClubView() }
     .task(id: account.owner) {
       found = []
       while !Task.isCancelled {
@@ -149,17 +160,17 @@ private struct ClubNameRow: View {
 private struct CreateClubView: View {
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var clubs: ClubStore
-  @Environment(\.dismiss) private var dismiss
   @State private var name = ""
   @State private var city = ""
   @State private var state = ""
   @State private var country = ""
-  @State private var visibility = ""
+  @State private var visibility = "private"
+  @State private var created: NewClub?
   @State private var busy = false
   @State private var error: String?
 
   private var valid: Bool {
-    !visibility.isEmpty && [name, city, state, country].allSatisfy {
+    (visibility == "private" ? [name] : [name,city,state,country]).allSatisfy {
       let length = $0.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
       return (1...60).contains(length)
     }
@@ -167,35 +178,51 @@ private struct CreateClubView: View {
 
   var body: some View {
     CourtMenu(.form) {
-      Section("Club details") {
-        TextField("Club name", text: $name)
-        TextField("City", text: $city).textContentType(.addressCity)
-        TextField("State or region", text: $state).textContentType(.addressState)
-        TextField("Country", text: $country).textContentType(.countryName)
-      }
-      Section {
-        Picker("Visibility", selection: $visibility) {
-          Text("Choose visibility").tag("")
-          Text("Public").tag("public")
-          Text("Private").tag("private")
+      if let created {
+        Section("Club created") {
+          Label(name,systemImage:"checkmark.circle.fill")
+          if let summary = clubs.directory.clubs.first(where:{ $0.id == created.id }) {
+            ClubInviteSharing(club:summary)
+          }
+          CourtMenuLink("Open club") { ClubView(id:created.id,name:name) }
         }
-      } footer: {
-        Text("Players can find public clubs and request to join. Private clubs are invitation-only.")
-      }
-      if let error { Text(error).foregroundStyle(.red) }
-      Button("Create club") {
-        busy = true
-        Task {
-          defer { busy = false }
-          do {
-            let _: NewClub = try await account.clubWrite("clubs", ["name": name, "city": city,
-              "state": state, "country": country, "visibility": visibility])
-            try? await clubs.refresh(account)
-            dismiss()
-          } catch { self.error = error.localizedDescription }
+      } else {
+        Section("Club name") {
+          TextField("Club name",text:$name).accessibilityIdentifier("clubName")
         }
-      }.disabled(!valid || busy)
-    }.navigationTitle("Create a club")
+        Section {
+          Picker("Visibility",selection:$visibility) {
+            Text("Family & Friends").tag("private")
+            Text("Public").tag("public")
+          }.pickerStyle(.segmented)
+        } footer: {
+          Text(visibility == "private" ? "Private and invitation-only. Only a name is required." : "Anyone can find this club and request to join.")
+        }
+        if visibility == "public" { Section("Location") { locationFields } }
+        else { DisclosureGroup("Location (optional)") { locationFields } }
+        if let error { Text(error).foregroundStyle(.red) }
+        Button("Create club") {
+          let owner = account.owner
+          busy = true
+          Task {
+            defer { busy = false }
+            do {
+              let result: NewClub = try await account.clubWrite("clubs", ["name": name, "city": city,
+                "state": state, "country": country, "visibility": visibility])
+              try? await clubs.refresh(account)
+              guard account.owner == owner else { return }
+              created = result
+            } catch { self.error = error.localizedDescription }
+          }
+        }.disabled(!valid || busy)
+      }
+    }.disabled(busy).navigationTitle(created == nil ? "Create a club" : "Invite players")
+  }
+
+  @ViewBuilder private var locationFields: some View {
+    TextField("City", text: $city).textContentType(.addressCity)
+    TextField("State or region", text: $state).textContentType(.addressState)
+    TextField("Country", text: $country).textContentType(.countryName)
   }
 }
 
@@ -249,6 +276,7 @@ private struct ClubView: View {
         do { try await Task.sleep(for: .seconds(15)) } catch { return }
       }
     }
+    .onChange(of:tab) { if tab == "Club" && season != 0 { season = 0 } }
     .onChange(of: season) { Task { await load() } }
     .onChange(of: lastWeek) { Task { await load() } }
     .refreshable { await load() }
@@ -293,8 +321,9 @@ private struct ClubView: View {
         }
       }
     }
+    if let me { RivalryShortcut(me:me,detail:detail) }
     if let me, me == detail.club.adminID {
-      Section("Invite by text") { ClubInviteSharing(club: detail.club).id(me) }
+      Section("Invite friends") { ClubInviteSharing(club: detail.club).id(me) }
     }
     let current = detail.draws.filter { $0.kind == "tournament" && $0.status != "abandoned" }
     let today = current.filter { draw in
@@ -328,8 +357,8 @@ private struct ClubView: View {
     Section("Members") {
       ForEach(detail.members) { player in
         CourtMenuLink {
-          ClubMemberView(player: player, ownID: me, admin: detail.club.adminID == me,
-            challenge: { challenge(player.id) }, transfer: { transfer = player })
+          ClubMemberView(clubID:id, player: player, ownID: me, admin: detail.club.adminID == me,
+            transfer: { transfer = player })
         } label: {
           HStack {
             Text(player.name)
@@ -416,10 +445,8 @@ private struct ClubView: View {
       ForEach(board.head) { pair in
         if let left = detail.members.first(where: { $0.id == pair.leftID }),
           let right = detail.members.first(where: { $0.id == pair.rightID }) {
-          LabeledContent(left.name + " vs " + right.name, value: "\(pair.leftWins)–\(pair.matches - pair.leftWins)")
-          if me == left.id || me == right.id {
-            let opponent = me == left.id ? right : left
-            Button("Challenge " + opponent.name) { challenge(opponent.id) }
+          CourtMenuLink { ClubRivalry(clubID:id,left:left.id,right:right.id) } label: {
+            LabeledContent(left.name + " vs " + right.name, value: "\(pair.leftWins)–\(pair.matches - pair.leftWins)")
           }
         }
       }
@@ -452,6 +479,9 @@ private struct ClubView: View {
           }
           if (match.ongoing || match.drawStatus == "complete") && (match.player0 == me || match.player1 == me) {
             Button(match.ongoing ? "Open draw" : "Tournament results") { cupCode = match.code }
+          }
+          if let me, let other = match.opponent(of:me), detail.members.contains(where:{ $0.id == other }) {
+            CourtMenuLink("Club head to head") { ClubRivalry(clubID:id,left:me,right:other) }
           }
           if match.allowsRematch, let opponent = match.opponent(of: me), detail.members.contains(where: { $0.id == opponent }) {
             Button("Rematch") { challenge(opponent) }
@@ -489,6 +519,7 @@ private struct ClubView: View {
     do {
       let next: ClubDetails = try await account.request(base + query, authenticated: true)
       guard owner == account.owner, selected == season, previous == lastWeek, !Task.isCancelled else { return }
+      error = nil
       detail = next
       if matches.matches.count <= 30 || Array(matches.matches.prefix(30)) != next.history.matches { matches = next.history }
     } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -557,18 +588,19 @@ private struct ClubView: View {
 }
 
 private struct ClubMemberView: View {
+  let clubID: String
   let player: ClubPerson
   let ownID: String?
   let admin: Bool
-  let challenge: () -> Void
   let transfer: () -> Void
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     CourtMenu(.list) {
       if let rank = player.rank { Label(STRating.label(rank, tentative: false), systemImage: "trophy") }
-      if player.id != ownID {
-        Button("Challenge " + player.name, systemImage: "tennis.racket") { dismiss(); challenge() }
+      if let ownID, player.id != ownID {
+        CourtMenuLink("Club head to head") { ClubRivalry(clubID:clubID,left:ownID,right:player.id) }
+        ClubChallengeActions(clubID:clubID,opponent:player.id,name:player.name)
         if admin && player.canAdmin == true {
           Button("Transfer admin role", role: .destructive) { dismiss(); transfer() }
         }
@@ -684,6 +716,9 @@ struct ClubInvitationView: View {
             Label(justJoined ? "You joined the club" : "You’re already a member", systemImage: "checkmark.circle")
             CourtMenuLink("Open club") { ClubView(id: preview.club.id, name: preview.club.name) }
           }
+          if let inviter = preview.club.adminID, inviter != account.identity?.userID {
+            ClubChallengeActions(clubID:preview.club.id,opponent:inviter,name:preview.adminName)
+          }
         case .accepted:
           Label("Invitation already accepted", systemImage: "checkmark.circle")
         case .declined:
@@ -775,7 +810,7 @@ private struct ClubInviteSharing: View {
     Button(link == nil ? "Create invite link" : "Create another invite link", systemImage: "link") {
       createLink(forText: false)
     }.disabled(busy).accessibilityIdentifier("createClubInviteLink")
-    Text("Each link is for one recipient and expires after seven days.")
+    Text("One person per link · Expires in 7 days. Share a fresh link for each player via Messages or WhatsApp.")
       .font(.caption).foregroundStyle(.secondary)
     if let error { Text(error).foregroundStyle(.red) }
   }
@@ -835,7 +870,7 @@ private struct ClubAlertSettings: View {
   @State private var enabled: Set<String>?
   @State private var saving = false
   @State private var error: String?
-  private let choices = [("created","New tournaments"),("started","Tournament starts"),("live","Live matches")]
+  private let choices = [("challenge","Singles challenges for me"),("created","New tournaments"),("started","Tournament starts"),("live","Live matches")]
   struct Selection: Decodable { let enabled: Set<String> }
 
   var body: some View {

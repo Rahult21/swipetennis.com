@@ -236,7 +236,7 @@ struct CupHubView: View {
         Text("Friends open the link in SwipeTennis on iPhone or iPad, then tap Ready. You can also share the code.")
           .font(.subheadline).foregroundStyle(.secondary)
       }
-      } else { Text(cup.capacity == 2 ? "Your clubmate can accept under Your Clubs." : "Members can join this draw from the club’s tournament list.") }
+      } else { Text(cup.capacity == 2 ? "Accept challenges in My Clubs." : "Members can join this draw from the club’s tournament list.") }
       Section("The draw · \(cup.participants.count)/\(cup.capacity) players") {
         ForEach(cup.participants) { player in
           HStack {
@@ -266,6 +266,10 @@ struct CupHubView: View {
               .font(.headline).accessibilityIdentifier("startCup")
           } else { Text("The host starts once everyone is ready.").foregroundStyle(.secondary) }
         } footer: { Text("The draw locks when play starts.") }
+      } else if cup.clubID != nil && cup.capacity == 2 {
+        Button("Accept challenge") {
+          Task { await cups.join(account,text:cup.code,name:account.displayName) }
+        }.disabled(cups.busy)
       }
     } else {
       if cup.rankedAvatar != true, let champion = cup.player(cup.championID) {
@@ -399,6 +403,7 @@ struct CupFormatPicker: View {
 
 struct CupMatchView: View {
   @EnvironmentObject private var account: CoachAccountStore
+  @State private var clubWins: [Int]?
   @State private var rankedWins: [Int]?
   private let drawWins: [Int]
   private let introCup: QuickCup
@@ -452,6 +457,12 @@ struct CupMatchView: View {
   var body: some View {
     courtContent.statusBarHidden(true)
     .task(id:opponentID) {
+      if let club = introCup.clubID, opponentID != nil, introIDs.count == 2 {
+        if let series = try? await account.series(club:club,left:introIDs[0],right:introIDs[1]) {
+          clubWins = [series.leftWins,series.rightWins]
+        }
+        return
+      }
       guard let opponentID, let career: TourCareer = try? await account.request("career",authenticated:true) else { return }
       let rival = career.rivals.first { $0.id == opponentID }
       let totals = [rival?.wins ?? 0,rival?.losses ?? 0]
@@ -524,6 +535,9 @@ struct CupMatchView: View {
             Image(systemName: result.winnerID == gamePlayerID ? "trophy.fill" : "tennisball").font(.largeTitle)
             Text(result.winnerID == gamePlayerID ? "You win!" : "Match complete").font(.title2.bold())
             Text("\(result.score[session.side])–\(result.score[1 - session.side])\(result.reason == "disconnect" ? " · Disconnection" : result.reason == "forfeit" ? " · Forfeit" : "")")
+            if result.reason == "played", let club = introCup.clubID, let me = gamePlayerID, let opponentID {
+              ClubResultRecord(clubID:club,left:me,right:opponentID,matchKey:introCup.code + ":" + session.matchID)
+            }
             if let change = result.ratingChanges?.first(where: { $0.userID == gamePlayerID }) {
               Text(change.summary).font(.headline)
             } else if !game.settings.local { Text("AI match · STR unchanged").font(.subheadline) }
@@ -554,8 +568,8 @@ struct CupMatchView: View {
             if session.error != nil { Button("Return to draw") { dismiss() }.buttonStyle(.bordered) }
           }
         } else if let toss = game.openingToss {
-          MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,wins:rankedWins ?? drawWins,
-                         recordTitle:rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",
+          MatchTossPanel(game:game,toss:toss,intro:session.scene.introduction,wins:clubWins ?? rankedWins ?? drawWins,
+                         recordTitle:clubWins != nil ? "CLUB HEAD TO HEAD" : rankedWins == nil ? "CUP HEAD TO HEAD" : "RANKED HEAD TO HEAD",
                          introCup: introCup, introIDs: introIDs, viewer:session.side,announce:session.scene.announceToss,
                          skip: { session.input(CupInput(kind: "skipToss")) }) { face in
             session.input(CupInput(kind: face == .heads ? "callHeads" : "callTails"))

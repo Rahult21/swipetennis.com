@@ -328,3 +328,22 @@ extension QuickCupTests {
     }
   }
 }
+
+extension QuickCupTests {
+  func testClubSeriesStakesAndPrivateShare() throws {
+    let json = #"{"leftName":"Ari Lee","rightName":"Sam Kim","matches":9,"leftWins":5,"leftPoints":59,"rightPoints":54,"streak":2,"games":[{"code":"PRIVATE","matchID":"final","l":7,"r":5,"won":1,"completedAt":13}],"more":false}"#
+    func series(_ matches: Int, _ left: Int) throws -> ClubSeries {
+      let value = json.replacingOccurrences(of: "matches\":9", with: "matches\":\(matches)")
+        .replacingOccurrences(of: "leftWins\":5", with: "leftWins\":\(left)")
+      return try JSONDecoder().decode(ClubSeries.self, from: Data(value.utf8))
+    }
+    let value = try series(9,5)
+    XCTAssertEqual(value.games.first?.id, "PRIVATE:final")
+    XCTAssertNil(value.games.first?.surface)
+    XCTAssertEqual(value.shareText(season:false),"SwipeTennis · Club H2H · All time\nAL  5–4  SK")
+    XCTAssertTrue(value.stakes.contains("Sam Kim can tie it"))
+    XCTAssertTrue(try series(9,4).stakes.contains("Ari Lee can tie it"))
+    XCTAssertTrue(try series(10,5).stakes.contains("All square"))
+    XCTAssertTrue(try series(0,0).stakes.contains("First meeting"))
+  }
+}

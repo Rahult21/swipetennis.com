@@ -10,7 +10,7 @@ The Tour runs three ST divisions (below 4, 4 to below 7, and 7–10). Find an ST
 
 ### Clubs
 
-Signed-in players can administer one club and join multiple clubs. Public clubs accept requests, and private clubs use direct invitations. Existing invite-code clubs migrate as private. The migration picks a current member as admin because the old table did not record the creator.
+Signed-in players can administer one club and join multiple clubs. Public clubs accept requests, and private clubs use direct invitations. Family & Friends clubs need only a name and private visibility. Public clubs still require city, region and country. Existing invite-code clubs migrate as private. The migration picks a current member as admin because the old table did not record the creator.
 
 Club admins can create single-use invite links for public or private clubs. The app previews the club, location, admin and member count before the recipient signs in with Apple and accepts or declines. Links expire after seven days, and an admin transfer revokes pending links. Your Clubs lists the most recent membership first, with activity as a tiebreaker.
 
@@ -80,6 +80,12 @@ The existing build token needs **Account → D1 → Edit** in addition to its Wo
 
 A separate API Worker or subdomain is not required. API requests use `/api/*`; other requests continue to use the existing website's assets. The native app remains SwiftUI/SpriteKit, with no website embedded in it.
 
+## Scheduled singles and head to head
+
+The authenticated clubs directory includes pending and accepted times for the signed-in player. POST to \`/clubs/{id}/schedule\` to propose, counter, accept, cancel or open. Times are Unix milliseconds in the next 30 days. A counter replaces the proposal ID. Either player can open an accepted court from 10 minutes before until 30 minutes after the agreed time. The second player joins through the live challenge inbox. Leaving the club removes pending plans.
+
+GET \`/clubs/{id}/rivalry?left=PLAYER&right=PLAYER&period=all&offset=0\` returns a first-player-oriented record plus 20 results per page. The optional \`season\` period uses the current UTC calendar quarter. The caller and both players must be current members. Only completed human singles in the club count. The closest score uses smallest point margin, then largest total points, then newest match. Historical surfaces may be unknown.
+
 ## Verify the deployed result
 
 - [API health](https://swipetennis.com/api/health) returns `{"ok":true,"rulesVersion":3}`.
@@ -124,4 +130,4 @@ The five-character name change needs no schema migration: `email_mask` stores th
 
 ## Club notifications
 
-Club members choose their three alert types separately in each club. Foreground alerts use the authenticated club event feed. Background banners require the Push Notifications capability for com.swipetennis.app and a provisioning profile with aps-environment. Set the Worker secrets APNS_TEAM_ID, APNS_KEY_ID and APNS_PRIVATE_KEY (the PEM contents of an Apple Push Notification service signing key). The minutely Worker job sends eligible events to devices with active login sessions. A missing APNs configuration leaves foreground delivery available.
+Club members choose alerts separately in each club. The singles challenge alert goes only to the invited opponent while the court is open. Foreground alerts use the authenticated club event feed. Background banners require the Push Notifications capability for com.swipetennis.app and a provisioning profile with aps-environment. Set the Worker secrets APNS_TEAM_ID, APNS_KEY_ID and APNS_PRIVATE_KEY (the PEM contents of an Apple Push Notification service signing key). The minutely Worker job sends eligible events to devices with active login sessions. A missing APNs configuration leaves foreground delivery available.

@@ -34,8 +34,99 @@ async function member(db, club, id) {
   if (!found) throw cupError(404, 'Club membership required.');
   return found;
 }
+const grace = 30 * 60000;
+async function plans(db, id, now) {
+  return rows(db,`SELECT s.id,c.id clubID,c.name clubName,s.surface,s.starts_at startsAt,
+      s.proposer proposer,s.accepted,u.id opponent,COALESCE(p.display_name,'Club member') opponentName
+    FROM club_plans s JOIN clubs c ON c.id=s.club_id
+    JOIN users u ON u.id=CASE WHEN s.a=?1 THEN s.b ELSE s.a END
+    LEFT JOIN player_profiles p ON p.user_id=u.id
+    WHERE (s.a=?1 OR s.b=?1) AND s.starts_at>?2 ORDER BY s.starts_at`,id,now-grace);
+}
+async function schedule(db, club, actor, data, now, room) {
+  const {action,startsAt,surface} = data ?? {};
+  const changed = () => cupError(409,'This challenge changed or expired. Refresh your clubs.');
+  if (action==='propose' || action==='counter') {
+    if (!Number.isSafeInteger(startsAt) || startsAt<=now || startsAt>now+30*day)
+      throw cupError(400,'Choose a future time within 30 days.');
+    if (!['hard','grass','clay'].includes(surface)) throw cupError(400,'Choose a court surface.');
+  }
+  if (action==='propose') {
+    const other = field(data.opponent,'Opponent');
+    if (other===actor) throw cupError(400,'Choose another player.');
+    await member(db,club.id,other);
+    const [a,b] = [actor,other].sort();
+    const result = await db.batch([
+      db.prepare('DELETE FROM club_plans WHERE starts_at<=?').bind(now-grace),
+      db.prepare(`INSERT OR IGNORE INTO club_plans(id,club_id,a,b,proposer,starts_at,surface)
+        VALUES(?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),club.id,a,b,actor,startsAt,surface)
+    ]);
+    if (!result[1].meta.changes) throw cupError(409,'You already have a match planned together. Check My Clubs.');
+    return ok;
+  }
+  const id = field(data?.id,'Challenge');
+  const plan = await first(db,`SELECT * FROM club_plans WHERE id=? AND club_id=?
+    AND ? IN (a,b) AND starts_at>?`,id,club.id,actor,now-grace);
+  if (!plan) throw cupError(404,'This challenge is unavailable.');
+  let result;
+  if (action==='cancel') {
+    result = await db.prepare('DELETE FROM club_plans WHERE id=? AND opener IS NULL').bind(id).run();
+  } else if (action==='counter' && plan.proposer!==actor) {
+    result = await db.prepare(`UPDATE club_plans SET id=?,proposer=?,starts_at=?,surface=?
+      WHERE id=? AND accepted=0`).bind(crypto.randomUUID(),actor,startsAt,surface,id).run();
+  } else if (action==='accept' && plan.proposer!==actor) {
+    result = await db.prepare('UPDATE club_plans SET accepted=1 WHERE id=? AND accepted=0').bind(id).run();
+  } else if (action==='open' && plan.accepted) {
+    if (now<plan.starts_at-10*60000) throw cupError(409,'The court opens 10 minutes before your match.');
+    // Only the first player creates the court. A retry uses the same draw key.
+    const claim = await db.prepare(`UPDATE club_plans SET opener=? WHERE id=? AND accepted=1
+      AND (opener IS NULL OR opener=?)`).bind(actor,id,actor).run();
+    if (!claim.meta.changes) throw changed();
+    const opponent = actor===plan.a ? plan.b : plan.a;
+    const cup = await openDraw(db,club,actor,{requestID:id,opponent,surface:plan.surface,avatar:data.avatar},now,room);
+    await db.prepare('DELETE FROM club_plans WHERE id=?').bind(id).run();
+    return {code:cup.code};
+  } else throw changed();
+  if (!result.meta.changes) throw changed();
+  return ok;
+}
+
+async function rivalry(db, club, params, now) {
+  const left = field(params.get('left'),'First player'), right = field(params.get('right'),'Second player');
+  const period = params.get('period') ?? 'all';
+  const offset = Number(params.get('offset') ?? 0);
+  if (left===right || !['all','season'].includes(period) || !Number.isSafeInteger(offset) || offset<0)
+    throw cupError(400,'Choose two members and a valid period and page.');
+  const people = await rows(db,`SELECT ${personFields} FROM club_members m JOIN users u ON u.id=m.user_id
+    LEFT JOIN player_profiles p ON p.user_id=u.id WHERE m.club_id=? AND m.user_id IN (?,?)`,club,left,right);
+  if (people.length!==2) throw cupError(404,'Both players must be current members.');
+  const args = [left,right,club,period==='season'?quarter(now):0,now];
+  const games = `WITH games AS (
+    SELECT h.code,h.match_id matchID,h.completed_at completedAt,c.surface,
+      CASE WHEN h.player0=?1 THEN score0 ELSE score1 END l,
+      CASE WHEN h.player0=?1 THEN score1 ELSE score0 END r,
+      ((winner=0 AND player0=?1) OR (winner=1 AND player1=?1)) won
+    FROM club_human_results h LEFT JOIN club_courts c ON c.code=h.code
+    WHERE ((player0=?1 AND player1=?2) OR (player0=?2 AND player1=?1))
+      AND club_id=?3 AND completed_at BETWEEN ?4 AND ?5)`;
+  const order = 'completedAt DESC,code,matchID';
+  // Read summary and page from the same snapshot, even while a result arrives.
+  const [summary,page] = await db.batch([
+    db.prepare(games+`, ranked AS (SELECT *,ROW_NUMBER() OVER (ORDER BY ${order}) n,
+      FIRST_VALUE(won) OVER (ORDER BY ${order}) latest FROM games)
+      SELECT COUNT(*) matches,TOTAL(won) leftWins,TOTAL(l) leftPoints,TOTAL(r) rightPoints,
+        COALESCE(MIN(CASE WHEN won<>latest THEN n-1 END),COUNT(*)) streak,
+        (SELECT l||'–'||r FROM games ORDER BY abs(l-r),l+r DESC,${order} LIMIT 1) closest
+      FROM ranked`).bind(...args),
+    db.prepare(games+` SELECT * FROM games ORDER BY ${order} LIMIT 21 OFFSET ?6`).bind(...args,offset)
+  ]);
+  const name = key=>personName(people.find(p=>p.id===key));
+  return {...summary.results[0],leftName:name(left),rightName:name(right),
+    games:page.results.slice(0,20),more:page.results.length>20};
+}
+
 async function directory(db, id, now) {
-  const [clubs, invitations, requests, challenges] = await Promise.all([
+  const [clubs, invitations, requests, challenges, scheduled] = await Promise.all([
     rows(db, `SELECT ${clubFields},
       COUNT(CASE WHEN h.completed_at>=? THEN 1 END) AS activity, MAX(h.completed_at) AS latestMatch
       FROM club_members m JOIN clubs c ON c.id=m.club_id
@@ -48,9 +139,10 @@ async function directory(db, id, now) {
     rows(db, `SELECT d.code,c.name AS clubName,c.id AS clubID,d.title,
       COALESCE(p.display_name,'Club member') AS challenger FROM club_draws d
       JOIN clubs c ON c.id=d.club_id JOIN club_members m ON m.club_id=c.id AND m.user_id=?
-      LEFT JOIN player_profiles p ON p.user_id=d.host_id WHERE d.kind='challenge' AND d.opponent_id=? AND d.status='lobby' AND d.expires_at>? ORDER BY d.created_at DESC`, id, id, now)
+      LEFT JOIN player_profiles p ON p.user_id=d.host_id WHERE d.kind='challenge' AND d.opponent_id=? AND d.status='lobby' AND d.expires_at>? ORDER BY d.created_at DESC`, id, id, now),
+    plans(db,id,now)
   ]);
-  return {clubs, invitations, requests: requests.map(r => r.id), challenges};
+  return {clubs, invitations, requests: requests.map(r => r.id), challenges, scheduled};
 }
 async function search(db, query) {
   if (!query.trim()) return [];
@@ -60,8 +152,11 @@ async function search(db, query) {
     ORDER BY name,id LIMIT 40`, term.toLowerCase());
 }
 async function create(db, id, data, now) {
-  const name = field(data?.name, 'Club name'), city = field(data?.city, 'City');
-  const state = field(data?.state, 'State'), country = field(data?.country, 'Country');
+  const name = field(data?.name, 'Club name');
+  const location = (value,label) => data.visibility==='private' &&
+    (value==null || (typeof value==='string' && !value.trim())) ? '' : field(value,label);
+  const city = location(data.city,'City');
+  const state = location(data.state, 'State'), country = location(data.country, 'Country');
   if (!['public','private'].includes(data.visibility)) throw cupError(400, 'Choose Public or Private.');
   const club = crypto.randomUUID();
   const result = await db.prepare('INSERT OR IGNORE INTO clubs VALUES(?,?,?,?,?,?,?,?,?)')
@@ -262,6 +357,10 @@ export async function registerRematch(db, actor, source, match, code) {
 export async function writeClubMatches(db, cup) {
   const commands = [db.prepare('UPDATE club_draws SET status=?,expires_at=? WHERE code=? AND club_id=?')
     .bind(cup.status,cup.expiresAt,cup.code,cup.clubID)];
+  if (['hard','clay','grass'].includes(cup.surface)) {
+    commands.push(db.prepare(`INSERT OR IGNORE INTO club_courts SELECT code,? FROM club_draws
+      WHERE code=? AND club_id=?`).bind(cup.surface,cup.code,cup.clubID));
+  }
   for (const game of cup.matches) {
     const players = game.playerIDs.map(id=>cup.participants.find(p=>p.id===id));
     commands.push(db.prepare(`INSERT INTO club_matches
@@ -296,6 +395,8 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
     return admit(db,clubID,id,id,'invite',(await read())?.accept===true,now);
   }
   const club = await member(db,clubID,id);
+  if (method==='GET' && action==='rivalry') return rivalry(db,clubID,url.searchParams,now);
+  if (method==='POST' && action==='schedule') return schedule(db,club,id,await read(),now,room);
   if (action==='alerts' && ['GET','POST'].includes(method)) return preferences(db,clubID,id,method==='POST'?await read():null);
   if (method==='GET' && !action) {
     const param = url.searchParams.get('season');

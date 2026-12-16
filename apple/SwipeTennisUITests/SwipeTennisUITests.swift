@@ -2777,6 +2777,28 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertLessThan(family.frame.minY, older.frame.minY)
   }
 
+  func testPrivateClubNeedsOnlyAName() throws {
+    let env = ProcessInfo.processInfo.environment
+    guard let user = env["CLUB_NEW_USER"], let token = env["CLUB_NEW_TOKEN"] else {
+      throw XCTSkip("Requires a local non-admin account.")
+    }
+    let app = XCUIApplication()
+    app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
+      "SWIPETENNIS_LOCAL_TEST_USER":user,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    launchReady(app)
+    app.buttons["yourClubs"].tap()
+    XCTAssertTrue(app.buttons["createClub"].waitForExistence(timeout:10))
+    app.buttons["createClub"].tap()
+    let name = app.textFields["clubName"]
+    XCTAssertTrue(name.waitForExistence(timeout:5))
+    XCTAssertFalse(app.buttons["Create club"].isEnabled)
+    name.tap()
+    name.typeText("Weekend Rally")
+    XCTAssertTrue(app.buttons["Create club"].isEnabled)
+    app.buttons["Public"].tap()
+    XCTAssertFalse(app.buttons["Create club"].isEnabled)
+  }
+
   func testYourClubsAppearsFirstAndSortsMatches() throws {
     let env = ProcessInfo.processInfo.environment
     guard let user = env["CLUB_TEST_USER"], let token = env["CLUB_TEST_TOKEN"] else {

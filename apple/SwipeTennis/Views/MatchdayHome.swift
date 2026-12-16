@@ -216,7 +216,12 @@ struct HomeView: View {
 
   private var shortcuts: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-      NavigationLink { ClubsView() } label: { LobbyShortcut("Your Clubs", symbol: "person.3.fill", alignment: .leading) }
+      let pending = clubs.directory.challenges.count + clubs.directory.invitations.count
+        + (clubs.directory.scheduled?.filter { $0.needsReply || $0.ready }.count ?? 0)
+      NavigationLink { ClubsView() } label: {
+        LobbyShortcut(pending == 0 ? "My Clubs" : "Clubs (\(pending))",
+                      symbol: pending == 0 ? "person.3.fill" : "bell.badge.fill", alignment: .leading)
+      }
         .accessibilityIdentifier("yourClubs")
       NavigationLink { LockerRoom() } label: { LobbyShortcut("Avatars", symbol: "person.crop.rectangle") }
         .accessibilityIdentifier("playerOutfits")

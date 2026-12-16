@@ -504,3 +504,39 @@ enum CupPerspective {
     side == 0 ? point : Vec(x: -point.x, y: -point.y)
   }
 }
+
+/// Scores are always oriented to the requested first player, independent of service order.
+struct ClubSeries: Decodable {
+  struct Game: Decodable, Identifiable {
+    let code, matchID: String
+    let l, r, won: Int
+    let surface: String?
+    let completedAt: Double
+    var id: String { code + ":" + matchID }
+    var score: String { "\(l)–\(r)" }
+  }
+
+  let leftName, rightName: String
+  let matches, leftWins, leftPoints, rightPoints, streak: Int
+  let closest: String?
+  var games: [Game]
+  var more: Bool
+  var rightWins: Int { matches - leftWins }
+  var score: String { "\(leftWins)–\(rightWins)" }
+  var stakes: String {
+    if matches == 0 { return "First meeting · Who takes the lead?" }
+    if leftWins == rightWins { return "All square · Next win takes the lead" }
+    let leader = leftWins > rightWins ? leftName : rightName
+    let trailer = leftWins > rightWins ? rightName : leftName
+    if abs(leftWins - rightWins) == 1 { return "\(leader) leads · \(trailer) can tie it" }
+    return "\(leader) leads by \(abs(leftWins - rightWins))"
+  }
+  func shareText(season: Bool) -> String {
+    func initials(_ name: String) -> String {
+      let letters = name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)
+      return letters.isEmpty ? "?" : String(letters).uppercased()
+    }
+    let period = season ? "This season" : "All time"
+    return "SwipeTennis · Club H2H · \(period)\n\(initials(leftName))  \(score)  \(initials(rightName))"
+  }
+}

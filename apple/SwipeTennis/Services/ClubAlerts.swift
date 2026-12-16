@@ -7,10 +7,11 @@ private struct ClubAlert: Codable, Identifiable {
   let name0, name1: String?
   var live: Bool { kind == "live" }
   var message: String {
+    if kind == "challenge" { return "You have a new singles challenge." }
     if live { return (name0 ?? "Player") + " vs " + (name1 ?? "Player") + " is live." }
     return title + (kind == "started" ? " starts now." : " is open.")
   }
-  var action: String { live ? "Watch & cheer" : "View tournament" }
+  var action: String { kind == "challenge" ? "View challenge" : live ? "Watch & cheer" : "View tournament" }
 }
 
 @MainActor final class ClubAlertDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {

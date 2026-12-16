@@ -23,3 +23,7 @@ Serialize installs across worktrees on this Mac. Run the installation and verifi
 While holding the lock, fetch `origin/main` before each install and check the device’s installed build. If a newer app revision has landed or the device already has a higher build, stop the stale install. Reconcile with the latest published app, verify it includes your changes, and build and verify that revision before proceeding. Never downgrade a device or reuse a build number for different app changes.
 
 Verify the installed build number on each device against the signed app. Launch the app on each unlocked target. Report the published SHA, build number, and each device’s installation and launch status, including any signing, connectivity, or lock blocker.
+
+# Release handoff
+
+After each release, include a brief hands-on checklist with the actions to try and the expected results. Distinguish checks that need two players or a live backend.

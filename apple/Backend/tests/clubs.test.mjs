@@ -18,13 +18,13 @@ async function fixture() {
     const numbered = [...new Set(query.match(/\?\d+/g) ?? [])];
     const bound = (values = []) => {
       const params = numbered.length ? [Object.fromEntries(numbered.map(n=>[n,values[Number(n.slice(1))-1]]))] : values;
-      return {bind: (...args) => bound(args), run: () => ({meta:stmt.run(...params)}),
+      return {read:stmt.columns().length>0,bind: (...args) => bound(args), run: () => ({meta:stmt.run(...params)}),
         first: () => stmt.get(...params), all: () => ({results:stmt.all(...params)})};
     };
     return bound();
   }, async batch(commands) {
     sql.exec('BEGIN');
-    try { const results = commands.map(cmd=>cmd.run()); sql.exec('COMMIT'); return results; }
+    try { const results = commands.map(cmd=>cmd.read?cmd.all():cmd.run()); sql.exec('COMMIT'); return results; }
     catch (error) { sql.exec('ROLLBACK'); throw error; }
   }};
   const tokens = {};
@@ -193,12 +193,28 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     for(let i=0;i<5;i++) insert.run(duel.code,'historical-'+i,start-86400000-i,start-86400000-i);
     d=await api('a',path);
     assert.equal(d.board.ratio[0].id,'a'); assert.equal(d.board.ratio[0].matches,6);
+    const pairPath = path+'/rivalry?left=a&right=b';
+    const all = await api('a',pairPath);
+    assert.equal(all.matches,6);
+    assert.equal(all.leftWins,5);
+    assert.equal(all.streak,1);
+    assert.equal(all.closest,'5–7');
+    assert.equal((await api('a',pairPath+'&period=season')).matches,1);
+    assert.equal((await api('a',pairPath+'&offset=5')).games.length,1);
     const current=await api('a',path+'?season='+start);
     assert.equal(current.board.ratio.length,0);
     assert.equal(current.board.wins[0].id,'b');
     const older=await api('a',path+'?season='+d.board.seasons[1]);
     assert.equal(older.board.ratio[0].wins,5);
     assert.equal(older.board.ratio[0].losses,0);
+    for (let i=5;i<24;i++) insert.run(duel.code,'historical-'+i,start-86400000-i,start-86400000-i);
+    const page1=await api('b',pairPath), page2=await api('b',pairPath+'&offset=20');
+    assert.equal(page1.games.length,20);
+    assert.equal(page1.more,true);
+    assert.equal(page2.more,false);
+    assert.equal(page2.leftWins,24);
+    assert.equal(new Set([...page1.games,...page2.games].map(g=>g.code+':'+g.matchID)).size,25);
+    assert.equal(page2.games.at(-1).matchID,'historical-23');
   } finally { sql.close(); }
 });
 
@@ -423,5 +439,73 @@ test('club pushes target active subscribed sessions and advance the device curso
     assert.equal(send.mock.callCount(),1);
     await api('b','/auth/logout',{});
     assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM club_alert_devices').get().n,0);
+  } finally { sql.close(); }
+});
+
+test('name-only private club, scheduled counter, exclusive court and private H2H', async () => {
+  const {sql,api,rooms} = await fixture();
+  try {
+    await api('a','/clubs',{name:'Incomplete',visibility:'public'},400);
+    const {id} = await api('a','/clubs',{name:'Family',visibility:'private'});
+    const base = '/clubs/'+id, path = base+'/schedule';
+    const series = base+'/rivalry?left=a&right=b';
+    assert.equal((await api('a',base)).club.city,'');
+    assert.deepEqual(await api('d','/clubs/search?q=Family'),[]);
+    await api('a',series,undefined,404);
+    for (const player of ['b','c']) {
+      await api('a',base+'/invite',{player});
+      await api(player,base+'/invitation',{accept:true});
+      await api(player,base+'/alerts',{kind:'challenge',enabled:true});
+    }
+    assert.equal((await api('a',series)).matches,0);
+    await api('d',series,undefined,404);
+    await api('a',series+'&offset=-1',undefined,400);
+    const plan = {action:'propose',opponent:'b',startsAt:Date.now()+3600000,surface:'hard'};
+    await api('a',path,{...plan,opponent:'d'},404);
+    await api('a',path,{...plan,startsAt:1},400);
+    await api('a',path,plan);
+    await api('a',path,plan,409);
+    const inbox = async who => (await api(who,'/clubs')).scheduled;
+    const [original] = await inbox('b');
+    assert.equal(original.opponent,'a');
+    assert.deepEqual(await inbox('c'),[]);
+    await api('c',path,{id:original.id,action:'accept'},404);
+    await api('a',path,{id:original.id,action:'accept'},409);
+    await api('b',path,{id:original.id,action:'accept'});
+    await api('a',path,{id:original.id,action:'open'},409);
+    await api('b',path,{id:original.id,action:'cancel'});
+    assert.deepEqual(await inbox('a'),[]);
+    await api('a',path,plan);
+    const [second] = await inbox('b');
+    await api('b',path,{id:second.id,action:'counter',startsAt:Date.now()+120000,surface:'clay'});
+    await api('a',path,{id:second.id,action:'accept'},404);
+    const [next] = await inbox('a');
+    assert.equal(next.proposer,'b');
+    await api('a',path,{id:next.id,action:'accept'});
+    assert.equal(rooms.size,0);
+    const {code} = await api('a',path,{id:next.id,action:'open'});
+    await api('b',path,{id:next.id,action:'open'},404);
+    assert.deepEqual(await inbox('b'),[]);
+    assert.equal((await api('b','/club-alerts?after=0')).events[0].code,code);
+    assert.deepEqual((await api('c','/club-alerts?after=0')).events,[]);
+    await api('b','/cups/'+code+'/join',{});
+    const room=rooms.get(code), match=room.cup.matches[0];
+    recordResult(room.cup,match.id,match.authorityID,[9,7]);
+    await room.announce();
+    await room.announce();
+    const left=await api('a',series), right=await api('b',base+'/rivalry?left=b&right=a');
+    assert.equal(left.games[0].surface,'clay');
+    assert.equal(left.matches,1);
+    assert.equal(left.leftWins+right.leftWins,1);
+    assert.equal(left.leftPoints,right.rightPoints);
+    assert.equal(left.leftPoints+left.rightPoints,16);
+    for (const reason of ['disconnect','forfeit','simulated']) {
+      sql.prepare('UPDATE club_matches SET reason=?').run(reason);
+      assert.equal((await api('a',series)).matches,0);
+    }
+    await api('a',path,plan);
+    await api('b',base+'/leave',{});
+    assert.deepEqual(await inbox('a'),[]);
+    await api('a',series,undefined,404);
   } finally { sql.close(); }
 });

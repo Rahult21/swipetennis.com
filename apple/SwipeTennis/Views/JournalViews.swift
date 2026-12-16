@@ -121,6 +121,15 @@ struct HistoryView: View {
         ForEach(journal.entries) { entry in
           if let match = entry.manual {
             CourtMenuLink { ReportView(match: match) } label: { row(entry) }
+          } else if let me = account.identity?.userID,
+                    let cup = cups.cups.first(where:{ entry.id.hasPrefix($0.code + ":") }),
+                    let club = cup.clubID,
+                    let match = cup.matches.first(where:{ entry.id == cup.code + ":" + $0.id }),
+                    match.reason == "played", match.playerIDs.contains(me),
+                    let other = match.playerIDs.first(where:{ $0 != me }), cup.player(other)?.isBot == false {
+            CourtMenuLink { ClubRivalry(clubID:club,left:me,right:other) } label: {
+              VStack(alignment:.leading) { row(entry); Text("Club head to head").font(.caption) }
+            }
           } else { row(entry) }
         }
         if loadFailed { Button("Refresh online results") { Task { await reload() } } }
