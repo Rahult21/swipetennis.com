@@ -5,6 +5,13 @@
 3. Publish to `main` by fast-forward only. Never force-push. For GitHub API updates, set the expected branch head to the exact commit you integrated and disable force. If the update is rejected because the branch moved, repeat step 2 before retrying.
 4. Verify the published commit on GitHub and compare its Git tree with the tested tree. Use the published commit SHA for the release, including when GitHub creates a different commit with the same contents.
 
+# Simulator testing
+
+- Run all simulator tests in the background. Keep Simulator and Device Hub windows minimized or hidden throughout testing so they never take focus from the user’s work. Prefer command-line tests and screenshots that require no visible window.
+- Before testing, record which simulators are already running. Use the fewest devices necessary and track each test device by UDID.
+- After every run, including failures and cancellations, stop the test processes, shut down each simulator started for the run, and close its windows. Verify that those devices are shut down so they release memory.
+- Remove temporary simulator clones, disposable devices, and scratch files created for the run. Preserve user data, reusable devices, and requested test results. Leave simulators in use by the user or other tasks alone.
+
 # Native iOS releases
 
 For each commit that changes the SwipeTennis iOS app under `apple/`, run the relevant checks and push the commit to GitHub `main`. Install the signed build from that commit over Wi-Fi on both iPhone16pro-RT (iPhone 16 Pro) and Ruchi 17 Pro Max (iPhone 17 Pro Max).
