@@ -92,6 +92,7 @@ struct ClubResult: Identifiable, Codable {
 }
 
 struct SoloCareer: Codable {
+  var checkpointID: UUID?
   var slam: SlamJourney?
   var tour: ProTourSeason?
   var pastTours: [ProTourSummary]?
@@ -134,8 +135,37 @@ struct SoloCareer: Codable {
   @Published private var saves: [String: SoloCareer] = [:]
   @Published private(set) var loadError: String?
   private let storage: MatchSaveFile
+  private let baseURL: URL
+  var didChange: ((String, ProTourSeason?, ProTourSeason) -> Void)?
+  func snapshot(_ owner:String) -> SoloCareer? { saves[owner] }
+  private func recoveryURL(_ owner:String) -> URL {
+    baseURL.appendingPathExtension(CareerArchive.hash(owner))
+  }
+  func recovery(_ owner:String) throws -> SoloCareer? {
+    let url = recoveryURL(owner)
+    guard FileManager.default.fileExists(atPath:url.path) else { return nil }
+    return try JSONDecoder().decode(SoloCareer.self,from:Data(contentsOf:url))
+  }
+  func restore(_ incoming:SoloCareer, owner:String, replacing expected:SoloCareer?) throws {
+    guard owner != DemoProgressArchive.guest, (expected == nil) == (saves[owner] == nil),
+          expected?.checkpointID == saves[owner]?.checkpointID, loadError == nil else { throw CareerArchive.Failure.stale }
+    var next = saves, copy = incoming
+    try copy.slam?.restoreEventContext()
+    if let old = saves[owner] { try MatchSaveFile(recoveryURL(owner)).save(old) }
+    copy.checkpointID = UUID()
+    next[owner] = copy
+    try write(next)
+  }
+  func removeAccount(_ owner:String) throws {
+    guard owner != DemoProgressArchive.guest else { return }
+    try MatchSaveFile(recoveryURL(owner)).remove()
+    var next = saves
+    next.removeValue(forKey:owner)
+    try write(next)
+  }
   init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("SwipeTennis/solo-careers.json")) {
+    baseURL = file
     storage = MatchSaveFile(file)
     do {
       var loaded = try JSONDecoder().decode([String: SoloCareer].self, from: Data(contentsOf: file))
@@ -161,6 +191,7 @@ struct SoloCareer: Codable {
     var updated = saves
     updated.removeValue(forKey: guest)
     updated[owner] = career
+    updated[owner]?.checkpointID = UUID()
     try write(updated)
   }
   func enter(owner: String) throws -> SavedPracticeMatch? {
@@ -172,13 +203,17 @@ struct SoloCareer: Codable {
     career.active = game
     var updated = saves
     updated[owner] = career
+    updated[owner]?.checkpointID = UUID()
     try write(updated)
     return SavedPracticeMatch(owner: owner, engine: game)
   }
   private func saveCareer(_ career: SoloCareer, owner: String, failure: ((Error) -> Void)? = nil) throws {
     var updated = saves
     updated[owner] = career
+    updated[owner]?.checkpointID = UUID()
+    let previous = saves[owner]?.tour
     try write(updated,onBackgroundFailure:failure)
+    if let tour = career.tour { didChange?(owner,previous,tour) }
   }
 
   func startTour(owner: String, player: AthleteModel, difficulty: Difficulty, express: Bool = false) throws {
@@ -186,11 +221,17 @@ struct SoloCareer: Codable {
     if let previous = career.tour {
       guard previous.complete else { return }
       let summary = ProTourSummary(id:previous.id,player:previous.player,
-        difficulty:previous.difficulty,receipts:previous.receipts)
+        difficulty:previous.difficulty,receipts:previous.receipts,meetings:previous.meetings,peak:previous.peakRank)
       career.pastTours = [summary] + (career.pastTours ?? [])
     }
     let previousOrder = career.tour.flatMap { $0.express ? $0.standings.map(\.id) : nil } ?? []
     career.tour = ProTourSeason(player:player,difficulty:difficulty,express:express,priorOrder:previousOrder)
+    try saveCareer(career,owner:owner)
+  }
+
+  func withdraw(owner: String, season: UUID, stop: String, match: Int) throws {
+    var career = progress(for:owner)
+    guard career.tour?.id == season, career.tour?.withdraw(stopID:stop,matchID:match) == true else { return }
     try saveCareer(career,owner:owner)
   }
 
@@ -245,6 +286,7 @@ struct SoloCareer: Codable {
     career.active = nil
     var updated = saves
     updated[saveOwner] = career
+    updated[saveOwner]?.checkpointID = UUID()
     try write(updated)
   }
 
@@ -269,6 +311,7 @@ struct SoloCareer: Codable {
     career.record(game, encounter: encounter)
     var updated = saves
     updated[saveOwner] = career
+    updated[saveOwner]?.checkpointID = UUID()
     try write(updated,onBackgroundFailure:onBackgroundFailure)
   }
 }

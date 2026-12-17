@@ -116,15 +116,23 @@ struct ClubDirectory: Decodable {
     let starts: Double
     var id: String { clubID }
   }
+  struct Fixture: Decodable, Identifiable {
+    let night,clubID,proposer:String
+    let slot,accepted:Int
+    let starts:Double
+    var id:String { night + "-" + String(slot) }
+  }
+  var fixtures:[Fixture]?
   var reminders: [Reminder]?
   var scheduled: [ClubPlan]?
 }
 
 struct ClubInvitationPreview: Decodable {
-  enum Status: String, Decodable { case pending, member, accepted, declined }
+  enum Status: String, Decodable { case pending, member, accepted, declined, requested }
   let club: ClubSummary
   let memberCount: Int
   let adminName: String
+  let group: Bool?
   let status: Status
 }
 
@@ -155,7 +163,7 @@ extension CoachAccountStore {
   }
 }
 
-/// Local diagnostic events only. Nothing is uploaded or written to a player profile.
+/// Send only the stage and a random identifier when the account opts in.
 @MainActor enum ClubInvitePilot {
   private static let logger = Logger(subsystem:"com.swipetennis.app",category:"ClubInvitePilot")
   private static var trace: ClubInviteTrace?
@@ -172,6 +180,8 @@ extension CoachAccountStore {
     if stage == .saved { cancel() }
   }
   private static func log(_ trace: ClubInviteTrace) {
+    if trace.stage == .authenticated { PilotLog.shared.record("opened",trace.id) }
+    PilotLog.shared.record(String(describing:trace.stage),trace.id)
     logger.info("Invite \(trace.id.uuidString,privacy:.public) \(String(describing:trace.stage),privacy:.public)")
   }
 }

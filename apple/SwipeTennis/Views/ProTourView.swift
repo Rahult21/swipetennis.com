@@ -33,6 +33,8 @@ private struct ProTourView: View {
   @State private var message: String?
   @State private var restarting = false
   @State private var express = false
+  @State private var retire = false
+  @State private var warmup: SavedPracticeMatch?
   @State private var confirmingSkip = false
   private var career: SoloCareer { store.progress(for:owner) }
 
@@ -50,6 +52,15 @@ private struct ProTourView: View {
         Section("Past seasons") {
           ForEach(history) { season in
             DisclosureGroup("\(career.seasonLabel(season.id)) · \(season.player.displayName) · \(season.difficulty.rawValue) · \(season.receipts.last?.total ?? 0) pts") {
+              if let meetings = season.meetings, let peak = season.peak {
+                let wins = meetings.filter(\.won).count
+                Text("Peak #\(peak) · \(wins)–\(meetings.count-wins) · \(season.receipts.filter(\.wonTitle).count) titles")
+                ForEach(Array(Set(meetings.map(\.surface))).sorted { $0.rawValue < $1.rawValue },id:\.self) { surface in
+                  let games = meetings.filter { $0.surface == surface }
+                  let won = games.filter(\.won).count
+                  LabeledContent(surface.rawValue,value:"\(won)–\(games.count-won)")
+                }
+              }
               ForEach(season.receipts) { receipt($0,seasonID:season.id) }
             }
           }
@@ -59,6 +70,7 @@ private struct ProTourView: View {
     .navigationTitle("Pro Tour").navigationBarTitleDisplayMode(.inline)
     .onChange(of:owner,initial:true) { _, id in perform { try store.claimGuest(for:id) } }
     .sheet(isPresented:$pickingPlayer) { CareerPlayerPicker(player:$player,pickingPlayer:$pickingPlayer) }
+    .fullScreenCover(item:$warmup) { saved in PracticeGameView(match:saved,startImmediately:true,exhibition:true) }
     .fullScreenCover(item:$match) { saved in PracticeGameView(match:saved) }
   }
 
@@ -206,7 +218,10 @@ private struct ProTourView: View {
           }
         }
       }.padding(.vertical,9).foregroundStyle(.white).listRowBackground(artwork(tour).invitationArt)
-      if let last = tour.receipts.last { receipt(last,seasonID:tour.id) }
+      if let last = tour.receipts.last {
+        receipt(last,seasonID:tour.id)
+        if let stop = ProTourStop.named(last.id) { ChallengeFromSolo(surface:stop.surfaceName) }
+      }
       if let round = tour.scouting, let stop = tour.current?.stop {
         opponent(tour,round,stop)
         if tour.canSkip {
@@ -221,9 +236,19 @@ private struct ProTourView: View {
               Text("You’ll earn zero points and give up a chance at \(stop.points[4]) points. The other nine players will finish this draw.")
             }
         }
+        if !tour.canSkip || tour.active != nil {
+          Button("Withdraw from event",role:.destructive) { retire = true }
+            .confirmationDialog("Withdraw from \(stop.displayTitle)?",isPresented:$retire,titleVisibility:.visible) {
+              Button("Withdraw for zero points",role:.destructive) {
+                perform { try store.withdraw(owner:owner,season:tour.id,stop:stop.id,match:round.id) }
+              }
+              Button("Cancel",role:.cancel) {}
+            } message: { Text("Your opponent advances by walkover. Your saved match ends and no played loss is added.") }
+        }
       } else if tour.complete {
         if tour.express {
-          recap(tour)
+          recap(tour).onAppear { PilotLog.shared.record("review",tour.id,owner:owner) }
+          if PilotLog.shared.enabled(owner) { SeasonPulse(id:tour.id,owner:owner) }
         } else {
           VStack(alignment:.leading,spacing:6) {
             Text("NEXT IN EXPRESS").font(.caption.bold()).foregroundStyle(.orange)
@@ -241,6 +266,7 @@ private struct ProTourView: View {
     }
     if tour.express {
       Section("Race to the Finals") {
+        if let projection = tour.projection { Text(projection).font(.subheadline.bold()) }
         let fourth = tour.standings[3]
         LabeledContent("Fourth place · \(fourth.id.displayName)",value:"\(fourth.points) pts")
         if tour.current?.stop.isFinals == true || tour.complete {
@@ -291,6 +317,16 @@ private struct ProTourView: View {
           Text("\(round.opponent.specialty) · \(round.ratingLabel)").font(.subheadline).foregroundStyle(.secondary)
         }
       }
+      if stop.isFinals {
+        Label("Finals Arena · Indoor hard",systemImage:"light.panel.fill").font(.headline).foregroundStyle(.cyan)
+      }
+      let history = career.meetings(player:tour.player,rival:round.opponent)
+      if !history.isEmpty {
+        let here = history.filter { $0.surface == stop.venue.surface }
+        let wins = history.filter(\.won).count
+        let surfaceWins = here.filter(\.won).count
+        Text("Tour H2H \(wins)–\(history.count-wins) · \(stop.surfaceName) \(surfaceWins)–\(here.count-surfaceWins)").font(.subheadline)
+      }
       if let previous = tour.played.last(where:{ $0.includes(round.opponent) }) {
         Text("Rematch · You \(previous.winner == tour.player ? "won" : "lost") \(previous.result(for:tour.player) ?? "") last time.")
           .font(.subheadline.bold()).foregroundStyle(TennisTheme.lime)
@@ -309,6 +345,19 @@ private struct ProTourView: View {
           .font(.headline).frame(maxWidth:.infinity,minHeight:32)
       }.buttonStyle(.borderedProminent).tint(TennisTheme.lime).foregroundStyle(TennisTheme.courtside)
         .accessibilityIdentifier("playTour")
+      Button("Practice returns against a big server",systemImage:"tennisball") {
+        let rival: AthleteModel = tour.player.isWoman ? .faye : .emil
+        var settings = PracticeSettings(difficulty:tour.difficulty,style:rival.playStyle.baseStyle,
+          surface:stop.venue.surface,allCourtTraining:false,scoring:.tiebreak,
+          playerName:tour.player.displayName,opponentName:rival.displayName)
+        settings.opponentSpecialty = .bigServer
+        settings.venue = stop.venue
+        var drill = PracticeEngine(settings:settings)
+        drill.playerModels = [tour.player,rival]
+        drill.scoring = PracticeScore(format:.tiebreak,firstServer:1)
+        warmup = SavedPracticeMatch(owner:owner,engine:drill)
+      }.buttonStyle(.borderless)
+      Text("Unrated warm-up · Leave anytime without changing your draw.").font(.caption).foregroundStyle(.secondary)
     }.padding(.vertical,6)
   }
 
@@ -400,5 +449,24 @@ private struct TourAwardButton: View {
         }
       }.preferredColorScheme(.dark)
     }
+  }
+}
+
+private struct SeasonPulse: View {
+  let id: UUID
+  let owner: String
+  @State private var voted = false
+  var body: some View {
+    if voted || UserDefaults.standard.bool(forKey:"pulse."+id.uuidString) { Text("Thanks for your feedback.") }
+    else {
+      Text("Would you play another season?")
+      Button("Yes, one more") { vote("more") }
+      Button("That’s enough for now") { vote("enough") }
+    }
+  }
+  private func vote(_ response:String) {
+    PilotLog.shared.record(response,id,owner:owner)
+    UserDefaults.standard.set(true,forKey:"pulse."+id.uuidString)
+    voted = true
   }
 }

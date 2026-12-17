@@ -518,6 +518,11 @@ struct ClubSeries: Decodable {
   }
 
   let leftName, rightName: String
+  struct SurfaceRecord: Decodable {
+    let surface: String
+    let wins,matches: Int
+  }
+  var courts: [SurfaceRecord]?
   let matches, leftWins, leftPoints, rightPoints, streak: Int
   let closest: String?
   var games: [Game]

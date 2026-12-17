@@ -95,6 +95,9 @@ struct SlamCareerView: View {
         Label(message,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
       }
       Section {
+        if let latest = career.slamTrophies?.max(by:{ $0.wonAt < $1.wonAt }) {
+          ChallengeFromSolo(surface:latest.event.venue.surface.rawValue)
+        }
         NavigationLink { TourCareerView(trophiesOnly:true) } label: {
           HStack {
             Label("Trophy cabinet",systemImage:"trophy")
@@ -103,6 +106,9 @@ struct SlamCareerView: View {
             Text("\(collected) of 4 majors").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
           }
         }.accessibilityIdentifier("slamCabinet")
+        NavigationLink { CareerBackupView(owner:owner).id(owner) } label: {
+          Label("Career backup & pilot settings", systemImage:"icloud")
+        }
         NavigationLink { SoloCareerView(owner:owner) } label: {
           Label(career.active == nil && career.results.isEmpty ? "Club debut" : "Continue club debut",systemImage:"figure.tennis")
         }.accessibilityIdentifier("clubChapter")

@@ -18,6 +18,9 @@ struct ClubNightHub: Decodable {
     struct Fixture: Decodable, Identifiable {
       let slot: Int
       let a, b: String
+      let surface, proposer: String?
+      let starts: Double?
+      let accepted: Int?
       let score: [Int]?
       let code: String?
       var id: Int { slot }
@@ -26,6 +29,8 @@ struct ClubNightHub: Decodable {
     let host: String?
     let created: Double
     let table: [Row]
+    let four,tied: Bool?
+    let votes: [String]?
     let leaders: [String]
     let fixtures: [Fixture]
     var series: Bool { table.count == 2 }
@@ -39,6 +44,12 @@ struct ClubNightHub: Decodable {
 }
 
 struct ClubNightsView: View {
+  private let opponent: String?
+  init(detail:ClubDetails,opponent:String? = nil,surface:String = "hard") {
+    self.detail = detail
+    self.opponent = opponent
+    _surface = State(initialValue:surface)
+  }
   let detail: ClubDetails
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var clubs: ClubStore
@@ -56,6 +67,7 @@ struct ClubNightsView: View {
   @State private var closeID: String?
   @State private var refreshID = UUID()
   @State private var expanded: String?
+  @State private var fixtureDate = Date.now.addingTimeInterval(3600)
   private var me: String { account.identity?.userID ?? "" }
   private var id: String { detail.club.id }
   private var path: String { "clubs/" + id + "/nights" }
@@ -80,7 +92,7 @@ struct ClubNightsView: View {
                 standings(night)
               } label: {
                 VStack(alignment:.leading,spacing:4) {
-                  Label(night.series ? "Best of three" : "\(night.table.count)-player rotation",
+                  Label(night.four == true ? "Four Courts" : night.series ? "Best of three" : "\(night.table.count)-player rotation",
                         systemImage:night.leaders.isEmpty ? "tennis.racket" : "rosette")
                   Text(night.table.map { name($0.id) }.joined(separator:" · ")).font(.subheadline)
                   Text(date(night.created) + " · " + night.surface.capitalized).font(.caption).foregroundStyle(.secondary)
@@ -106,7 +118,7 @@ struct ClubNightsView: View {
     .disabled(busy)
     .navigationTitle("Club Nights")
     .task(id:account.owner) {
-      selected = [me]
+      selected = Set([me,opponent].compactMap { $0 })
       while !Task.isCancelled {
         if !busy && draw == nil && !tournament { await load() }
         do { try await Task.sleep(for:.seconds(15)) } catch { return }
@@ -123,6 +135,7 @@ struct ClubNightsView: View {
           do {
             var body = fields
             body["requestID"] = request.uuidString
+            body["invited"] = selected.filter { $0 != me }.sorted()
             let cup: QuickCup = try await account.clubWrite("clubs/\(id)/draw",body)
             request = UUID()
             nextCourt = cup.code
@@ -191,13 +204,19 @@ struct ClubNightsView: View {
             tournamentError = nil
             tournament = true
           }
-          Text("Members join the tournament from the club. AI fills open spots when the host starts.")
+          Text("Selected players get a My Clubs invitation and join individually. AI fills open spots when the host starts.")
             .font(.caption).foregroundStyle(.secondary)
           if selected.count == 4 {
             CourtMenuLink("Doubles · Confirm partners") {
               ClubDoublesView(clubID:id,members:detail.members)
             }
           }
+        }
+        if selected.count == 2 {
+          Button("Start Four Courts") {
+            send(["action":"create","players":selected.sorted(),"id":request.uuidString,"surface":surface,"four":true])
+          }
+          Text("Hard, clay, grass and hard. At 2–2 both players can agree to a decider on your selected surface. Only played matches affect H2H.").font(.caption)
         }
         Button(selected.count == 2 ? "Start best of three" : "Start human rotation") {
           send(["action":"create","players":selected.sorted(),"id":request.uuidString,"surface":surface])
@@ -210,6 +229,12 @@ struct ClubNightsView: View {
   }
 
   @ViewBuilder private func standings(_ night: ClubNightHub.Night) -> some View {
+    if night.tied == true && night.fixtures.count == 4 {
+      Label("Draw · 2–2",systemImage:"equal.circle")
+      if night.table.contains(where:{ $0.id == me }), !(night.votes ?? []).contains(me) {
+        Button("Agree to a decider") { send(["action":"vote","id":night.id]) }
+      } else if night.votes?.count == 1 { Text("Waiting for the other player") }
+    }
     if !night.leaders.isEmpty {
       Label(night.leaders.map(name).joined(separator:" & ") + (night.series ? " · Series winner" : " · First place"),systemImage:"rosette")
         .font(.headline)
@@ -219,15 +244,28 @@ struct ClubNightsView: View {
         .font(.caption)
     }
     ForEach(night.fixtures) { game in
-      let title = name(game.a) + " vs " + name(game.b)
+      let title = (game.surface ?? night.surface).capitalized + " · " + name(game.a) + " vs " + name(game.b)
       if let score = game.score {
         CourtMenuLink { ClubRivalry(clubID:id,left:game.a,right:game.b) } label: {
           LabeledContent(title,value:score.map(String.init).joined(separator:"–"))
         }
       } else if me == game.a || me == game.b {
+        if game.code == nil {
+          if let ms = game.starts {
+            Text((game.accepted == 1 ? "Confirmed · " : "Proposed · ") + date(ms)).font(.subheadline)
+            if game.proposer != me && game.accepted != 1 {
+              Button("Accept time") { send(["action":"confirm","id":night.id,"slot":game.slot,"starts":Int64(ms)]) }
+            }
+            Button("Clear time") { send(["action":"unschedule","id":night.id,"slot":game.slot,"starts":Int64(ms)]) }
+          }
+          DisclosureGroup(game.starts == nil ? "Schedule match" : "Suggest another time") {
+            DatePicker("Local time",selection:$fixtureDate,in:Date.now...Date.now.addingTimeInterval(2592000))
+            Button("Propose") { send(["action":"plan","id":night.id,"slot":game.slot,"starts":Int64(fixtureDate.timeIntervalSince1970*1000)]) }
+          }
+        }
         Button((game.code == nil ? "Play · " : "Open court · ") + title) {
           send(["action":"open","id":night.id,"slot":game.slot,"avatar":AthleteModel.selected.rawValue])
-        }
+        }.disabled(game.code == nil && game.starts != nil && (game.accepted != 1 || (game.starts ?? 0)/1000 > Date.now.timeIntervalSince1970+600))
       } else { Text(title + " · Pending").font(.caption) }
     }
     if night.host == me && night.leaders.isEmpty {

@@ -737,3 +737,146 @@ test('STR readiness checks both receipt tables without exposing player data', as
     assert.deepEqual(await api(null,'/health?check=str',undefined,503),{ok:false,stRatingAlgorithm:null});
   } finally { sql.close(); }
 });
+
+test('group access requires admin approval, has a budget and can be revoked',async()=>{
+  const {api,sql}=await fixture();
+  try {
+    const {id}=await create(api,'a','Clubhouse','private'), path='/clubs/'+id;
+    await api('b',path+'/group-link',{},[403,404]);
+    const {token}=await api('a',path+'/group-link',{});
+    const invite='/club-invites/'+token;
+    assert.equal((await api(null,invite)).group,true);
+    await api(null,invite,{accept:true},401);
+    await api('c',invite,{accept:false});
+    for(let i=0;i<2;i++) assert.equal((await api('b',invite,{accept:true})).status,'requested');
+    assert.equal(sql.prepare('SELECT remaining FROM club_groups').get().remaining,19);
+    await api('b',path,undefined,404);
+    await api('a',path+'/decision',{player:'b',accept:true});
+    assert.equal((await api('b',invite)).status,'member');
+    await api('a',path+'/group-link',{revoke:true});
+    await api('d',invite,{accept:true},404);
+    const later=await api('a',path+'/group-link',{});
+    sql.exec('UPDATE club_groups SET expires=1');
+    await api(null,'/club-invites/'+later.token,undefined,404);
+  } finally { sql.close(); }
+});
+
+test('two players confirm, postpone and split four courts before mutually agreeing a fifth',async()=>{
+  const {api,sql,rooms}=await fixture();
+  try {
+    const club=(await create(api,'a','Four Courts')).id,base='/clubs/'+club;
+    for(const p of ['b','c','d']) await join(api,club,p,'a');
+    const path=base+'/nights',id=crypto.randomUUID(),get=async()=>(await api('a',path)).nights[0];
+    const createSeries={action:'create',id,surface:'clay',players:['a','b'],four:true};
+    await api('a',path,createSeries);
+    await api('a',path,createSeries);
+    const starts=Date.now()+3600000, plan={action:'plan',id,slot:0,starts};
+    await api('a',path,plan);
+    await api('a',path,{...plan,action:'confirm'},409);
+    await api('b',path,{...plan,action:'confirm'});
+    assert.equal((await get()).fixtures[0].accepted,1);
+    assert.equal((await api('b','/clubs')).fixtures.length,1);
+    assert.equal((await api('c','/clubs')).fixtures.length,0);
+    await api('a',path,{...plan,action:'open'},409);
+    await api('b',path,{...plan,starts:starts+5000});
+    await api('b',path,{...plan,action:'unschedule'},409);
+    await api('b',path,{...plan,action:'unschedule',starts:starts+5000});
+    for(const [slot,surface] of ['hard','clay','grass','hard','clay'].entries()){
+      if(slot===4){
+        assert.equal((await get()).tied,true);
+        await api('c',path,{id,action:'vote'},409);
+        await api('a',path,{id,action:'vote'});
+        assert.equal((await get()).fixtures.length,4);
+        await api('b',path,{id,action:'vote'});
+      }
+      assert.equal((await get()).fixtures[slot].surface,surface);
+      const {code}=await api('a',path,{action:'open',id,slot});
+      await api('b','/cups/'+code+'/join',{});
+      const room=rooms.get(code),m=room.cup.matches[0];
+      recordResult(room.cup,m.id,m.authorityID,m.playerIDs[0]===(slot%2?'b':'a')?[7,5]:[5,7]);
+      await room.announce(); await room.announce();
+    }
+    const card=await get();
+    assert.equal(card.fixtures.length,5);
+    assert.deepEqual(card.leaders,['a']);
+    assert.equal((await api('a',base+'/rivalry?left=a&right=b')).courts.length,3);
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_champions').get().n,0);
+    const {code}=await api('a',base+'/draw',{requestID:crypto.randomUUID(),title:'Friendly Cup',size:4,invited:['b','c']});
+    assert.ok((await api('b','/clubs')).challenges.some(c=>c.code===code));
+    assert.ok(!(await api('d','/clubs')).challenges.some(c=>c.code===code));
+    await api('b','/cups/'+code+'/join',{});
+    assert.ok(!(await api('b','/clubs')).challenges.some(c=>c.code===code));
+  } finally { sql.close(); }
+});
+
+test('career saves are private, revisioned and cannot be silently replaced after deletion',async()=>{
+  const {api,sql,env}=await fixture();
+  try {
+    const path='/me/career-backup',payload='QUJDREVGRw==',data={expected:'',payload,checksum:await digest(payload)};
+    await api(null,path,undefined,401);
+    assert.equal((await api('a','/health?check=5a')).careerBackup,1);
+    assert.equal((await api('a',path)).save,null);
+    const {revision}=await api('a',path,data);
+    assert.equal((await api('b',path)).save,null);
+    await api('b',path,{...data,expected:revision},409);
+    await api('a',path,{...data,checksum:'bad'},400);
+    await api('a',path,data,409);
+    const second=await api('a',path,{...data,expected:revision});
+    assert.notEqual(second.revision,revision);
+    await api('a',path,{remove:true,expected:revision},409);
+    assert.equal((await api('a',path)).save.payload,payload);
+    env.PAUSE_CAREER_WRITES='true';
+    await api('a',path,data,503);
+    env.PAUSE_CAREER_WRITES='false';
+    await api('a',path,{remove:true,expected:second.revision});
+    await api('a',path,{...data,expected:second.revision},409);
+    assert.equal((await api('a',path)).save,null);
+    await api('a',path,data);
+    sql.prepare("DELETE FROM users WHERE id='a'").run();
+    assert.equal(sql.prepare('SELECT count(*) n FROM career_backups').get().n,0);
+  } finally { sql.close(); }
+});
+
+test('pilot report waits for mature cohorts and counts one account once',async()=>{
+  const {api,sql}=await fixture();
+  try{
+    const path='/me/pilot',run=crypto.randomUUID(),stamp=Date.now()-40*86400000;
+    const steps=['express','loss','continued','review'].map((stage,index)=>({stage,run,stamp:stamp+index*86400000}));
+    await api(null,path,{steps},401);
+    await api('a',path,{steps:[{...steps[0],name:'bad'}]},400);
+    await api('a',path,{steps:[{stage:'token',run,stamp}]},400);
+    await api('a',path,{steps});
+    await api('a',path,{steps});
+    await api('b',path,{steps:[{stage:'express',run,stamp:Date.now()}]});
+    assert.equal(sql.prepare('SELECT count(*) n FROM pilot_steps').get().n,5);
+    const report=sql.prepare(readFileSync(new URL('../scripts/pilot-report.sql',import.meta.url),'utf8')).all({start:0});
+    assert.equal(report.length,5);
+    assert.equal(report[0].percent,null);
+    assert.equal(report[3].met,1);
+    assert.equal(report[4].percent,100);
+  } finally { sql.close(); }
+});
+
+test('changing a doubles partner releases the previous seat and resets consent until play',async()=>{
+  const {api,sql}=await fixture();
+  try {
+    const {id}=await create(api,'a','Switch Partners');
+    for(const who of ['b','c','d']) await join(api,id,who,'a');
+    const path='/clubs/'+id+'/doubles';
+    const event=await api('a',path,{title:'Evening',size:2,partner:'b',requestID:crypto.randomUUID()});
+    const room=path+'/'+event.id;
+    await api('b',room+'/confirm',{});
+    await api('b',room+'/swap',{previous:'a',partner:'c'},403);
+    await api('a',room+'/swap',{previous:'b',partner:'e'},400);
+    const updated=await api('a',room+'/swap',{previous:'b',partner:'c'});
+    assert.equal(updated.teams[0].confirmed,false);
+    await api('b',room+'/confirm',{},403);
+    await api('b',room+'/enter',{partner:'d'});
+    await api('d',room+'/confirm',{});
+    await api('a',room+'/start',{},409);
+    await api('c',room+'/confirm',{});
+    await api('a',room+'/start',{});
+    await api('a',room+'/swap',{previous:'c',partner:'b'},409);
+    await api('b',room+'/concede/final',{});
+  } finally { sql.close(); }
+});

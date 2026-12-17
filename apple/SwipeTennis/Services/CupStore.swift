@@ -525,6 +525,7 @@ private struct CupMessage: Decodable {
   private func lostConnection() {
     stopConnection()
     guard active, result == nil else { return }
+    if retries == 0 { PilotLog.shared.record("disconnect") }
     connection = "Connection lost. Reconnecting…"
     retries += 1
     if retries > 7 { error = "Could not reconnect. Return to the draw to check the result."; return }

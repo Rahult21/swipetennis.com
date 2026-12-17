@@ -78,7 +78,15 @@ export class ClubDoubles {
     check(request.method==='POST','Method not allowed.',405);
     const team=participant(event,user);
     if (action==='enter') enterTeam(event,user,data.partner,data.avatar);
-    else if (action==='confirm') {
+    else if (action==='swap') {
+      check(event.status==='lobby','Registration is closed.');
+      check(team?.players[0]===user,'Only the inviting player may change partners.',403);
+      if(team.players[1]===data.partner) return Response.json(event);
+      check(team.players[1]===data.previous && !participant(event,data.partner),'Refresh the roster and choose a free partner.');
+      team.players[1]=data.partner;
+      team.avatars[1]=null;
+      team.confirmed=false;
+    } else if (action==='confirm') {
       check(event.status==='lobby' && team?.players[1]===user,'Only the invited partner can accept.',403);
       team.confirmed=true; team.avatars[1]=data.avatar;
     } else if (action==='withdraw') {

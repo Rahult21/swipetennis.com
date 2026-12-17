@@ -46,7 +46,12 @@ async function clubLanding(request, env, url) {
 
 // The existing Git-connected Worker serves the website and the native app's JSON API.
 export default {
-  async scheduled(event, env) { await sendClubPushes(env); },
+  async scheduled(event, env) {
+    if (new Date(event.scheduledTime).getUTCMinutes()===0) {
+      await env.DB.prepare('DELETE FROM pilot_steps WHERE stamp<?').bind(event.scheduledTime-90*86400000).run();
+    }
+    await sendClubPushes(env);
+  },
   fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {

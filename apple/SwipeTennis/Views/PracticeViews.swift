@@ -182,7 +182,9 @@ struct PracticeGameView: View {
   @State private var saveError: String?
   let owner: String
   let startImmediately: Bool
-  init(match: SavedPracticeMatch, startImmediately: Bool = false) {
+  let exhibition: Bool
+  init(match: SavedPracticeMatch, startImmediately: Bool = false, exhibition: Bool = false) {
+    self.exhibition = exhibition
     self.startImmediately = startImmediately
     owner = match.owner
     _session = StateObject(wrappedValue: PracticeSession(engine: match.engine))
@@ -399,7 +401,7 @@ struct PracticeGameView: View {
       .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
       .onChange(of: game.coach.records.last?.id) { _, id in
         if id != nil {
-          if game.settings.slamRound == nil, game.settings.pressureDay == nil, !game.settings.local, let point = game.coach.records.last { account.enqueue([point], owner: owner) }
+          if !exhibition, game.settings.slamRound == nil, game.settings.pressureDay == nil, !game.settings.local, let point = game.coach.records.last { account.enqueue([point], owner: owner) }
           checkpoint(duringPlay:true)
         }
       }
@@ -447,6 +449,7 @@ struct PracticeGameView: View {
     } catch { showSaveError(error) }
   }
   private func saveMatch(_ engine: PracticeEngine) throws {
+    guard !exhibition else { return }
     if engine.settings.isCareer { try career.checkpoint(engine, owner: owner) }
     else if engine.settings.pressureDay == nil { try slot.save(engine, owner: owner) }
   }
@@ -455,6 +458,7 @@ struct PracticeGameView: View {
     catch { showSaveError(error) }
   }
   private func persistCheckpoint(duringPlay: Bool) throws {
+    guard !exhibition else { return }
     guard !leaving else { return }
     let engine = session.scene.engine
     if engine.scoring.winner != nil, try journal.recordPractice(engine, owner: owner) {
@@ -480,7 +484,7 @@ struct PracticeGameView: View {
     guard !leaving else { return }
     let engine = session.scene.engine
     do {
-      if saving || engine.settings.slamRound != nil {
+      if exhibition || saving || engine.settings.slamRound != nil {
         try saveMatch(engine)
       } else if engine.settings.isCareer {
         try career.discard(engine.coach.sessionID, owner: owner)

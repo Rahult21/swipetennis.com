@@ -105,13 +105,16 @@ struct ProTourSeason: Codable, Identifiable {
     let stage: Stage
     let left, right: AthleteModel
     var score: [Int]?
+    var retired: AthleteModel?
     var winner: AthleteModel? {
+      if let retired { return other(retired) }
       guard let score else { return nil }
       return score[0] > score[1] ? left : right
     }
     func includes(_ player: AthleteModel) -> Bool { left == player || right == player }
     func other(_ player: AthleteModel) -> AthleteModel { player == left ? right : left }
     func result(for player: AthleteModel) -> String? {
+      if retired != nil { return "Walkover" }
       guard let score else { return nil }
       return player == left ? "\(score[0])–\(score[1])" : "\(score[1])–\(score[0])"
     }
@@ -182,7 +185,7 @@ struct ProTourSeason: Codable, Identifiable {
   var receipts: [Receipt] { draws.compactMap(\.receipt) }
   var complete: Bool { receipts.count == calendar.count }
   var current: Draw? { complete ? nil : draws.last }
-  var pending: Match? { current?.matches.first { $0.includes(player) && $0.score == nil } }
+  var pending: Match? { current?.matches.first { $0.includes(player) && $0.winner == nil } }
   var standings: [Entry] {
     // The original field order breaks ties after points, majors and titles.
     field.enumerated().sorted { a,b in
@@ -210,6 +213,34 @@ struct ProTourSeason: Codable, Identifiable {
     resolveDraw()
     return true
   }
+  mutating func withdraw(stopID: String, matchID: Int) -> Bool {
+    guard let match = pending, match.id == matchID, current?.stop.id == stopID else { return false }
+    draws[draws.count-1].matches[match.id].retired = player
+    active = nil
+    resolveDraw()
+    return true
+  }
+
+  // Compare guaranteed points with today's cut line. Other entrants can still gain points.
+  var projection: String? {
+    guard express, let stop = current?.stop, !stop.isFinals, let round = pending?.stage else { return nil }
+    let currentPoints = receipts.last?.total ?? 0
+    let floor = currentPoints + stop.points[round.rawValue+1]
+    let gap = floor - standings[3].points
+    let outlook = gap == 0 ? "level with fourth" : "\(abs(gap)) \(gap > 0 ? "above" : "below") fourth"
+    return "Win for at least \(floor) pts, \(outlook) on today’s table. A loss leaves you on \(currentPoints + stop.points[round.rawValue])."
+  }
+
+  var meetings: [TourMeeting] {
+    draws.flatMap { draw in
+      draw.matches.compactMap { game -> TourMeeting? in
+        guard game.includes(player), let score = game.score, score.count == 2 else { return nil }
+        return TourMeeting(opponent:game.other(player),surface:draw.stop.venue.surface,
+                           points:score[game.left == player ? 0 : 1],against:score[game.left == player ? 1 : 0])
+      }
+    }
+  }
+
   var played: [Match] { draws.flatMap(\.matches).filter { $0.includes(player) && $0.score != nil } }
   var nextOpponents: [AthleteModel] {
     guard let pending, let draw = current else { return [] }
@@ -285,7 +316,7 @@ struct ProTourSeason: Codable, Identifiable {
       for slot in draw.matches.indices where draw.matches[slot].score == nil && !draw.matches[slot].includes(player) {
         draw.matches[slot].score = simulate(draw.matches[slot],draw.stop)
       }
-      if draw.matches.contains(where:{ $0.score == nil }) {
+      if draw.matches.contains(where:{ $0.winner == nil }) {
         draws[index] = draw
         return
       }
@@ -301,7 +332,7 @@ struct ProTourSeason: Codable, Identifiable {
       let games = draw.matches.filter { $0.includes(athlete) }
       guard let end = games.last else { continue }
       let won = athlete == champion
-      let award = draw.stop.points[won ? 4 : end.stage.rawValue]
+      let award = end.retired == athlete ? 0 : draw.stop.points[won ? 4 : end.stage.rawValue]
       field[i].points += award
       field[i].form = min(3,games.filter { $0.winner == athlete }.count) - (won ? 0 : 1)
       if won {
@@ -311,7 +342,7 @@ struct ProTourSeason: Codable, Identifiable {
       if athlete == player { earned = award }
     }
     let absence = draw.stop.isFinals ? "Outside the top four" : "Skipped"
-    let finish = last.map { champion == player ? "Champion" : $0.stage.title + " loss" } ?? absence
+    let finish = last?.retired == player ? "Withdrew" : last.map { champion == player ? "Champion" : $0.stage.title + " loss" } ?? absence
     draw.receipt = Receipt(id:draw.stop.id,title:draw.stop.title,opponent:last?.other(player),
       finish:finish,score:last?.result(for:player) ?? "",points:earned,
       total:field.first { $0.id == player }?.points ?? 0,before:before,
@@ -375,4 +406,21 @@ struct ProTourSummary: Codable, Identifiable {
   let player: AthleteModel
   let difficulty: Difficulty
   let receipts: [ProTourSeason.Receipt]
+  var meetings: [TourMeeting]?
+  var peak: Int?
+}
+
+struct TourMeeting: Codable {
+  let opponent: AthleteModel
+  let surface: CourtSurface
+  let points, against: Int
+  var won: Bool { points > against }
+}
+
+extension SoloCareer {
+  func meetings(player: AthleteModel, rival: AthleteModel, surface: CourtSurface? = nil) -> [TourMeeting] {
+    let archive = (pastTours ?? []).reversed().filter { $0.player == player }.flatMap { $0.meetings ?? [] }
+    let current = tour?.player == player ? tour?.meetings ?? [] : []
+    return (archive + current).filter { $0.opponent == rival && (surface == nil || $0.surface == surface) }
+  }
 }

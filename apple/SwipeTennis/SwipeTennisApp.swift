@@ -22,6 +22,7 @@ import SwiftUI
   @StateObject private var store = AppStore()
   @StateObject private var coachAccount = CoachAccountStore()
   @StateObject private var demos = ShotDemoStore()
+  @StateObject private var cloud = CareerCloud()
   @StateObject private var career = makeCareer()
   @MainActor private static func makeCareer() -> SoloCareerStore {
     #if targetEnvironment(simulator)
@@ -188,8 +189,14 @@ import SwiftUI
           if isLaunching { AppLaunchScreen { isLaunching = false } }
         }
         .environmentObject(store).environmentObject(coachAccount).environmentObject(demos)
-        .environmentObject(practiceSlot).environmentObject(cups).environmentObject(clubs).environmentObject(career)
+        .environmentObject(practiceSlot).environmentObject(cups).environmentObject(clubs).environmentObject(career).environmentObject(cloud)
+        .task(id:"\(scenePhase == .active)-\(coachAccount.owner)-\(career.progress(for:coachAccount.owner).checkpointID?.uuidString ?? "")") {
+          if scenePhase == .active { await cloud.automatic(coachAccount,career) }
+        }
         .onChange(of: coachAccount.identity?.userID, initial: true) { _, id in
+          cloud.select(coachAccount.owner)
+          PilotLog.shared.connect(coachAccount)
+          career.didChange = { PilotLog.shared.changed($0,$1,$2) }
           store.activate(userID: id, profile: coachAccount.profile)
           if id != nil {
             Task {
@@ -222,6 +229,7 @@ import SwiftUI
         }
         .task(id: "\(scenePhase == .active)-\(coachAccount.identity?.userID ?? "")") {
           guard scenePhase == .active, let owner = coachAccount.identity?.userID else { return }
+          await PilotLog.shared.flush()
           await alerts.monitor(owner: owner, account: coachAccount, store: store)
         }
         .task { await coachAccount.restore() }.tint(TennisTheme.accent)

@@ -17,12 +17,35 @@ struct ClubsView: View {
   @State private var found: [ClubSummary] = []
   @State private var error: String?
   @State private var busy = false
+  @State private var pasted = ""
   @State private var creating = false
   @State private var draw: String?
 
   var body: some View {
     CourtMenu(.list) {
+      Section("Have an invitation?") {
+        TextField("Paste the club link",text:$pasted).textInputAutocapitalization(.never).autocorrectionDisabled()
+        if let url = URL(string:pasted.trimmingCharacters(in:.whitespacesAndNewlines)), let link = ClubInviteLink(url:url) {
+          Button("Review invitation") {
+            ClubInvitePilot.opened()
+            pasted = ""
+            clubs.pendingInvitation = link
+          }
+        }
+      }
       if account.isSignedIn {
+        ForEach(clubs.directory.fixtures ?? []) { item in
+          if let club = clubs.directory.clubs.first(where:{ $0.id == item.clubID }) {
+            CourtMenuLink { ClubView(id:club.id,name:club.name) } label: {
+              let state = item.accepted == 1 ? "Confirmed" : item.proposer == account.owner ? "Proposed" : "Review time"
+              VStack(alignment:.leading) {
+                Label(club.name + " · " + state,systemImage:"calendar")
+                Text(Date(timeIntervalSince1970:item.starts/1000),style:.relative).font(.caption)
+                Text("Open Club Nights to review the fixture.").font(.caption)
+              }
+            }
+          }
+        }
         ForEach(clubs.directory.reminders ?? []) { reminder in
           if let club = clubs.directory.clubs.first(where:{ $0.id == reminder.clubID }) {
             CourtMenuLink { ClubView(id:club.id,name:club.name) } label: {
@@ -234,7 +257,7 @@ private struct CreateClubView: View {
   }
 }
 
-private struct ClubView: View {
+struct ClubView: View {
   let id, name: String
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var clubs: ClubStore
@@ -750,7 +773,7 @@ struct ClubInvitationView: View {
         case .pending:
           if account.isSignedIn {
             Section {
-              Button("Accept invitation", systemImage: "person.badge.plus") { decide(accept: true) }
+              Button(preview.group == true ? "Request to join" : "Accept invitation", systemImage: "person.badge.plus") { decide(accept: true) }
                 .accessibilityIdentifier("acceptClubLink")
               Button("Decline invitation", role: .destructive) { decide(accept: false) }
                 .accessibilityIdentifier("declineClubLink")
@@ -766,6 +789,8 @@ struct ClubInvitationView: View {
           if let inviter = preview.club.adminID, inviter != account.identity?.userID {
             ClubChallengeActions(clubID:preview.club.id,opponent:inviter,name:preview.adminName)
           }
+        case .requested:
+          Label("Request sent · Waiting for admin approval",systemImage:"clock")
         case .accepted:
           Label("Invitation already accepted", systemImage: "checkmark.circle")
         case .declined:
@@ -798,7 +823,7 @@ struct ClubInvitationView: View {
       preview = result
       error = nil
     } catch {
-      if account.owner == owner && !Task.isCancelled { self.error = error.localizedDescription }
+      if account.owner == owner && !Task.isCancelled { PilotLog.shared.record("inviteFailed"); self.error = error.localizedDescription }
     }
   }
 
@@ -828,6 +853,8 @@ private struct ClubInviteSharing: View {
   let club: ClubSummary
   @EnvironmentObject private var account: CoachAccountStore
   @State private var link: ClubInviteLink?
+  @State private var group: ClubInviteLink?
+  @State private var groupStatus = ""
   @State private var composer: ClubInviteLink?
   @State private var busy = false
   @State private var error: String?
@@ -859,7 +886,29 @@ private struct ClubInviteSharing: View {
     }.disabled(busy).accessibilityIdentifier("createClubInviteLink")
     Text("One person per link · Expires in 7 days. Share a fresh link for each player via Messages or WhatsApp.")
       .font(.caption).foregroundStyle(.secondary)
+    DisclosureGroup("Group invitation · Admin approval") {
+      Text("Up to 20 requests in 7 days. Creating a link replaces the previous group link.").font(.caption)
+      if let group { ShareLink(item:group.shareURL) { Label("Share group link",systemImage:"person.3") } }
+      Button("Create new group link") { groupLink(false) }
+      Button("Revoke current group link",role:.destructive) { groupLink(true) }
+      if !groupStatus.isEmpty { Text(groupStatus).font(.caption) }
+    }.disabled(busy)
     if let error { Text(error).foregroundStyle(.red) }
+  }
+
+  private func groupLink(_ revoke: Bool) {
+    guard !busy, let owner = account.identity?.userID else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        struct Reply: Decodable { let token: String? }
+        let reply: Reply = try await account.clubWrite("clubs/" + club.id + "/group-link",["revoke":revoke])
+        guard account.identity?.userID == owner else { return }
+        group = reply.token.flatMap { ClubInviteLink(token:$0) }
+        groupStatus = revoke ? "Group link revoked" : "Group link ready"
+      } catch { self.error = error.localizedDescription }
+    }
   }
 
   private func createLink(forText: Bool) {

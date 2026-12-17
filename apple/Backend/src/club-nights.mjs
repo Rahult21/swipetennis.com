@@ -7,7 +7,7 @@ const ok = {ok:true};
 const conflict = message => cupError(409,message);
 const validID = id => typeof id==='string' && /^[a-f0-9-]{36}$/i.test(id);
 
-function pairs(players) {
+export function pairs(players) {
   if (players.length===2) return [players,players,players];
   // Circle rotation with a bye for odd numbers. Disjoint matches can run together.
   const ring=[...players], result=[];
@@ -24,11 +24,15 @@ function pairs(players) {
 
 export function nightCard(night, links, now) {
   const players=JSON.parse(night.roster), series=players.length===2;
+  const four=series && night.vote0!=null;
+  const venues=['hard','clay','grass','hard',night.surface];
   const table=players.map(id=>({id,wins:0,played:0,points:0,difference:0}));
   let finished=0;
-  const fixtures=pairs(players).map(([a,b],slot)=>{
+  const fixtures=(four ? Array(5).fill(players) : pairs(players)).map(([a,b],slot)=>{
     const link=links.find(r=>r.slot===slot);
-    const game={a,b,slot};
+    const game={a,b,slot,surface:four ? venues[slot] : night.surface};
+    const time=night.times?.find(t=>t.slot===slot);
+    if(time) Object.assign(game,time);
     if (link?.winner!=null) {
       const left=link.player0===a;
       game.score=left ? [link.score0,link.score1] : [link.score1,link.score0];
@@ -48,12 +52,16 @@ export function nightCard(night, links, now) {
   });
   const compare=(a,b)=>b.wins-a.wins || b.difference-a.difference || b.points-a.points;
   table.sort(compare);
-  const complete=series ? table[0].wins===2 : finished===fixtures.length;
+  const tied=four && finished===4 && table[0].wins===2;
+  const complete=four ? finished>=4 && !tied : series ? table[0].wins===2 : finished===fixtures.length;
+  const decider=tied && night.vote0 && night.vote1;
+  const visible=four ? Math.min(4,finished+1)+Number(!!decider || finished===5) : finished+Number(!complete);
   const leaders=complete ? table.filter(r=>compare(r,table[0])===0).map(r=>r.id) : [];
-  return {id:night.id,host:night.host,surface:night.surface,created:night.created,table,leaders,
-    fixtures:series ? fixtures.slice(0,finished+Number(!complete)) : fixtures};
+  return {four,tied:!!tied,votes:four ? players.filter((_,i)=>night['vote'+i]) : [],id:night.id,host:night.host,surface:night.surface,created:night.created,table,leaders,
+    fixtures:series ? fixtures.slice(0,visible) : fixtures};
 }
 
+const nightQuery='SELECT n.*,f.vote0,f.vote1 FROM club_nights n LEFT JOIN club_four f ON f.night=n.id ';
 const scores=`SELECT f.*,d.status,d.expires_at,h.winner,h.score0,h.score1,h.player0,h.player1
  FROM club_fixtures f LEFT JOIN club_draws d ON d.code=f.code
  LEFT JOIN club_human_results h ON h.code=f.code AND h.match_id='final'`;
@@ -64,17 +72,18 @@ async function nextTime(db,club,now) {
 }
 export async function nightHub(db,club,user,now) {
   const starts=await nextTime(db,club.id,now);
-  const [available,nights,links,champions,reports]=await Promise.all([
+  const [available,nights,links,champions,reports,times]=await Promise.all([
     rows(db,'SELECT user_id id,remind FROM club_rsvp WHERE club_id=? AND starts=?',club.id,starts),
-    rows(db,'SELECT * FROM club_nights WHERE club_id=? AND closed=0 ORDER BY created DESC',club.id),
+    rows(db,nightQuery+'WHERE club_id=? AND closed=0 ORDER BY created DESC',club.id),
     rows(db,scores+' JOIN club_nights n ON n.id=f.night WHERE n.club_id=? AND n.closed=0',club.id),
     rows(db,`SELECT c.code,c.player,c.completed,d.title FROM club_champions c JOIN club_draws d ON d.code=c.code
       WHERE d.club_id=? ORDER BY c.completed DESC`,club.id),
     club.adminID===user ? rows(db,`SELECT c.id,c.author,c.message FROM club_cheers c JOIN club_draws d ON d.code=c.code
-      WHERE d.club_id=? AND c.reported=1 ORDER BY c.created DESC LIMIT 30`,club.id) : []
+      WHERE d.club_id=? AND c.reported=1 ORDER BY c.created DESC LIMIT 30`,club.id) : [],
+    rows(db,'SELECT t.* FROM fixture_times t JOIN club_nights n ON t.night=n.id WHERE n.club_id=? AND n.closed=0',club.id)
   ]);
   return {starts,available:available.map(p=>p.id),remind:available.some(p=>p.id===user && p.remind===1),
-    nights:nights.map(n=>nightCard(n,links.filter(l=>l.night===n.id),now)),champions,reports};
+    nights:nights.map(n=>nightCard({...n,times:times.filter(t=>t.night===n.id)},links.filter(l=>l.night===n.id),now)),champions,reports};
 }
 
 export async function nightAction(db,club,user,data,now,open) {
@@ -112,26 +121,50 @@ export async function nightAction(db,club,user,data,now,open) {
     if (!Array.isArray(players) || players.length<2 || players.length>8 || new Set(players).size!==players.length ||
         !players.includes(user) || players.some(p=>typeof p!=='string') || !['hard','clay','grass'].includes(surface))
       throw cupError(400,'Choose yourself and up to seven different club members.');
+    if(data.four && players.length!==2) throw cupError(400,'Choose one rival.');
     const roster=JSON.stringify(players);
-    await db.prepare(`INSERT OR IGNORE INTO club_nights(id,club_id,host,surface,created,roster)
+    await db.batch([db.prepare(`INSERT OR IGNORE INTO club_nights(id,club_id,host,surface,created,roster)
       SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM club_members WHERE club_id=?
-        AND user_id IN (SELECT value FROM json_each(?)))=?`).bind(id,club.id,user,surface,now,roster,club.id,roster,players.length).run();
+        AND user_id IN (SELECT value FROM json_each(?)))=?`).bind(id,club.id,user,surface,now,roster,club.id,roster,players.length),
+      db.prepare('INSERT INTO club_four(night) SELECT ? WHERE changes()=1 AND ?=1').bind(id,Number(data.four===true))]);
     if (!await first(db,'SELECT 1 FROM club_nights WHERE id=? AND club_id=? AND host=? AND roster=? AND surface=?',id,club.id,user,roster,surface))
       throw conflict('Check the roster and try again.');
     return ok;
   }
-  const night=await first(db,'SELECT * FROM club_nights WHERE id=? AND club_id=? AND closed=0',id,club.id);
+  const night=await first(db,nightQuery+'WHERE id=? AND club_id=? AND closed=0',id,club.id);
   if (!night) throw cupError(404,'This event is no longer available.');
   if (action==='close' && user===night.host) {
     await db.prepare('UPDATE club_nights SET closed=1 WHERE id=?').bind(id).run();
     return ok;
   }
-  if (action!=='open' || !Number.isSafeInteger(slot)) throw cupError(400,'Choose a fixture.');
+  if (action==='vote') {
+    const i=JSON.parse(night.roster).indexOf(user);
+    const links=await rows(db,scores+' WHERE f.night=?',id);
+    if(i<0 || !nightCard(night,links,now).tied) throw conflict('A decider needs a tied series.');
+    await db.prepare(`UPDATE club_four SET vote${i}=1 WHERE night=?`).bind(id).run();
+    return ok;
+  }
+  if (!['open','plan','confirm','unschedule'].includes(action) || !Number.isSafeInteger(slot)) throw cupError(400,'Choose a fixture.');
   const links=await rows(db,scores+' WHERE f.night=?',id);
   const game=nightCard(night,links,now).fixtures[slot];
   if (!game || ![game.a,game.b].includes(user)) throw cupError(403,'Only the scheduled players can open this match.');
   if (game.winner) throw conflict('This match is already complete.');
+  if (game.code && action!=='open') throw conflict('The court is already open.');
   if (game.code) return {code:game.code};
+  const plan=await first(db,'SELECT * FROM fixture_times WHERE night=? AND slot=?',id,slot);
+  if(action==='plan') {
+    if(!Number.isSafeInteger(starts)||starts<=now||starts>now+30*86400000) throw cupError(400,'Choose a time in the next 30 days.');
+    await db.prepare('INSERT OR REPLACE INTO fixture_times VALUES(?,?,?,?,0)').bind(id,slot,starts,user).run();
+    return ok;
+  }
+  if(action==='confirm' || action==='unschedule') {
+    if(!plan || starts!==plan.starts || (action==='confirm' && plan.proposer===user)) throw conflict('Refresh the proposed time.');
+    const query=action==='confirm'?'UPDATE fixture_times SET accepted=1':'DELETE FROM fixture_times';
+    const r=await db.prepare(query+' WHERE night=? AND slot=? AND starts=? AND proposer=?').bind(id,slot,starts,plan.proposer).run();
+    if(!r.meta.changes) throw conflict('The time changed.');
+    return ok;
+  }
+  if(plan && (!plan.accepted || plan.starts-now>600000)) throw conflict('Confirm or clear the scheduled time first.');
   // A claim survives network retries. Only an expired or unplayed draw can be replaced.
   const prior=links.find(r=>r.slot===slot);
   if (prior?.code) await db.prepare(`DELETE FROM club_fixtures WHERE night=? AND slot=? AND code=?
@@ -140,7 +173,7 @@ export async function nightAction(db,club,user,data,now,open) {
     .bind(id,slot,user,crypto.randomUUID()).run();
   const claim=await first(db,'SELECT * FROM club_fixtures WHERE night=? AND slot=?',id,slot);
   if (claim?.opener!==user) throw conflict('Your opponent is opening the court. Refresh in a moment.');
-  const cup=await open({opponent:user===game.a?game.b:game.a,requestID:claim.request,surface:night.surface,avatar:data.avatar});
+  const cup=await open({opponent:user===game.a?game.b:game.a,requestID:claim.request,surface:game.surface,avatar:data.avatar});
   await db.prepare('UPDATE club_fixtures SET code=? WHERE night=? AND slot=? AND request=?').bind(cup.code,id,slot,claim.request).run();
   return {code:cup.code};
 }
@@ -151,6 +184,8 @@ export async function linkSeriesRematch(db,club,source,code,actor) {
   const night=await first(db,`SELECT n.*,f.slot FROM club_nights n JOIN club_fixtures f ON n.id=f.night
     WHERE n.club_id=? AND f.code=? AND n.closed=0 AND json_array_length(n.roster)=2`,club,source);
   if (!night) return;
+  if (await first(db,'SELECT 1 FROM club_four WHERE night=?',night.id) ||
+      await first(db,'SELECT 1 FROM fixture_times WHERE night=? AND slot=?',night.id,night.slot+1)) return;
   const links=await rows(db,scores+' WHERE f.night=?',night.id);
   const card=nightCard(night,links,Date.now());
   const next=card.fixtures[night.slot+1];

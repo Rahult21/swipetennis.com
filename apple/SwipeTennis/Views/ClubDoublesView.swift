@@ -162,6 +162,16 @@ struct ClubDoublesView: View {
         if !current.confirmed && current.players.last == me {
           Button("Accept partner invitation") { submit("/\(e.id)/confirm",[:]) }
         }
+        if current.players.first == me {
+          DisclosureGroup("Change partner") {
+            let taken = Set(e.teams.flatMap(\.players))
+            partnerPicker(excluding:taken)
+            Button("Send a new partner invitation") {
+              submit("/\(e.id)/swap",["partner":partner,"previous":current.players.last ?? ""])
+            }.disabled(busy || partner.isEmpty || taken.contains(partner))
+            Text("Your original partner is released and the new partner must confirm.").font(.caption)
+          }
+        }
         Button(current.confirmed ? "Withdraw team" : "Cancel invitation",role:.destructive) {
           submit("/\(e.id)/withdraw",[:])
         }

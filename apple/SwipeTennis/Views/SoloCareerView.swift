@@ -7,7 +7,9 @@ struct SoloCareerLink: View {
   var body: some View {
     NavigationLink { SlamCareerView(owner: owner) } label: {
       let run = store.progress(for:owner).slam
-      LobbyShortcut("Career") { FourSlamIcon() }
+      let tour = store.progress(for:owner).tour
+      let upcoming = tour?.scouting.map { "vs " + $0.opponent.displayName } ?? run?.next.map { run?.rounds[$0].title ?? "" }
+      LobbyShortcut(upcoming.map { "Solo Career\n" + $0 } ?? "Solo Career") { FourSlamIcon() }
         .overlay(alignment:.bottom) {
           if let run {
             ProgressView(value:Double(run.wins),total:Double(run.rounds.count))

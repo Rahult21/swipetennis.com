@@ -183,7 +183,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
-       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil) {
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, indoor: Bool = false) {
     let selectedVenue = venue ?? .standard(surface)
     let usesNightLighting = !studio && selectedVenue == .night
     matchVenue = selectedVenue
@@ -318,6 +318,7 @@ enum ReplayAngle: String, CaseIterable {
         Self.venueTemplate = (selected, guides, scenery.clone(recursive: true))
         court.addChild(scenery)
       }
+      if indoor { installFinalsRoof() }
       courtside = ArenaCourtside(court:court)
       baselineStands = (0...1).compactMap { court.findEntity(named: "baseline-stand-" + String($0)) }
     }
@@ -417,6 +418,34 @@ enum ReplayAngle: String, CaseIterable {
     let node = ModelEntity(mesh: .generateBox(size: size), materials: [SimpleMaterial(color: color, roughness: 1, isMetallic: false)])
     node.position = at; (parent ?? scenery).addChild(node)
   }
+  // Keep the roof outside the shared Midnight Pier scenery cache.
+  private func installFinalsRoof() {
+    func panel(_ size: SIMD3<Float>, _ position: SIMD3<Float>, _ color: UIColor) {
+      let mesh = MeshResource.generateBox(size:size)
+      let entity = ModelEntity(mesh:mesh,materials:[UnlitMaterial(color:color)])
+      entity.position = position
+      court.addChild(entity)
+    }
+    let slate = UIColor(red:0.045,green:0.08,blue:0.15,alpha:1)
+    let ice = UIColor(red:0.67,green:0.94,blue:1,alpha:1)
+    environment.background = .color(slate)
+    panel([66,0.4,90],[4,29,12],slate)
+    for z: Float in [-31,55] {
+      panel([66,31,0.4],[4,14,z],slate)
+      for y: Float in [11,12,21] { panel([65,0.23,0.6],[4,y,z],y == 12 ? .systemPurple : ice) }
+    }
+    for x: Float in [-28,36] {
+      panel([0.4,31,88],[x,14,12],slate)
+      for z in stride(from:Float(-26),through:50,by:8) {
+        panel([0.7,1,6],[x,14,z],ice)
+      }
+    }
+    for z in stride(from:Float(-24),through:48,by:6) {
+      panel([64,0.6,0.4],[4,28,z],.darkGray)
+      panel([23,0.2,0.9],[4,27.6,z],ice)
+    }
+  }
+
   private func buildCourt(_ venue: TennisVenue, guides: Bool) {
     let surface = venue.surface
     let night = venue == .night

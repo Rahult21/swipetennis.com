@@ -19,7 +19,7 @@ The four historical strings remain readable. Opening a build 319 draw restores i
 
 The rating upload still uses the original source string and match UUID. The backend also accepts `Major`. Shipping this client requires no new database or environment settings. Keep the existing human H2H query independent of these scores. The future tour may reuse courts by supplying explicit event and season IDs. No season scoring is enabled here.
 
-For the private invitation pilot, filter local device logs by subsystem `com.swipetennis.app` and category `ClubInvitePilot`. Open a fresh link, sign in, accept, challenge a member, play a point and finish. Check one sequence of opened, authenticated, joined, challenged, ready, firstPoint and saved. The log contains a random per-invitation ID and stages only. Measure time between OS timestamps on the same device. Relaunching ends the trace. No remote analytics are sent.
+For the private invitation pilot, filter local device logs by subsystem `com.swipetennis.app` and category `ClubInvitePilot`. Open a fresh link, sign in, accept, challenge a member, play a point and finish. Check one sequence of opened, authenticated, joined, challenged, ready, firstPoint and saved. The log contains a random per-invitation ID and stages only. Measure time between OS timestamps on the same device. Relaunching ends the trace. Remote diagnostics are off by default. Signed-in players can opt in under Solo Career → Career backup & pilot settings. See [the release checklist](../docs/release-5a.md) for data handling and the pilot report.
 
 Before public distribution, review the working names, event art, audio, store copy and screenshots for launch markets. Record permissions for any licensed assets.
 

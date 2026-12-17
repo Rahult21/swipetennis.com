@@ -244,12 +244,16 @@ struct AppleChallenge: Decodable { let id: String; let nonce: String }
     let _: Response? = try? await request("/auth/logout", method: "POST", authenticated: true)
     try? saveIdentity(nil)
   }
-  func deleteAccount() async {
+  func deleteAccount(career:SoloCareerStore,cloud:CareerCloud) async {
     guard let owner = identity?.userID else { return }
     busy = true; defer { busy = false }
     do {
       struct Response: Decodable { let deleted: Bool }
       let _: Response = try await request("/me", method: "DELETE", authenticated: true)
+      cloud.clear(owner)
+      PilotLog.shared.set(owner,false)
+      do { try career.removeAccount(owner) }
+      catch { self.error = "Your account was deleted. This phone could not clear its career save." }
       do { _ = try await pointQueue.remove(for: owner) }
       catch { self.error = "Your account was deleted. This iPhone could not clear its saved Coachability results." }
       do { try LocalPlayerMedia.shared.removeProfile(owner) }

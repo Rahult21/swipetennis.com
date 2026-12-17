@@ -33,7 +33,10 @@ struct ClubRivalry: View {
               }
             }.accessibilityLabel("Latest results for " + series.leftName)
             LabeledContent("Current streak", value: (last.won == 1 ? series.leftName : series.rightName) + " × \(series.streak)")
-            LabeledContent("Points", value: "\(series.leftPoints)–\(series.rightPoints)")
+            ForEach(series.courts ?? [],id:\.surface) { row in
+            LabeledContent(row.surface.capitalized,value:"\(row.wins)–\(row.matches-row.wins)")
+          }
+          LabeledContent("Points", value: "\(series.leftPoints)–\(series.rightPoints)")
             if let closest = series.closest { LabeledContent("Closest score", value: closest) }
           }
         } footer: {
@@ -58,6 +61,7 @@ struct ClubRivalry: View {
               Button("Older matches") { Task { await load(more:true) } }.disabled(loadingMore)
             }
           }
+          RivalCard(series:series,season:period == "season")
           ShareLink(item:series.shareText(season:period == "season")) {
             Label("Share score with initials", systemImage:"square.and.arrow.up")
           }
@@ -152,6 +156,13 @@ struct ClubChallengeActions: View {
   @EnvironmentObject private var account: CoachAccountStore
   @EnvironmentObject private var clubs: ClubStore
   @State private var surface = "hard"
+  init(clubID:String,opponent:String,name:String,surface:String = "hard",afterPlay:(() -> Void)? = nil) {
+    self.clubID = clubID
+    self.opponent = opponent
+    self.name = name
+    self.afterPlay = afterPlay
+    _surface = State(initialValue:surface)
+  }
   @State private var later = false
   @State private var date = Date.now.addingTimeInterval(3600)
   @State private var code: String?
@@ -276,6 +287,9 @@ struct ClubResultRecord: View {
     Group {
       if let record {
         Button("Club H2H · " + record.score + "  ›") { details = true }.font(.headline)
+        if let game = record.games.first, game.id == matchKey {
+          Text("\(record.leftWins-game.won)–\(record.rightWins-1+game.won) → \(record.score)").font(.headline.monospacedDigit())
+        }
         Text(record.stakes).font(.caption)
       } else if delayed {
         Button("Refresh club record") { retry += 1 }
@@ -298,6 +312,125 @@ struct ClubResultRecord: View {
         } catch { if Task.isCancelled { return } }
       }
       delayed = true
+    }
+  }
+}
+
+private struct RivalCard: View {
+  let series: ClubSeries
+  let season: Bool
+  @State private var image: Image?
+  var body: some View {
+    Group {
+      if let image {
+        ShareLink(item:image,preview:SharePreview("Club rivalry",image:image)) {
+          Label("Share rivalry card",systemImage:"photo")
+        }
+      }
+    }.task(id:series.shareText(season:season)) {
+      let score = String(series.shareText(season:season).split(separator:"\n").last ?? "")
+      let render = ImageRenderer(content:
+        ZStack {
+          LinearGradient(colors:[Color(red:0.04,green:0.15,blue:0.24),Color(red:0.04,green:0.35,blue:0.33)],startPoint:.topLeading,endPoint:.bottomTrailing)
+          Canvas { context,size in
+            var court = Path()
+            court.addRect(CGRect(x:50,y:30,width:500,height:300))
+            court.addRect(CGRect(x:140,y:70,width:320,height:220))
+            court.move(to:CGPoint(x:300,y:30)); court.addLine(to:CGPoint(x:300,y:330))
+            context.stroke(court,with:.color(.white.opacity(0.14)),lineWidth:3)
+          }
+          VStack(spacing:22) {
+            Text("SWIPE TENNIS   /   CLUB RIVALRY").font(.headline).tracking(3).foregroundStyle(TennisTheme.lime)
+            Text(score).font(.system(size:68,weight:.heavy,design:.rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+            Text(season ? "This season" : "All time").font(.title3.bold())
+          }.foregroundStyle(.white).padding(30)
+        }.frame(width:600,height:360))
+      render.scale = 2
+      image = render.uiImage.map { Image(uiImage:$0) }
+    }
+  }
+}
+
+struct NextClubMatch: View {
+  @EnvironmentObject private var clubs: ClubStore
+  @EnvironmentObject private var account: CoachAccountStore
+  @State private var pair: (club:String,owner:String,rival:String,series:ClubSeries)?
+  @State private var draw: String?
+  var body: some View {
+    Group {
+      if let invite = clubs.directory.challenges.first, account.isSignedIn {
+        Button { draw = invite.code } label: {
+          Label(invite.challenger + " · " + invite.title,systemImage:"bell.badge.fill")
+        }
+      } else if let plan = clubs.directory.scheduled?.first, account.isSignedIn {
+        NavigationLink { ClubView(id:plan.clubID,name:plan.clubName) } label: {
+          Label(plan.opponentName + " · " + plan.date.formatted(date:.abbreviated,time:.shortened),systemImage:"calendar")
+        }
+      } else if let pair, account.identity?.userID == pair.owner,
+                clubs.directory.clubs.contains(where:{ $0.id == pair.club }) {
+        NavigationLink { ClubRivalry(clubID:pair.club,left:pair.owner,right:pair.rival) } label: {
+          Label(pair.series.rightName + " · " + pair.series.score + " · Challenge",systemImage:"tennis.racket")
+        }
+      }
+    }.font(.subheadline.bold()).lineLimit(1).foregroundStyle(TennisTheme.lime)
+      .padding(.horizontal,12).background(.black.opacity(0.55),in:Capsule())
+      .sheet(isPresented:Binding(get:{draw != nil},set:{ if !$0 { draw = nil } })) {
+        if let draw { ClubCupSheet(code:draw) }
+      }
+      .task(id:account.owner + clubs.directory.clubs.map { $0.id + String($0.activity ?? 0) }.joined()) {
+        pair = nil
+        guard let me = account.identity?.userID else { return }
+        for club in clubs.directory.clubs {
+          guard let rival = UserDefaults.standard.string(forKey:"pinnedRival.\(me).\(club.id)"), !rival.isEmpty else { continue }
+          if let series = try? await account.series(club:club.id,left:me,right:rival), !Task.isCancelled {
+            pair = (club.id,me,rival,series)
+            break
+          }
+        }
+      }
+  }
+}
+
+struct ChallengeFromSolo: View {
+  let surface: String
+  @EnvironmentObject private var account: CoachAccountStore
+  @EnvironmentObject private var clubs: ClubStore
+  @State private var detail: ClubDetails?
+  @State private var choice = ""
+  @State private var error: String?
+  var body: some View {
+    if account.isSignedIn {
+      DisclosureGroup("Challenge a club rival on " + surface.lowercased()) {
+        if clubs.directory.clubs.isEmpty {
+          CourtMenuLink("My Clubs") { ClubsView() }
+        }
+        ForEach(clubs.directory.clubs) { club in
+          Button(club.name) {
+            detail = nil
+            choice = club.id
+            error = nil
+            let owner = account.owner
+            Task {
+              do {
+                let next: ClubDetails = try await account.request("clubs/"+club.id,authenticated:true)
+                if choice == club.id && account.owner == owner { detail = next }
+              } catch { self.error = error.localizedDescription }
+            }
+          }
+        }
+        if let error { Text(error).foregroundStyle(.orange) }
+        if let detail {
+          ForEach(detail.members.filter { $0.id != account.owner }) { person in
+            CourtMenuLink("\(person.name)") {
+              CourtMenu(.list) {
+                ClubChallengeActions(clubID:detail.club.id,opponent:person.id,name:person.name,surface:surface.lowercased())
+                CourtMenuLink("Surface records") { ClubRivalry(clubID:detail.club.id,left:account.owner,right:person.id) }
+                CourtMenuLink("Four Courts series") { ClubNightsView(detail:detail,opponent:person.id,surface:surface.lowercased()) }
+              }
+            }
+          }
+        }
+      }.buttonStyle(.borderless)
     }
   }
 }

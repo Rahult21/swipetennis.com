@@ -250,4 +250,55 @@ import XCTest
     XCTAssertEqual(saved.pastTours?.first?.receipts.count,2)
     XCTAssertEqual(saved.tour?.calendar.count,9)
   }
+
+  func testWalkoverAdvancesEveryRoundWithoutPhantomResults() async throws {
+    for stage in ProTourSeason.Stage.allCases {
+      var tour = ProTourSeason(player:.sara,difficulty:.medium,seed:49,express:true)
+      while !tour.complete, let match = tour.pending {
+        if match.stage == stage || tour.current?.stop.isFinals == true {
+          let stop = try XCTUnwrap(tour.current?.stop)
+          let count = tour.meetings.count
+          let game = try XCTUnwrap(tour.enter())
+          XCTAssertTrue(tour.withdraw(stopID:stop.id,matchID:match.id))
+          XCTAssertFalse(tour.checkpoint(game))
+          XCTAssertFalse(tour.withdraw(stopID:stop.id,matchID:match.id))
+          let record = try XCTUnwrap(tour.receipts.first { $0.id == stop.id })
+          XCTAssertEqual(record.finish,"Withdrew")
+          XCTAssertEqual(record.points,0)
+          XCTAssertFalse(record.wonTitle)
+          XCTAssertEqual(tour.meetings.count,count)
+          tour = try JSONDecoder().decode(ProTourSeason.self,from:JSONEncoder().encode(tour))
+        } else { try play(&tour,winning:true) }
+      }
+      XCTAssertTrue(tour.complete)
+      XCTAssertEqual(tour.receipts.count,9)
+    }
+  }
+
+  func testCrossDeviceResumeConflictAndRecovery() async throws {
+    let file = saveURL()
+    let local = SoloCareerStore(file:file)
+    let owner = "player1"
+    try local.startTour(owner:owner,player:.sara,difficulty:.medium,express:true)
+    let snapshot = try XCTUnwrap(local.snapshot(owner))
+    let id = try XCTUnwrap(snapshot.tour?.id)
+    let game = try XCTUnwrap(local.enterTour(owner:owner,id:id))
+    let data = try CareerArchive.pack(local.progress(for:owner),owner:owner)
+    let hash = CareerArchive.hash(data)
+    XCTAssertThrowsError(try CareerArchive.unpack(data,checksum:hash,owner:"player2"))
+    XCTAssertThrowsError(try CareerArchive.unpack(data,checksum:"abc",owner:owner))
+    XCTAssertThrowsError(try CareerArchive.pack(snapshot,owner:DemoProgressArchive.guest))
+    let restored = try CareerArchive.unpack(data,checksum:hash,owner:owner)
+    XCTAssertThrowsError(try local.restore(restored,owner:owner,replacing:snapshot))
+    let phone = SoloCareerStore(file:saveURL())
+    try phone.restore(restored,owner:owner,replacing:nil)
+    XCTAssertEqual(phone.progress(for:owner).tour?.active?.coach.sessionID,game.engine.coach.sessionID)
+    try local.restore(snapshot,owner:owner,replacing:local.snapshot(owner))
+    let reopened = SoloCareerStore(file:file)
+    XCTAssertNil(reopened.progress(for:owner).tour?.active)
+    XCTAssertEqual(try reopened.recovery(owner)?.tour?.active?.coach.sessionID,game.engine.coach.sessionID)
+    try reopened.removeAccount(owner)
+    XCTAssertNil(try reopened.recovery(owner))
+    XCTAssertNil(SoloCareerStore(file:file).snapshot(owner))
+  }
 }

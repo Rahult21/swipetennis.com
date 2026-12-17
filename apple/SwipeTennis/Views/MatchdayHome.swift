@@ -190,6 +190,7 @@ struct HomeView: View {
   private func matchControls(width: CGFloat) -> some View {
     let playWidth = max(0, min((width - 32) * 1.3, width - 8))
     return VStack(spacing: 9) {
+      NextClubMatch().padding(.horizontal,16)
       shortcuts.padding(.horizontal, 16)
       play.frame(width: playWidth)
         .clipShape(RoundedRectangle(cornerRadius: 15))
@@ -216,17 +217,18 @@ struct HomeView: View {
 
   private var shortcuts: some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {
-      let pending = (clubs.directory.reminders?.count ?? 0) + clubs.directory.challenges.count + clubs.directory.invitations.count
+      let waiting = clubs.directory.fixtures?.filter { $0.accepted == 0 && $0.proposer != account.owner }.count ?? 0
+      let pending = waiting + (clubs.directory.reminders?.count ?? 0) + clubs.directory.challenges.count + clubs.directory.invitations.count
         + (clubs.directory.scheduled?.filter { $0.needsReply || $0.ready }.count ?? 0)
       NavigationLink { ClubsView() } label: {
-        LobbyShortcut(pending == 0 ? "My Clubs" : "Clubs (\(pending))",
+        LobbyShortcut(pending == 0 ? "My Clubs" : "My Clubs (\(pending))",
                       symbol: pending == 0 ? "person.3.fill" : "bell.badge.fill", alignment: .leading)
       }
         .accessibilityIdentifier("yourClubs")
       NavigationLink { LockerRoom() } label: { LobbyShortcut("Avatars", symbol: "person.crop.rectangle") }
         .accessibilityIdentifier("playerOutfits")
       SoloCareerLink()
-      NavigationLink { CupHubView() } label: { LobbyShortcut("Quick Cup", symbol: "trophy.fill", alignment: .leading) }
+      NavigationLink { CupHubView() } label: { LobbyShortcut("Play Online", symbol: "trophy.fill", alignment: .leading) }
         .accessibilityIdentifier("quickCup")
       NavigationLink { MatchdayPracticeView() } label: { LobbyShortcut("Practice", symbol: "tennis.racket") }
         .accessibilityIdentifier("lobbyPractice")
@@ -287,7 +289,7 @@ struct LobbyShortcut<Icon: View>: View {
       icon
         .foregroundStyle(Color(red: 0.84, green: 0.98, blue: 0.33))
         .accessibilityHidden(true)
-      Text(title).multilineTextAlignment(.center).layoutPriority(1)
+      Text(title).multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.75).layoutPriority(1)
     }
     .font(.system(size: captionSize * 1.3, weight: .bold))
     .shadow(color: .black.opacity(0.85), radius: 2, y: 1)

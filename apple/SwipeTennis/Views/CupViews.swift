@@ -115,7 +115,7 @@ struct CupHubView: View {
           Section("Tour") {
             Button("Find an STR opponent") { Task { await cups.find(account,weekly:false,name:name) } }
             Button("Enter this week’s Open") { Task { await cups.find(account,weekly:true,name:name) } }
-            CourtMenuLink("Career and trophies") { TourCareerView() }
+            CourtMenuLink("Online Record and trophies") { TourCareerView() }
           }.disabled(cups.busy)
           Section {
             DisclosureGroup(isExpanded: $showingCreate) {
@@ -823,7 +823,7 @@ struct TourCareerView: View {
       } else if error.isEmpty { ProgressView() }
       if !error.isEmpty { Text(error); Button("Refresh") { Task { await reload() } } }
     }.fullScreenCover(item:$selectedTrophy) { SlamCelebration(trophy:$0) }
-      .navigationTitle(trophiesOnly ? "Trophies won" : "Tour career").task(id:account.identity?.userID) {
+      .navigationTitle(trophiesOnly ? "Trophies won" : "Online Record").task(id:account.identity?.userID) {
       career = nil; error = ""; emblem = UserDefaults.standard.string(forKey:preference) ?? "tennisball.fill"
       do { try solo.claimGuest(for:account.owner) }
       catch { self.error = error.localizedDescription; return }

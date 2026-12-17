@@ -1,3 +1,4 @@
+import {backup,pilotSteps} from './career-backup.mjs';
 import {latestSQL} from './str-window.mjs';
 import {alertFeed,registerDevice} from './club-alerts.mjs';
 import {verifyAppleToken, randomToken, digest} from './apple-auth.mjs';
@@ -11,8 +12,8 @@ import {ratingFor, ratingAlgorithm} from './st-ratings.mjs';
 import {avatarLevels, avatarMatchesPerLevel, avatarTentativeSQL, shown} from './st-rating-policy.mjs';
 const json = (value, status = 200) => Response.json(value, {status, headers: {'Cache-Control': 'no-store','X-Content-Type-Options': 'nosniff'}});
 const fail = (status, message) => Object.assign(new Error(message), {status});
-async function body(request) {
-  if (Number(request.headers.get('content-length') ?? 0) > 256000) throw fail(413, 'Request too large');
+async function body(request,limit=256000) {
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw fail(413, 'Request too large');
   const reader = request.body?.getReader();
   if (!reader) throw fail(400, 'Missing JSON');
   const chunks = []; let size = 0;
@@ -20,7 +21,7 @@ async function body(request) {
     const {done, value} = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 256000) { await reader.cancel(); throw fail(413, 'Request too large'); }
+    if (size > limit) { await reader.cancel(); throw fail(413, 'Request too large'); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size); let offset = 0;
@@ -68,6 +69,12 @@ export default {
       }
       if (path === '/health' && request.method === 'GET') {
         const health = {ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1};
+        if (url.searchParams.get('check') === '5a') {
+          try {
+            await env.DB.prepare('SELECT b.revision,g.remaining,f.vote1,t.starts,i.player,p.stage FROM career_backups b,club_groups g,club_four f,fixture_times t,draw_invites i,pilot_steps p LIMIT 0').all();
+            return json({ok:true,careerBackup:1,clubSeries:1,pilot:1});
+          } catch { return json({ok:false},503); }
+        }
         if (url.searchParams.get('check') === 'str') {
           try {
             await env.DB.prepare(`SELECT w.rating,b.algorithm_version FROM (${latestSQL('NULL')}) w,
@@ -102,6 +109,12 @@ export default {
         await user(request,env);
         return json(await registerDevice(env.DB,request.headers.get('Authorization'),(await body(request)).token));
       }
+      if (request.method === 'POST' && ((env.PAUSE_CAREER_WRITES==='true' && path==='/me/career-backup') ||
+          (env.PAUSE_PILOT==='true' && path==='/me/pilot') ||
+          (env.PAUSE_CLUB_EVENTS==='true' && /^\/clubs\/[^/]+\/(group-link|nights)$/.test(path))))
+        throw fail(503,'Temporarily paused. Please try again later.');
+      if (path === '/me/career-backup') return json(await backup(env.DB,(await user(request,env)).id,request.method,()=>body(request,1650000)));
+      if (path === '/me/pilot' && request.method==='POST') return json(await pilotSteps(env.DB,(await user(request,env)).id,await body(request)));
       if (path === '/career' && request.method === 'GET') return json(await career(env.DB, (await user(request,env)).id));
       if (path === '/journal' && request.method === 'GET') return json(await playerJournal(env.DB, (await user(request,env)).id));
       const link = path.match(/^\/club-invites\/([a-f0-9]{64})$/);
@@ -123,14 +136,14 @@ export default {
             method: payload === undefined ? 'GET' : 'POST', headers,
             body: payload === undefined ? undefined : JSON.stringify(payload)}));
         };
-        const doubles = path.match(/^\/clubs\/([^/]+)\/(doubles(?:\/[a-f0-9-]{36}(?:\/(?:enter|confirm|withdraw|remove|start|(?:court|concede)\/(?:semi-[12]|final)))?)?)$/i);
+        const doubles = path.match(/^\/clubs\/([^/]+)\/(doubles(?:\/[a-f0-9-]{36}(?:\/(?:enter|swap|confirm|withdraw|remove|start|(?:court|concede)\/(?:semi-[12]|final)))?)?)$/i);
         if (doubles) {
           const [,clubID,route] = doubles;
           const isMember = id => env.DB.prepare('SELECT 1 FROM club_members WHERE club_id=? AND user_id=?').bind(clubID,id).first();
           if (!await isMember(account.id)) throw fail(403,'Club membership required.');
           if (!['GET','POST'].includes(request.method)) throw fail(405,'Method not allowed.');
           const payload = request.method === 'POST' ? await body(request) : undefined;
-          if (payload && (route === 'doubles' || route.endsWith('/enter'))) {
+          if (payload && (route === 'doubles' || route.endsWith('/enter') || route.endsWith('/swap'))) {
             if (typeof payload.partner !== 'string' || !await isMember(payload.partner)) throw fail(400,'Choose a current club member.');
           }
           if (payload) payload.clubID = clubID;

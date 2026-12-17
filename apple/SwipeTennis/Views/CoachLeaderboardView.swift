@@ -278,6 +278,8 @@ struct CoachAccountScreen: View {
 
 /// Native form rows, shared by Settings and the account sheet.
 struct CoachAccountView: View {
+  @EnvironmentObject private var career: SoloCareerStore
+  @EnvironmentObject private var cloud: CareerCloud
   @EnvironmentObject var account: CoachAccountStore
   @Environment(\.colorScheme) private var colorScheme
   @State private var confirmDelete = false
@@ -308,7 +310,7 @@ struct CoachAccountView: View {
       if let message = account.error { Text(message).font(.subheadline).foregroundStyle(.red) }
     }.task { if !account.isSignedIn { await account.prepareSignIn() } }
       .alert("Delete your account and all Coachability results?", isPresented: $confirmDelete) {
-        Button("Delete", role: .destructive) { Task { await account.deleteAccount() } }
+        Button("Delete", role: .destructive) { Task { await account.deleteAccount(career:career,cloud:cloud) } }
         Button("Cancel", role: .cancel) {}
       } message: { Text("This removes your cloud records and signs you out. This cannot be undone.") }
   }
