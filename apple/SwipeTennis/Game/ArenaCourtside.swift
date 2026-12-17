@@ -98,7 +98,7 @@ import UIKit
         if let eventTitle = game.settings.eventTitle, let round = value.round {
           Self.type((eventTitle + "  ·  " + round).uppercased(),24,18,8,578,38,.white)
         } else {
-          Self.type(event+"  ·  "+game.settings.matchVenue.rawValue.uppercased(),28,18,8,578,38,.white)
+          Self.type(event+"  ·  "+game.settings.venueLabel.uppercased(),28,18,8,578,38,.white)
         }
         Self.type("GAMES",26,632,8,150,38,.white,.center)
         Self.type("PTS",26,831,8,144,38,Self.lime,.center)

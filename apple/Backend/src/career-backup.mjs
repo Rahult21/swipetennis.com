@@ -29,7 +29,7 @@ export async function backup(db,owner,method,read) {
 }
 
 const stages=new Set(['opened','authenticated','joined','challenged','ready','firstPoint','saved','inviteFailed',
-  'express','pilot','loss','continued','review','more','enough','disconnect','abandon']);
+  'express','fullTour','pilot','loss','continued','review','more','enough','disconnect','abandon']);
 export async function pilotSteps(db,owner,body,now=Date.now()) {
   const steps=body?.steps;
   if (!Array.isArray(steps)||!steps.length||steps.length>50 || steps.some(s=>

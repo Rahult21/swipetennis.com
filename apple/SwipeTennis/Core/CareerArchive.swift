@@ -47,15 +47,19 @@ struct CareerArchive: Codable {
       guard game.players.count == 2, game.scoring.points.count == 2 else { throw Failure.invalid }
     }
     if let season = career.tour {
-      let order = season.express ? ProTourStop.express : ProTourStop.pilot
+      guard let format = TourFormat(rawValue:season.version), season.division == (season.player.isWoman ? .women : .men),
+            format != .full || (season.seasonYear ?? 0)>0 else { throw Failure.invalid }
+      let order = format.calendar(season.division,year:season.seasonYear ?? 1)
       let roster = Set(season.field.map(\.id))
-      guard [1,2].contains(season.version), season.calendar.map(\.id) == order.map(\.id),
-        season.calendar.allSatisfy({ $0.points.count == 5 || $0.isFinals }),
+      guard season.calendar.map(\.id) == order.map(\.id),
+        season.calendar.allSatisfy({ $0.points.count == 5 && $0.target > 0 }),
         roster.count == 10, season.field.count == 10, roster.contains(season.player),
         season.draws.count <= order.count, season.draws.count == season.receipts.count + (season.complete ? 0 : 1)
       else { throw Failure.invalid }
       for (i,draw) in season.draws.enumerated() {
-        guard draw.stop.id == order[i].id, draw.stop.points == order[i].points,
+        guard draw.stop.id == order[i].id, draw.stop.points == season.calendar[i].points,
+          draw.stop.host == season.calendar[i].host, draw.stop.target == season.calendar[i].target,
+          draw.stop.venue == season.calendar[i].venue, draw.receipt == nil || draw.receipt?.id == draw.stop.id,
           (draw.stop.isFinals ? [4] : [9,10]).contains(draw.seeds.count),
           Set(draw.seeds).isSubset(of:roster), Set(draw.seeds).count == draw.seeds.count,
           draw.matches.enumerated().allSatisfy({ index,match in

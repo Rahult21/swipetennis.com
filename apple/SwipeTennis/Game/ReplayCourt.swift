@@ -10,6 +10,7 @@ enum ReplayAngle: String, CaseIterable {
   let replay: PointReplay
   let surface: CourtSurface
   var venue: TennisVenue? = nil
+  var tourStop: ProTourStop? = nil
   var localSide = 0
   let angle: ReplayAngle
   let seconds: Double
@@ -67,7 +68,7 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func makeUIView(context: Context) -> Stage {
-    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance), ownsSurface:liveStadium == nil, replay:replay)
+    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance,tourStop:tourStop), ownsSurface:liveStadium == nil, replay:replay)
     if let celebration {
       stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration)
     }
@@ -183,7 +184,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
-       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, indoor: Bool = false) {
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, tourStop: ProTourStop? = nil) {
     let selectedVenue = venue ?? .standard(surface)
     let usesNightLighting = !studio && selectedVenue == .night
     matchVenue = selectedVenue
@@ -318,9 +319,10 @@ enum ReplayAngle: String, CaseIterable {
         Self.venueTemplate = (selected, guides, scenery.clone(recursive: true))
         court.addChild(scenery)
       }
-      if indoor { installFinalsRoof() }
+      if tourStop?.indoor == true { installIndoorRoof() }
       courtside = ArenaCourtside(court:court)
       baselineStands = (0...1).compactMap { court.findEntity(named: "baseline-stand-" + String($0)) }
+      if let tourStop, tourStop.elite || tourStop.isFinals { dressStands(for:tourStop) }
     }
   }
   @MainActor required dynamic init(frame frameRect: CGRect) { fatalError("Use init(surface:)") }
@@ -419,7 +421,7 @@ enum ReplayAngle: String, CaseIterable {
     node.position = at; (parent ?? scenery).addChild(node)
   }
   // Keep the roof outside the shared Midnight Pier scenery cache.
-  private func installFinalsRoof() {
+  private func installIndoorRoof() {
     func panel(_ size: SIMD3<Float>, _ position: SIMD3<Float>, _ color: UIColor) {
       let mesh = MeshResource.generateBox(size:size)
       let entity = ModelEntity(mesh:mesh,materials:[UnlitMaterial(color:color)])
@@ -443,6 +445,78 @@ enum ReplayAngle: String, CaseIterable {
     for z in stride(from:Float(-24),through:48,by:6) {
       panel([64,0.6,0.4],[4,28,z],.darkGray)
       panel([23,0.2,0.9],[4,27.6,z],ice)
+    }
+  }
+
+  // Attach to each cloned stand, so the near end fades with the replay camera.
+  // Two batched meshes per end keep the additional geometry off the per-frame path.
+  private func dressStands(for stop:ProTourStop) {
+    guard let award = AwardDesign.tour(stop.id) else { return }
+    let rgb = award.enamel
+    let accent = UIColor(red:CGFloat(rgb.x),green:CGFloat(rgb.y),blue:CGFloat(rgb.z),alpha:1)
+    let night = stop.venue == .night
+    let trim = night ? UIColor(red:0.99,green:0.82,blue:0.48,alpha:1) : UIColor.white
+    for (index,stand) in baselineStands.enumerated() {
+      let side:Float = index == 0 ? -1 : 1
+      let panels = ReplayMeshLines(), frame = ReplayMeshLines()
+      let z:Float = 11.885+side*27.1
+      let fascia:Float = 11.885+side*21.68
+      panels.box(center:[4.115,2.10,fascia],size:[29.48,0.15,0.07])
+      frame.box(center:[4.115,2.24,fascia],size:[29.48,0.045,0.08])
+      // A different roofline and bay rhythm for each Elite stop.
+      let bays:Int
+      switch award {
+      case .shell: bays = stop.host == "Dubai" ? 6 : 4
+      case .sail,.bridge: bays = 3
+      case .compass: bays = stop.host == "Montréal" ? 7 : 5
+      case .cactus,.prism: bays = 9
+      case .summit: bays = 4
+      default: bays = 6
+      }
+      let span = Float(30)/Float(bays)
+      for bay in 0..<bays {
+        let left:Float = -10.885+Float(bay)*span
+        let alternate:Float = bay.isMultiple(of:2) ? 1 : -1
+        func crest(_ t:Float) -> Float {
+          let wave = sin(Float.pi*t)
+          let ridge = 1-abs(2*t-1)
+          switch award {
+          case .shell: return 1.85*wave
+          case .cactus: return (1.45+alternate*0.52)*ridge
+          case .sail: return 0.52+1.65*t-0.58*wave
+          case .cove: return 1.6*sqrt(max(0,1-pow(2*t-1,2)))
+          case .ember: return 1.1+0.93*sin(2*Float.pi*t)
+          case .compass: return 1.97*ridge+0.35*alternate
+          case .bridge: return 2.1-1.65*wave
+          case .gate: return 0.56+1.06*pow(abs(2*t-1),3)
+          case .prism: return 0.55+1.65*(alternate > 0 ? t : 1-t)
+          case .ripple: return 1.2+0.58*alternate*wave
+          case .arches: return 1.44*wave
+          case .rivers: return 0.95+0.72*alternate*wave
+          default: return 0.83+2.10*ridge
+          }
+        }
+        func rib(_ t:Float) -> CourtPoint3D { [left+t*span,7.85+crest(t),z] }
+        frame.line([left,5.8,z],rib(0),radius:0.083)
+        for i in 0..<12 {
+          let a = rib(Float(i)/12), b = rib(Float(i+1)/12)
+          let rim = CourtPoint3D(0,-0.37,-side*1.8)
+          panels.line(a,b,radius:0.17)
+          frame.line(a+rim,b+rim,radius:0.074)
+          if i.isMultiple(of:3) { frame.line(a,a+rim,radius:0.066) }
+        }
+        let mid = left+span/2
+        panels.box(center:[mid,6.32,z],size:[span-0.10,0.53,0.23])
+        if award == .bridge || award == .gate || award == .compass {
+          frame.line(rib(0.5),[mid,6.4,z],radius:0.038)
+          panels.box(center:[mid,7.23,z],size:[0.58,0.83,0.58])
+        }
+      }
+      frame.line([19.115,5.8,z],[19.115,8.0,z],radius:0.08)
+      let ribbon = panels.model(color:accent)
+      if night { ribbon.model?.materials = [UnlitMaterial(color:accent)] }
+      stand.addChild(ribbon)
+      stand.addChild(frame.model(color:trim))
     }
   }
 

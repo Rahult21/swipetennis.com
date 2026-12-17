@@ -38,7 +38,7 @@ import Foundation
   }
   func changed(_ owner:String,_ old:ProTourSeason?,_ next:ProTourSeason) {
     func note(_ stage:String) { record(stage,next.id,owner:owner) }
-    if old?.id != next.id { note(next.express ? "express" : "pilot"); return }
+    if old?.id != next.id { note(next.format == .full ? "fullTour" : next.express ? "express" : "pilot"); return }
     if old?.receipts.count != next.receipts.count {
       let additions = next.receipts.dropFirst(old?.receipts.count ?? 0)
       if additions.contains(where:{ $0.finish == "Withdrew" }) { note("abandon") }

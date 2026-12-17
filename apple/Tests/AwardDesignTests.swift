@@ -5,8 +5,8 @@ import simd
 final class AwardDesignTests: XCTestCase {
   func testEveryTitleHasItsOwnArt() throws {
     let journeys = GrandSlam.allCases.map(AwardDesign.journey)
-    let tour = try ProTourStop.express.map { try XCTUnwrap(AwardDesign.tour($0.id)) }
-    XCTAssertEqual(Set(journeys+tour).count,13)
+    let tour = try ProTourStop.catalog.map { try XCTUnwrap(AwardDesign.tour($0.id)) }
+    XCTAssertEqual(Set(journeys+tour).count,23)
     XCTAssertEqual(Set(journeys+tour),Set(AwardDesign.allCases))
     XCTAssertEqual(AwardDesign.tour(ProTourStop.rome.id),.arches)
     XCTAssertEqual(AwardDesign.tour(ProTourStop.ohio.id),.rivers)
@@ -44,9 +44,9 @@ extension AwardDesignTests {
   func testEditionsStayDistinctAcrossModesAndSeasons() {
     let run = UUID()
     let editions = GrandSlam.allCases.map { AwardEdition(series:"MAJ",event:$0.rawValue,run:run) }
-      + ProTourStop.express.map { AwardEdition(series:"PRO",event:$0.id,run:run) }
-    XCTAssertEqual(Set(editions.map(\.id)).count,13)
-    XCTAssertEqual(Set(ProTourStop.express.map(\.title) + GrandSlam.allCases.map(\.title)).count,13)
+      + ProTourStop.catalog.map { AwardEdition(series:"PRO",event:$0.id,run:run) }
+    XCTAssertEqual(Set(editions.map(\.id)).count,23)
+    XCTAssertEqual(Set(ProTourStop.catalog.map(\.title) + GrandSlam.allCases.map(\.title)).count,23)
     XCTAssertNotEqual(editions[0].id,AwardEdition(series:"MAJ",event:editions[0].event,run:UUID()).id)
     let boundary = ISO8601DateFormatter().date(from:"2027-01-01T00:00:00Z")!
     XCTAssertEqual(AwardEdition.season(boundary.addingTimeInterval(-1)),"2026 · Season 4")

@@ -72,6 +72,7 @@ struct SoloEventContext: Codable, Equatable {
   let division: Division
   let seasonID: UUID?
   var target: Int? = nil
+  var host: String? = nil
 
   static func journey(_ event: GrandSlam, player: AthleteModel) -> Self {
     .init(eventID:event.rawValue,mode:.journey,division:player.isWoman ? .women : .men,seasonID:nil)

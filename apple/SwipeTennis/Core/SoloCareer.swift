@@ -167,10 +167,19 @@ struct SoloCareer: Codable {
     .appendingPathComponent("SwipeTennis/solo-careers.json")) {
     baseURL = file
     storage = MatchSaveFile(file)
+    reloadAfterFailure()
+  }
+  func reloadAfterFailure() {
+    guard saves.isEmpty else { return }
+    let file = baseURL
+    loadError = nil
     do {
       var loaded = try JSONDecoder().decode([String: SoloCareer].self, from: Data(contentsOf: file))
       var upgraded = false
       for owner in Array(loaded.keys) {
+        if let season = loaded[owner]?.tour, TourFormat(rawValue:season.version) == nil {
+          throw CareerArchive.Failure.invalid
+        }
         try loaded[owner]?.slam?.restoreEventContext()
         if loaded[owner]?.upgradeScoring() == true { upgraded = true }
       }
@@ -217,15 +226,16 @@ struct SoloCareer: Codable {
   }
 
   func startTour(owner: String, player: AthleteModel, difficulty: Difficulty, express: Bool = false) throws {
+    try startTour(owner:owner,player:player,difficulty:difficulty,format:express ? .express : .pilot)
+  }
+
+  func startTour(owner:String, player:AthleteModel, difficulty:Difficulty, format:TourFormat) throws {
     var career = progress(for:owner)
-    if let previous = career.tour {
-      guard previous.complete else { return }
-      let summary = ProTourSummary(id:previous.id,player:previous.player,
-        difficulty:previous.difficulty,receipts:previous.receipts,meetings:previous.meetings,peak:previous.peakRank)
-      career.pastTours = [summary] + (career.pastTours ?? [])
-    }
-    let previousOrder = career.tour.flatMap { $0.express ? $0.standings.map(\.id) : nil } ?? []
-    career.tour = ProTourSeason(player:player,difficulty:difficulty,express:express,priorOrder:previousOrder)
+    guard career.tour?.complete != false else { return }
+    let history = career.previousSeasons(format,player:player)
+    if let previous = career.tour { career.pastTours = [previous.summary] + (career.pastTours ?? []) }
+    career.tour = ProTourSeason(player:player,difficulty:difficulty,format:format,
+      year:history.count+1,priorOrder:history.first?.finalOrder ?? [])
     try saveCareer(career,owner:owner)
   }
 

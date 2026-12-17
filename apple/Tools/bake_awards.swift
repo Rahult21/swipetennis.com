@@ -59,11 +59,12 @@ func render(_ design: AwardDesign, _ size: Int) -> CGImage {
 
 let size = 192
 let designs = AwardDesign.allCases
-let canvas = CGContext(data:nil,width:size*4,height:size*4,bitsPerComponent:8,bytesPerRow:0,
+let rows = (designs.count+3)/4
+let canvas = CGContext(data:nil,width:size*4,height:size*rows,bitsPerComponent:8,bytesPerRow:0,
   space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
 canvas.interpolationQuality = .high
 for (i,design) in designs.enumerated() {
-  canvas.draw(render(design,size),in:CGRect(x:i%4*size,y:(3-i/4)*size,width:size,height:size))
+  canvas.draw(render(design,size),in:CGRect(x:i%4*size,y:(rows-1-i/4)*size,width:size,height:size))
 }
 let output = URL(fileURLWithPath:"SwipeTennis/Assets.xcassets/AwardAtlas.imageset/awards.png")
 try NSBitmapImageRep(cgImage:canvas.makeImage()!).representation(using:.png,properties:[:])!.write(to:output)

@@ -7,6 +7,9 @@ enum AwardDesign: String, CaseIterable {
   case wave = "Southern Swell", comet = "Solar Orbit", arches = "Terrace Arches", helix = "Copper Helix"
   case meadow = "Meadow Fan", diamond = "Linden Knot", rivers = "River Bend", skyline = "Night Skyline"
   case summit = "Four Peaks"
+  case shell = "Pearl Cradle", cactus = "Desert Flare", sail = "Coral Sail"
+  case cove = "Azure Cove", ember = "Saffron Flame", compass = "Northern Compass"
+  case bridge = "Lantern Bridge", gate = "Jade Portal", prism = "Glass Cascade", ripple = "River Echo"
 
   static func journey(_ event: GrandSlam) -> Self {
     switch event {
@@ -32,6 +35,16 @@ enum AwardDesign: String, CaseIterable {
     case ProTourStop.meadow.id: return .meadow
     case ProTourStop.ohio.id: return .rivers
     case ProTourStop.finals.id: return .summit
+    case ProTourStop.gulf.id: return .shell
+    case ProTourStop.oasis.id: return .cactus
+    case ProTourStop.beach.id: return .sail
+    case ProTourStop.riviera.id: return .cove
+    case ProTourStop.iberia.id: return .ember
+    case ProTourStop.lakes.id: return .compass
+    case ProTourStop.bund.id: return .bridge
+    case ProTourStop.capital.id: return .gate
+    case ProTourStop.seine.id: return .prism
+    case ProTourStop.han.id: return .ripple
     default: return nil
     }
   }
@@ -47,6 +60,16 @@ enum AwardDesign: String, CaseIterable {
     case .meadow: [0.52,0.79,0.18]
     case .rivers: [0.03,0.69,0.74]
     case .summit: [0.62,0.33,0.95]
+    case .shell: [0.78,0.97,0.95]
+    case .cactus: [0.04,0.72,0.52]
+    case .sail: [1.0,0.28,0.37]
+    case .cove: [0.10,0.51,0.98]
+    case .ember: [0.98,0.19,0.06]
+    case .compass: [0.18,0.76,0.99]
+    case .bridge: [0.92,0.09,0.25]
+    case .gate: [0.03,0.67,0.39]
+    case .prism: [0.43,0.52,1.0]
+    case .ripple: [0.71,0.32,0.96]
     }
   }
 
@@ -174,6 +197,99 @@ enum AwardDesign: String, CaseIterable {
           return [f*(0.083+0.054*t),0.13+(top-0.13)*t,-depth]
         }
       }
+    case .shell:
+      // A pearl rests in a fluted, open half shell.
+      for i in -4...4 {
+        let f = Float(i)/4
+        metal.stroke(0.035,0.014) { t in
+          [0.36*f*sin(1.76*t),0.13+t*(0.31+0.36*f*f),0.22*cos(f*pi/2)*sin(pi*t)]
+        }
+      }
+      color.gem([0,0.635,0],0.215)
+    case .cactus:
+      color.spire(x:0,z:0,bottom:0.13,top:1.035,width:0.105)
+      for s in sides {
+        metal.stroke(0.052,0.026) { t in
+          [0.265*s*sin(t*pi/2),0.27+0.13*s+0.48*t*t,0.045*s]
+        }
+        color.gem([s*0.265,0.75+0.13*s,0.045*s],0.068)
+      }
+    case .sail:
+      metal.stroke(0.044,0.012) { t in [-0.08+0.21*t,0.13+0.90*t,0] }
+      for s in sides {
+        let height:Float = s>0 ? 0.59 : 0.82
+        for i in 0...6 {
+          let f = Float(i)/6
+          color.stroke(0.038,0.007) { t in
+            let bow = sin(pi*pow(t,0.62))
+            return [-0.046+0.21*t*height+s*0.278*f*bow,0.19+height*t,0.096*bow*(1-f*f)]
+          }
+        }
+      }
+    case .cove:
+      for i in 0...3 {
+        let r = 0.354-Float(i)*0.054
+        (i%2 == 0 ? color : metal).stroke(0.034,0.024) { t in
+          let a = -1.26+4.96*t
+          return [r*cos(a),0.52+r*sin(a),0.12-Float(i)*0.08]
+        }
+      }
+      metal.spire(x:0,z:0,bottom:0.13,top:0.48,width:0.095)
+      metal.gem([0,0.53,0],0.112)
+    case .ember:
+      for i in -2...2 {
+        let x = Float(i)*0.113
+        (i%2 == 0 ? color : metal).stroke(0.066,0.008) { t in
+          let wave = sin(2*pi*t)*0.090
+          return [x*sin(t*2.27)+wave,0.13+(0.92-abs(x)*1.48)*t,x*0.4]
+        }
+      }
+    case .compass:
+      metal.turn([(0.13,0.135),(0.27,0.082),(0.56,0.023)])
+      metal.orbit([0,0.60,0],0.288,0.022,tilt:0,depth:0)
+      for i in 0..<8 {
+        let a = Float(i)*pi/4, radius:Float = i%2 == 0 ? 0.396 : 0.243
+        (i%2 == 0 ? color : metal).stroke(0.065,0.004) { t in
+          [radius*t*cos(a),0.60+radius*t*sin(a),-0.03]
+        }
+      }
+      metal.gem([0,0.60,-0.076],0.082)
+    case .bridge:
+      for s in sides {
+        metal.spire(x:s*0.098,z:0,bottom:0.13,top:1.01,width:0.065,drift:s*0.129)
+      }
+      for i in 0..<3 {
+        let y = 0.38+Float(i)*0.25
+        color.stroke(0.038,0.038) { t in [0.72*t-0.36,y-0.144*sin(t*pi),0.04*cos(2*pi*t)] }
+      }
+      color.gem([0,0.92,0],0.09)
+    case .gate:
+      for s in sides {
+        color.spire(x:s*0.118,z:0,bottom:0.13,top:0.91,width:0.087,drift:s*0.147)
+      }
+      for y:Float in [0.76,0.88] {
+        metal.stroke(0.039,0.039) { t in [0.75*t-0.375,y+0.095*cos(2*pi*t),0] }
+      }
+      metal.stroke(0.015,0.015) { t in [0,0.49+0.23*t,0] }
+      color.gem([0,0.434,0],0.114)
+    case .prism:
+      for i in 0...5 {
+        let f = Float(i)
+        let top:Float = 0.46+f*0.11
+        (i%2 == 0 ? color : metal).spire(x:0.064*f-0.16,z:0.06*cos(pi*f),bottom:0.13,
+          top:top,width:0.086,drift:0.037*f-0.088,depth:0.06)
+      }
+      metal.orbit([0,0.39,0],0.31,0.016,tilt:0.4,depth:0.66)
+    case .ripple:
+      for i in 0...4 {
+        let f = Float(i)
+        let r:Float = 0.16+0.037*f
+        (i%2 == 0 ? color : metal).stroke(0.029,0.029) { t in
+          let a = 2*pi*t
+          return [r*cos(a),0.23+0.157*f+0.093*sin(2*a+0.82*f),r*sin(a)]
+        }
+      }
+      metal.spire(x:0,z:0,bottom:0.13,top:1.032,width:0.085)
     case .summit:
       for i in 0..<4 {
         let a = Float(i)*pi/2+0.58
@@ -332,7 +448,9 @@ extension SoloCareer {
     let past = pastTours ?? []
     let index = past.firstIndex { $0.id == id }
     let number = past.count - (index ?? -1)
-    let count = index.map { past[$0].receipts.count } ?? tour?.calendar.count ?? 0
-    return "\(count > 2 ? "Express" : "Pilot") · Season \(number)"
+    let format = index.map { past[$0].format } ?? tour?.format ?? .pilot
+    let year = index.map { past[$0].seasonYear ?? number } ?? tour?.seasonYear ?? number
+    let woman = index.map { past[$0].player.isWoman } ?? tour?.player.isWoman ?? false
+    return "\(format.title) · \(woman ? "Women" : "Men") · Season \(year)"
   }
 }

@@ -91,7 +91,7 @@ export default {
               t.event, t.user_id, t.id, t.score0, t.score1, t.opponent, t.played_at
             FROM club_nights n, club_fixtures f, club_weekly w, club_rsvp r,
               club_champions c, club_cheers h, tour_journal t LIMIT 0`).all();
-          return json({...health, tourReady:true, expressJournal:true});
+          return json({...health, tourReady:true, expressJournal:true, fullTourJournal:true});
         } catch {
           return json({ok:false, tourReady:false},503);
         }
@@ -239,7 +239,7 @@ export default {
       }
       if (path === '/me' && request.method === 'GET') {
         const account = await user(request, env);
-        return json({tourJournal:true, expressJournal:true, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
+        return json({tourJournal:true, expressJournal:true, fullTourJournal:true, userID: account.id, emailMask: account.email_mask, ...profileFields(account), stRating: await ratingFor(env.DB, account.id)});
       }
       if (path === '/me/match-results' && request.method === 'POST') {
         const account = await user(request, env), data = await body(request);

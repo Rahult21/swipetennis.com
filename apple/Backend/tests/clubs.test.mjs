@@ -404,6 +404,7 @@ test('Tour results retry privately without changing STR or club records', async 
     const before = await api('a','/me');
     assert.equal(before.tourJournal,true);
     assert.equal(before.expressJournal,true);
+    assert.equal(before.fullTourJournal,true);
     const make = (eventID,score) => ({source:'Tour',id:crypto.randomUUID(),playedAt:Date.now()-1000,
       level:'hard',rating:8.4,score,displayScore:score.join('–'),won:score[0]>score[1],name:'Bea',eventID});
     const matches = [make('south_coast_250',[7,1]),make('major_01',[11,13]),make('major_01',[10,3]),
@@ -721,7 +722,7 @@ test('Tour readiness checks both migrations without reading or returning player 
     const {sql,api} = await fixture();
     try {
       assert.deepEqual(await api(null,'/health?check=tour'),{
-        ok:true, rulesVersion:3, clubsVersion:3, journalVersion:1, tourReady:true, expressJournal:true
+        ok:true, rulesVersion:3, clubsVersion:3, journalVersion:1, tourReady:true, expressJournal:true, fullTourJournal:true
       });
       sql.exec('DROP TABLE '+table);
       assert.deepEqual(await api(null,'/health?check=tour',undefined,503),{ok:false,tourReady:false});
@@ -850,7 +851,7 @@ test('pilot report waits for mature cohorts and counts one account once',async()
     await api('b',path,{steps:[{stage:'express',run,stamp:Date.now()}]});
     assert.equal(sql.prepare('SELECT count(*) n FROM pilot_steps').get().n,5);
     const report=sql.prepare(readFileSync(new URL('../scripts/pilot-report.sql',import.meta.url),'utf8')).all({start:0});
-    assert.equal(report.length,5);
+    assert.equal(report.length,6);
     assert.equal(report[0].percent,null);
     assert.equal(report[3].met,1);
     assert.equal(report[4].percent,100);
@@ -879,4 +880,52 @@ test('changing a doubles partner releases the previous seat and resets consent u
     await api('a',room+'/swap',{previous:'c',partner:'b'},409);
     await api('b',room+'/concede/final',{});
   } finally { sql.close(); }
+});
+
+test('Full Tour Elite receipts retry across both calendars without touching rankings',async()=>{
+  const {api,sql}=await fixture();
+  try {
+    const events=['gulf_pearl','california_oasis','south_beach','riviera_clay','iberian_clay',
+      'great_lakes','bund_harbor','beijing_capital','seine_indoor','han_river'];
+    const matches=events.map(event=>({source:'Tour',id:crypto.randomUUID(),playedAt:Date.now()-1000,
+      level:'hard',score:[9,7],displayScore:'9–7',won:true,name:'Emil',eventID:event+'_1000'}));
+    const before=await api('a','/me');
+    await api('a','/me/match-results',{matches:[{...matches[0],score:[10,3],displayScore:'10–3'}]},400);
+    for (let i=0;i<3;i++) await api('a','/me/match-results',{matches});
+    const rows=(await api('a','/journal')).matches;
+    assert.equal(rows.length,10);
+    assert.deepEqual(rows.map(r=>r.eventID).sort(),matches.map(m=>m.eventID).sort());
+    assert.equal((await api('b','/journal')).matches.length,0);
+    assert.deepEqual((await api('a','/me')).stRating,before.stRating);
+    for(const table of ['club_human_results','st_bot_results','avatar_bot_upsets'])
+      assert.equal(sql.prepare('SELECT COUNT(*) n FROM '+table).get().n,0);
+  } finally { sql.close(); }
+});
+
+test('pilot accounting counts each club pair once and separates Full Tour repeats from Express',async()=>{
+  const {sql,api}=await fixture();
+  try {
+    const day=86400000, now=Date.now(), start=now-45*day;
+    const {id}=await create(api,'a','Group','private');
+    sql.prepare("UPDATE clubs SET created_at=? WHERE id=?").run(start,id);
+    for (const player of ['b','c','d']) sql.prepare('INSERT INTO club_members VALUES(?,?,?)').run(id,player,start);
+    sql.prepare("INSERT INTO club_draws VALUES('TEST',?, 'a',NULL,'tournament','test','complete',?,?)").run(id,start,now);
+    const report=()=>sql.prepare(readFileSync(new URL('../scripts/pilot-report.sql',import.meta.url),'utf8')).all({start});
+    assert.equal(report()[2].eligible,0);
+    const add=(key,a,b,d)=>sql.prepare("INSERT INTO club_matches VALUES('TEST',?,?,?,'','',0,0,7,2,0,'complete','played',NULL,?,NULL,NULL,?)")
+      .run(key,a,b,now-d*day,now);
+    add('1','a','b',10);add('2','b','a',10);add('3','a','c',9);
+    add('4','b','a',6);add('5','a','b',5);add('6','c','d',3);
+    const run=crypto.randomUUID(), path='/me/pilot';
+    await api('a',path,{steps:[
+      {stage:'fullTour',run,stamp:start},{stage:'review',run,stamp:start+day},
+      {stage:'express',run:crypto.randomUUID(),stamp:now-day}]});
+    const result=report();
+    assert.equal(result[1].eligible,2);
+    assert.equal(result[1].met,1);
+    assert.equal(result[2].met,1);
+    assert.equal(result[4].eligible,0);
+    assert.equal(result[5].eligible,1);
+    assert.equal(result[5].met,1);
+  } finally {sql.close();}
 });

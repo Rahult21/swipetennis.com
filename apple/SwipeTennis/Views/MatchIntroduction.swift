@@ -174,8 +174,11 @@ struct MatchIntroduction: View {
           LinearGradient(colors:[.black.opacity(0.48),.clear,.clear,.black.opacity(0.54)],
                          startPoint:.top,endPoint:.bottom).ignoresSafeArea()
           VStack(spacing:4) {
-            Text(game.settings.matchVenue.rawValue).font(.title3.bold())
-            Text(game.settings.surface.rawValue.uppercased() + " COURT").font(.caption2.bold()).tracking(2)
+            Text(game.settings.venueLabel).font(.title3.bold())
+            if let stop = game.settings.tourStop {
+              Text(stop.displayTitle).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Text((game.settings.tourStop?.indoor == true ? "INDOOR " : "") + game.settings.surface.rawValue.uppercased() + " COURT").font(.caption2.bold()).tracking(2)
           }.shadow(radius:4).frame(maxHeight:.infinity,alignment:.top).padding(.top,14)
           if fade > 0 {
             VStack(spacing:compact ? 4 : 12) {

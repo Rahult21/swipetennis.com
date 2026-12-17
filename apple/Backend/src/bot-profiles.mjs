@@ -5,6 +5,10 @@ import {avatarLevels, avatarTentativeSQL, day, expectedSQL, shown} from './st-ra
 
 const tourTargets = new Map([
   ['south_coast_250',7],['roman_clay_1000',7],['meadow_500',7],['ohio_valley_1000',7],
+  ['gulf_pearl_1000',7],['california_oasis_1000',7],['south_beach_1000',7],
+  ['riviera_clay_1000',7],['iberian_clay_1000',7],['great_lakes_1000',7],
+  ['bund_harbor_1000',7],['beijing_capital_1000',7],['seine_indoor_1000',7],
+  ['han_river_1000',7],
   ['major_01',10],['major_02',10],['major_03',10],['major_04',10],['season_finals',10]
 ]);
 

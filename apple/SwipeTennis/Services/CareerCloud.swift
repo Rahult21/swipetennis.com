@@ -100,6 +100,7 @@ struct CareerBackupView: View {
     var parts = ["\(career.slamTrophies?.count ?? 0) major trophies", "\(career.pastTours?.count ?? 0) past seasons"]
     if let tour = career.tour {
       parts.append("\(tour.receipts.count)/\(tour.calendar.count) stops · #\(tour.rank) · \(tour.receipts.last?.total ?? 0) pts")
+      parts.append(career.seasonLabel(tour.id))
       parts.append(tour.current?.stop.displayTitle ?? "Season complete")
       if let game = tour.active { parts.append("In progress · \(game.scoring.points[0])–\(game.scoring.points[1])") }
     }

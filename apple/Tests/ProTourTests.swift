@@ -301,4 +301,171 @@ import XCTest
     XCTAssertNil(try reopened.recovery(owner))
     XCTAssertNil(SoloCareerStore(file:file).snapshot(owner))
   }
+
+  func testFullSchedulesAndHostRotation() throws {
+    let men = ProTourStop.full(.men,year:1), women = ProTourStop.full(.women,year:1)
+    XCTAssertEqual(Set(men.filter(\.elite).map(\.id)).intersection(women.filter(\.elite).map(\.id)).count,6)
+    XCTAssertEqual(Set((men+women).map(\.id)),Set(ProTourStop.catalog.map(\.id)))
+    for division in [SoloEventContext.Division.men,.women] {
+      let windows = ProTourStop.windows(division,year:1)
+      XCTAssertEqual(windows.count,17)
+      XCTAssertNil(windows[division == .men ? 2 : 5])
+      let calendar = windows.compactMap { $0 }
+      XCTAssertEqual(calendar.count,16)
+      XCTAssertEqual(Set(calendar.map(\.id)).count,16)
+      XCTAssertEqual(calendar.filter(\.elite).count,9)
+      XCTAssertEqual(calendar.filter(\.isMajor).count,4)
+      XCTAssertEqual(calendar.filter(\.indoor).count,division == .men ? 2 : 1)
+      XCTAssertEqual(calendar.map(\.target),calendar.map { $0.isFinals || $0.isMajor ? 10 : 7 })
+      XCTAssertEqual(calendar.last?.id,"season_finals")
+      XCTAssertEqual(calendar[14].id,division == .men ? "seine_indoor_1000" : "han_river_1000")
+      let y2 = ProTourStop.full(division,year:2)
+      XCTAssertEqual(y2.map(\.id),calendar.map(\.id))
+      XCTAssertEqual(y2.compactMap(\.host),division == .men ? ["Montréal"] : ["Dubai","Montréal"])
+      XCTAssertEqual(ProTourStop.full(division,year:3).compactMap(\.host),calendar.compactMap(\.host))
+    }
+    let legacy = TourJournalSupport(tourJournal:true,expressJournal:true)
+    let current = TourJournalSupport(tourJournal:true,expressJournal:true,fullTourJournal:true)
+    for event in ProTourStop.additions {
+      XCTAssertFalse(legacy.accepts(event.id))
+      XCTAssertTrue(current.accepts(event.id))
+    }
+    XCTAssertFalse(current.accepts("future_event"))
+  }
+
+  func testFourthPlaceTieAfterRestoringSeason() async throws {
+    let season = ProTourSeason(player:.sara,difficulty:.medium,seed:90,format:.full,year:2)
+    let data = try JSONEncoder().encode(season)
+    var save = try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
+    var rows = try XCTUnwrap(save["field"] as? [[String:Any]])
+    for index in 0..<3 { rows[index]["points"] = 5000 }
+    for index in 3...4 { rows[index]["points"] = 3000 }
+    func fourth() throws -> AthleteModel {
+      save["field"] = rows
+      let restored = try JSONDecoder().decode(ProTourSeason.self,from:JSONSerialization.data(withJSONObject:save))
+      return restored.standings[3].id
+    }
+    XCTAssertEqual(try fourth(),season.field[3].id)
+    rows[4]["titles"] = 2
+    XCTAssertEqual(try fourth(),season.field[4].id)
+    rows[3]["titles"] = 1
+    rows[3]["majors"] = 1
+    XCTAssertEqual(try fourth(),season.field[3].id)
+    rows[4]["points"] = 3100
+    XCTAssertEqual(try fourth(),season.field[4].id)
+  }
+
+  func testFullTourSweepAndFrozenFinals() async throws {
+    for player in [AthleteModel.sara,.raul] {
+      var season = ProTourSeason(player:player,difficulty:.tough,seed:90,format:.full,year:2)
+      XCTAssertEqual(season.ceiling,17750)
+      for _ in 0..<64 where season.receipts.count < 15 {
+        XCTAssertNotNil(season.projection)
+        let stop = try XCTUnwrap(season.current?.stop)
+        let game = try XCTUnwrap(season.enter())
+        XCTAssertEqual(game.settings.tourStop?.venueLabel,stop.venueLabel)
+        XCTAssertEqual(game.settings.tourStop?.indoor,stop.indoor)
+        try play(&season,winning:true)
+      }
+      let order = season.standings
+      XCTAssertTrue(season.sweep)
+      XCTAssertEqual(season.receipts.last?.total,17750)
+      XCTAssertEqual(season.current?.seeds,order.prefix(4).map(\.id))
+      XCTAssertFalse(season.canSkip)
+      try play(&season,winning:true)
+      try play(&season,winning:true)
+      XCTAssertEqual(season.standings.map(\.points),order.map(\.points))
+      XCTAssertEqual(season.standings.map(\.id),order.map(\.id))
+      XCTAssertTrue(season.complete)
+      XCTAssertEqual(season.receipts.last?.points,0)
+      XCTAssertEqual(season.receipts.filter(\.wonTitle).count,16)
+      XCTAssertEqual(season.receipts.compactMap(\.host),season.calendar.compactMap(\.host))
+    }
+  }
+
+  func testFullTourAcrossRosterAndRelaunch() async throws {
+    for (i,player) in AthleteModel.allCases.enumerated() {
+      var tour = ProTourSeason(player:player,difficulty:.medium,seed:UInt64(i+1),format:.full,year:1)
+      for step in 0..<64 where !tour.complete {
+        let stop = try XCTUnwrap(tour.current?.stop)
+        if tour.canSkip && (step+i)%4 == 0 {
+          XCTAssertTrue(tour.skip(stopID:stop.id))
+          XCTAssertFalse(tour.skip(stopID:stop.id))
+        } else {
+          let game = try XCTUnwrap(tour.enter())
+          let copy = try JSONDecoder().decode(ProTourSeason.self,from:JSONEncoder().encode(tour))
+          XCTAssertEqual(copy.active?.coach.sessionID,game.coach.sessionID)
+          XCTAssertEqual(copy.randomState,tour.randomState)
+          XCTAssertEqual(copy.pending?.left,tour.pending?.left)
+          tour = copy
+          if step%6 == 1 {
+            let pending = try XCTUnwrap(tour.pending)
+            XCTAssertTrue(tour.withdraw(stopID:stop.id,matchID:pending.id))
+            XCTAssertFalse(tour.checkpoint(game))
+          } else { try play(&tour,winning:(step+i)%3 != 0) }
+        }
+      }
+      XCTAssertTrue(tour.complete)
+      XCTAssertEqual(Set(tour.receipts.map(\.id)).count,16)
+      XCTAssertTrue(tour.receipts.filter { ["Withdrew","Skipped"].contains($0.finish) }.allSatisfy { $0.points == 0 })
+      XCTAssertTrue(tour.draws.flatMap(\.matches).allSatisfy { $0.winner != nil })
+      XCTAssertEqual(tour.receipts.last?.total,tour.receipts.reduce(0){ $0+$1.points })
+    }
+  }
+
+  func testFullCareerArchiveGuestAdoptionAndIndependentSeasons() async throws {
+    let url = saveURL(), guest = DemoProgressArchive.guest, owner = "one"
+    let store = SoloCareerStore(file:url)
+    try store.startTour(owner:guest,player:.sara,difficulty:.medium,format:.full)
+    try store.claimGuest(for:owner)
+    XCTAssertNil(store.snapshot(guest))
+    func finish() throws -> ProTourSeason {
+      for _ in 0..<15 {
+        let tour = try XCTUnwrap(store.snapshot(owner)?.tour)
+        guard tour.canSkip, let stop = tour.current?.stop else { break }
+        try store.skipTourStop(owner:owner,id:tour.id,stopID:stop.id)
+      }
+      let result = try XCTUnwrap(store.snapshot(owner)?.tour)
+      XCTAssertTrue(result.complete)
+      return result
+    }
+    let first = try finish()
+    XCTAssertEqual(first.receipts.last?.finish,"Outside the top four")
+    try store.startTour(owner:owner,player:.raul,difficulty:.tough,format:.full)
+    XCTAssertEqual(try finish().seasonYear,1)
+    try store.startTour(owner:owner,player:.sara,difficulty:.easy,format:.express)
+    XCTAssertEqual(try finish().ceiling,10750)
+    try store.startTour(owner:owner,player:.sara,difficulty:.easy,format:.full)
+    let next = try XCTUnwrap(store.snapshot(owner)?.tour)
+    XCTAssertEqual(next.seasonYear,2)
+    XCTAssertEqual(next.field.map(\.id),first.standings.map(\.id))
+    XCTAssertTrue(next.field.allSatisfy { $0.points == 0 && $0.titles == 0 })
+    for stop in next.calendar.prefix(2) { try store.skipTourStop(owner:owner,id:next.id,stopID:stop.id) }
+    var game = try XCTUnwrap(store.enterTour(owner:owner,id:next.id)?.engine)
+    XCTAssertEqual(game.settings.venueLabel,"Dubai")
+    game.scoring.award(0)
+    try store.checkpoint(game,owner:owner)
+    let saved = try XCTUnwrap(SoloCareerStore(file:url).snapshot(owner))
+    let payload = try CareerArchive.pack(saved,owner:owner)
+    let recovered = try CareerArchive.unpack(payload,checksum:CareerArchive.hash(payload),owner:owner)
+    XCTAssertEqual(recovered.tour?.active?.scoring.points,[1,0])
+    XCTAssertEqual(recovered.tour?.active?.settings.venueLabel,"Dubai")
+    XCTAssertEqual(recovered.pastTours?.count,3)
+    XCTAssertEqual(recovered.pastTours?.last?.finalOrder,first.standings.map(\.id))
+    XCTAssertTrue(recovered.seasonLabel(first.id).contains("Full Tour"))
+    XCTAssertNil(store.snapshot("two"))
+  }
+
+  func testFailedSaveReadCanRetryWithoutOverwriting() async throws {
+    let file = saveURL(), invalid = Data("not a save".utf8)
+    try invalid.write(to:file)
+    let store = SoloCareerStore(file:file)
+    XCTAssertNotNil(store.loadError)
+    XCTAssertThrowsError(try store.startTour(owner:"a",player:.sara,difficulty:.easy,format:.full))
+    XCTAssertEqual(try Data(contentsOf:file),invalid)
+    try JSONEncoder().encode(["a":SoloCareer(tour:ProTourSeason(player:.sara,difficulty:.medium,express:true))]).write(to:file)
+    store.reloadAfterFailure()
+    XCTAssertNil(store.loadError)
+    XCTAssertEqual(store.snapshot("a")?.tour?.format,.express)
+  }
 }

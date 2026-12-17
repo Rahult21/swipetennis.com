@@ -1,12 +1,28 @@
 import Foundation
 
-/// Version 1 is the two-stop pilot. Version 2 adds Express. Rules, field, form and every drawn match live
+enum TourFormat: Int, CaseIterable, Identifiable {
+  case pilot = 1, express, full
+  var id: Int { rawValue }
+  var title: String {
+    switch self { case .pilot: "Pilot"; case .express: "Express"; case .full: "Full Tour" }
+  }
+  func calendar(_ division: SoloEventContext.Division, year: Int) -> [ProTourStop] {
+    switch self {
+    case .pilot: ProTourStop.pilot
+    case .express: ProTourStop.express
+    case .full: ProTourStop.full(division,year:year)
+    }
+  }
+}
+
+/// Versions 1–3 freeze the selected calendar. Rules, field, form and every drawn match live
 /// in the save so a catalog change cannot reroll an event already under way.
 struct ProTourStop: Codable, Identifiable {
   let id, title: String
   let venue: TennisVenue
   let target: Int
   let points: [Int] // Qualifying loss, quarterfinal, semifinal, runner-up, title.
+  var host: String?
   static let coast = Self(id:"south_coast_250",title:"South Coast 250",venue:.harbor,
                           target:7,points:[0,25,75,150,250])
   static let melbourne = Self(id:GrandSlam.australian.rawValue,title:majorName(.australian),
@@ -34,11 +50,57 @@ struct ProTourStop: Codable, Identifiable {
                            target:10,points:[0,0,0,0,0])
   static let pilot = [coast,melbourne]
   static let express = pilot + [rome,major(.french),meadow,major(.wimbledon),ohio,major(.us),finals]
+  private static func elite(_ id:String, _ title:String, _ venue:TennisVenue) -> Self {
+    Self(id:id+"_1000",title:title,venue:venue,target:7,points:rome.points)
+  }
+  static let gulf = elite("gulf_pearl","Gulf Pearl Classic",.night)
+  static let oasis = elite("california_oasis","California Oasis",.harbor)
+  static let beach = elite("south_beach","South Beach Classic",.harbor)
+  static let riviera = elite("riviera_clay","Riviera Clay Classic",.mesa)
+  static let iberia = elite("iberian_clay","Iberian Clay Classic",.mesa)
+  static let lakes = elite("great_lakes","Great Lakes Classic",.harbor)
+  static let bund = elite("bund_harbor","Bund Harbor Classic",.night)
+  static let capital = elite("beijing_capital","Beijing Capital Classic",.harbor)
+  static let seine = elite("seine_indoor","Seine Indoor Classic",.night)
+  static let han = elite("han_river","Han River Classic",.night)
+  static let additions = [gulf,oasis,beach,riviera,iberia,lakes,bund,capital,seine,han]
+  static let catalog = express + additions
+
+  // Keep the seventeen windows aligned in data. A rest never becomes a draw or receipt.
+  static func windows(_ division:SoloEventContext.Division, year:Int) -> [Self?] {
+    let women = division == .women, alternate = year.isMultiple(of:2)
+    var pearl = gulf, canada = lakes
+    pearl.host = alternate ? "Dubai" : "Doha"
+    canada.host = alternate ? "Montréal" : "Toronto"
+    return [coast,melbourne,women ? pearl : nil,oasis,beach,women ? nil : riviera,
+            iberia,rome,major(.french),meadow,major(.wimbledon),canada,ohio,major(.us),
+            women ? capital : bund,women ? han : seine,finals]
+  }
+  static func full(_ division:SoloEventContext.Division, year:Int) -> [Self] {
+    windows(division,year:year).compactMap { $0 }
+  }
+  var elite: Bool { points.last == 1000 }
+  var indoor: Bool { isFinals || id == Self.seine.id }
+  var venueLabel: String {
+    if let host { return host }
+    switch id {
+    case Self.oasis.id: return "Desert Pavilion"
+    case Self.beach.id: return "Coral Promenade"
+    case Self.riviera.id: return "Cliffside Gallery"
+    case Self.iberia.id: return "Saffron Court"
+    case Self.bund.id: return "Shanghai Quay"
+    case Self.capital.id: return "Jade Courtyard"
+    case Self.seine.id: return "Paris Lantern Hall"
+    case Self.han.id: return "Seoul Riverfront"
+    case Self.finals.id: return "Finals Arena"
+    default: return venue.rawValue
+    }
+  }
   var isFinals: Bool { id == Self.finals.id }
   var isMajor: Bool { GrandSlam(rawValue:id) != nil }
   var surfaceName: String { venue.surface.rawValue }
   var reward: String { isFinals ? "Top four · Trophy" : "\(points[4]) pts" }
-  static func named(_ id: String?) -> Self? { express.first { $0.id == id } }
+  static func named(_ id: String?) -> Self? { catalog.first { $0.id == id } }
 
 }
 
@@ -46,8 +108,11 @@ struct ProTourStop: Codable, Identifiable {
 struct TourJournalSupport: Decodable {
   var tourJournal: Bool?
   var expressJournal: Bool?
+  var fullTourJournal: Bool?
   func accepts(_ id: String?) -> Bool {
     guard tourJournal == true, let stop = ProTourStop.named(id) else { return false }
+    if fullTourJournal == true { return true }
+    if ProTourStop.additions.contains(where:{ $0.id == stop.id }) { return false }
     return expressJournal == true || ProTourStop.pilot.contains { $0.id == stop.id }
   }
 }
@@ -58,6 +123,12 @@ extension PracticeSettings {
     if tourMatch { return ProTourStop.named(soloEvent?.eventID)?.title }
     return slamEvent?.title
   }
+  var tourStop: ProTourStop? {
+    guard tourMatch, var stop = ProTourStop.named(soloEvent?.eventID) else { return nil }
+    stop.host = soloEvent?.host
+    return stop
+  }
+  var venueLabel: String { tourStop?.venueLabel ?? matchVenue.rawValue }
   var careerTarget: Int { soloEvent?.target ?? 10 }
 }
 
@@ -129,6 +200,7 @@ struct ProTourSeason: Codable, Identifiable {
     let champion: AthleteModel
     let wonTitle: Bool
     let date: Date
+    var host: String?
   }
 
   struct Draw: Codable {
@@ -172,6 +244,7 @@ struct ProTourSeason: Codable, Identifiable {
   }
 
   let version: Int
+  private(set) var seasonYear: Int?
   let id: UUID
   let player: AthleteModel
   let difficulty: Difficulty
@@ -197,13 +270,16 @@ struct ProTourSeason: Codable, Identifiable {
     }.map(\.element)
   }
   var rank: Int { (standings.firstIndex { $0.id == player } ?? 0) + 1 }
-  var express: Bool { version == 2 }
+  var format: TourFormat { TourFormat(rawValue:version) ?? .pilot }
+  var express: Bool { format == .express }
+  var hasFinals: Bool { calendar.last?.isFinals == true }
+  var ceiling: Int { calendar.reduce(0) { $0 + ($1.points.last ?? 0) } }
   var peakRank: Int { receipts.reduce(rank) { min($0,$1.before,$1.after) } }
   var sweep: Bool {
     Set(receipts.filter { $0.wonTitle && GrandSlam(rawValue:$0.id) != nil }.map(\.id)).count == 4
   }
   var canSkip: Bool {
-    guard express, active == nil, let draw = current, !draw.stop.isFinals else { return false }
+    guard hasFinals, active == nil, let draw = current, !draw.stop.isFinals else { return false }
     return !draw.matches.contains { $0.includes(player) && $0.score != nil }
   }
 
@@ -223,7 +299,7 @@ struct ProTourSeason: Codable, Identifiable {
 
   // Compare guaranteed points with today's cut line. Other entrants can still gain points.
   var projection: String? {
-    guard express, let stop = current?.stop, !stop.isFinals, let round = pending?.stage else { return nil }
+    guard hasFinals, let stop = current?.stop, !stop.isFinals, let round = pending?.stage else { return nil }
     let currentPoints = receipts.last?.total ?? 0
     let floor = currentPoints + stop.points[round.rawValue+1]
     let gap = floor - standings[3].points
@@ -256,20 +332,28 @@ struct ProTourSeason: Codable, Identifiable {
 
   init(player: AthleteModel, difficulty: Difficulty, seed: UInt64 = .random(in:1...UInt64.max),
        express: Bool = false, priorOrder: [AthleteModel] = []) {
+    self.init(player:player,difficulty:difficulty,seed:seed,format:express ? .express : .pilot,year:1,priorOrder:priorOrder)
+  }
+  init(player: AthleteModel, difficulty: Difficulty, seed: UInt64 = .random(in:1...UInt64.max),
+       format: TourFormat, year: Int, priorOrder: [AthleteModel] = []) {
     id = UUID()
     self.player = player
     self.difficulty = difficulty
     division = player.isWoman ? .women : .men
-    version = express ? 2 : 1
-    calendar = express ? ProTourStop.express : ProTourStop.pilot
+    version = format.rawValue
+    seasonYear = year
+    calendar = format.calendar(division,year:year)
     self.seed = seed
     randomState = seed
     let rivals = AthleteModel.allCases.filter { $0.isWoman == player.isWoman && $0 != player }
     let sorted = rivals.map(Entry.init).sorted(by:Self.stronger)
     field = (Array(sorted.prefix(9)) + [Entry(player)]).sorted(by:Self.stronger)
-    if express, priorOrder.count == field.count, Set(priorOrder) == Set(field.map(\.id)) {
-      let previous = Dictionary(uniqueKeysWithValues:priorOrder.enumerated().map { ($1,$0) })
-      field.sort { previous[$0.id]! < previous[$1.id]! }
+    if format != .pilot, priorOrder.count == field.count, Set(priorOrder).count == field.count,
+       priorOrder.allSatisfy({ $0.isWoman == player.isWoman }) {
+      // A replacement entrant starts behind returning players. Keep the survivors in order.
+      let entrants = field
+      let returning = priorOrder.compactMap { id in entrants.first { $0.id == id } }
+      field = returning + field.filter { !priorOrder.contains($0.id) }
     }
     prepareDraw()
   }
@@ -346,7 +430,7 @@ struct ProTourSeason: Codable, Identifiable {
     draw.receipt = Receipt(id:draw.stop.id,title:draw.stop.title,opponent:last?.other(player),
       finish:finish,score:last?.result(for:player) ?? "",points:earned,
       total:field.first { $0.id == player }?.points ?? 0,before:before,
-      after:rank,champion:champion,wonTitle:champion == player,date:.now)
+      after:rank,champion:champion,wonTitle:champion == player,date:.now,host:draw.stop.host)
     draws[index] = draw
     prepareDraw()
   }
@@ -365,7 +449,7 @@ struct ProTourSeason: Codable, Identifiable {
     var settings = PracticeSettings(difficulty:difficulty,style:round.opponent.playStyle.baseStyle,
       surface:stop.venue.surface,allCourtTraining:false,scoring:.tiebreak,
       playerName:player.displayName,opponentName:round.opponent.displayName)
-    settings.soloEvent = SoloEventContext(eventID:stop.id,mode:.tour,division:division,seasonID:id,target:stop.target)
+    settings.soloEvent = SoloEventContext(eventID:stop.id,mode:.tour,division:division,seasonID:id,target:stop.target,host:stop.host)
     settings.slamRound = round.title
     settings.venue = stop.venue
     settings.tournament = true
@@ -408,6 +492,12 @@ struct ProTourSummary: Codable, Identifiable {
   let receipts: [ProTourSeason.Receipt]
   var meetings: [TourMeeting]?
   var peak: Int?
+  var version: Int?
+  var seasonYear: Int?
+  var finalOrder: [AthleteModel]?
+  var format: TourFormat { version.flatMap(TourFormat.init(rawValue:)) ?? (receipts.count == 2 ? .pilot : .express) }
+  var sweep: Bool { Set(receipts.filter { $0.wonTitle && GrandSlam(rawValue:$0.id) != nil }.map(\.id)).count == 4 }
+  var division: SoloEventContext.Division { player.isWoman ? .women : .men }
 }
 
 struct TourMeeting: Codable {
@@ -418,9 +508,21 @@ struct TourMeeting: Codable {
 }
 
 extension SoloCareer {
+  func previousSeasons(_ format:TourFormat, player:AthleteModel) -> [ProTourSummary] {
+    var history = pastTours ?? []
+    if let tour, tour.complete { history.insert(tour.summary,at:0) }
+    return history.filter { $0.format == format && $0.player.isWoman == player.isWoman }
+  }
   func meetings(player: AthleteModel, rival: AthleteModel, surface: CourtSurface? = nil) -> [TourMeeting] {
     let archive = (pastTours ?? []).reversed().filter { $0.player == player }.flatMap { $0.meetings ?? [] }
     let current = tour?.player == player ? tour?.meetings ?? [] : []
     return (archive + current).filter { $0.opponent == rival && (surface == nil || $0.surface == surface) }
+  }
+}
+
+extension ProTourSeason {
+  var summary: ProTourSummary {
+    ProTourSummary(id:id,player:player,difficulty:difficulty,receipts:receipts,
+      meetings:meetings,peak:peakRank,version:version,seasonYear:seasonYear,finalOrder:standings.map(\.id))
   }
 }
