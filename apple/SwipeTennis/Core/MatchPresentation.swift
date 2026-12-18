@@ -481,6 +481,32 @@ struct PointBroadcast {
 }
 
 /// Walk between fixed footprints, including the first push-off and final gathering step.
+/// Tuned only for the final ceremony. Keep the rally solver, opening walk
+/// and the wire model independent of these presentation choices.
+struct CeremonyStyle {
+  let stride, lane, swing, carry, roll, transfer, turn, warmth, anticipation: Float
+
+  static func profile(_ model: AthleteModel) -> Self? {
+    // Stride is a full cycle in metres. Fit it to the athlete, then let
+    // the final path choose an integral number of alternating steps.
+    let rhythm: Float
+    let values: (Float, Float, Float, Float, Float, Float, Float, Float)
+    switch model {
+    //              lane   arm   racket heel  shift  turn  smile look lead
+    case .bea:  rhythm = 0.66; values = (0.070,0.88,0.48,0.51,0.017,0.56,0.75,1.36)
+    case .sara: rhythm = 0.70; values = (0.073,0.74,0.42,0.48,0.019,0.69,0.66,1.22)
+    case .mara: rhythm = 0.72; values = (0.079,0.78,0.39,0.53,0.022,0.76,0.57,1.06)
+    case .man:  rhythm = 0.72; values = (0.091,0.74,0.43,0.49,0.025,0.83,0.60,1.43)
+    case .nico: rhythm = 0.66; values = (0.082,0.92,0.52,0.57,0.023,0.61,0.79,1.29)
+    case .raul: rhythm = 0.73; values = (0.087,0.70,0.38,0.50,0.021,0.78,0.56,1.17)
+    default: return nil
+    }
+    let (lane,arm,carry,roll,transfer,turn,smile,look) = values
+    return Self(stride:Float(model.heightCM)*0.01*rhythm,lane:lane,swing:arm,
+                carry:carry,roll:roll,transfer:transfer,turn:turn,warmth:smile,anticipation:look)
+  }
+}
+
 enum CourtWalk {
   static let hipHeight: Float = 0.966
   static let strideLength: Float = 1.31
@@ -510,13 +536,15 @@ enum CourtWalk {
   }
 
   static func pose(distance: Float, total: Float, travelYaw: Float, side: Int, at root: CourtPoint3D,
-                   carryingLeft: Bool = false, womenStride: Bool = false, turningOut: Bool = false,
+                   carryingLeft: Bool = false, womenStride: Bool = false, turningOut: Bool = false, style: CeremonyStyle? = nil,
                    footprintOffset: (Int,Float) -> CourtPoint3D = { _,_ in .zero },
                    headingAt: (Float) -> Float) -> AthletePose {
-    let nominalStride = strideLength*(womenStride ? 0.936 : side == 0 ? 1 : 0.96)
+    let nominalStride = style?.stride ?? (strideLength*(womenStride ? 0.936 : side == 0 ? 1 : 0.96))
     // Footprints draw closer as the player starts and stops. In the middle
     // of the path the stride clock advances metre for metre with the hips.
-    let ramp = min(nominalStride,total/2)
+    // Longer gathering zone spreads braking over more than one footfall.
+    // The distance map and its inverse below must use the same radius.
+    let ramp = min(nominalStride*(style == nil ? 1 : 1.36),total/2)
     let path = total+ramp
     func footprintDistance(_ mark: Float) -> Float {
       let s = min(path,max(0,mark))
@@ -532,8 +560,8 @@ enum CourtWalk {
     let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/(womenStride ? 0.58 : 0.36)))
     // Keep the captured cadence. Land the next heel closer under the body
     // so the leading knee can take weight without pulling the torso down.
-    let lead: Float = womenStride ? 0.210 : 0.18
-    let toeOff: Float = womenStride ? 0.567 : 0.582
+    let lead: Float = style != nil ? 0.22 : womenStride ? 0.210 : 0.18
+    let toeOff: Float = style != nil ? 0.555 : womenStride ? 0.567 : 0.582
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
@@ -553,6 +581,14 @@ enum CourtWalk {
       weightShift.x = 0.70*pelvis.x-0.018*support
       weightShift.y = -0.015+0.008*(2*support*support-1)
       weightShift.z *= 0.40
+    }
+    if let style {
+      // Move over the support foot before lifting the other heel. Keep
+      // the seat highest at midstance, lower during double support.
+      let load = cos(2*Float.pi*(phase-0.29))
+      weightShift.x = -style.transfer*load+0.32*pelvis.x
+      weightShift.y = -0.012+0.003*(2*load*load-1)
+      weightShift.z = 0.24*pelvis.z
     }
     let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
     let hips = simd_quatf(angle:(turn.x-0.062)*effort,axis:[0,1,0])
@@ -584,11 +620,17 @@ enum CourtWalk {
       // Open the first free foot toward the chair while the supporting
       // heel is still square to the net. The torso follows over the step.
       func footHeading(_ mark: Float) -> Float {
-        headingAt(turningOut ? min(total,mark*3.8) : mark)
+        headingAt(turningOut ? min(total,mark*(style == nil ? 3.8 : 5.8)) : mark)
       }
       func footprint(_ mark: Float) -> CourtPoint3D {
         let heading = footHeading(mark)
-        let lane: Float = womenStride ? 0.102-0.031*Float(StrokeAnimation.ease(Double(min(mark,total-mark))/0.63)) : 0.088
+        let lane: Float
+        if let style {
+          let cruise = Float(StrokeAnimation.ease(Double(min(mark,total-mark))/0.72))
+          lane = 0.096+(style.lane-0.096)*cruise
+        } else {
+          lane = womenStride ? 0.102-0.031*Float(StrokeAnimation.ease(Double(min(mark,total-mark))/0.63)) : 0.088
+        }
         return forward*(mark-distance)+[sign*lane*cos(heading),0,-sign*lane*sin(heading)]+footprintOffset(i,mark)
       }
       let back = footprint(from), front = footprint(to)
@@ -600,7 +642,7 @@ enum CourtWalk {
       let arc = max(0,sin(.pi*swing))
       if turningOut {
         let opening = 1-Float(StrokeAnimation.ease(Double(from)/0.48))
-        foot.z += sign*arc*arc*opening*0.112
+        foot.z += sign*arc*arc*opening*(style == nil ? 0.112 : 0.115)
       }
       let heading = footHeading(from)+(footHeading(to)-footHeading(from))*progress
       soleHeading[i] = heading-(side == 0 ? 0 : .pi)
@@ -614,10 +656,19 @@ enum CourtWalk {
       }
       let heel = ease(0.29,0.59)*(1-ease(0.61,0.88))
       let toe = 1-ease(0,0.16)+ease(0.81,0.985)
-      let pitch = (0.72*heel-(womenStride ? 0.15 : 0.29)*toe)*effort
+      let pitch: Float
+      if let style {
+        // Share the push between ankle and knee. Lower the toe gently
+        // after strike, with a continuous angle across the phase seam.
+        let release = ease(0.31,0.56)*(1-ease(0.57,0.83))
+        let landingToe = 1-ease(0,0.185)+ease(0.78,0.99)
+        pitch = (style.roll*release-0.16*landingToe)*effort
+      } else {
+        pitch = (0.72*heel-(womenStride ? 0.15 : 0.29)*toe)*effort
+      }
       p.footRoll[i] = pitch
       // Low swing with zero vertical velocity at lift-off and heel strike.
-      let lift: Float = womenStride ? 0.035 : 0.039
+      let lift: Float = style != nil ? 0.032 : womenStride ? 0.035 : 0.039
       let clearance = (lift+0.009*(1-swing))*arc*arc*step
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
@@ -627,7 +678,12 @@ enum CourtWalk {
       func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
         var measured = cyclic(track,phase:footPhase)
         if right { measured.x = -measured.x }
-        let amplitude: Float = womenStride ? (carry ? 0.50 : 0.78) : (carry ? 0.56 : 0.86)
+        let amplitude: Float
+        if let style {
+          amplitude = carry ? style.carry : style.swing
+        } else {
+          amplitude = womenStride ? (carry ? 0.50 : 0.78) : (carry ? 0.56 : 0.86)
+        }
         return simd_normalize(rest+(measured-rest)*(effort*amplitude))
       }
       let upper = armRay(WalkingCapture.upperArm,rest:[sign*0.17,-0.98,0.06])
@@ -820,6 +876,7 @@ struct MatchHandshake {
     let facing: Float = side == 0 ? 0 : .pi
     let heading = distance > 0.01 ? atan2(-sign*delta.x,-sign*delta.z) : 0
     let isWoman = models?[side].isWoman == true
+    let style = models.flatMap { CeremonyStyle.profile($0[side]) }
     let leaving = depart > 0
     let path = leaving ? Float.pi / -2 : facing+heading
     let length = leaving ? Self.exitDistance : distance
@@ -827,19 +884,30 @@ struct MatchHandshake {
     // Land slightly split at the net. Reuse the same world-space marks when
     // turning toward the chair so the supporting shoe stays on the ground.
     func stagger(_ foot: Int, _ mark: Float) -> CourtPoint3D {
-      let weight = leaving ? 1-StrokeAnimation.ease(Double(mark)/(isWoman ? 0.15 : 0.8))
+      let weight = leaving ? 1-StrokeAnimation.ease(Double(mark)/(style != nil ? 0.105 : isWoman ? 0.15 : 0.8))
         : StrokeAnimation.ease(Double(mark-distance+0.8)/0.8)
       return [0,0,sign*(foot == 1 ? -0.105 : 0.07)*Float(weight)]
     }
     var body = CourtWalk.pose(distance:travelled,total:length,travelYaw:path,side:side,at:root,
-                              carryingLeft:true,womenStride:isWoman,turningOut:isWoman && leaving,footprintOffset:stagger) { mark in
+                              carryingLeft:true,womenStride:isWoman,turningOut:(isWoman || style != nil) && leaving,
+                              style:style,footprintOffset:stagger) { mark in
       if leaving {
-        return facing-sign*(.pi/2)*Float(StrokeAnimation.ease(Double(mark)/0.66))
+        return facing-sign*(.pi/2)*Float(StrokeAnimation.ease(Double(mark)/Double(style?.turn ?? 0.66)))
       }
-      return facing+heading*Float(StrokeAnimation.ease(Double(distance-mark)/0.72))
+      return facing+heading*Float(StrokeAnimation.ease(Double(distance-mark)/(style == nil ? 0.72 : 0.94)))
     }
     body.sampleTime = startTime+seconds
     let lead = side == firstSpeaker
+    if let style {
+      // Let the earlier arrival settle over the front foot while waiting.
+      // Keep the grip target independent of this shift.
+      let load = Float(StrokeAnimation.ease((seconds-walks[side]+0.54)/0.56)
+        * (1-StrokeAnimation.ease((t-departure(side)+0.24)/0.55)))
+      let lean = CourtPoint3D(sign*style.transfer*0.52,-0.004,-sign*0.016)*load
+      for joint in [BodyJoint.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,.leftHand,.grip,.strings,.racketEdge] {
+        body[joint] += lean
+      }
+    }
     let reach = Float(StrokeAnimation.ease((t+(lead ? 0.62 : 0.50))/0.78)*(1-StrokeAnimation.ease((t-1.08)/0.54)))
     body.greetingReach = reach
     // Follow each player's last step and first push-off. The hands release
@@ -919,7 +987,7 @@ struct MatchHandshake {
       body.gaze.y -= 0.26*nod
       body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
-      if speaking && (isWoman || models?[side] == .raul) {
+      if speaking && (isWoman || style != nil) {
         // Vary opening and rounding through the phrase, with soft closures.
         let beat = Float(lineTime)
         let syllable = sin(beat*10.3+0.42*sin(beat*4.2))
@@ -929,7 +997,7 @@ struct MatchHandshake {
       }
       body[.head] += [0,-0.012*nod,-sign*0.010*nod]
     }
-    if isWoman {
+    if isWoman && style == nil {
       // Her reaction continues through the walk. Notice the other player
       // before the reach, then follow the turn with the eyes first.
       let meeting = Float(StrokeAnimation.ease((t+1.26)/1.05))
@@ -955,6 +1023,34 @@ struct MatchHandshake {
       body.blink = max(body.blink,blink)
       body.hairSway += [-0.078*glance+0.024*moving*sin(stride-0.37),0.038*moving*cos(stride-0.62)]
       body.hemTwist += -sign*0.084*shoulderLead
+    }
+    if let style {
+      // The eyes find the other player before the smile. The listener
+      // acknowledges the speaker, then looks toward the exit before turning.
+      let notice = Float(StrokeAnimation.ease((t+Double(style.anticipation))/0.88))
+      let leave = Float(StrokeAnimation.ease((turnTime+0.38)/0.94))
+      let exhale = Float(StrokeAnimation.ease(seconds/0.48)*(1-StrokeAnimation.ease((seconds-0.60)/1.12)))
+      let response = greetingRange(lead ? .reply : .thanks)
+      let listening = Float(StrokeAnimation.ease((t-response.lowerBound)/0.55)
+        * (1-StrokeAnimation.ease((t-response.upperBound)/0.35)))
+      let thanks = notice*(1-leave)
+      let relaxed: Float = lead ? 0.31 : 0.075
+      let warmth = relaxed+(style.warmth-relaxed)*thanks
+      let reaction = 0.06*listening*thanks
+      body.smile = [warmth+reaction,warmth*0.94+0.075*thanks+reaction]
+      body.exertion = 0.35-0.21*notice
+      body.recoveryBreath = 0.25+0.14*sin(phase)+0.27*exhale
+      body.jawOpen += 0.12*exhale*(1-notice)
+      body.gaze.y -= (lead ? 0.045 : 0.15)*(1-notice)+0.05*exhale
+      // Compensate for the upper body lean, then meet the other player's
+      // eyes across the net, including the largest height differences.
+      let heightDelta = Float((models?[1-side].heightCM ?? 180)-(models?[side].heightCM ?? 180))
+      let elevation = max(-0.22,min(0.22,heightDelta*0.008))
+      body.gaze.y += (0.10+elevation)*thanks
+      body.gaze.x -= 0.18*hello
+      body.eyeTarget = body.gaze+SIMD2(sign*0.095*glance,0.065*notice*(1-hello)*(1-leave))
+      body.hairSway += [-0.068*glance,0.024*exhale]
+      body.hemTwist -= sign*0.068*shoulderLead
     }
     body.applyBreeze(at:startTime+seconds,position:root.courtPosition,side:side,venue:venue,reduceMotion:false)
     return body

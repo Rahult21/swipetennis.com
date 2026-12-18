@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -101,6 +101,7 @@ extension AthleteModel {
       }
     }
     var changed = false
+    let portrait = tourPortrait && !personal ? TourPortrait(athlete) : nil
     var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
@@ -122,7 +123,13 @@ extension AthleteModel {
           changed = true
           return panel
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else { return original }
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else {
+          // Brows and lashes are separate from the skin on shared rigs.
+          guard let portrait, portrait.includes(material) else { return original }
+          var detail = original
+          if reshape(&detail,using:portrait.fitted) { changed = true }
+          return detail
+        }
         var part = original
         // Project both sleeve variants before tailoring so the pattern stays
         // attached to the limb even as the silhouette or pose changes.
@@ -225,6 +232,11 @@ extension AthleteModel {
           part.positions = .init(zip(part.positions,original.positions).map { fitted,bind in
             fitted+CourtPoint3D(0,saraSocketHeight(bind),0)
           })
+        }
+        // Apply the same continuous deformation to the eye and its margins
+        // before projecting the iris and rebuilding the moving eyelid.
+        if let portrait, portrait.includes(material), reshape(&part,using:portrait.fitted) {
+          changed = true
         }
         if athlete == .sara, material == "Eye" || material == "SaraEye" {
           // Sample a round iris in the fitted socket. The shipping mesh

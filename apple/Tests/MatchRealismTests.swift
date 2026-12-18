@@ -586,7 +586,7 @@ final class MatchRealismTests: XCTestCase {
         let scene = MatchHandshake(afterFinalPointAt:starts,ball:.zero,venue:.harbor,startTime:0,
           firstSpeaker:winner,models:side == 0 ? [.sara,.raul] : [.raul,.sara])
         let original = MatchHandshake(afterFinalPointAt:starts,ball:.zero,venue:.harbor,startTime:0,
-          firstSpeaker:winner)
+          firstSpeaker:winner,models:[.raul,.raul])
         var previous = scene.frame(at:0)
         for i in 1...Int(scene.duration*240) {
           let t = Double(i)/240

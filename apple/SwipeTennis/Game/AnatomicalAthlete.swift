@@ -88,6 +88,7 @@ import UIKit
   private let hasSleeves: Bool
   private let muscleProfile: Float
   private let hairStyle: AthleteModel
+  private let tourPortrait: Bool
   private let illustrated: Bool
   private let wearsSkort: Bool
   private let skinSlots: [Int]
@@ -152,15 +153,16 @@ import UIKit
     usesMeasuredFit = !fittedAnchors.isEmpty
     let name = kit.model.meshName
     let personal = kit.customFace?.personalKit != nil
+    tourPortrait = kit.customFace == nil && TourPortrait(kit.model) != nil
     // The shared forearm edge is fitted to the selected upper-arm panel.
     let speakingSara = lobby && kit.model == .sara
-    let prefix = speakingSara ? "Lobby-" : (personal ? "Personal-" : "")
+    let prefix = (speakingSara ? "Lobby-" : "") + (personal ? "Personal-" : "")
     let wrap = kit.headwear == .plain ? "" : "Band-"
-    let cacheKey = (prefix + wrap + kit.shirt.rawValue + "-" + name) as NSString
+    let cacheKey = (prefix + (tourPortrait ? "Tour-" : "") + wrap + kit.shirt.rawValue + "-" + name) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,shirt:kit.shirt,speakingSara:speakingSara,headwear:kit.headwear)
+      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,tourPortrait:tourPortrait,shirt:kit.shirt,speakingSara:speakingSara,headwear:kit.headwear)
       Self.models.setObject(model,forKey:cacheKey)
       source = model
     }
@@ -709,7 +711,10 @@ import UIKit
       }
       mat.faceCulling = .none
       let lashOpacity: Float = kit.model.isWoman ? 0.85 : kit.customFace?.rig?.illustrated == true ? 0.42 : 0.59
-      mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lashOpacity : 0.89))
+      let pilot = kit.customFace == nil && TourPortrait(kit.model) != nil
+      let lash = pilot ? (kit.model.isWoman ? Float(0.64) : 0.36) : lashOpacity
+      let brow: Float = pilot ? (kit.model.isWoman ? 0.80 : 0.71) : 0.89
+      mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lash : brow))
       mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.26
     case "SportsFrames":
       color = UIColor(red:0.18,green:0.115,blue:0.082,alpha:1)
@@ -1604,7 +1609,15 @@ import UIKit
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
     let restingSmile: Float = 0.14 * ease
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
-    if hairStyle.hasClosedSmile { smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30)) }
+    if hairStyle.hasClosedSmile {
+      if tourPortrait {
+        // Keep the speaking lip free while letting the closed smile reach the eyes.
+        let amount: Float = hairStyle == .nico ? 0.83 : 0.72
+        smile = simd_clamp(smile*amount, .zero, SIMD2(0.62,0.59))
+      } else {
+        smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30))
+      }
+    }
     // Open on the effort beat and relax as the fist drops.
     // The tour jaw pivots behind the mouth. It needs less travel than
     // Sara's translating lip or Raúl's independent controls.
@@ -1722,6 +1735,13 @@ import UIKit
         let rest = quiet*(1-fistAccent)*(1-cheekSmile)
         mouth += SIMD3<Float>(sign*0.0014,0.00235,0.00035)*rest*modelScale
         lift += SIMD3<Float>(sign*0.00032,0.00085,-0.00015)*rest*modelScale
+      }
+      if tourPortrait {
+        // Avoid pulling the entire cheek outward when the corner curls.
+        let free = max(0,1-jawOpen-p.lipRound)*(1-p.focus)
+        lift.x *= 0.65
+        lift.y *= 0.82
+        mouth.y += (hairStyle == .sara ? 0.0016 : 0.0010)*modelScale*free*cheekSmile
       }
       set(corner,at:headCenter+head.act(mouth),rotation:cornerFrame)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)

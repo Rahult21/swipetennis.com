@@ -399,3 +399,67 @@ struct RaulExpression {
     return p + CourtPoint3D(-p.x*0.034*wing,0.0008*lip*bow+0.00045*tip,projection)*mask
   }
 }
+
+/// Local portrait adjustments in bind space. Values are millimetres, applied
+/// once to the cached tour mesh. Personal faces keep their own measurements.
+struct TourPortrait {
+  let athlete: AthleteModel
+  private let jaw, chin, cheek, arch, smile, width, lid: Float
+
+  init?(_ athlete: AthleteModel) {
+    self.athlete = athlete
+    // Silhouette, chin projection, cheek support, brow arc, corner lift,
+    // mouth span per side and upper lid coverage.
+    switch athlete {
+    case .sara: (jaw,chin,cheek,arch,smile,width,lid) = (0,0,0,1.5,0,0,0.95)
+    case .bea:  (jaw,chin,cheek,arch,smile,width,lid) = (2.4,1.2,2.0,1.6,1.8,2.3,0.50)
+    case .mara: (jaw,chin,cheek,arch,smile,width,lid) = (3.1,1.8,2.4,2.2,1.2,1.3,0.70)
+    case .man:  (jaw,chin,cheek,arch,smile,width,lid) = (-2.2,2.4,1.4,1.4,2.0,0.6,0.48)
+    case .nico: (jaw,chin,cheek,arch,smile,width,lid) = (-3.4,1.2,2.0,1.9,2.5,2.6,0.42)
+    case .raul: (jaw,chin,cheek,arch,smile,width,lid) = (1.4,1.0,1.8,2.4,1.0,0.8,0.35)
+    default: return nil
+    }
+  }
+
+  func includes(_ name: String) -> Bool {
+    if athlete == .raul { return name.split(separator:"_").first == "Head" }
+    if athlete == .sara {
+      return name.hasSuffix("Eye") || name.hasSuffix("Skin") ||
+        name.contains("LidMargin") || name.contains("Brows_9")
+    }
+    return ["Skin","TankSkin","CrewSkin","Eyes","Lashes","Brows","Teeth"].contains(name)
+  }
+
+  func fitted(_ point: CourtPoint3D) -> CourtPoint3D {
+    let reverse = athlete == .raul
+    let depth = reverse ? point.z : -point.z
+    guard point.y > 1.52, point.y < 1.79, depth > 0.035 else { return point }
+    let x = abs(point.x)*1000, y = point.y*1000
+    let side: Float = point.x < 0 ? -1 : 1
+    func fade(_ d: Float, _ radius: Float) -> Float {
+      let u = max(0,1-abs(d)/radius)
+      return u*u*(3-2*u)
+    }
+    let eye: Float = reverse ? 1711 : athlete == .sara ? 1671 : 1669
+    let mouth: Float = reverse ? 1649 : athlete.isWoman ? 1598 : 1590
+    let mask = fade(max(0,0.095-depth),0.060)*fade(max(0,x-58),21)
+    let brow = fade(y-eye-23,21)
+    let orbit = fade(x-33,28)
+    let upper = fade(y-eye-6,9)*orbit
+    let tail = fade(x-46,18)*fade(y-eye,14)
+    let lift = arch*brow*(0.72*fade(x-41,23)+0.55*fade(x-17,21))
+    var dy = lift-lid*upper+0.78*tail
+    var dz = 0.62*orbit*fade(y-eye+10,14)+0.55*lift
+    var dx: Float = 0
+    if athlete != .sara {
+      let angle = fade(x-53,37)*fade(y-mouth+12,41)
+      let pad = fade(x-46,34)*fade(y-eye+29,30)
+      let corner = fade(x-29,25)*fade(y-mouth,22)
+      let tip = fade(x,34)*fade(y-mouth+25,27)
+      dx = jaw*angle + 0.52*cheek*pad + width*corner
+      dy += smile*corner*(1+0.10*side)+0.5*pad
+      dz += cheek*pad+chin*tip-0.9*corner
+    }
+    return point + CourtPoint3D(side*dx,dy,reverse ? dz : -dz)*(mask*0.001)
+  }
+}

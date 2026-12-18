@@ -30,7 +30,7 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
-  func testWomensHandshakeKeepsTheClaspContinuousAndLeavesMensWalkUnchanged() {
+  func testHandshakeKeepsClaspContinuousAndPreservesNonPilotMensWalk() {
     let starts = [Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)]
     for side in 0...1 {
       func scene(_ models: [AthleteModel]?) -> MatchHandshake {
@@ -44,7 +44,7 @@ final class CourtPresentationTests: XCTestCase {
           let frame = scene.frame(at:time)
           return side == 0 ? frame.near : frame.far
         }
-        if model.isWoman {
+        if model.isWoman || CeremonyStyle.profile(model) != nil {
           let onset = walk.arrival-(side == 0 ? 0.62 : 0.50)
           for time in [onset,walk.arrival+1.62] {
             let before = pose(walk,time-0.002), after = pose(walk,time+0.002)
@@ -749,6 +749,74 @@ extension CourtPresentationTests {
           XCTAssertGreaterThan(center(scene.duration)-center(scene.duration-0.18),0.02)
         }
       }
+    }
+  }
+}
+
+extension CourtPresentationTests {
+  func testPortraitAndWalkPilotCoverageAndFaceBoundaries() throws {
+    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul]
+    XCTAssertEqual(AthleteModel.allCases.filter { TourPortrait($0) != nil }.count,6)
+    XCTAssertEqual(AthleteModel.allCases.filter { CeremonyStyle.profile($0) != nil }.count,6)
+    for model in cast {
+      let portrait = try XCTUnwrap(TourPortrait(model))
+      let style = try XCTUnwrap(CeremonyStyle.profile(model))
+      XCTAssertTrue((1.05...1.45).contains(style.stride))
+      let z: Float = model == .raul ? 0.109 : -0.14
+      let brow = CourtPoint3D(0.041,model == .raul ? 1.734 : 1.692,z)
+      XCTAssertGreaterThan(portrait.fitted(brow).y,brow.y)
+      for point: CourtPoint3D in [[0,1.46,z],[0.09,1.65,z],[0.03,1.69,-z],[0,1.82,z]] {
+        XCTAssertEqual(portrait.fitted(point),point)
+      }
+      for h in stride(from:1.52,through:1.79,by:0.003) {
+        for x in stride(from:-0.08,through:0.08,by:0.004) {
+          let p = CourtPoint3D(Float(x),Float(h),z)
+          XCTAssertLessThan(simd_distance(p,portrait.fitted(p)),0.005)
+        }
+      }
+    }
+    let sara = try XCTUnwrap(TourPortrait(.sara))
+    XCTAssertFalse(sara.includes("SaraLips"))
+    XCTAssertEqual(sara.fitted([0.02,1.606,-0.14]),[0.02,1.606,-0.14])
+  }
+
+  func testSixWalksKeepContactAndTurnWithoutCrossingEitherSide() {
+    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul]
+    for side in 0...1 {
+      var traces = Set<[CourtPoint3D]>()
+      for model in cast {
+        for leader in 0...1 {
+          let scene = MatchHandshake(afterFinalPointAt:[Vec(x:3.4,y:24.6),Vec(x:1.6,y:-0.94)],
+            ball:.zero,venue:.harbor,startTime:0,firstSpeaker:leader,models:[model,model])
+          var trace = [CourtPoint3D]()
+          var previous: AthletePose?
+          var minGap: Float = 1, drift: Float = 0, maxStep: Float = 0
+          for i in 0...Int(scene.duration*120) {
+            let time = Double(i)/120, frame = scene.frame(at:time)
+            let p = side == 0 ? frame.near : frame.far
+            XCTAssertNotNil(p.eyeTarget)
+            if leader == 0 && i%12 == 0 { trace.append(p[.leftShoe]) }
+            minGap = min(minGap,simd_distance(p[.leftShoe],p[.rightShoe]))
+            XCTAssertLessThanOrEqual(min(p[.leftShoe].y,p[.rightShoe].y),0.0601)
+            if let previous {
+              for foot in [BodyJoint.leftShoe,.rightShoe] {
+                let d = simd_distance(previous[foot],p[foot])
+                if max(previous[foot].y,p[foot].y) <= 0.060001 { drift = max(drift,d) }
+                maxStep = max(d,maxStep)
+              }
+            }
+            if (0.38...1.02).contains(time-scene.arrival) {
+              XCTAssertLessThan(simd_distance(frame.near[.grip],frame.far[.grip]),0.0001)
+            }
+            previous = p
+          }
+          XCTAssertGreaterThan(minGap,0.12,model.rawValue)
+          XCTAssertLessThan(drift,0.0002,model.rawValue)
+          XCTAssertLessThan(maxStep,0.052,model.rawValue)
+          if leader == 0 { traces.insert(trace) }
+        }
+      }
+      XCTAssertEqual(traces.count,cast.count)
     }
   }
 }
