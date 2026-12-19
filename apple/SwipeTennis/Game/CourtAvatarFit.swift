@@ -1317,7 +1317,7 @@ extension AthleteModel {
       return { RaulExpression.face(raulFace($0)) }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
-      return { $0.y > 0.63 && $0.y < 1.08 ? CourtGarmentFit.raulShorts($0,trim:material.hasPrefix("MC37D4E")) : RaulExpression.profile(hair($0,sara:false),hair:true) }
+      return { $0.y < 1.55 ? CourtGarmentFit.raulShorts($0,trim:material.hasPrefix("MC37D4E")) : RaulExpression.profile(hair($0,sara:false),hair:true) }
     case "HairBase", "Waves", "Strands":
       return { RaulExpression.profile(RaulExpression.sweptHair(hair($0,sara:false)),hair:true) }
     default: return nil
@@ -1385,12 +1385,10 @@ extension AthleteModel {
     let cheek = falloff(p.y,at:1.685,radius:0.023)*falloff(x,at:0.040,radius:0.044)
     let forehead = falloff(p.y,at:1.744,radius:0.026)
     let upper = orbit*(0.0039*lid-0.0032*ridge+0.0017*forehead)+0.0014*globe
-    // Keep the nasal bridge, soften the transition to the tip and
-    // recess the mouth corners around the volume of the lower lip.
-    let tip = falloff(x,at:0,radius:0.017)*falloff(p.y,at:1.665,radius:0.021)
-    let lip = falloff(x,at:0,radius:0.029)*falloff(p.y,at:1.637,radius:0.005)
+    // The final bind-space fit sets the bridge, nose and lip depths.
+    // Do not flatten the nose a second time during atlas registration.
     let corner = falloff(x,at:0.032,radius:0.018)*falloff(p.y,at:1.637,radius:0.015)
-    let lower = -0.0013*cheek-0.0018*tip+0.0007*lip-0.0016*corner
+    let lower = -0.0013*cheek-0.0016*corner
     return RaulExpression.refine(p+[p.x*0.026*cheek*face,0,(upper+lower)*face])
   }
 

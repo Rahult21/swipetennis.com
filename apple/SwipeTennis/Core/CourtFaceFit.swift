@@ -399,22 +399,20 @@ struct RaulExpression {
   }
 
   /// One neutral sculpt in bind space, before any facial joint moves.
-  /// Mouth and jaw adjustments taper out before the eye line and ear.
+  /// Keep the same silhouette at the net and in both portrait views.
   static func face(_ source: CourtPoint3D) -> CourtPoint3D {
     let cheek = fitCheek(source)
     let upper = forehead(cheek)
-    let base = cheek+(upper-cheek)*0.78
+    let base = cheek+(upper-cheek)*0.38
     let p = contour(jaw(profile(base+(mouthProfile(base)-base)*0.46)))
     let x = abs(p.x)
     let front = ramp((p.z-0.043)/0.052)
     let chin = ramp((1.634-p.y)/0.037)
     let corner = ramp((x-0.023)/0.044)*ramp((1.663-p.y)/0.043)*ramp((p.z-0.016)/0.032)
-    let nose = ramp(1-abs(p.y-1.669)/0.029)*ramp(1-x/0.022)
-    let bridge = ramp(1-abs(p.y-1.690)/0.023)*ramp(1-x/0.017)
     let brow = ramp(1-abs(p.y-1.731)/0.020)*ramp((0.074-x)/0.023)
     let temple = ramp((x-0.050)/0.027)*ramp(1-abs(p.y-1.765)/0.050)
     let throat = ramp((1.647-p.y)/0.038)*ramp((p.z-0.042)/0.045)
-    let depth = 0.004*chin+0.0042*nose+0.0012*bridge+0.0024*brow
+    let depth = 0.004*chin+0.0015*brow-profileRelief(p)
     // Blend the wide section under the earlobe into the hinge and neck.
     let hinge = ramp((x-0.036)/0.034)*ramp(1-abs(p.y-1.649)/0.045)
     let lateral = -p.x*(0.059*corner+0.032*temple+0.023*throat+0.084*hinge)
@@ -423,6 +421,28 @@ struct RaulExpression {
     let socket = ramp(1-abs(x-0.035)/0.020)*ramp(1-abs(p.y-1.710)/0.011)
     let fitted = TourPortrait(.raul)?.fitted(q) ?? q
     return q+(fitted-q)*(1-socket)
+  }
+
+  // Positive Z points forward. Sculpt only the midline in metres and
+  // leave the atlas, eye anchors and speech controls in their own space.
+  private static func profileRelief(_ p: CourtPoint3D) -> Float {
+    let x = abs(p.x), y = p.y
+    guard x < 0.039, y > 1.592, y < 1.724 else { return 0 }
+    func zone(_ centre: Float, _ height: Float, _ width: Float) -> Float {
+      ramp(1-abs(y-centre)/height)*ramp(1-x/width)
+    }
+    // A shallow saddle below the brow leads into an inclined bridge.
+    // Retain the wings and the undercut at the base of the nose.
+    let root = -0.0036*zone(1.709,0.019,0.021)
+    let ridge = 0.0016*zone(1.676,0.016,0.021)-0.0021*zone(1.690,0.014,0.016)
+    let tip = -0.0012*zone(1.669,0.006,0.014)-0.0026*zone(1.658,0.012,0.019)
+    // Recess the closed seam between the lip rolls, then round the
+    // chin below the fold. The corners remain free to lift in a smile.
+    let lips = -0.0021*zone(1.633,0.019,0.036)
+    let seam = -0.0007*zone(1.637,0.005,0.028)
+    let fold = -0.0018*zone(1.621,0.011,0.033)
+    let chin = 0.0014*zone(1.610,0.013,0.039)
+    return root+ridge+tip+lips+seam+fold+chin
   }
 
   /// Round the angle below the ear and soften the straight edge running
@@ -479,11 +499,9 @@ struct RaulExpression {
     let jaw = ramp((1.659-p.y)/0.054)*ramp((p.z-0.025)/0.034)
     let cheek = ramp(1-abs(p.y-1.659)/0.039)*ramp(1-abs(x-0.046)/0.033)
     let nose = ramp(1-x/0.024)*ramp(1-abs(p.y-1.670)/0.030)*front
-    let bridge = 0.0024*ramp(1-abs(p.y-1.689)/0.013)*ramp(1-x/0.019)*front
-    let tip = 0.0016*ramp(1-abs(p.y-1.668)/0.008)*ramp(1-x/0.015)*front
     let lateral = -p.x*0.077*side*jaw
     let height = 0.005*chin+0.003*jaw*side+0.0008*nose
-    return p + CourtPoint3D(lateral,height,0.003*cheek*front-0.003*chin-0.001*nose-bridge-tip)
+    return p + CourtPoint3D(lateral,height,0.003*cheek*front-0.003*chin)
   }
 
   /// Keep the ear shell, concha and rim together as the lobe rises

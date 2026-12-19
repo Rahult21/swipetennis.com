@@ -317,7 +317,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let shin = plantedRotation(thigh+1,end:foot,point:knee,nextPoint:ankle.point,forward:forward)
         put(thigh,leg.point,thighFrame)
         put(thigh+1,knee,shin)
-        panel = simd_slerp(levelShorts,thighFrame,0.88)
+        // Keep both hems close to level in the planted lobby stance.
+        // Their centres still follow the respective thigh pivots.
+        panel = simd_slerp(levelShorts,thighFrame,0.20)
       } else {
         // Keep the opening nearly perpendicular to the moving thigh.
         // The pelvis weights above it already provide most of the drape.

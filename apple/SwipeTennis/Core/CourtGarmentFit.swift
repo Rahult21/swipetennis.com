@@ -30,13 +30,25 @@ enum CourtGarmentFit {
     let width = 0.066*support + 0.114*calf + 0.096*thigh
     let depth = 0.046*support + 0.106*calf + 0.090*thigh
     let middle = 0.013*(1-above-below)-0.021*calf
-    return [p.x+(axis-p.x)*width,p.y,p.z+(middle-p.z)*depth]
+    // The two native thigh rings curve sharply inward just below the
+    // cuffs. Ease the quadriceps into the upper ring without widening
+    // the stance or moving the inner seam as the legs cross.
+    let side: Float = right ? -1 : 1
+    let outer = ramp((p.x-axis)*side,0.012,0.072)
+    let quad = ramp(p.y,0.57,0.657)*(1-ramp(p.y,0.657,0.70))
+    let upper = ramp(p.y,0.70,0.752)*(1-ramp(p.y,0.765,0.84))
+    let supportAtHem = (right ? Float(0.005) : 0.006)*upper-0.004*quad
+    let x = p.x+(axis-p.x)*width+side*outer*supportAtHem
+    return [x,p.y,p.z+(middle-p.z)*depth]
   }
 
   // Both shorts panels and their trim share this bind-space cut. The
   // original inseam sits 11 mm left of centre. Fit about that seam so the
   // two unequal openings sit over their own thighs without pinching the rise.
   static func raulShorts(_ p: CourtPoint3D, trim: Bool = false) -> CourtPoint3D {
+    // The racket accents share the stripe material and overlap its
+    // height range. Restrict the fit to the trunks in the native pose.
+    guard abs(p.x) < 0.27, (0.69...1.10).contains(p.y) else { return p }
     let rise = 1-ramp(p.y,0.71,0.974)
     let seam = p.x+0.011
     let inner = 1-ramp(abs(seam),0.003,0.072)
@@ -51,7 +63,7 @@ enum CourtGarmentFit {
     let seat = trim ? ramp(p.y,0.875,0.985) : 0
     let x = p.x-seam*cut+inset-p.x*0.04*seat
     let z = p.z-(0.244*p.z+0.006)*opening-0.010*seat
-    return [x,p.y+(0.034+0.008*inner)*rise,z]
+    return [x,p.y+(0.034+0.003*inner)*rise,z]
   }
 
   // Raúl faces +Z, so his racket arm lies on negative X. Expand each

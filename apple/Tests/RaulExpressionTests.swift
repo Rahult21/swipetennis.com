@@ -168,6 +168,64 @@ final class RaulExpressionTests: XCTestCase {
     }
   }
 
+  func testRaulProfileDuringBothHandshakeLines() {
+    // Central landmarks from the native Head_0 chart, in metres. Check
+    // the combined fit and the actual speech weights, including the nod.
+    func landmark(_ x: Float, _ y: Float, _ z: Float) -> CourtPoint3D {
+      RaulExpression.face(RaulExpression.refine([x,y,z]))
+    }
+    let forehead = landmark(-0.00015,1.75468,0.10444)
+    let brow = landmark(-0.00149,1.72226,0.11818)
+    let root = landmark(-0.00141,1.70887,0.11576)
+    let bridge = landmark(-0.00127,1.68955,0.12610)
+    let tip = landmark(-0.00158,1.66822,0.13388)
+    let base = landmark(-0.00186,1.65602,0.11482)
+    let upper = landmark(-0.00260,1.64081,0.11865)
+    let seam = landmark(-0.00288,1.63678,0.12068)
+    let lower = landmark(-0.00316,1.63300,0.12181)
+    let fold = landmark(-0.00396,1.62034,0.11904)
+    let chin = landmark(-0.00400,1.60703,0.11933)
+    XCTAssertGreaterThan(brow.z-forehead.z,0.005)
+    XCTAssertTrue((0.002...0.006).contains(brow.z-root.z))
+    XCTAssertTrue((0.018...0.026).contains(tip.z-root.z))
+    XCTAssertTrue((0.016...0.022).contains(tip.z-base.z))
+    let line = root.z+(tip.z-root.z)*(root.y-bridge.y)/(root.y-tip.y)
+    XCTAssertEqual(bridge.z,line,accuracy:0.002)
+    XCTAssertGreaterThan(upper.z,seam.z)
+    XCTAssertGreaterThan(lower.z,seam.z)
+    XCTAssertGreaterThan(chin.z,fold.z)
+    let scene = MatchHandshake(starts:[Vec(x:4,y:16),Vec(x:4,y:7)],ball:.zero,models:[.raul,.raul])
+    for tick in 0...190 {
+      let frame = scene.frame(at:scene.arrival+Double(tick)/60)
+      for pose in [frame.near,frame.far] {
+        let expression = RaulExpression(pose)
+        func posed(_ p: CourtPoint3D, row: Float) -> CourtPoint3D {
+          let pixel = SIMD2<Float>(1536*79/159,(0.22257143-0.222*row/108)*3584)
+          return RaulExpression.weights(at:pixel).reduce(p) { $0+expression.offset($1.0)*$1.1 }
+        }
+        let top = posed(upper,row:39), bottom = posed(lower,row:37)
+        let projection = tip.z-max(top.z,bottom.z)
+        XCTAssertTrue((0.010...0.017).contains(projection))
+        XCTAssertGreaterThan(top.y,bottom.y)
+        XCTAssertGreaterThan(bottom.z,posed(chin,row:26).z)
+      }
+    }
+  }
+
+  func testRaulProfilePreservesDepthOrderAcrossMidline() {
+    for x: Float in [-0.035,-0.015,0,0.015,0.035] {
+      for height in stride(from:1595,through:1755,by:2) {
+        var last = -Float.infinity
+        for mm in stride(from:40,through:140,by:2) {
+          let p = CourtPoint3D(x,Float(height)/1000,Float(mm)/1000)
+          let q = RaulExpression.face(RaulExpression.refine(p))
+          XCTAssertGreaterThan(q.z,last)
+          last = q.z
+        }
+      }
+    }
+  }
+
   func testMouthProfileLeavesCornersNoseAndJawAnchorsAlone() {
     for point: CourtPoint3D in [[0,1.667,0.133], [0.035,1.64,0.112], [-0.035,1.64,0.112],
                                [0,1.601,0.12], [0,1.64,-0.077]] {
@@ -620,6 +678,33 @@ final class RaulMovementTests: XCTestCase {
         let row = CourtGarmentFit.raulShorts([side*0.21,Float(mm)/1000,0.13])
         XCTAssertGreaterThan(row.y,last)
         last = row.y
+      }
+    }
+  }
+
+  func testRaulShortsTrimCannotPullTheGoldBandsOffTheRacket() {
+    // Native racket rim and throat points use the same material as the piping.
+    let rim: [CourtPoint3D] = [
+      [-0.445301,0.685761,0.151098], [-0.459370,0.630986,0.174930],
+      [-0.323776,0.589674,0.004660]
+    ]
+    for point in rim {
+      XCTAssertEqual(CourtGarmentFit.raulShorts(point,trim:true),point)
+    }
+    let stripe = CourtPoint3D(-0.219,0.711,0.085)
+    XCTAssertEqual(CourtGarmentFit.raulShorts(stripe,trim:true),CourtGarmentFit.raulShorts(stripe))
+    XCTAssertNotEqual(CourtGarmentFit.raulShorts(stripe,trim:true),stripe)
+  }
+
+  func testRaulOuterThighTapersGraduallyIntoEachCuff() {
+    // Consecutive outer edges of the imported thigh rings, in metres.
+    let levels: [Float] = [0.640,0.665,0.693,0.723,0.750]
+    let edges: [[Float]] = [[-0.217,-0.218,-0.214,-0.203,-0.196],
+                            [0.204,0.200,0.191,0.177,0.168]]
+    for edge in edges {
+      let fitted = zip(edge,levels).map { x,y in CourtGarmentFit.raulLeg([x,y,0]).x }
+      for (a,b) in zip(fitted,fitted.dropFirst()) {
+        XCTAssertLessThan(abs(a-b),0.011)
       }
     }
   }
