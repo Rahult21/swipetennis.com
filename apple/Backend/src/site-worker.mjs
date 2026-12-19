@@ -28,6 +28,16 @@ function inviteRedirect(location) {
   return new Response(null, {status:302,headers:{...privateHeaders,Location:location}});
 }
 
+// Only link to a matching public listing. The website offers a store search until launch.
+async function publicListings(request, env) {
+  const id = env.GOOGLE_PLAY_PACKAGE_ID;
+  const android = /^[a-zA-Z]\w*(?:\.[a-zA-Z]\w*)+$/.test(id ?? '')
+    ? 'https://play.google.com/store/apps/details?id=' + id
+    : null;
+  const ios = await appStoreURL(env, request.cf?.country);
+  return Response.json({ios, android}, {headers:{'Cache-Control':'private, max-age=300'}});
+}
+
 async function clubLanding(request, env, url) {
   const download = url.pathname.match(storePage);
   const invite = url.pathname.match(invitePage);
@@ -62,6 +72,7 @@ export default {
       return Response.json({applinks:{details:[{appIDs:[appID],components:[{'/':'/club/invite/*'}]}]}},
         {headers:{'Cache-Control':'public, max-age=3600'}});
     }
+    if (url.pathname === '/download/links' && request.method === 'GET') return publicListings(request, env);
     if (url.pathname.startsWith('/club/invite/') || storePage.test(url.pathname)) return clubLanding(request,env,url);
     return env.ASSETS.fetch(request);
   }

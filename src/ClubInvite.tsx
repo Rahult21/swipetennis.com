@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Wordmark } from "./Brand";
 import "./cup.css";
 
 export default function ClubInvite() {
@@ -10,9 +11,7 @@ export default function ClubInvite() {
 
   return <div className="cup-page">
     <header className="cup-header">
-      <a className="wordmark" href="/" aria-label="SwipeTennis home">
-        <span className="brand-ball" aria-hidden="true"/>swipe<span>tennis</span><span className="brand-period">.</span>
-      </a>
+      <Wordmark />
       <span>CLUBS</span>
     </header>
     <main className="cup-invite">

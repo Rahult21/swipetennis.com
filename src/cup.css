@@ -1,5 +1,12 @@
+.cup-page { --ball: #aac441; --seams: #183d30; }
+.court-art{height:330px;background:#e8ecdc;position:relative;border-radius:160px 160px 10px 10px;display:grid;place-items:center;overflow:hidden}
+.art-court{position:relative;width:200px;height:275px;background:#63846a;border:1px solid #faf9e9;transform:rotate(-20deg);box-shadow:18px 22px 0 #4c684b10,0 0 0 20px #78927133}
+.art-singles{position:absolute;inset:0 12%;border-left:1px solid #fff9;border-right:1px solid #fff9}
+.art-service{position:absolute;inset:25% 12%;border:1px solid #fff9}
+.art-service:after{content:'';position:absolute;left:50%;height:100%;border-left:1px solid #fff9}
+.art-net{position:absolute;top:50%;left:-5%;width:110%;border-top:3px solid #eeeeda;box-shadow:0 5px 0 #253e3a30}
+.art-ball{position:absolute;left:56%;top:29%;width:13px;height:13px;background:#dbea7c;border-radius:50%;box-shadow:0 0 0 7px #dbea7c30}
 .cup-page { min-height: 100dvh; background: #f7f5ed; color: #183d30; padding: 0 5vw; }
-.mode-navigation a { color: #183d30; padding: 12px 16px; font-size: .9375rem; font-weight: 600; text-underline-offset: 4px; }
 .cup-header { max-width: 1120px; margin: auto; display: flex; justify-content: space-between; align-items: center; min-height: 96px; border-bottom: 1px solid #183d3022; gap: 20px; }
 .cup-header > span, .cup-eyebrow { font-size: .875rem; font-weight: 700; letter-spacing: .1em; }
 .cup-invite { max-width: 1120px; margin: 70px auto; display: grid; grid-template-columns: 1fr 1.15fr; align-items: center; gap: clamp(32px, 6vw, 90px); }
@@ -26,3 +33,11 @@
 .cup-page a:focus-visible, .cup-page button:focus-visible { outline: 3px solid #b5c24f; outline-offset: 4px; }
 @media (max-width: 700px) { .cup-header { min-height: 80px; } .cup-header > span { font-size: .75rem; } .cup-invite { grid-template-columns: 1fr; margin: 30px auto 45px; gap: 32px; } .cup-art { min-height: 0; padding: 24px; border-radius: 20px; } .cup-draw { display: none; } .cup-art svg { width: 100px; margin: 0; } .cup-art p { margin-bottom: 0; font-size: .75rem; } .cup-copy h1 { font-size: 2.8rem; } .cup-code { padding: 16px; } .cup-code strong { font-size: 1.6rem; } }
 @media (prefers-reduced-motion: reduce) { .cup-page * { scroll-behavior: auto; } }
+
+.cup-page button.cup-home { background: none; padding: 0; text-decoration: underline; border: 0; }
+@media (max-width: 700px) {
+  .cup-page .court-art { height: 160px; border-radius: 20px; }
+  .cup-page .art-court { transform: rotate(-20deg) scale(.5); top: -58px; }
+  .cup-code { grid-template-columns: 1fr; }
+  .cup-header .wordmark { font-size: 1.3rem; }
+}
