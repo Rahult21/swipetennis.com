@@ -288,6 +288,8 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
     // Decode RaulExpression.material. Even multiples of two carry the
     // gesture values, leaving [0,1] for each independent corner and blink.
+    const bool rooted = expression.x >= 512.0f;
+    expression.x -= rooted ? 512.0f : 0.0f;
     const bool skinned = expression.x >= 256.0f;
     expression.x -= skinned ? 256.0f : 0.0f;
     const float3 gesture = floor(expression.xyz*0.5f);
@@ -427,26 +429,50 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const half3 cheek = color.sample(linearAtlas,cheekUV,level(3.5f)).rgb;
         pigment = cheekTone(pigment,local,cheek,.91h*underEye);
     }
-    // Even the broad colour on the two cheeks without painting a stripe
-    // across the face. Preserve the fine variation in the original skin.
+    // Use the scan for fine detail. Reduce the fixed photographic
+    // highlights before the scene lights the cheek, brow and nose again.
     const float side = abs(pixel.x-768.0f);
-    const float2 cheekUV = (float2(side,pixel.y)-float2(172,428))/float2(224,132);
-    const float cheekMask = (1.0f-smoothstep(0.31f,1.0f,length(cheekUV)))
-                          * smoothstep(37.0f,87.0f,side) * smoothstep(350.0f,390.0f,pixel.y);
-    const half cheekFill = half(cheekMask);
-    if (cheekFill > 0.0h) {
-        const half3 broad = parameters.textures().base_color().sample(linearAtlas,pixel/size,level(4.0f)).rgb;
-        const half3 tone = half3(0.64h,0.31h,0.17h);
-        pigment += cheekFill * clamp(tone-broad,-0.09h,0.14h) * 0.52h;
+    const float2 cheekUV = (float2(side,pixel.y)-float2(167,427))/float2(219,116);
+    const half cheekFill = half((1.0f-smoothstep(0.27f,1.0f,length(cheekUV)))
+                         * smoothstep(41.0f,90.0f,side)*smoothstep(350.0f,390.0f,pixel.y));
+    const half foreheadSkin = portraitZone(pixel,float2(768,200),float2(225,85));
+    const half noseSkin = portraitZone(pixel,float2(768,410),float2(55,74));
+    const half beard = half(smoothstep(490.0f,581.0f,pixel.y)*(1.0f-smoothstep(625.0f,712.0f,pixel.y))
+                           * (1.0f-smoothstep(169.0f,284.0f,side)));
+    const half curl = rooted ? portraitZone(pixel,float2(577,201),float2(118,54)) : 0.h;
+    const half skin = max(max(cheekFill,foreheadSkin),max(max(beard,noseSkin),curl));
+    half textureRelief = 0.0h;
+    if (skin > 0.0h) {
+        const auto atlas = parameters.textures().base_color();
+        // The old flat portrait has a painted curl low on one temple.
+        // Replace it with adjacent forehead colour under the moving hair.
+        if (curl > 0.h) {
+            const half3 temple = atlas.sample(linearAtlas,float2(pixel.x,242.f)/size,level(2.f)).rgb;
+            pigment = mix(pigment,temple,smoothstep(0.h,0.46h,curl)*0.91h);
+        }
+        const half3 broad = atlas.sample(linearAtlas,pixel/size,level(3.6f)).rgb;
+        const half3 tone = half3(0.605h,0.279h,0.151h);
+        const half3 correction = clamp(tone-broad,-0.19h,0.115h);
+        // Keep the small variations in pores and beard texture anchored
+        // to the atlas. Suppress them as the face recedes on court.
+        const half detail = clamp(pigment.g-broad.g,-0.05h,0.05h);
+        textureRelief = detail*skin*half(1.0f-distant);
+        pigment += correction * (0.47h*cheekFill+0.55h*foreheadSkin+0.37h*noseSkin+0.24h*beard);
+        pigment += textureRelief*0.24h;
+        pigment *= 1.0h + cheekFill*half3(0.026h,-0.043h,0.022h)
+                         + beard*half3(-0.029h,0.007h,0.082h);
     }
     // Let shade fall from the jaw onto the upper throat and gather
     // softly along the collar, without painting a line across the chin.
     half light = 1.0h;
-    if (pixel.x < 1040 && pixel.y >= 800 && pixel.y <= 1022) {
+    if (pixel.x < 1024 && pixel.y >= 800 && pixel.y <= 1022) {
         // The neck starts under the ear at row 800. Let the jaw's
         // shadow build gradually below the overlap of the two shells.
         const float shade = smoothstep(821.f,859.f,pixel.y)
                           * (1.f-smoothstep(859.f,900.f,pixel.y));
+        // Keep the shaded throat close to the cooler stubble along
+        // the jaw. Leave the ear tiles to the right of the neck alone.
+        pigment *= half3(0.955h,1.0h,1.064h);
         light = 1.h - .16h*half(shade)
               - .115h*half(smoothstep(898.f,930.f,pixel.y));
     }
@@ -465,17 +491,40 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         pigment = mix(pigment,half3(0.045h,0.022h,0.014h),0.36h*darkHair);
         pigment += half(brow) * half3(0.020h,0.012h,0.008h);
     }
-    const half3 skinTone = light * pigment * complexion
-                         * (1.0h + warmth * (1.0h-0.8h*cheekFill) * half3(0.045h,-0.045h,-0.021h));
+    // At the cap intersection fade into short irregular roots. Address
+    // the original head UVs, independent of the animated brow and eyes.
+    half roots = 0.0h;
+    const float angle = (st.x-0.5f)*6.2831853f;
+    const float footprint = fwidth(angle);
+    if (rooted && pixel.y < 610.0f) {
+        const float2 rootUV = float2((st.x*256.f+0.5f)/257.f,0.5f);
+        const float2 code = float2(parameters.textures().custom().sample(linearAtlas,rootUV,level(0.f)).rg);
+        const float row = (0.22257143f-(1.f-st.y))*(108.f/0.222f);
+        const float depth = row-(255.f*code.x+code.y);
+        if (depth > -2.f) {
+            // A short taper follows the sweep. Filter the fine root marks
+            // separately so the broad transition remains visible at distance.
+            const float along = angle-depth*(0.020f+0.009f*sin(24.f*angle))
+                                * (1.f-smoothstep(0.6f,1.7f,abs(angle)));
+            const float grain = sin(207.f*along+1.9f*sin(43.f*along))+0.67f*sin(377.f*along);
+            const float shortHair = grain*(1.f-smoothstep(0.004f,0.017f,footprint));
+            const float taper = smoothstep(0.65f,1.64f,abs(angle));
+            roots = half(smoothstep(-0.35f-taper,2.02f+1.16f*taper,depth+0.34f*shortHair));
+        }
+    }
+    const half3 diffuse = light * pigment * complexion
+                        * (1.0h + warmth * half3(0.021h,-0.026h,-0.011h));
+    const half3 skinTone = mix(diffuse,half3(0.066h,0.033h,0.021h),roots*0.95h);
     surface.set_base_color(skinTone);
-    // A bounded diffuse fill keeps the recessed side from going dark
-    // again when the head turns. It follows the selected complexion.
-    const half fill = cheekFill * 0.060h;
-    surface.set_emissive_color(fill * skinTone + eyeLight);
-    const half softness = .035h*(1.h-cornea);
-    const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);
-    surface.set_specular(.12h*damp + 0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
-    surface.set_roughness(0.68h + softness - 0.046h*warmth - .15h*damp - 0.18h * moisture - 0.39h * cornea);
+    // A small warm diffuse contribution softens shadowed skin. Keep
+    // the eyes and brows clear and preserve the player's selected tint.
+    const half fill = (0.048h*cheekFill+0.026h*beard+0.023h*foreheadSkin)*(1.h-roots);
+    surface.set_emissive_color(fill*skinTone*half3(1.h,0.81h,0.69h)+eyeLight);
+    const half damp = load*max(moisture,.53h*warmth)*(1.h-cornea)*(1.h-roots);
+    const half shine = moisture*(1.h-roots);
+    surface.set_specular(0.15h+0.092h*shine+0.11h*damp+0.18h*cornea-0.020h*cheekFill);
+    surface.set_roughness(0.69h-0.12h*shine-0.14h*damp-0.41h*cornea
+                         +0.052h*beard-0.38h*textureRelief);
     surface.set_metallic(0.0h);
 }
 
@@ -493,28 +542,35 @@ void raulHairMovement(realitykit::geometry_parameters parameters) {
 void raulHair(realitykit::surface_parameters parameters) {
     const float2 st = parameters.geometry().uv0();
     const float band = floor(st.x);
-    const float edge = 1.f-smoothstep(0.f,0.14f,st.y);
+    const float edge = 1.f-smoothstep(0.028f,0.19f,st.y);
     const float a = (st.x-0.5f)*6.2831853f;
     const float footprint = fwidth(a);
+    const float tip = smoothstep(0.72f,1.f,st.y);
     float variation;
     if (band < 1.f) {
-        // Fade the finest strokes first to prevent shimmer at court distance.
+        // In the same flow coordinates as the raised ridges. Broader
+        // locks survive at distance after the individual fibres fade.
         const float locks = sin(21.f*a+0.58f*sin(7.f*a))+0.38f*sin(37.f*a+0.61f);
-        const float fibres = sin(171.f*a+2.f*sin(47.f*a))+sin(311.f*a+sin(13.f*a));
-        const float grain = fibres * (1.f-smoothstep(0.004f,0.019f,footprint));
-        const float sheen = locks * (1.f-smoothstep(0.045f,0.18f,footprint));
-        variation = (1.f-smoothstep(0.82f,1.f,st.y))*(0.18f*sheen+0.081f*grain);
+        const float sweep = a+0.008f*sin(12.f*a+6.f*st.y);
+        const float fibres = sin(171.f*sweep+2.f*sin(47.f*sweep))+sin(311.f*sweep+sin(13.f*a));
+        const float grain = fibres*(1.f-smoothstep(0.004f,0.019f,footprint));
+        const float sheen = locks*(1.f-smoothstep(0.045f,0.18f,footprint));
+        const float part = 1.f-smoothstep(0.02f,0.125f,abs(a+0.59f));
+        variation = (1.f-tip)*(0.25f*sheen+0.12f*grain-0.32f*part);
     } else {
         const float tint = fract(st.x)-0.5f;
-        variation = tint*0.56f + (band < 2.f ? 0.065f : 0.16f);
+        const float grain = sin(37.f*a+4.1f*st.y)+0.56f*sin(79.f*a+1.73f*st.y);
+        const float fibres = grain*(1.f-smoothstep(0.016f,0.075f,footprint));
+        variation = tint*0.87f + (band < 2.f ? 0.045f+0.16f*fibres : 0.21f);
     }
     auto hair = parameters.surface();
-    // Gradually expose the warmer roots along the close-cut perimeter.
+    // A matte root and a softer chestnut reflection on the swept tips.
     const half roots = half(edge*edge*(band < 1.f ? 1.f : 0.24f));
-    const half3 pigment = half3(0.044h,0.021h,0.015h)+roots*half3(0.052h,0.026h,0.015h);
-    hair.set_base_color(pigment*half(1.f+variation));
-    hair.set_roughness(half(0.54f+0.10f*edge-0.11f*variation));
-    hair.set_specular(half(0.19f+0.12f*variation));
+    const half3 pigment = half3(0.035h,0.016h,0.012h)+roots*half3(0.039h,0.023h,0.013h);
+    const half3 tone = pigment*half(1.f+variation)+half(tip)*half3(0.004h,0.002h,0.001h);
+    hair.set_base_color(tone);
+    hair.set_roughness(half(0.49f+0.16f*edge-0.10f*variation));
+    hair.set_specular(half(0.21f-0.074f*edge+0.15f*variation));
     hair.set_metallic(0.0h);
 }
 

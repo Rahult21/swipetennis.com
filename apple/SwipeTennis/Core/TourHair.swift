@@ -432,6 +432,38 @@ enum RaulHair {
   static let columns = 256, rows = 64
   static let foundationCount = (columns+1)*(rows+1)
 
+  // The cap and the scalp pigment follow the same measured head rows.
+  // Lower the centre very slightly, open the temples and stagger the
+  // short hairs near the part. Both ends of the chart meet at the nape.
+  static let hairline: [Float] = {
+    let line: [(Float,Float)] = [(0,79.6),(0.32,80.6),(0.57,81.4),(0.78,79.4),
+      (1.05,75),(1.21,69),(1.33,61),(1.38,60),(1.46,66),(1.58,69),
+      (1.72,67),(1.91,53),(2.16,44),(2.64,40),(.pi,39)]
+    return (0...columns).map { c in
+      let a = (Float(c)/Float(columns)-0.5)*2*Float.pi
+      let angle = abs(a)
+      let i = line.firstIndex { $0.0 >= angle } ?? line.count-1
+      let lo = line[max(0,i-1)], hi = line[i]
+      let ratio = ease((angle-lo.0)/max(0.001,hi.0-lo.0))
+      let wisps = 0.35*sin(5*a)+0.26*sin(17*a)+0.20*sin(41*a)+0.14*sin(87*a)
+      let part = 0.86*ease(1-abs(a+0.59)/0.15)
+      return lo.1+(hi.1-lo.1)*ratio + wisps + part - 0.8*ease(1-abs(a+0.32)/0.36)
+    }
+  }()
+
+  // A single texel per cap column. Encode the integer and fraction
+  // separately so linear filtering interpolates the row across each quad.
+  static var rootPixels: [UInt8] {
+    hairline.flatMap { row -> [UInt8] in
+      [UInt8(row),UInt8(((row-floor(row))*255).rounded()),0,255]
+    }
+  }
+
+  private static func ease(_ x: Float) -> Float {
+    let v = max(0,min(1,x))
+    return v*v*(3-2*v)
+  }
+
   typealias P = SIMD3<Float>
   static func make(points: [P], uv: [SIMD2<Float>]) -> TourHair.Surface? {
     guard points.count == uv.count else { return nil }
@@ -451,29 +483,17 @@ enum RaulHair {
       let b = scalp[k+columns]+(scalp[k+columns+1]-scalp[k+columns])*(x-Float(i))
       return a+(b-a)*(row-Float(j))
     }
-    func ease(_ x: Float) -> Float {
-      let v = max(0,min(1,x))
-      return v*v*(3-2*v)
-    }
-    // Trace the temples, short sideburns, ear clearance and tapered nape
-    // in chart rows. Each side of the scan has a slightly different hairline.
-    let line: [(Float,Float)] = [(0,80),(0.36,81),(0.64,80),(0.82,78),
-      (1.05,74),(1.21,69),(1.33,61),(1.38,60),(1.46,66),(1.58,69),
-      (1.72,67),(1.91,53),(2.16,43),(2.64,35),(.pi,33)]
     let across = Self.columns, up = Self.rows
     var points3D = [P](), chart = [SIMD2<Float>]()
-    let peak = P(-0.003,1.838,0.025)
+    let peak = P(-0.007,1.834,0.021)
     for c in 0...across {
       let u = Float(c)/Float(across)
       let a = (u-0.5)*2*Float.pi
       let angle = abs(a)
-      let i = line.firstIndex { $0.0 >= angle } ?? line.count-1
-      let lo = line[max(0,i-1)], hi = line[i]
-      let ratio = ease((angle-lo.0)/max(0.001,hi.0-lo.0))
-      let wisps = 0.34*sin(5*a)+0.19*sin(17*a)+0.14*sin(41*a)+0.074*sin(87*a)
-      let edge = lo.1+(hi.1-lo.1)*ratio + wisps-1.1*ease(1-abs(a+0.65)/0.35)
+      let edge = hairline[c]
       let front = ease((1.59-angle)/1.19)
-      let crest = front*(0.66+0.34*cos(2.7*a+0.71))
+      let crest = front*(0.64+0.36*cos(3.1*a+0.48))
+      let taper = ease((angle-0.53)/0.86)
       for r in 0...up {
         let t = Float(r)/Float(up)
         let row = edge+(108-edge)*t
@@ -486,12 +506,18 @@ enum RaulHair {
         let turn = 0.18*ease((angle-1.65)/1.05)*ease((.pi-angle)/0.50)
         let flow = a - comb - turn*sweep + (0.065*sin(3*a)+0.022*sin(9*a))*sweep
         let wave = sin(21*flow+0.58*sin(7*flow))+0.38*sin(37*flow+0.61)
-        let volume = 0.0027 + 0.011*top + 0.009*crest*sweep
-        let relief = (0.00024+0.00067*front)*wave*ease((107-row)/9)
+        // A shallow part leads into a high sweep, with much shorter
+        // growth at the temples. Fade all ridges before the crown pole.
+        let part = ease(1-abs(flow+0.59)/0.105)*ease((0.64-t)/0.32)
+        let crop = taper*(1-ease((row-83)/18))
+        let volume = 0.0023 + 0.0085*top + 0.010*crest*sweep
+                   - 0.0011*crop - 0.0026*part*sweep
+        let locks = wave + 0.38*sin(52*flow+1.8*sin(5*flow)+3*t)
+        let relief = (0.00022+0.00082*front)*locks*ease((106-row)/10)
         let depth = (volume+relief+0.0015)*fade-0.0015
         var q = p+radial*depth
-        q.y += crest*fade*sweep*0.011
-        q.x -= crest*fade*sweep*0.008
+        q.y += crest*fade*sweep*0.009
+        q.x -= crest*fade*sweep*0.011
         q.z += crest*fade*sin(2*t*Float.pi)*0.004
         // Smooth the dip behind the ears and let the rear fringe turn inward.
         let rear = ease((-p.z+0.021)/0.062)
@@ -500,7 +526,10 @@ enum RaulHair {
         let shell = 0.024-0.100*sqrt(max(0.04,1-y*y-x*x))
         let tuck = ease((1.729-q.y)/0.071)
         let rounded = shell+0.008*tuck
-        q.z += rear*fade*ease((1.835-q.y)/0.042)*(rounded-q.z)*0.91
+        // The nape narrows rapidly. Limit inward travel or the first
+        // centimetre of hair disappears inside the head on rear views.
+        let rounding = min(0.00065,rounded-q.z)
+        q.z += rear*fade*ease((1.835-q.y)/0.042)*rounding*0.91
         q += (peak-q)*ease((row-101)/7)
         points3D.append(q)
         chart.append([min(0.99999,max(0,0.5+flow/(2*Float.pi))),t])
@@ -557,24 +586,26 @@ enum RaulHair {
         let depth = height*lift*ridge - 0.00028*(1-lift)
         let tangent = P(cos((center-0.5)*2*Float.pi),0,-sin((center-0.5)*2*Float.pi))
         let normal = simd_normalize(n+tangent*(layer == 1 ? 0.21*across : 0))
-        let shade = 0.5+0.32*sin(phase)+0.08*across
+        // Give each lock a distinct core and two softer margins. Keep
+        // the entire triangle in one material band, including the tips.
+        let shade = 0.5+0.26*sin(phase)+0.09*across+0.095*ridge*lift
         return TourHair.Vertex(point+n*depth,normal,Float(layer)+shade,v)
       }
     }
-    for i in 0..<50 {
-      let f = Float(i), u = (f+0.5+0.22*sin(f*3.7))/50
+    for i in 0..<56 {
+      let f = Float(i), u = (f+0.5+0.29*sin(f*3.7))/56
       let top = ease(1-abs(u-0.5)*4)
-      tuft(i,layer:1,u:u,start:0.034+0.022*sin(f*2.4),length:0.57+0.18*top+0.057*sin(f),
-           width:0.012+0.006*top,height:0.0019+top*(0.0026+0.0009*cos(f*1.32)),bend:0.011*cos(f))
+      tuft(i,layer:1,u:u,start:0.064+0.031*sin(f*2.4),length:0.52+0.22*top+0.085*sin(f),
+           width:0.009+0.006*top,height:0.0012+top*(0.0041+0.0013*cos(f*1.32)),bend:0.013*cos(f))
     }
     for i in 0..<310 {
       let f = Float(i), u = (f+0.5+0.35*sin(17*f))/310
       let top = ease(1-abs(u-0.5)*4)
       let loose = i.isMultiple(of:7)
-      tuft(i,layer:loose ? 3 : 2,u:u,start:loose ? 0.16+0.12*cos(f) : 0.008,
-           length:loose ? 0.31 : 0.20+0.09*sin(f)+0.18*top,
-           width:loose ? 0.00046 : 0.00084,
-           height:loose ? 0.0028+0.0034*top : 0.00145+0.0012*top,bend:0.014*sin(f*2.17))
+      tuft(i,layer:loose ? 3 : 2,u:u,start:loose ? 0.22+0.12*cos(f) : 0.024+0.019*sin(5*f),
+           length:loose ? 0.31+0.13*top : 0.19+0.09*sin(f)+0.18*top,
+           width:loose ? 0.00045 : 0.00068,
+           height:loose ? 0.0016+0.0042*top : 0.00105+0.0016*top,bend:0.011*sin(f*2.17))
     }
     return result
   }

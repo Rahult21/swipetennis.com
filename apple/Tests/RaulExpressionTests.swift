@@ -333,6 +333,42 @@ final class RaulExpressionTests: XCTestCase {
 }
 
 final class RaulHomeLobbyTests: XCTestCase {
+  func testHairlineTextureInterpolatesTheScalpRowsAcrossTheNape() {
+    let rgba = RaulHair.rootPixels
+    XCTAssertEqual(rgba.count,(RaulHair.columns+1)*4)
+    func row(_ column: Int) -> Float {
+      Float(rgba[column*4])+Float(rgba[column*4+1])/255
+    }
+    XCTAssertEqual(row(0),row(RaulHair.columns),accuracy:0.004)
+    for c in 0..<RaulHair.columns {
+      let mid = (row(c)+row(c+1))*0.5
+      XCTAssertEqual(mid,(RaulHair.hairline[c]+RaulHair.hairline[c+1])*0.5,accuracy:0.002)
+      XCTAssertTrue((32...84).contains(mid))
+    }
+    // The short sideburns descend below the temples, above the nape.
+    XCTAssertLessThan(row(0),row(74))
+    XCTAssertLessThan(row(74),row(100))
+    XCTAssertLessThan(row(182),row(156))
+  }
+
+  func testRootMapFlagPreservesTheFaceWithAndWithoutSkinning() {
+    var pose = AthletePose()
+    pose.focus = 1
+    pose.smile = [0.8,0.2]
+    pose.jawOpen = 0.75
+    pose.eyeTarget = [-0.3,0.4]
+    let face = RaulExpression(pose)
+    for skinned in [false,true] {
+      for blink: Float in [0,0.45,1] {
+        let original = face.material(blink:blink,skinned:skinned,glance:face.packedGlance,sweat:0.75)
+        let rooted = face.material(blink:blink,skinned:skinned,glance:face.packedGlance,sweat:0.75,roots:true)
+        XCTAssertLessThan(original.x,512)
+        XCTAssertGreaterThanOrEqual(rooted.x,512)
+        XCTAssertEqual(rooted-SIMD4<Float>(512,0,0,0),original)
+      }
+    }
+  }
+
   func testScalpUsesChartOrderAndKeepsOneSeam() throws {
     var points = [CourtPoint3D](), uv = [SIMD2<Float>]()
     for row in 0...108 {
@@ -351,6 +387,12 @@ final class RaulHomeLobbyTests: XCTestCase {
     let layers = Dictionary(grouping:cap.vertices) { Int(floor($0.uv.x)) }
     XCTAssertEqual(layers[0]?.count,RaulHair.foundationCount)
     XCTAssertEqual(Set(layers.keys),[0,1,2,3])
+    // Interpolated UVs must never switch treatment halfway through a lock.
+    for i in stride(from:0,to:cap.indices.count,by:3) {
+      let band = floor(cap.vertices[Int(cap.indices[i])].uv.x)
+      XCTAssertEqual(floor(cap.vertices[Int(cap.indices[i+1])].uv.x),band)
+      XCTAssertEqual(floor(cap.vertices[Int(cap.indices[i+2])].uv.x),band)
+    }
     XCTAssertTrue(cap.vertices.allSatisfy { (0...1).contains($0.uv.y) })
     XCTAssertEqual(cap.indices,shuffled.indices)
     XCTAssertTrue(cap.indices.allSatisfy { Int($0) < cap.vertices.count })

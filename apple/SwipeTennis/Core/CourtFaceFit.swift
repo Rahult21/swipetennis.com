@@ -526,9 +526,11 @@ struct RaulExpression {
   /// The shader reads the fractional smile on each side independently.
   /// The high bits carry jaw, lip rounding and brow tension without using
   /// the eye tracking / sweat channel, even when the mouth is wide open.
-  func material(blink: Float, skinned: Bool, glance: Float, sweat: Float) -> SIMD4<Float> {
+  /// Independent flags select the fitted controls (256) and scalp map (512).
+  func material(blink: Float, skinned: Bool, glance: Float, sweat: Float,
+                roots: Bool = false) -> SIMD4<Float> {
     func steps(_ value: Float) -> Float { (min(1,max(0,value))*64).rounded() }
-    return [steps(blink)/64 + 2*steps(focus) + (skinned ? 256 : 0),
+    return [steps(blink)/64 + 2*steps(focus) + (skinned ? 256 : 0) + (roots ? 512 : 0),
             steps(smile.x)/64 + 2*steps(round), steps(smile.y)/64 + 2*steps(jaw),
             glance + (min(1,max(0,sweat))*16).rounded()/32]
   }

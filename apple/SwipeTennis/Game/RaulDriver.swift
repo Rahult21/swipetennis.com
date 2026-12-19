@@ -1,5 +1,6 @@
 import Foundation
 import RealityKit
+import CoreGraphics
 import simd
 import Metal
 
@@ -15,6 +16,17 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private static var source: Entity?
+  private static let rootMap: TextureResource? = {
+    let width = RaulHair.columns+1
+    guard let provider = CGDataProvider(data:Data(RaulHair.rootPixels) as CFData),
+          let image = CGImage(width:width,height:1,bitsPerComponent:8,bitsPerPixel:32,
+                              bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
+                              provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
+    else { return nil }
+    return try? TextureResource.generate(from:image,options:.init(semantic:.raw))
+  }()
+  private var rootedHair = false
   private var hairSlots = [(ModelEntity,Int)]()
   private var lastSway = SIMD2<Float>.zero
   private static let portraitShaders = MTLCreateSystemDefaultDevice()
@@ -81,6 +93,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
         if var component = model.model {
+          let fittedHair = component.materials.contains { ($0 as? CustomMaterial)?.custom.value.w == 1 }
           let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
           for (slot, material) in component.materials.enumerated() {
             if let hair = material as? CustomMaterial, hair.custom.value.w == 1 {
@@ -122,6 +135,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
                var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
               face.custom.value = .zero
+              if head, fittedHair, let map = Self.rootMap {
+                face.custom.texture = .init(map)
+                rootedHair = true
+              }
               component.materials[slot] = face
               if head { faces.append((model,slot)) }
             }
@@ -254,7 +271,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // Glance is integral, even when looking left. Reserve the lower
     // half of its fractional range for moisture without moving the iris.
     let next = features.material(blink:features.blink,skinned:skinnedFace,
-                                 glance:features.packedGlance,sweat:sweat)
+                                 glance:features.packedGlance,sweat:sweat,roots:rootedHair)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,
