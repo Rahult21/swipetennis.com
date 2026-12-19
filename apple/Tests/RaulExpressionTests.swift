@@ -426,3 +426,48 @@ final class RaulHomeLobbyTests: XCTestCase {
     XCTAssertLessThan(catchBall.y,lift.y-0.18)
   }
 }
+
+final class RaulLockerTests: XCTestCase {
+  func testFullTurnKeepsDistanceAndFramingAcrossCrops() {
+    let eyes = RaulLocker.mark+CourtPoint3D(0.01,1.71,-0.12)
+    for (face,detail) in [(false,false),(false,true),(true,false)] {
+      func shot(_ angle: Float) -> PlayerCamera {
+        RaulLocker.camera(azimuth:angle,closeUp:face,detail:detail,eyes:eyes)
+      }
+      let first = shot(0)
+      for i in -72...72 {
+        let view = shot(Float(i) * .pi / 36)
+        XCTAssertEqual(view.target,first.target)
+        XCTAssertEqual(view.verticalFOV,first.verticalFOV)
+        let ray = view.eye-view.target
+        XCTAssertEqual(simd_length(SIMD2(ray.x,ray.z)), face ? 1.85 : PlayerCamera.lobbyDistance,accuracy:0.00001)
+        XCTAssertGreaterThan(view.eye.y,view.target.y)
+        if i.isMultiple(of:72) { XCTAssertLessThan(simd_distance(view.eye,first.eye),0.00001) }
+        let height = 2*simd_length(ray)*tan(view.verticalFOV * .pi / 360)
+        if face {
+          XCTAssertEqual(view.target.z,eyes.z+0.086,accuracy:0.0001)
+          XCTAssertTrue((0.40...0.45).contains(height))
+        } else if detail {
+          XCTAssertTrue((1.1...1.3).contains(height))
+        } else {
+          XCTAssertEqual(view.verticalFOV,PlayerCamera.lobbyFieldOfView)
+          XCTAssertGreaterThan(height,2.30)
+        }
+      }
+    }
+  }
+
+  func testMouthAndGazeStayRelaxedThroughTheWholeIdle() {
+    var pose = AthletePose()
+    for i in 0...864 {
+      RaulLocker.expression(&pose,time:Float(i)/120)
+      let face = RaulExpression(pose)
+      let left = face.offset(.mouthL), right = face.offset(.mouthR)
+      XCTAssertLessThan(abs(left.y-right.y),0.0002)
+      XCTAssertLessThan(max(left.y,right.y),0.0015)
+      XCTAssertEqual(pose.jawOpen,0)
+      XCTAssertLessThan(simd_length(pose.gaze),0.06)
+      XCTAssertLessThan(simd_length((pose.eyeTarget ?? .zero)-pose.gaze),0.02)
+    }
+  }
+}

@@ -469,6 +469,42 @@ private struct RacketTapSequence {
   anchor.addChild(rim)
 }
 
+@MainActor func lightLobbyPlayer(_ anchor: AnchorEntity, kit: AthleteKit) {
+  let shadowFill: Float
+  switch kit.skinTone {
+  case .espresso: shadowFill = 260
+  case .umber, .chestnut: shadowFill = 150
+  case .copper: shadowFill = 75
+  default: shadowFill = 0
+  }
+  lightPortrait(anchor,softDaylight:true,shadowFill:kit.model == .sara ? 0 : shadowFill)
+}
+
+extension RaulLocker {
+  static func pose(at seconds: Double?) -> AthletePose {
+    let t = Float((seconds ?? 0).truncatingRemainder(dividingBy:period))
+    let phase = t*(2 * .pi / Float(period))
+    var pose = LobbyPose.standing()
+    // Use the lobby's standing proportions, breathing and planted knee solve.
+    // Only the slow weight transfer is needed here, without the signing gesture.
+    LobbyPose.stageStance(&pose,model:.raul,transfer:0.075*sin(phase),move:.autograph,time:t)
+    LobbyPose.relaxArm(&pose,weight:1,sway:sin(phase))
+    LobbyPose.relaxArm(&pose,right:true,weight:1,sway:sin(phase-0.3))
+    pose[.leftHand] += [-0.034,0,-0.024]
+    pose[.grip] += [0.048,0.012,-0.060]
+    pose.fingerCurl = [0.21,0.84]
+    let shaft = simd_normalize(CourtPoint3D(0.28,-0.88,-0.39+0.025*sin(phase)))
+    let edge = simd_normalize(simd_cross(shaft,[0,0,1]))
+    pose[.strings] = pose[.grip]+shaft*0.49
+    pose[.racketEdge] = pose[.strings]+edge*0.14
+    expression(&pose,time:t)
+    pose.blink = max(LobbyPose.blink(t,at:3.1),LobbyPose.blink(t,at:6.62))
+    pose.applyBreeze(at:seconds ?? 0,position:.zero,side:0,venue:.mesa,reduceMotion:seconds == nil)
+    for joint in BodyJoint.allCases { pose[joint] += mark }
+    return pose
+  }
+}
+
 struct MatchdayPlayer: UIViewRepresentable {
   let model: AthleteModel
   let move: LobbyMove
@@ -628,16 +664,8 @@ struct MatchdayPlayer: UIViewRepresentable {
         microphone.addChild(band)
       }
       anchor.addChild(microphone)
-      // Keep the far cheek and the eyes legible in the darkest wardrobes.
-      let shadowFill: Float
-      switch kit.skinTone {
-      case .espresso: shadowFill = 260
-      case .umber, .chestnut: shadowFill = 150
-      case .copper: shadowFill = 75
-      default: shadowFill = 0
-      }
-      lightPortrait(anchor,softDaylight:true,shadowFill:model == .sara ? 0 : shadowFill)
-      camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : 34
+      lightLobbyPlayer(anchor,kit:kit)
+      camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : PlayerCamera.lobbyFieldOfView
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
         // Sample the exact release even when a frame skips over it or a
@@ -694,7 +722,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let leftTap = move == .racketTaps && model.leftHanded
       let target = CourtPoint3D(leftTap ? -0.095 : 0,0.92,0)
       let aspect = Float(bounds.width/bounds.height)
-      let distance = max(3.98,1.80/max(0.1,aspect))
+      let distance = max(PlayerCamera.lobbyDistance,1.80/max(0.1,aspect))
       // Mirror the viewing angle with the tap so the outside rim stays in frame.
       let yaw: Float = leftTap ? -0.10 : 0.10
       camera.look(at:target,from:target+[sin(yaw)*distance,0.30,-cos(yaw)*distance],relativeTo:nil)

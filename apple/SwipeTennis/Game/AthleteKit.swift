@@ -35,6 +35,18 @@ extension SkinTone {
   }
 }
 
+extension AthleteKit {
+  var isRaulPortrait: Bool { model == .raul && customFace == nil }
+  var liveRaulPreview: Bool {
+    #if targetEnvironment(simulator)
+    // Keep the snapshot fallback for the simulator's Form compositor.
+    false
+    #else
+    isRaulPortrait
+    #endif
+  }
+}
+
 enum LockerAngle: String, CaseIterable {
   case front = "Front", detail = "Kit", side = "Side", back = "Back", face = "Face"
   var radians: Float {
@@ -198,7 +210,8 @@ struct LockerRoom: View {
   @ViewBuilder private func preview(_ selection: [String]) -> some View {
     if visible {
       let face = angle == .face
-      let cameraAngle: Float = face ? 0.18 : angle.radians + orbit + Float(drag) * 0.012
+      let rotation = orbit + Float(drag) * 0.012
+      let cameraAngle: Float = face && !kit.isRaulPortrait ? 0.18 : angle.radians + rotation
       LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }
@@ -451,7 +464,7 @@ private struct LockerPortrait: View {
 
   var body: some View {
     let moving = !detail && !reduceMotion && phase == .active && inView
-    TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !moving)) { context in
+    TimelineView(.animation(minimumInterval: kit.liveRaulPreview ? 1.0 / 30 : 1.0 / 20, paused: !moving)) { context in
       let windTime = moving ? context.date.timeIntervalSince(previewStart) : nil
       KitPreview(azimuth:cameraAngle, closeUp:face, windTime:windTime,frontWarmup:front,garmentDetail:detail,previewKit:kit) { image in
         if portrait == nil { ready() }
@@ -459,7 +472,7 @@ private struct LockerPortrait: View {
       }
     }
     .overlay {
-      if let portrait {
+      if !kit.liveRaulPreview, let portrait {
         Image(uiImage:portrait).resizable().scaledToFit().accessibilityHidden(true)
       }
     }

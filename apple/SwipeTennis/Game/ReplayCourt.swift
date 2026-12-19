@@ -131,6 +131,7 @@ enum ReplayAngle: String, CaseIterable {
 
 @MainActor final class CourtReplayView: ARView {
   private let court = AnchorEntity(world: .zero)
+  private let raulPortrait: Bool
   private var courtside: ArenaCourtside?
   private var audience: GrandstandAudience?
   private var audienceView: GrandstandAudience.ViewCone {
@@ -202,8 +203,9 @@ enum ReplayAngle: String, CaseIterable {
       dot.isEnabled = false
       return dot
     }
-    let stamp = Self.shadowStamp()
-    let footShadow = studio ? nil : Self.shadowStamp(opacity:0.66)
+    raulPortrait = studio && previewKit?.isRaulPortrait == true
+    let stamp = raulPortrait ? Self.shadowStamp(opacity:0.34) : Self.shadowStamp()
+    let footShadow = raulPortrait ? Self.shadowStamp(opacity:0.64) : (studio ? nil : Self.shadowStamp(opacity:0.66))
     shadow = stamp
     // Kit previews draw one rig directly and never enter rally playback.
     players = (studio ? [0] : [0, 1]).map { side in
@@ -223,6 +225,12 @@ enum ReplayAngle: String, CaseIterable {
     court.addChild(camera); court.addChild(ball); court.addChild(shadow); court.addChild(impression)
     powerTrail.forEach { court.addChild($0) }
     players.forEach { court.addChild($0.root) }
+    if raulPortrait, let previewKit {
+      lightLobbyPlayer(court,kit:previewKit)
+      ball.isEnabled = false
+      shadow.isEnabled = false
+      return
+    }
     let selected = selectedVenue
     let sun = DirectionalLight()
     let lightPosition: CourtPoint3D
@@ -1102,8 +1110,8 @@ enum ReplayAngle: String, CaseIterable {
     return felt
   }
 
-  func drawPortrait(_ pose: AthletePose) {
-    players[0].draw(pose)
+  func drawPortrait(_ pose: AthletePose, planted: Bool = false) {
+    players[0].draw(pose,plantedPortrait:planted)
   }
 
   func portraitCamera(azimuth: Float, closeUp: Bool = false, garmentDetail: Bool = false) {
@@ -1124,6 +1132,12 @@ enum ReplayAngle: String, CaseIterable {
     let size: Float = closeUp ? 2.2 : max(4.2, 2.12 * aspect)
     portraitBackdrop?.scale = .init(repeating:size)
     portraitBackdrop?.position = [0,closeUp ? 0 : -0.05,-5]
+    if raulPortrait {
+      let shot = RaulLocker.camera(azimuth:azimuth,closeUp:closeUp,detail:garmentDetail,eyes:players[0].eyeCenter)
+      camera.camera.fieldOfViewInDegrees = shot.verticalFOV
+      camera.look(at:shot.target,from:shot.eye,relativeTo:nil)
+      return
+    }
     if closeUp, let eyes = players[0].eyeCenter {
       let target = eyes + CourtPoint3D(0,-0.025,0)
       camera.camera.fieldOfViewInDegrees = 18

@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 enum LobbyMove: String, CaseIterable {
   case autograph, racketTaps, interview
@@ -213,5 +214,44 @@ enum RaulLobbyMotion {
     target.x += 0.024*relaxed*tanh(4*sin(2.03*elapsed))
     p.eyeTarget = target
     p.smile *= SIMD2<Float>(0.72+0.055*breath,0.67+0.038*sin(1.64*elapsed-0.35))
+  }
+}
+
+extension PlayerCamera {
+  static let lobbyDistance: Float = 3.98
+  static let lobbyFieldOfView: Float = 34
+}
+
+/// The locker changes the view around one standing player. Neither the
+/// camera angle nor the wardrobe feeds back into the pose.
+enum RaulLocker {
+  static let mark = CourtPoint3D(4.115,0,24.6)
+  static let period = 7.2
+
+
+  static func camera(azimuth: Float, closeUp: Bool, detail: Bool, eyes: CourtPoint3D?) -> PlayerCamera {
+    let direction = CourtPoint3D(sin(azimuth),0,-cos(azimuth))
+    if closeUp {
+      // Orbit the skull, not a point on the front of the face. This keeps
+      // the crop stable when the user turns from profile to the back.
+      let center = (eyes ?? mark+[0,1.71,-0.12])+CourtPoint3D(0,-0.024,0.086)
+      return PlayerCamera(eye:center+direction*1.85+[0,0.024,0],target:center,verticalFOV:13)
+    }
+    let target = mark+[0,detail ? 1.13 : 0.92,0]
+    // Use a narrower field of view for the clothing crop, without moving
+    // the lens into the racket or magnifying the nearer arm.
+    return PlayerCamera(eye:target+direction*PlayerCamera.lobbyDistance+[0,detail ? 0.09 : 0.30,0],
+                        target:target,verticalFOV:detail ? 17 : PlayerCamera.lobbyFieldOfView)
+  }
+
+  static func expression(_ pose: inout AthletePose, time t: Float) {
+    let phase = t*(2 * .pi / Float(period))
+    let breath = sin(2*phase-0.35)
+    pose.gaze = [0.015+0.021*sin(phase),-0.018+0.009*breath]
+    pose.eyeTarget = pose.gaze+[0.014*sin(3*phase),0.005*cos(phase)]
+    pose.smile = [0.20,0.18]+SIMD2<Float>(0.039,0.036)*breath
+    pose.jawOpen = 0
+    pose.lipRound = 0
+    pose.portraitSpeech = 0
   }
 }

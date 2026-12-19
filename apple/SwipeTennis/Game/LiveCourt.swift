@@ -84,6 +84,9 @@ struct KitPreview: UIViewRepresentable {
     if moved { updatePose(view, in: holder) }
     // Frame the close-up after the rig has updated its eye position.
     view.portraitCamera(azimuth: azimuth, closeUp: closeUp, garmentDetail: garmentDetail)
+    // The live surface owns rotation. Avoid replaying a delayed frame
+    // over it while the user is dragging, even when motion is reduced.
+    guard !previewKit.liveRaulPreview else { return }
     guard moved || holder.capturedAngle != azimuth, holder.rendered, !holder.takingSnapshot,
           view.window != nil, view.bounds.width > 0, view.bounds.height > 0 else { return }
     holder.capturedAngle = azimuth
@@ -100,6 +103,11 @@ struct KitPreview: UIViewRepresentable {
   }
 
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
+    if previewKit.isRaulPortrait {
+      holder.windTime = windTime
+      view.drawPortrait(RaulLocker.pose(at:windTime),planted:true)
+      return
+    }
     var pose = holder.base
     if frontWarmup, let windTime {
       pose.lockerWarmup(model:previewKit.model,at:windTime)
