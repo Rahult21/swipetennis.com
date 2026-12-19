@@ -21,7 +21,7 @@ private struct Autograph {
     return [x,y,-sqrt(0.0337*0.0337-x*x-y*y)]
   }
 
-  func pose(leftHanded: Bool, model: AthleteModel? = nil) -> AthletePose {
+  func pose(leftHanded: Bool, model: AthleteModel? = nil, lobbyRaul: Bool = false) -> AthletePose {
     var pose = AthletePose()
     let load = ramp(3.35,4.08)*(1-ramp(4.08,4.59))
     let toss = ramp(4.08,4.67)*(1-ramp(4.90,5.84))
@@ -79,7 +79,7 @@ private struct Autograph {
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
     pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
     if let model {
-      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t)
+      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t, lobbyRaul:lobbyRaul)
       // Eyes arrive on the marker and ball just before the head follows.
       let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
       let watchToss = ramp(4.15,4.57)*(1-ramp(5.08,5.70))
@@ -219,7 +219,7 @@ private enum LobbyPose {
   }
 
   static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0,
-                          move: LobbyMove, time t: Float) {
+                          move: LobbyMove, time t: Float, lobbyRaul: Bool = false) {
     let closeStance = model.isWoman
     let raul = model == .raul
     let sara = model == .sara
@@ -293,6 +293,7 @@ private enum LobbyPose {
       pose[.rightHip].y += 0.20*shift
       pose[.leftHip].y -= 0.20*shift
     }
+    if lobbyRaul { RaulLobbyMotion.settle(&pose,move:move,time:t) }
     if speaking { interviewGesture(&pose,sara:sara,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
@@ -472,10 +473,11 @@ struct MatchdayPlayer: UIViewRepresentable {
   let model: AthleteModel
   let move: LobbyMove
   let reduceMotion: Bool
+  var homeLobby = false
   var presented: (() -> Void)? = nil
 
   func makeUIView(context: Context) -> Stage {
-    let stage = Stage(model:model,move:move)
+    let stage = Stage(model:model,move:move,homeLobby:homeLobby)
     stage.presented = presented
     return stage
   }
@@ -511,6 +513,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var rounding: Float = 0
     private var speech: Float = 0
     private let stockPortrait: Bool
+    private let lobbyRaul: Bool
 
     private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
       let portrait = LobbyPose.portraitSmile(model)
@@ -543,17 +546,27 @@ struct MatchdayPlayer: UIViewRepresentable {
       let relaxed = (portrait?.rest ?? SIMD2<Float>(0.45,0.41))*0.32
       pose.smile += (relaxed-pose.smile)*speech
       if moving {
-        pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
+        if lobbyRaul {
+          // Preserve the authored blinks. A second independent blink clock
+          // could close his eyes just as he caught the ball.
+          if move == .autograph { pose.blink = max(pose.blink,LobbyPose.blink(time,at:5.97)) }
+          if move == .interview { pose.blink = max(pose.blink,LobbyPose.blink(time,at:5.68)) }
+        } else {
+          pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
+        }
         pose.smile += (warmth-pose.smile)*face.smile
         if stockPortrait && move == .interview {
           TourPortrait.interview(&pose,athlete:model,time:time,afterLineSmile:face.smile)
         }
       }
+      if lobbyRaul {
+        RaulLobbyMotion.look(&pose,move:move,time:time,elapsed:moving ? Float(elapsed) : 0)
+      }
     }
     private let reviewTime: Double?
     private let camera = PerspectiveCamera()
 
-    init(model: AthleteModel, move: LobbyMove) {
+    init(model: AthleteModel, move: LobbyMove, homeLobby: Bool) {
       self.model = model
       self.move = move
       #if targetEnvironment(simulator)
@@ -566,10 +579,11 @@ struct MatchdayPlayer: UIViewRepresentable {
       #endif
       let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
       stockPortrait = kit.customFace == nil
+      lobbyRaul = homeLobby && model == .raul && kit.customFace == nil
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
-      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true)
+      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true,lobbyRaul:lobbyRaul)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -826,7 +840,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose[.strings] = grip+open.act(pose[.strings]-grip)
         pose[.racketEdge] = grip+open.act(pose[.racketEdge]-grip)
       }
-      LobbyPose.stageStance(&pose,model:model,move:move,time:clip)
+      LobbyPose.stageStance(&pose,model:model,move:move,time:clip,lobbyRaul:lobbyRaul)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
@@ -845,7 +859,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       microphone.isEnabled = false
       player.setRacketVisible(false)
       let beat = Autograph(time: time)
-      var pose = beat.pose(leftHanded:model.leftHanded,model:model)
+      var pose = beat.pose(leftHanded:model.leftHanded,model:model,lobbyRaul:lobbyRaul)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)

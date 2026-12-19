@@ -384,6 +384,21 @@ struct RaulExpression {
     return simd_normalize(surface+(simd_normalize(target)-surface)*w)
   }
 
+  /// Preserve Raúl's features while easing the protruding upper lip,
+  /// squared jaw corners and brow ledge in a close portrait.
+  static func lobbyFace(_ face: CourtPoint3D) -> CourtPoint3D {
+    let mouth = mouthProfile(face)
+    let p = contour(jaw(profile(face+(mouth-face)*0.64)))
+    let front = ramp((p.z-0.043)/0.052)
+    let chin = ramp((1.638-p.y)/0.040)
+    let side = ramp((abs(p.x)-0.022)/0.042)
+    let corner = side*ramp((1.659-p.y)/0.039)*ramp((p.z-0.017)/0.030)
+    let nose = ramp(1-abs(p.y-1.669)/0.025)*ramp(1-abs(p.x)/0.022)
+    let brow = ramp(1-abs(p.y-1.729)/0.021)
+    let depth = 0.003*chin+0.003*nose+0.0028*brow
+    return p+CourtPoint3D(-p.x*0.045*corner,0.0018*corner,-front*depth)
+  }
+
   /// Round the angle below the ear and soften the straight edge running
   /// back from the chin. Leave the mouth and the ear attachments fixed.
   static func jaw(_ q: CourtPoint3D) -> CourtPoint3D {

@@ -21,12 +21,12 @@ import UIKit
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
        kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false,
-       portrait: Bool = false, projectShadow: Bool = false) {
+       portrait: Bool = false, projectShadow: Bool = false, lobbyRaul: Bool = false) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
     // to the native asset's joint centres, palm and outsole measurements.
-    let customRig = model == .raul ? RaulDriver(kit:kit,nightCourt:nightCourt,portrait:portrait) : nil
+    let customRig = model == .raul ? RaulDriver(kit:kit,nightCourt:nightCourt,portrait:portrait,lobbyRaul:lobbyRaul) : nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
                                nightCourt:nightCourt,lobby:portrait)

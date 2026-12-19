@@ -173,7 +173,8 @@ struct HomeView: View {
     GeometryReader { _ in
       if showPlayer {
         let current = appearance
-        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion) {
+        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion,
+                       homeLobby: true) {
           presentedPlayer = current
         }
         .id(current)

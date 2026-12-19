@@ -142,3 +142,76 @@ struct LobbyExpression {
     return face
   }
 }
+
+/// Home lobby only. The eyes acquire a target before the head turns.
+/// Use clip time for prop contacts and continuous time for small refixations.
+enum RaulLobbyMotion {
+  private static func ease(_ x: Float) -> Float {
+    let t = min(1,max(0,x))
+    return t*t*(3-2*t)
+  }
+
+  static func settle(_ p: inout AthletePose, move: LobbyMove, time t: Float) {
+    func weight(_ a: Float, _ b: Float, _ c: Float, _ d: Float, lag: Float) -> Float {
+      ease((t-a-lag)/(b-a))*(1-ease((t-c-lag)/(d-c)))
+    }
+    func load(_ lag: Float) -> Float {
+      switch move {
+      case .autograph: return -weight(0.04,0.94,2.75,3.66,lag:lag)+0.74*weight(3.73,4.43,4.94,6.41,lag:lag)
+      case .interview: return -weight(0.14,1.18,2.38,3.67,lag:lag)+0.53*weight(3.73,4.93,5.25,6.26,lag:lag)
+      case .racketTaps: return weight(0.18,1.15,3.44,4.51,lag:lag)-0.63*weight(4.43,4.90,5.01,5.44,lag:lag)
+      }
+    }
+    let hip = load(0), chest = load(0.12)
+    let lean: Float = move == .autograph ? -0.018*weight(0.17,0.96,2.78,3.74,lag:0) : -0.005*abs(chest)
+    for j in [BodyJoint.leftHip,.rightHip] { p[j].x += 0.015*hip }
+    // Carry both hands and any prop together. The feet stay planted and
+    // the knee solver below the stance pass uses the translated hips.
+    let follow = CourtPoint3D(0.020*chest, -0.004*chest*chest, lean)
+    for j in [BodyJoint.leftShoulder,.rightShoulder,.head,.leftElbow,.rightElbow,
+              .grip,.leftHand,.strings,.racketEdge] { p[j] += follow }
+    p[.rightShoulder] += [0,-0.006*chest,0.010*chest]
+    p[.leftShoulder] += [0,0.006*chest,-0.010*chest]
+    p[.rightHip].z -= 0.003*hip
+    p[.leftHip].z += 0.003*hip
+  }
+
+  static func look(_ p: inout AthletePose, move: LobbyMove, time t: Float, elapsed: Float) {
+    func beat(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> Float {
+      ease((t-a)/(b-a))*(1-ease((t-c)/(d-c)))
+    }
+    var target = p.eyeTarget ?? p.gaze
+    let relaxed: Float
+    switch move {
+    case .autograph:
+      let sign = beat(0.15,0.96,2.92,3.64), toss = beat(4.13,4.78,5.04,5.92)
+      p.gaze.y += -0.17*sign+0.061*toss
+      p.gaze.x += 0.035*toss
+      let pen = 0.027*sign*sin(6.6*t)
+      target.x += pen
+      relaxed = 1-max(sign,toss)
+    case .racketTaps:
+      let hold = beat(0.04,0.53,1.98,2.56)
+      let lift = beat(1.82,2.52,4.02,4.76)
+      let catchBall = beat(4.16,4.84,4.97,5.54)
+      // Focus low on the first two bounces, then follow the airborne
+      // lifts with the eyes instead of bobbing the whole head.
+      let up = beat(2.73,3.02,3.09,3.36)+beat(3.39,3.68,3.73,4.02)+beat(4.04,4.41,4.51,4.93)
+      p.gaze += [0.087*hold+0.077*lift-0.055*catchBall,-0.119*hold-0.095*lift-0.18*catchBall]
+      let track = beat(0,0.29,4.14,4.72)
+      target = [0.036+0.219*track-0.121*catchBall,-0.021-0.394*track+0.216*lift+0.146*up-0.36*catchBall]
+      relaxed = 1-max(track,catchBall)
+    case .interview:
+      let aside = beat(3.64,3.84,4.27,4.51)
+      let follow = beat(3.78,4.19,4.36,4.91)
+      p.gaze += [-0.074*follow,-0.024*follow]
+      target.x -= 0.14*aside
+      relaxed = 1-aside
+    }
+    let breath = sin(1.64*elapsed+0.21*sin(elapsed))
+    p.gaze += SIMD2<Float>(0.009*sin(elapsed*1.17),0.011*breath)*relaxed
+    target.x += 0.024*relaxed*tanh(4*sin(2.03*elapsed))
+    p.eyeTarget = target
+    p.smile *= SIMD2<Float>(0.72+0.055*breath,0.67+0.038*sin(1.64*elapsed-0.35))
+  }
+}

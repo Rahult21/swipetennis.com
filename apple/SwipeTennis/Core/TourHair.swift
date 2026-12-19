@@ -417,3 +417,97 @@ struct TourHair {
     }
   }
 }
+
+/// Raúl's portrait uses the UV grid of Head_0 as a scalp. The grid is
+/// reconstructed by chart coordinates because RealityKit can reorder vertices.
+enum RaulLobbyHair {
+  typealias P = SIMD3<Float>
+  static func make(points: [P], uv: [SIMD2<Float>]) -> TourHair.Surface? {
+    guard points.count == uv.count else { return nil }
+    let columns = 160, rows = 109
+    var scalp = [P](repeating:P(repeating:.nan),count:columns*rows)
+    for (p,t) in zip(points,uv) {
+      let x = t.x*159, y = (0.22257143-min(t.y,1-t.y))*108/0.222
+      guard x.isFinite, y.isFinite, x >= -0.35, x <= 159.35, y >= -0.35, y <= 108.35,
+            abs(x.rounded()-x) < 0.35, abs(y.rounded()-y) < 0.35 else { return nil }
+      scalp[Int(y.rounded())*columns+Int(x.rounded())] = p
+    }
+    guard scalp.dropFirst(32*columns).allSatisfy({ $0.y > 1.57 && $0.y < 1.86 }) else { return nil }
+    func sample(_ u: Float, _ row: Float) -> P {
+      let x = min(159,max(0,u*159)), i = min(158,Int(x)), j = min(107,Int(row))
+      let k = j*columns+i
+      let a = scalp[k]+(scalp[k+1]-scalp[k])*(x-Float(i))
+      let b = scalp[k+columns]+(scalp[k+columns+1]-scalp[k+columns])*(x-Float(i))
+      return a+(b-a)*(row-Float(j))
+    }
+    func ease(_ x: Float) -> Float {
+      let v = max(0,min(1,x))
+      return v*v*(3-2*v)
+    }
+    // Trace the temples, short sideburns, ear clearance and tapered nape
+    // in chart rows. Each side of the scan has a slightly different hairline.
+    let line: [(Float,Float)] = [(0,80),(0.36,81),(0.64,79),(0.82,76),
+      (1.05,73),(1.21,68),(1.33,57),(1.38,57),(1.46,66),(1.58,69),
+      (1.72,67),(1.91,53),(2.16,44),(2.64,36),(.pi,34)]
+    let across = 256, up = 64
+    var points3D = [P](), chart = [SIMD2<Float>]()
+    let peak = P(0.002,1.837,0.024)
+    for c in 0...across {
+      let u = Float(c)/Float(across)
+      let a = (u-0.5)*2*Float.pi
+      let angle = abs(a)
+      let i = line.firstIndex { $0.0 >= angle } ?? line.count-1
+      let lo = line[max(0,i-1)], hi = line[i]
+      let ratio = ease((angle-lo.0)/max(0.001,hi.0-lo.0))
+      let wisps = 0.40*sin(5*a)+0.22*sin(17*a)+0.12*sin(41*a)
+      let edge = lo.1+(hi.1-lo.1)*ratio + wisps-1.1*ease(1-abs(a+0.65)/0.35)
+      let front = ease((1.59-angle)/1.19)
+      let crest = front*(0.73+0.27*cos(3*a+0.87))
+      for r in 0...up {
+        let t = Float(r)/Float(up)
+        let row = edge+(108-edge)*t
+        let p = sample(u,row)
+        let radial = simd_normalize(P(p.x*1.32,p.y-1.729,p.z-0.026))
+        let fade = ease((row-edge)/5)
+        let top = ease((row-76)/26)
+        let sweep = sin(t*Float.pi)
+        let comb = sin(a)*0.42*t + front*(0.49*sweep+0.15*t)
+        let flow = a - comb + (0.065*sin(3*a)+0.022*sin(9*a))*sweep
+        let wave = sin(21*flow+0.58*sin(7*flow))+0.38*sin(37*flow+0.61)
+        let volume = 0.0045 + 0.011*top + 0.008*crest*sweep
+        let relief = (0.00045+0.00096*front)*wave*ease((107-row)/9)
+        let depth = (volume+relief+0.0015)*fade-0.0015
+        var q = p+radial*depth
+        q.y += crest*fade*sweep*0.009
+        q.x -= crest*fade*sweep*0.008
+        q.z += crest*fade*sin(2*t*Float.pi)*0.004
+        // Smooth the dip behind the ears and let the rear fringe turn inward.
+        let rear = ease((-p.z+0.021)/0.062)
+        let y = (q.y-1.736)/0.105
+        let x = q.x/0.094
+        let shell = 0.023-0.105*sqrt(max(0.04,1-y*y-x*x))
+        let tuck = ease((1.729-q.y)/0.071)
+        let rounded = shell+0.008*tuck
+        q.z += rear*fade*ease((1.835-q.y)/0.042)*(rounded-q.z)*0.91
+        q += (peak-q)*ease((row-102)/6)
+        points3D.append(q)
+        chart.append([0.5+flow/(2*Float.pi),t])
+      }
+    }
+    var result = TourHair.Surface()
+    result.sheet(columns:across,rows:up) { c,r in
+      let k = c*(up+1)+r
+      let left = (c == 0 ? across-1 : c-1)*(up+1)+r
+      let right = (c == across ? 1 : c+1)*(up+1)+r
+      let along = points3D[right]-points3D[left]
+      let rise = points3D[min(k+1,c*(up+1)+up)]-points3D[max(k-1,c*(up+1))]
+      let n = simd_cross(along,rise)
+      let p = points3D[k]
+      let radial = simd_normalize(P(p.x*1.32,p.y-1.729,p.z-0.026))
+      let normal = simd_length_squared(n) > 1e-16 ? simd_normalize(n) : radial
+      let blend = 0.54*ease((1-chart[k].y)*6)
+      return TourHair.Vertex(p,simd_normalize(radial+(normal-radial)*blend),chart[k].x,chart[k].y)
+    }
+    return result
+  }
+}

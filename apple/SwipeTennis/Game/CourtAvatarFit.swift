@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain, lobbyRaul: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -123,7 +123,7 @@ extension AthleteModel {
           changed = true
           return panel
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else {
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara,lobbyRaul:lobbyRaul) else {
           // Brows and lashes are separate from the skin on shared rigs.
           guard let portrait, portrait.includes(material) else { return original }
           var detail = original
@@ -378,6 +378,62 @@ extension AthleteModel {
       changed = true
     }
     if changed { install(contents,on:model) }
+  }
+
+  /// MFFFFFF is shared by the hair, shoes, socks and shorts. Replace only
+  /// triangles on the scalp and keep the original rig if the asset changes.
+  @available(iOS 18, *)
+  static func fitRaulLobbyHair(_ model: ModelEntity, material: CustomMaterial) {
+    guard var component = model.model else { return }
+    var contents = component.mesh.contents
+    let labels = component.materials.map { $0.name?.split(separator:"_").first }
+    guard contents.skeletons.count == 1, let rig = contents.skeletons.first,
+          let head = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "head" }),
+          let slot = labels.firstIndex(of:"Head"),
+          let face = contents.models.flatMap({ $0.parts }).first(where:{ $0.materialIndex == slot }),
+          let uv = face.textureCoordinates,
+          let hair = RaulLobbyHair.make(points:Array(face.positions),uv:Array(uv)) else { return }
+    var cap = MeshResource.Part(id:face.id+"-home-hair",materialIndex:component.materials.count)
+    cap.skeletonID = face.skeletonID
+    cap.positions = .init(hair.vertices.map(\.point))
+    cap.normals = .init(hair.vertices.map(\.normal))
+    cap.textureCoordinates = .init(hair.vertices.map(\.uv))
+    cap.triangleIndices = .init(hair.indices)
+    let weights = Array(repeating:MeshJointInfluence(jointIndex:head,weight:1),count:hair.vertices.count)
+    cap.jointInfluences = .init(influences:.init(weights),influencesPerVertex:1)
+    var removed = 0
+    let models = contents.models.compactMap { mesh -> MeshResource.Model? in
+      var parts = [MeshResource.Part]()
+      for var part in mesh.parts {
+        let index = part.materialIndex
+        if part.id == face.id && index == slot { parts.append(cap) }
+        guard labels.indices.contains(index), labels[index] == "MFFFFFF",
+              let indices = part.triangleIndices else { parts.append(part); continue }
+        let triangles = Array(indices)
+        let scalp = part.positions.map { $0.y > 1.58 }
+        var keep = [UInt32]()
+        for i in stride(from:0,to:triangles.count,by:3) {
+          if scalp[Int(triangles[i])] { removed += 1 }
+          else { keep += [triangles[i],triangles[i+1],triangles[i+2]] }
+        }
+        if !keep.isEmpty {
+          part.triangleIndices = .init(keep)
+          parts.append(part)
+        }
+      }
+      return parts.isEmpty ? nil : MeshResource.Model(id:mesh.id,parts:parts)
+    }
+    guard removed > 0 else { return }
+    contents.models = .init(models)
+    let ids = Set(contents.models.map(\.id))
+    contents.instances = .init(contents.instances.filter { ids.contains($0.model) })
+    guard let fitted = try? MeshResource.generate(from:contents) else { return }
+    let original = component, names = model.jointNames, rest = model.jointTransforms
+    component.mesh = fitted
+    component.materials.append(material)
+    model.model = component
+    if model.jointNames != names { model.model = original }
+    model.jointTransforms = rest
   }
 
   /// Add independent head-relative controls to Raúl's cached model once.
@@ -1110,7 +1166,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float, personal: Bool, lobbySara: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, personal: Bool, lobbySara: Bool, lobbyRaul: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(SaraFaceFit.fitted(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
@@ -1259,6 +1315,7 @@ extension AthleteModel {
     case "Head":
       return { p in
         let face = RaulExpression.forehead(RaulExpression.fitCheek(raulFace(p)))
+        if lobbyRaul { return RaulExpression.lobbyFace(face) }
         let fitted = RaulExpression.profile(RaulExpression.mouthProfile(face))
         return RaulExpression.contour(RaulExpression.jaw(fitted))
       }

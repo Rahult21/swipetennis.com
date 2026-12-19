@@ -330,3 +330,79 @@ final class RaulExpressionTests: XCTestCase {
     }
   }
 }
+
+final class RaulHomeLobbyTests: XCTestCase {
+  func testScalpUsesChartOrderAndKeepsOneSeam() throws {
+    var points = [CourtPoint3D](), uv = [SIMD2<Float>]()
+    for row in 0...108 {
+      let v = Float(row)/108
+      for column in 0...159 {
+        let u = Float(column)/159, angle = (u-0.5)*2*Float.pi
+        let radius = 0.079*sqrt(1-v*v)
+        points.append([radius*sin(angle),1.55+0.27*v,0.028+radius*cos(angle)])
+        uv.append([u,0.77742857+v*0.222])
+      }
+    }
+    let cap = try XCTUnwrap(RaulLobbyHair.make(points:points,uv:uv))
+    let flipped = uv.map { SIMD2<Float>($0.x,1-$0.y) }
+    let shuffled = try XCTUnwrap(RaulLobbyHair.make(points:points.reversed(),uv:flipped.reversed()))
+    XCTAssertEqual(cap.indices.count,256*64*6)
+    XCTAssertTrue(cap.indices.allSatisfy { Int($0) < cap.vertices.count })
+    for (a,b) in zip(cap.vertices,shuffled.vertices) {
+      XCTAssertEqual(simd_length(a.normal),1,accuracy:0.0001)
+      XCTAssertLessThan(simd_distance(a.point,b.point),0.00001)
+    }
+    for row in 0...64 {
+      XCTAssertLessThan(simd_distance(cap.vertices[row*257].point,cap.vertices[row*257+256].point),0.00001)
+    }
+    XCTAssertNil(RaulLobbyHair.make(points:Array(points.dropLast(500)),uv:Array(uv.dropLast(500))))
+  }
+
+  func testHomeFitPinsEyesAndSoftensTheChin() {
+    for x: Float in [-0.035,0.035] {
+      let iris = CourtPoint3D(x,1.710,0.104)
+      let old = RaulExpression.contour(RaulExpression.jaw(RaulExpression.profile(iris)))
+      XCTAssertLessThan(simd_distance(RaulExpression.lobbyFace(iris),old),0.0002)
+    }
+    let chin = CourtPoint3D(0,1.597,0.120)
+    let old = RaulExpression.contour(RaulExpression.jaw(RaulExpression.profile(chin)))
+    let new = RaulExpression.lobbyFace(chin)
+    XCTAssertLessThan(new.z,old.z)
+    XCTAssertEqual(new.y,old.y)
+  }
+
+  func testWeightTransfersKeepFeetAndPropsStableAndLoopCleanly() {
+    for (move,end) in [(LobbyMove.autograph,Float(7.2)),(.racketTaps,5.6),(.interview,6.5)] {
+      var base = AthletePose()
+      base[.grip] = [0.24,1.02,-0.2]
+      base[.strings] = [0.31,0.90,-0.68]
+      var last = base
+      for frame in 0...Int((end*120).rounded()) {
+        var p = base
+        let t = Float(frame)/120
+        RaulLobbyMotion.settle(&p,move:move,time:t)
+        RaulLobbyMotion.look(&p,move:move,time:t,elapsed:0)
+        for j in [BodyJoint.leftShoe,.rightShoe] { XCTAssertEqual(p[j],base[j]) }
+        XCTAssertLessThan(simd_distance(p[.strings]-p[.grip],base[.strings]-base[.grip]),0.00001)
+        XCTAssertLessThan(simd_distance(p[.leftShoulder],last[.leftShoulder]),0.0014)
+        XCTAssertLessThan(simd_distance(p.gaze,last.gaze),0.009)
+        last = p
+      }
+      XCTAssertLessThan(simd_distance(last[.rightHip],base[.rightHip]),0.00001)
+      XCTAssertLessThan(simd_distance(last[.leftShoulder],base[.leftShoulder]),0.00001)
+      XCTAssertLessThan(simd_distance(last.gaze,base.gaze),0.00001)
+    }
+  }
+
+  func testEyesAnticipateTheOutsideBounceAndReturnToCatch() throws {
+    func target(_ t: Float) throws -> SIMD2<Float> {
+      var p = AthletePose()
+      RaulLobbyMotion.look(&p,move:.racketTaps,time:t,elapsed:t)
+      return try XCTUnwrap(p.eyeTarget)
+    }
+    let bounce = try target(1.94), lift = try target(3.03), catchBall = try target(4.90)
+    XCTAssertLessThan(bounce.y,lift.y-0.22)
+    XCTAssertLessThan(catchBall.x,bounce.x-0.22)
+    XCTAssertLessThan(catchBall.y,lift.y-0.18)
+  }
+}

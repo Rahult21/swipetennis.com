@@ -251,7 +251,7 @@ void raulLimbs(realitykit::surface_parameters parameters) {
 
 // Raul's face is painted into the upper panel of his 1536 x 3584 atlas.
 // Work in source pixels to isolate the eyelids, irises and mouth corners.
-static inline void shadeRaul(realitykit::surface_parameters parameters, bool night, bool portrait = false) {
+static inline void shadeRaul(realitykit::surface_parameters parameters, bool night, bool portrait = false, bool home = false) {
     constexpr sampler linearAtlas(coord::normalized, address::clamp_to_edge,
                                    filter::linear, mip_filter::linear);
     const half3 complexion = half3(parameters.material_constants().base_color_tint());
@@ -306,16 +306,16 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     // At full-body scale the dark brow and top lid occupy the same
     // filtered texel. Separate them as the photograph gets smaller.
     const float distant = portrait ? smoothstep(2.0f,9.0f,fwidth(eye.y)) : 0.0f;
-    const float aperture = 0.16f - 0.085f*smile - 0.03f*focus + (portrait ? 0.04f + 0.15f*distant : 0.0f);
+    const float aperture = home ? 0.10f + 0.055f*distant - 0.06f*smile - 0.02f*focus : 0.16f - 0.085f*smile - 0.03f*focus + (portrait ? 0.04f + 0.15f*distant : 0.0f);
     const float2 sampleEye = eye - float2(0.0f,eye.y * span * open * aperture);
     const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
     const float vertical = round(expression.w / 128.0f);
     const float2 glance = float2(expression.w - 128.0f*vertical, vertical) / 8.0f;
     pixel -= pupil * glance;
-    pixel.x -= (eye.x - glance.x) * pupil * open * 0.085f;
+    pixel.x -= (eye.x - glance.x) * pupil * open * (home ? 0.025f : 0.085f);
     pixel.y += sampleEye.y - eye.y;
     pixel.y += brow * (smile * 4.0f + 5.0f * smoothstep(-36.0f,38.0f,inner));
-    pixel.y += brow * distant * (6.0f + 1.5f*smile);
+    pixel.y += brow * distant * ((home ? 2.0f : 6.0f) + 1.5f*smile);
     pixel.y -= brow * focus * smoothstep(-32.0f,54.0f,inner)*4.0f;
     // Thin the outer third about the photographed brow arch.
     const float tail = smoothstep(16.0f,70.0f,-inner)*brow;
@@ -335,7 +335,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     pixel.x += local.x*residual*pad*(0.18f*rounding-0.044f*lift);
     const float2 mouth = pixel-float2(768,514);
     const float fullness = 1.0f-smoothstep(0.35f,1.0f,length(mouth/float2(112,32)));
-    pixel.y -= (mouth.y-1.5f)*fullness*(0.13f+0.065f*rounding);
+    pixel.y -= (mouth.y-1.5f)*fullness*((home ? 0.045f : 0.13f)+0.065f*rounding);
     // Keep the aperture on the curved lip line, even in a one-sided smile.
     // Lower the jaw while the upper lip only rolls up slightly.
     const float sideLip = min(1.0f,abs(mouth.x)/109.0f);
@@ -470,10 +470,11 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
             const float shine = 1.0f-smoothstep(1.2f,5.0f+2.6f*distant,
                                                 length(iris-float2(0,-5)));
             const float rim = 1.0f-smoothstep(0.64f,1.0f,length(opening/float2(53,16)));
-            const half exposed = half(rim*open);
+            const half exposed = half(rim*open)*(home ? 0.40h : 1.0h);
             pigment += exposed * half(white) * half3(0.14h,0.16h,0.17h);
             eyeLight = exposed * (half(0.034f+0.09f*distant)*half(white)
                                   + half(shine*(0.16f+0.31f*distant))) * half3(0.96h,0.99h,1.0h);
+            if (home) eyeLight += half(rim*open*shine)*half3(0.038h,0.036h,0.033h);
             pigment += half(brow*distant)*half3(0.048h,0.028h,0.016h);
         }
         // Retain the source hair strokes without a near-black brow band.
@@ -503,6 +504,31 @@ void raulPortrait(realitykit::surface_parameters parameters) {
 [[visible]]
 void raulLobbyPortrait(realitykit::surface_parameters parameters) {
     shadeRaul(parameters, false, true);
+}
+
+[[visible]]
+void raulHomeFace(realitykit::surface_parameters parameters) {
+    shadeRaul(parameters, false, true, true);
+}
+
+// Follow the swept chart built on Head_0. Filter the wisps at distance so
+// the turns in the idle loop never turn them into flickering stripes.
+[[visible]]
+void raulHomeHair(realitykit::surface_parameters parameters) {
+    const float2 st = parameters.geometry().uv0();
+    const float a = (st.x - 0.5f) * 6.2831853f;
+    const float footprint = fwidth(a);
+    const float locks = sin(21.f*a+0.58f*sin(7.f*a))+0.38f*sin(37.f*a+0.61f);
+    const float fibres = sin(171.f*a+2.f*sin(47.f*a))+sin(311.f*a+sin(13.f*a));
+    const float grain = fibres * (1.f-smoothstep(0.004f,0.019f,footprint));
+    const float sheen = locks * (1.f-smoothstep(0.045f,0.18f,footprint));
+    const float edge = 1.f-smoothstep(0.f,0.12f,st.y);
+    const float variation = (1.f-smoothstep(0.82f,1.f,st.y))*(0.21f*sheen+0.084f*grain);
+    auto hair = parameters.surface();
+    hair.set_base_color(half3(0.053h,0.023h,0.017h)*half(1.f+variation-0.17f*edge));
+    hair.set_roughness(half(0.55f+0.09f*edge-0.11f*variation));
+    hair.set_specular(half(0.20f+0.13f*variation));
+    hair.set_metallic(0.0h);
 }
 
 [[visible]]

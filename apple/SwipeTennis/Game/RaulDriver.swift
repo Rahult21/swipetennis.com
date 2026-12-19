@@ -15,12 +15,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private static var source: Entity?
+  private static var homeSource: Entity?
   private static let portraitShaders = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { library in
       (standard: CustomMaterial.SurfaceShader(named:"raulPortrait",in:library),
        limbs: CustomMaterial.SurfaceShader(named:"raulLimbs",in:library),
        night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library),
+       hair: CustomMaterial.SurfaceShader(named:"raulHomeHair",in:library),
+       home: CustomMaterial.SurfaceShader(named:"raulHomeFace",in:library),
        lobby: CustomMaterial.SurfaceShader(named:"raulLobbyPortrait",in:library))
     }
   private var faces: [(ModelEntity, Int)] = []
@@ -41,21 +44,27 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let names = bodyNames + faceNames
   private var skinnedFace = false
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  init?(kit: AthleteKit, nightCourt: Bool = false, portrait: Bool = false) {
-    if Self.source == nil,
+  init?(kit: AthleteKit, nightCourt: Bool = false, portrait: Bool = false, lobbyRaul: Bool = false) {
+    if (lobbyRaul ? Self.homeSource : Self.source) == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
       func fit(_ entity: Entity) {
         if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
-          CourtAvatarFit.refine(model,athlete:.raul)
-          if #available(iOS 18, *) { CourtAvatarFit.bindRaulFace(model) }
+          CourtAvatarFit.refine(model,athlete:.raul,tourPortrait:!lobbyRaul,lobbyRaul:lobbyRaul)
+          if #available(iOS 18, *) {
+            if lobbyRaul, let shaders = Self.portraitShaders,
+               let hair = try? CustomMaterial(surfaceShader:shaders.hair,lightingModel:.lit) {
+              CourtAvatarFit.fitRaulLobbyHair(model,material:hair)
+            }
+            CourtAvatarFit.bindRaulFace(model)
+          }
         }
         for child in entity.children { fit(child) }
       }
       fit(asset)
-      Self.source = asset
+      if lobbyRaul { Self.homeSource = asset } else { Self.source = asset }
     }
-    guard let asset = Self.source?.clone(recursive:true) else { return nil }
+    guard let asset = (lobbyRaul ? Self.homeSource : Self.source)?.clone(recursive:true) else { return nil }
     root = asset
     func visit(_ entity: Entity) {
       if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
@@ -104,7 +113,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             }
             let head = part == "Head"
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
-               var face = (head && (nightCourt || portrait) ? try? CustomMaterial(from:base,surfaceShader:portrait ? shaders.lobby : shaders.night) : nil)
+               var face = (head && (nightCourt || portrait) ? try? CustomMaterial(from:base,surfaceShader:portrait ? (lobbyRaul ? shaders.home : shaders.lobby) : shaders.night) : nil)
                           ?? (try? CustomMaterial(from:base,surfaceShader:shaders.standard)) {
               face.custom.value = .zero
               component.materials[slot] = face
