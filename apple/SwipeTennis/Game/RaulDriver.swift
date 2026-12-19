@@ -317,26 +317,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let shin = plantedRotation(thigh+1,end:foot,point:knee,nextPoint:ankle.point,forward:forward)
         put(thigh,leg.point,thighFrame)
         put(thigh+1,knee,shin)
-        // Track the thigh with the opening's centre. The cut stays level
-        // even when the thigh pitches or the rear shoe splays.
-        panel = levelShorts
+        panel = simd_slerp(levelShorts,thighFrame,0.88)
       } else {
-        // Keep the centre over the thigh, but let the fabric hang back
-        // slightly when the knee lifts. Limit the cuff's outward kick.
-        let raise = max(0,min(1,(thighFrame.act([0,-1,0]).y+0.94)/0.82))
-        let drape = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.32)
-        panel = simd_slerp(drape,levelShorts,0.14*raise)
+        // Keep the opening nearly perpendicular to the moving thigh.
+        // The pelvis weights above it already provide most of the drape.
+        panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.94)
       }
-      // Rotate each leg opening around the same hip pivot as its thigh.
-      // The new cuff is 34 mm above the original pivot. Rotate around
-      // its actual centre so the pitched opening cannot drift off the leg.
       let cuff = V3(0,0.034,0)
       let center = leg.point+thighFrame.act(bind[hem]+cuff-bind[thigh])
       put(hem,center-panel.act(cuff),panel)
-      if plantedPortrait {
-        // Taper the visible width and keep front-to-back clearance for the thigh.
-        posed[hem].scale = [1,1,1.035]
-      }
     }
     // This rig uses its own skinned mesh instead of the solver's mesh.
     // Keep each shorts opening fitted to the corresponding thigh.

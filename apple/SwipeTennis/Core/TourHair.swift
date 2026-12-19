@@ -499,7 +499,11 @@ enum RaulHair {
         let row = edge+(108-edge)*t
         let p = sample(u,row)
         let radial = simd_normalize(P(p.x*1.32,p.y-1.729,p.z-0.026))
-        let fade = ease((row-edge)/5)
+        // Leave the first few scalp rows visible under the fine hairs.
+        // Stagger the start of solid coverage between neighbouring locks.
+        let fringe = ease((2.0-angle)/0.52)
+        let delay = fringe*(0.92+0.26*sin(39*a)+0.19*sin(71*a))
+        let fade = ease((row-edge-delay)/5)
         let top = ease((row-77)/26)
         let sweep = sin(t*Float.pi)
         let comb = sin(a)*0.42*t + front*(0.49*sweep+0.15*t)
@@ -606,6 +610,35 @@ enum RaulHair {
            length:loose ? 0.31+0.13*top : 0.19+0.09*sin(f)+0.18*top,
            width:loose ? 0.00045 : 0.00068,
            height:loose ? 0.0016+0.0042*top : 0.00105+0.0016*top,bend:0.011*sin(f*2.17))
+    }
+    // Short hairs start directly on the head chart, below the dense
+    // cap. Stagger their roots and lengths, then bury the tapered ends
+    // under the sweep. These ribbons share the head bone and draw call.
+    let count = 384
+    for i in 0..<count {
+      let phase = Float(i)*2.399963
+      let angle = ((Float(i)+0.5+0.38*sin(phase*3.7))/Float(count)-0.5)*3.73
+      let u = 0.5+angle/(2*Float.pi)
+      let front = ease((1.52-abs(angle))/0.76)
+      let fine = i.isMultiple(of:5)
+      let start = (fine ? -1.12 : 0.33)+0.72*sin(phase*5.3)+0.37*cos(phase)
+      let length = 3.65+0.83*sin(phase*1.7)+0.54*front
+      let lean = 0.013*front+sin(angle)*0.008+0.007*sin(phase)
+      let width: Float = fine ? 0.00016 : 0.00031
+      result.sheet(columns:1,rows:6) { c,r in
+        let t = Float(r)/6
+        let arch = sin(t*Float.pi)
+        let drift = lean*t+0.0034*sin(phase+2*t)*arch
+        let halfWidth = width*(0.12+0.88*arch)
+        let x = u+drift+(c == 0 ? -halfWidth : halfWidth)
+        let column = x*Float(across), k = Int(column)
+        let edge = hairline[k]+(hairline[k+1]-hairline[k])*(column-Float(k))
+        let p = sample(x,edge+start+length*t)
+        let n = simd_normalize(P(p.x*1.32,p.y-1.729,p.z-0.026))
+        let lift = (0.00083+0.00029*cos(phase))*arch-0.00015
+        let shade = (fine ? Float(0.75) : 0.38)+0.17*cos(phase*2.7)
+        return TourHair.Vertex(p+n*lift,n,4+shade,0)
+      }
     }
     return result
   }

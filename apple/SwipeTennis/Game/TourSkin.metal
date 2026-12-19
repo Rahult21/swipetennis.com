@@ -501,20 +501,25 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const float2 code = float2(parameters.textures().custom().sample(linearAtlas,rootUV,level(0.f)).rg);
         const float row = (0.22257143f-(1.f-st.y))*(108.f/0.222f);
         const float depth = row-(255.f*code.x+code.y);
-        if (depth > -2.f) {
-            // A short taper follows the sweep. Filter the fine root marks
-            // separately so the broad transition remains visible at distance.
-            const float along = angle-depth*(0.020f+0.009f*sin(24.f*angle))
-                                * (1.f-smoothstep(0.6f,1.7f,abs(angle)));
-            const float grain = sin(207.f*along+1.9f*sin(43.f*along))+0.67f*sin(377.f*along);
-            const float shortHair = grain*(1.f-smoothstep(0.004f,0.017f,footprint));
-            const float taper = smoothstep(0.65f,1.64f,abs(angle));
-            roots = half(smoothstep(-0.35f-taper,2.02f+1.16f*taper,depth+0.34f*shortHair));
+        if (depth > -4.f) {
+            // Keep broad density variation when a strand covers less than
+            // a screen pixel. Match the lean of the short scalp ribbons.
+            const float front = 1.f-smoothstep(0.76f,1.52f,abs(angle));
+            const float lean = 0.018f*front+0.011f*sin(angle);
+            const float along = angle-depth*(lean+0.006f*sin(24.f*angle));
+            const float groups = sin(39.f*along)+0.55f*sin(71.f*along+0.72f);
+            const float strokes = sin(207.f*along+1.9f*sin(43.f*along))
+                                + 0.67f*sin(377.f*along+depth*0.1f);
+            const float detail = 1.f-smoothstep(0.004f,0.019f,footprint);
+            const float taper = smoothstep(0.65f,1.5f,abs(angle));
+            const float line = depth+0.31f*groups+detail*0.54f*strokes;
+            const float density = smoothstep(-1.47f-0.62f*taper,2.64f,line);
+            roots = half(1.f-(1.f-density)*(1.f-0.45f*density));
         }
     }
     const half3 diffuse = light * pigment * complexion
                         * (1.0h + warmth * half3(0.021h,-0.026h,-0.011h));
-    const half3 skinTone = mix(diffuse,half3(0.066h,0.033h,0.021h),roots*0.95h);
+    const half3 skinTone = mix(diffuse,half3(0.045h,0.022h,0.016h),roots*0.99h);
     surface.set_base_color(skinTone);
     // A small warm diffuse contribution softens shadowed skin. Keep
     // the eyes and brows clear and preserve the player's selected tint.
@@ -528,7 +533,7 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     surface.set_metallic(0.0h);
 }
 
-// The cap and three layers share a root-to-crown coordinate. Anchor
+// The cap and raised layers share a root-to-crown coordinate. Anchor
 // the hairline and move the tips together in the player's local space.
 [[visible]]
 void raulHairMovement(realitykit::geometry_parameters parameters) {
@@ -556,19 +561,23 @@ void raulHair(realitykit::surface_parameters parameters) {
         const float grain = fibres*(1.f-smoothstep(0.004f,0.019f,footprint));
         const float sheen = locks*(1.f-smoothstep(0.045f,0.18f,footprint));
         const float part = 1.f-smoothstep(0.02f,0.125f,abs(a+0.59f));
-        variation = (1.f-tip)*(0.25f*sheen+0.12f*grain-0.32f*part);
+        variation = (1.f-tip)*(0.28f*sheen+0.17f*grain-0.32f*part);
     } else {
         const float tint = fract(st.x)-0.5f;
         const float grain = sin(37.f*a+4.1f*st.y)+0.56f*sin(79.f*a+1.73f*st.y);
         const float fibres = grain*(1.f-smoothstep(0.016f,0.075f,footprint));
-        variation = tint*0.87f + (band < 2.f ? 0.045f+0.16f*fibres : 0.21f);
+        variation = tint*0.87f + (band < 2.f ? 0.045f+0.24f*fibres : 0.27f);
     }
     auto hair = parameters.surface();
     // A matte root and a softer chestnut reflection on the swept tips.
     const half roots = half(edge*edge*(band < 1.f ? 1.f : 0.24f));
     const half3 pigment = half3(0.035h,0.016h,0.012h)+roots*half3(0.039h,0.023h,0.013h);
     const half3 tone = pigment*half(1.f+variation)+half(tip)*half3(0.004h,0.002h,0.001h);
-    hair.set_base_color(tone);
+    // Fine hair scatters more light than a dense lock. Band four
+    // carries a stable, per-strand tint and stays fixed at the root.
+    const half3 strand = half3(0.053h,0.026h,0.015h)
+                       + half(fract(st.x))*half3(0.091h,0.049h,0.030h);
+    hair.set_base_color(band >= 4.f ? strand : tone);
     hair.set_roughness(half(0.49f+0.16f*edge-0.10f*variation));
     hair.set_specular(half(0.21f-0.074f*edge+0.15f*variation));
     hair.set_metallic(0.0h);

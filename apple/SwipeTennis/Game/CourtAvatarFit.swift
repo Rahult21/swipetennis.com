@@ -1303,7 +1303,7 @@ extension AthleteModel {
         let dx = abs(p.x)-0.097
         let crease = p.y-0.910-2.5*dx*dx-0.042*p.x
         let fold = sin(112*crease)*exp(-108*crease*crease)
-        return CourtGarmentFit.raulShorts(p+[0,0,0.004*front*fold])
+        return CourtGarmentFit.raulShorts(p+[0,0,0.004*front*fold],trim:material.hasPrefix("ShortsTrim"))
       }
     case "Arms":
       return { p in
@@ -1317,7 +1317,7 @@ extension AthleteModel {
       return { RaulExpression.face(raulFace($0)) }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
-      return { $0.y > 0.63 && $0.y < 1.08 ? CourtGarmentFit.raulShorts(snugShorts($0)) : RaulExpression.profile(hair($0,sara:false),hair:true) }
+      return { $0.y > 0.63 && $0.y < 1.08 ? CourtGarmentFit.raulShorts($0,trim:material.hasPrefix("MC37D4E")) : RaulExpression.profile(hair($0,sara:false),hair:true) }
     case "HairBase", "Waves", "Strands":
       return { RaulExpression.profile(RaulExpression.sweptHair(hair($0,sara:false)),hair:true) }
     default: return nil
@@ -1837,13 +1837,6 @@ extension AthleteModel {
     let hem = falloff(p.y,at:0.725,radius:0.22)
     let z = p.z+0.024
     return [p.x*(1-0.15*hem),p.y,z*(1-0.10*hem)-0.024]
-  }
-
-  private static func snugShorts(_ p: CourtPoint3D) -> CourtPoint3D {
-    let cuff = falloff(p.y,at:0.755,radius:0.16)
-    let center = p.x < 0 ? Float(-0.116) : 0.116
-    let outside = falloff(abs(p.x),at:0.165,radius:0.126)
-    return [p.x-(p.x-center)*0.19*cuff*outside,p.y,p.z*(1-0.058*cuff)]
   }
 }
 

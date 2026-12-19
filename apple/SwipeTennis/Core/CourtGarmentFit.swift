@@ -33,14 +33,25 @@ enum CourtGarmentFit {
     return [p.x+(axis-p.x)*width,p.y,p.z+(middle-p.z)*depth]
   }
 
-  // Apply the same cut to the trunks and both stripes. Open up the
-  // space over the knee, leaving the waistband and centre seam fixed.
-  static func raulShorts(_ p: CourtPoint3D) -> CourtPoint3D {
-    let opening = 1-ramp(p.y,0.71,0.974)
-    let side = ramp(abs(p.x),0.085,0.24)
-    let taper = (1-ramp(p.y,0.81,1.04))*side
-    let innerRise = 0.008*(1-ramp(abs(p.x),0.003,0.072))
-    return [p.x*(1-0.085*taper),p.y+(0.034+innerRise)*opening,p.z*(1-0.114*opening)]
+  // Both shorts panels and their trim share this bind-space cut. The
+  // original inseam sits 11 mm left of centre. Fit about that seam so the
+  // two unequal openings sit over their own thighs without pinching the rise.
+  static func raulShorts(_ p: CourtPoint3D, trim: Bool = false) -> CourtPoint3D {
+    let rise = 1-ramp(p.y,0.71,0.974)
+    let seam = p.x+0.011
+    let inner = 1-ramp(abs(seam),0.003,0.072)
+    let right = seam < 0
+    // The outer rails originally reached -241 and +222 mm. Leave about
+    // 10 mm of ease over the fitted thighs and release it toward the hip.
+    let cut = (right ? Float(0.195) : 0.229)*(1-ramp(p.y,0.745,0.995))
+    let opening = 1-ramp(p.y,0.728,0.914)
+    let inset = 0.009*max(-1,min(1,seam/0.020))*inner*opening
+    // The piping rises off the front panel above the hip on the source
+    // mesh. Set it back into the fabric as the tape reaches the waist.
+    let seat = trim ? ramp(p.y,0.875,0.985) : 0
+    let x = p.x-seam*cut+inset-p.x*0.04*seat
+    let z = p.z-(0.244*p.z+0.006)*opening-0.010*seat
+    return [x,p.y+(0.034+0.008*inner)*rise,z]
   }
 
   // Raúl faces +Z, so his racket arm lies on negative X. Expand each

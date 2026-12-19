@@ -386,7 +386,11 @@ final class RaulHomeLobbyTests: XCTestCase {
     XCTAssertGreaterThan(cap.indices.count,256*64*6)
     let layers = Dictionary(grouping:cap.vertices) { Int(floor($0.uv.x)) }
     XCTAssertEqual(layers[0]?.count,RaulHair.foundationCount)
-    XCTAssertEqual(Set(layers.keys),[0,1,2,3])
+    XCTAssertEqual(Set(layers.keys),[0,1,2,3,4])
+    let fringe = try XCTUnwrap(layers[4])
+    XCTAssertTrue(fringe.allSatisfy { $0.uv.y == 0 })
+    XCTAssertLessThan(cap.vertices.count,32_000)
+    XCTAssertGreaterThan(fringe.count,3_000)
     // Interpolated UVs must never switch treatment halfway through a lock.
     for i in stride(from:0,to:cap.indices.count,by:3) {
       let band = floor(cap.vertices[Int(cap.indices[i])].uv.x)
@@ -618,6 +622,29 @@ final class RaulMovementTests: XCTestCase {
         last = row.y
       }
     }
+  }
+
+  func testRaulCuffsFitTheFittedThighsAndStayOpen() {
+    // Native outer edges at the hem and the corresponding thigh ring
+    // after the hem has been raised. Keep 5–14 mm of lateral clearance.
+    for (edge,leg) in [(Float(-0.241),Float(-0.196)),(0.222,0.168)] {
+      let cuff = CourtGarmentFit.raulShorts([edge,0.713,0])
+      let thigh = CourtGarmentFit.raulLeg([leg,cuff.y,0])
+      XCTAssertTrue((0.005...0.014).contains(abs(cuff.x)-abs(thigh.x)))
+    }
+    for height: Float in [0.71,0.76,0.82,0.89,0.99] {
+      var previous: Float = -1
+      for mm in -241...222 {
+        let p = CourtGarmentFit.raulShorts([Float(mm)/1000,height,0.09])
+        XCTAssertGreaterThan(p.x,previous)
+        previous = p.x
+      }
+    }
+    let hip = CourtPoint3D(-0.186,0.991,0.078)
+    let tape = CourtGarmentFit.raulShorts(hip,trim:true)
+    XCTAssertLessThan(abs(tape.x),abs(hip.x))
+    XCTAssertLessThan(tape.z,hip.z)
+    XCTAssertEqual(tape.y,CourtGarmentFit.raulShorts(hip).y)
   }
 
   func testCompactRunTurnsOverSoonerAndHoldsItsPlantsAtBothEnds() {
