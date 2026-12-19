@@ -471,3 +471,83 @@ final class RaulLockerTests: XCTestCase {
     }
   }
 }
+
+final class RaulEyeTests: XCTestCase {
+  func testGazeFollowsTheTargetRelativeToTheHeadAndPacksBesideSweat() {
+    var pose = AthletePose()
+    pose.gaze = [0.3,-0.4]
+    XCTAssertEqual(RaulExpression(pose).glance,.zero)
+    for x: Float in [-3,-0.4,-0.15,0,0.1,0.3,3] {
+      for y: Float in [-3,-0.2,0,0.05,0.2,3] {
+        pose.eyeTarget = pose.gaze+[x,y]
+        let face = RaulExpression(pose)
+        XCTAssertLessThanOrEqual(abs(face.glance.x),7.5)
+        XCTAssertLessThanOrEqual(abs(face.glance.y),5.25)
+        XCTAssertGreaterThanOrEqual(face.glance.x*x,0)
+        XCTAssertLessThanOrEqual(face.glance.y*y,0)
+        let channel = face.material(blink:face.blink,skinned:true,glance:face.packedGlance,sweat:1).w
+        let dy = (floor(channel)/128).rounded()
+        let dx = floor(channel)-128*dy
+        XCTAssertEqual(channel-floor(channel),0.5)
+        XCTAssertEqual(dx/8,face.glance.x,accuracy:0.063)
+        XCTAssertEqual(dy/8,face.glance.y,accuracy:0.063)
+      }
+    }
+  }
+
+  func testTrackingProtectsContactAndBrowRespondsToConcentration() {
+    var pose = AthletePose()
+    pose.blink = 1
+    let idle = RaulExpression(pose)
+    XCTAssertEqual(idle.blink,1)
+    XCTAssertEqual(idle.smile,.zero)
+    pose.focus = 1
+    pose.contactWeight = 1
+    let contact = RaulExpression(pose)
+    XCTAssertEqual(contact.blink,0)
+    XCTAssertLessThan(contact.offset(.browL).y,idle.offset(.browL).y)
+    XCTAssertGreaterThan(contact.offset(.browL).x,0)
+    XCTAssertLessThan(contact.offset(.browR).x,0)
+    pose.contactWeight = 0
+    pose.serviceArmWeight = 1
+    XCTAssertEqual(RaulExpression(pose).blink,0)
+    pose.serviceArmWeight = 0
+    pose.focus = 0
+    pose.blink = 0
+    pose.smile = [0.7,0.3]
+    let grin = RaulExpression(pose)
+    for c in [RaulExpression.Control.cheekL,.browL,.mouthL] {
+      XCTAssertGreaterThan(grin.offset(c).y,0)
+    }
+    XCTAssertGreaterThan(grin.offset(.browL).y,grin.offset(.browR).y)
+    pose.focus = 1
+    XCTAssertLessThan(RaulExpression(pose).smile.x,grin.smile.x)
+  }
+
+  func testLockerEyesLeadHeadAndBlinkSettlesBeforeSmile() {
+    func sample(_ t: Float) -> AthletePose {
+      var pose = AthletePose()
+      RaulLocker.expression(&pose,time:t)
+      return pose
+    }
+    let rest = sample(0), end = sample(Float(RaulLocker.period))
+    XCTAssertEqual(rest.smile,.zero)
+    XCTAssertEqual(rest.blink,0)
+    XCTAssertEqual(rest.eyeTarget,rest.gaze)
+    XCTAssertEqual(end.eyeTarget,end.gaze)
+    XCTAssertLessThan(simd_distance(rest.gaze,end.gaze),0.000001)
+    XCTAssertEqual(rest.smile,end.smile)
+    XCTAssertEqual(rest.blink,end.blink)
+    let first = sample(1.34), next = sample(1.8)
+    XCTAssertGreaterThan(RaulExpression(first).glance.x,RaulExpression(next).glance.x)
+    XCTAssertLessThan(first.gaze.x,next.gaze.x)
+    XCTAssertEqual(sample(3.09).blink,1)
+    XCTAssertEqual(sample(3.105).blink,1)
+    XCTAssertEqual(sample(3.09).smile,.zero)
+    XCTAssertGreaterThan(sample(3.9).smile.x,0.2)
+    XCTAssertEqual(sample(3.9).blink,0)
+    XCTAssertGreaterThan(RaulExpression(sample(6)).glance.y,0)
+    XCTAssertEqual(sample(6.63).blink,0.96,accuracy:0.001)
+    XCTAssertEqual(sample(6.9).blink,0)
+  }
+}

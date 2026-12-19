@@ -219,12 +219,6 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
              racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool,
              interviewTime: Float? = nil, ballHold: Float = 0) {
-    // Pack two signed atlas offsets into the fourth material channel.
-    // Use eighth-pixel increments so the iris follows the toss smoothly.
-    let delta = (p.eyeTarget ?? p.gaze) - p.gaze
-    let horizontal = max(-40, min(40, (delta.x*256).rounded()))
-    let vertical = max(-32, min(32, (-delta.y*176).rounded()))
-    let glance = horizontal + 128*vertical
     let features = RaulExpression(p)
     let sway = RaulHair.movement(p)
     if sway != lastSway {
@@ -259,7 +253,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     }
     // Glance is integral, even when looking left. Reserve the lower
     // half of its fractional range for moisture without moving the iris.
-    let next = features.material(blink:p.blink,skinned:skinnedFace,glance:glance,sweat:sweat)
+    let next = features.material(blink:features.blink,skinned:skinnedFace,
+                                 glance:features.packedGlance,sweat:sweat)
     if next != expression {
       for (node, slot) in faces {
         guard var component = node.model,

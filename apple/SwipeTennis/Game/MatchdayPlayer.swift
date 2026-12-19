@@ -498,7 +498,6 @@ extension RaulLocker {
     pose[.strings] = pose[.grip]+shaft*0.49
     pose[.racketEdge] = pose[.strings]+edge*0.14
     expression(&pose,time:t)
-    pose.blink = max(LobbyPose.blink(t,at:3.1),LobbyPose.blink(t,at:6.62))
     pose.applyBreeze(at:seconds ?? 0,position:.zero,side:0,venue:.mesa,reduceMotion:seconds == nil)
     for joint in BodyJoint.allCases { pose[joint] += mark }
     return pose

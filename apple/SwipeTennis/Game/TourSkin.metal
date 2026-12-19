@@ -299,38 +299,31 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float brow = 1.0f - smoothstep(0.0f,1.0f,length((eye + float2(0,42))/float2(82,27)));
     const float smile = mix(expression.y,expression.z,smoothstep(741.0f,795.0f,pixel.x));
     const float inner = (pixel.x < 768 ? eye.x : -eye.x);
-    // Open the photographed lids about their own iris centre. Pin the
-    // corners and brow, returning to the original UVs before lid contact.
-    const float open = 1.0f - smoothstep(0.0f,0.62f,blink);
-    const float span = (1.0f - smoothstep(26.0f,62.0f,abs(eye.x)))
-                     * (1.0f - smoothstep(17.0f,39.0f,abs(eye.y)));
-    // At full-body scale the dark brow and top lid occupy the same
-    // filtered texel. Separate them as the photograph gets smaller.
-    const float distant = smoothstep(2.0f,9.0f,fwidth(eye.y));
-    const float aperture = 0.10f + 0.055f*distant - 0.06f*smile - 0.02f*focus;
-    const float2 sampleEye = eye - float2(0.0f,eye.y * span * open * aperture);
-    const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
     const float vertical = round(expression.w / 128.0f);
     const float2 glance = float2(expression.w - 128.0f*vertical, vertical) / 8.0f;
-    pixel -= pupil * glance;
-    pixel.x -= (eye.x - glance.x) * pupil * open * 0.025f;
-    pixel.y += sampleEye.y - eye.y;
-    pixel.y += brow * (smile * 4.0f + 5.0f * smoothstep(-36.0f,38.0f,inner));
-    pixel.y += brow * distant * (2.0f + 1.5f*smile);
-    pixel.y -= brow * focus * smoothstep(-32.0f,54.0f,inner)*4.0f;
+    const float distant = smoothstep(2.0f,9.0f,fwidth(eye.y));
+    const float residual = skinned ? 0.32f : 1.0f;
+    // The mesh carries the brow ridge. Keep a little rotation around
+    // the inner end of the photographed arch as the brow contracts.
+    const float arch = smoothstep(-36.0f,38.0f,inner);
+    pixel.y += brow * (5.0f*arch + 2.0f*distant);
+    pixel.y += brow * (residual*(3.8f*smile-0.36f*glance.y)-focus*(1.0f+3.0f*arch));
     // Thin the outer third about the photographed brow arch.
     const float tail = smoothstep(16.0f,70.0f,-inner)*brow;
     pixel.y += (eye.y+42.0f)*0.42f*tail;
     // Follow the cheek into each corner. The skinned head already moves
     // the landmarks in 3D, so only the fine crease travels on the atlas.
-    const float residual = skinned ? 0.32f : 1.0f;
     const float lift = smile*(1.0f-0.56f*rounding);
     const float2 cheekDelta = (abs(pixel-float2(768,434))-float2(146,0))/float2(118,75);
     const float cheekMotion = 1.0f-smoothstep(0.08f,1.0f,length(cheekDelta));
     pixel.y += residual*cheekMotion*lift*8.0f;
     const float2 local = pixel-float2(768,514);
     const float corner = 1.0f-smoothstep(0.0f,1.0f,length((abs(local)-float2(100,0))/float2(103,67)));
-    pixel.y += corner*(residual*(13.0f*lift-3.0f*voice)-7.0f);
+    // The painted smile hooks up at its tips. Relax the tips more than
+    // the lip pad so a quiet mouth stays level rather than turning down.
+    const float tip = smoothstep(68.0f,122.0f,abs(local.x));
+    const float rest = 1.85f+6.0f*tip;
+    pixel.y += corner*(residual*(13.0f*lift-3.0f*voice)-rest+2.0f*lift);
     // Narrow the vowel horizontally without drawing the nose or beard in.
     const float pad = 1.0f-smoothstep(0.52f,1.0f,length(local/float2(175,55)));
     pixel.x += local.x*residual*pad*(0.18f*rounding-0.044f*lift);
@@ -351,7 +344,7 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     half3 pigment = parameters.textures().base_color().sample(linearAtlas, pixel / size).rgb;
     // Use Raul's own lip and adjoining skin samples. Fade the pigment
     // inside the outer border while retaining the crease and stubble.
-    if (abs(mouth.x) < 120.0f && abs(mouth.y) < 40.0f) {
+    if (abs(mouth.x) < 150.0f && abs(mouth.y) < 40.0f) {
         const auto atlas = parameters.textures().base_color();
         const float side = mouth.x / 109.0f;
         const float across = pixel.y - 516.0f + 3.0f*side*side;
@@ -362,6 +355,10 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const half3 transition = mix(lip,skin,half(smoothstep(0.48f,1.12f,r)));
         const float blend = smoothstep(1.5f,4.0f,abs(across))*(1.0f-smoothstep(1.0f,1.34f,r));
         pigment = mix(pigment,transition,half(0.72f*blend));
+        const float crease = smoothstep(86.0f,116.0f,abs(mouth.x))
+                           * (1.0f-smoothstep(116.0f,148.0f,abs(mouth.x)))
+                           * (1.0f-smoothstep(4.0f,14.0f,abs(across)));
+        pigment = mix(pigment,skin,half(crease*(0.64f-0.38f*lift)));
     }
     if (gap > 0.0f) {
         const float opening = (1.0f-smoothstep(0.0f,2.0f,abs(seam)-0.54f*gap))*smoothstep(0.0f,2.5f,gap);
@@ -369,47 +366,54 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const half3 inside = mix(half3(0.029h,0.009h,0.009h),half3(0.092h,0.025h,0.022h),reflected);
         pigment = mix(pigment,inside,half(opening));
     }
-    if (abs(eye.x) < 75.0f && abs(eye.y) < 38.0f) {
-        // Keep the original iris, lash line and catchlight legible before
-        // the animated eyelid covers the photographed eye.
-        const half3 detail = parameters.textures().base_color().sample(
-            linearAtlas, pixel / size, bias(-0.85f)).rgb;
-        pigment = mix(pigment, detail, half(span * open * distant));
-    }
-    // Follow the photographed lid margins. Extend the outer upper lashes
-    // upward and reinforce the fine lower hairs before the blink covers them.
-    if (abs(eye.x) < 66.0f && abs(eye.y) < 34.0f) {
-        const float outer = smoothstep(0.0f,58.0f,-inner);
-        const float upper = -16.0f + 0.0054f*eye.x*eye.x + 0.055f*inner - 4.0f*outer;
-        const float lower = 20.0f - 0.0026f*eye.x*eye.x + 0.055f*inner;
-        const float fringe = 0.5f+0.5f*cos(1.36f*inner+0.48f*eye.y);
-        const float hairs = (1.0f-smoothstep(45.0f,66.0f,abs(eye.x)))*open*fringe;
-        const float curl = 1.0f-smoothstep(0.5f,3.6f+2.5f*outer,abs(eye.y-upper));
-        const float fine = 1.0f-smoothstep(0.4f,3.7f,abs(eye.y-lower));
-        pigment *= 1.0h-half(hairs*(0.26f*curl+0.17f*fine));
-    }
-    // Cover the painted iris from both sides, with most of the travel
-    // in the upper lid. Sample the skin below the lashes, leaving the
-    // brow and the open eye in their original atlas positions.
-    if (blink > 0.0f && abs(eye.x) < 79.0f && abs(eye.y) < 38.0f) {
-        const float x2 = eye.x * eye.x;
-        const float seam = 12.0f + 0.054f*inner - 0.00095f*x2;
-        const float upper = mix(-20.0f + 0.0066f*x2 + 0.055f*inner, seam, blink);
-        const float lower = mix(22.0f - 0.0026f*x2 + 0.055f*inner, seam, blink);
-        const float edge = 1.0f - smoothstep(54.0f,78.0f,abs(eye.x));
-        const float socket = edge * smoothstep(-27.0f,-15.0f,eye.y)
-                                  * (1.0f-smoothstep(20.0f,36.0f,eye.y));
-        const float exposed = smoothstep(upper-1.5f,upper+1.5f,eye.y)
-                            * (1.0f-smoothstep(lower-1.5f,lower+1.5f,eye.y));
-        const float2 skinUV = (float2(st.x,1.0f-st.y)*size
-                            + float2(0,40.0f-0.68f*eye.y)) / size;
-        const half3 skin = parameters.textures().base_color().sample(linearAtlas,skinUV,level(1.5f)).rgb;
-        const half shade = half(0.68f + 0.25f*smoothstep(-18.0f,9.0f,eye.y));
-        const half cover = half(socket * smoothstep(0.0f,0.27f,blink)
-                              * (1.0f-exposed*(1.0f-smoothstep(0.85f,1.0f,blink))));
-        pigment = mix(pigment,skin*shade,cover);
-        const float lash = 1.0f-smoothstep(0.55f,2.65f,abs(eye.y-upper));
-        pigment *= 1.0h - half(0.74f*lash*edge*smoothstep(0.0f,0.34f,blink));
+    half cornea = 0.0h;
+    half3 eyeLight = 0.0h;
+    if (abs(eye.x) < 74.0f && abs(eye.y) < 39.0f) {
+        // Pin both corners to the photo. The upper lid follows a downward
+        // glance, the lower rises with the cheek. They meet on one arc.
+        const float x2 = eye.x*eye.x;
+        const float edge = 1.0f-smoothstep(43.0f,66.0f,abs(eye.x));
+        const float span = 1.0f-smoothstep(14.0f,55.0f,abs(eye.x));
+        const float top = -15.0f+0.0068f*x2+0.069f*inner;
+        const float bottom = 18.0f-0.0032f*x2+0.053f*inner;
+        const float meet = 10.5f-0.0024f*x2+0.061f*inner;
+        const float follow = 0.62f*glance.y+3.3f*focus-1.8f*distant;
+        const float upper = mix(top+span*follow,meet,blink);
+        const float lower = mix(bottom+span*(0.21f*glance.y-4.3f*smile-1.6f*focus),meet,blink);
+        const float aperture = min(eye.y-upper,lower-eye.y);
+        const float visible = smoothstep(-1.4f,1.4f,aperture)*smoothstep(0.0f,3.0f,lower-upper);
+        const float socket = edge*smoothstep(top-10.0f,top-2.0f,eye.y)
+                                  *(1.0f-smoothstep(bottom+1.0f,bottom+11.0f,eye.y));
+
+        // Translate the original iris and pupil together. Fade travel
+        // across the sclera and stop sampling before the baked lashes.
+        const float2 iris = eye-glance;
+        const float travel = 1.0f-smoothstep(21.0f,46.0f,abs(iris.x));
+        float2 source = eye-travel*glance;
+        const float sx = clamp(pixel.x < 768 ? source.x : -source.x,-55.0f,55.0f);
+        source.y = clamp(source.y,-12.5f+0.0053f*sx*sx+0.069f*sx,
+                                  15.0f-0.0024f*sx*sx+0.053f*sx);
+        const float2 center = float2(st.x,1.0f-st.y)*size-eye;
+        const auto atlas = parameters.textures().base_color();
+        const half3 globe = atlas.sample(linearAtlas,(center+source)/size,bias(-0.68f)).rgb;
+        const float2 skinUV = (center+float2(eye.x,41.0f+0.27f*eye.y))/size;
+        const half3 skin = atlas.sample(linearAtlas,skinUV,level(1.5f)).rgb;
+        const float fold = 1.0f-smoothstep(0.6f,3.6f,abs(eye.y-upper+7.0f));
+        const float shade = 0.64f+0.27f*smoothstep(-18.0f,12.0f,eye.y)-0.09f*fold;
+        const half shadow = half(0.67f+0.33f*smoothstep(0.0f,8.0f,eye.y-upper));
+        pigment = mix(pigment,mix(skin*half(shade),globe*shadow,half(visible)),half(socket));
+        const float lash = 1.0f-smoothstep(0.6f,3.3f+0.9f*distant,abs(eye.y-upper));
+        const float fine = 1.0f-smoothstep(0.4f,2.5f,abs(eye.y-lower));
+        pigment *= 1.0h-half(edge*(0.74f*lash+0.17f*fine*(1.0f-blink)));
+
+        // Use the very same opening for the iris, sheen and catchlight.
+        // No independent highlight can shine through a closed lid.
+        cornea = half(socket*visible);
+        const half white = half(smoothstep(19.0f,28.0f,length(iris)));
+        const half shine = half(1.0f-smoothstep(1.0f,4.8f+2.6f*distant,length(iris-float2(0,-5))));
+        pigment += cornea * (half3(0.006h,0.005h,0.004h)+white*half3(0.036h,0.043h,0.048h));
+        eyeLight = cornea*(white*half(0.009f+0.025f*distant)+shine*half(0.074f+0.10f*distant))
+                 * half3(0.96h,0.99h,1.0h);
     }
     // Restore broad skin tone from the adjacent cheek while retaining the
     // atlas's fine detail. Keep the lower lash line outside the correction.
@@ -447,8 +451,6 @@ void raulPortrait(realitykit::surface_parameters parameters) {
               - .115h*half(smoothstep(898.f,930.f,pixel.y));
     }
     half moisture = 0.0h;
-    half cornea = 0.0h;
-    half3 eyeLight = 0.0h;
     if (pixel.y < 1022.0f) {
         const half lips = portraitZone(pixel, float2(768, 514), float2(112, 30));
         const half luminance = dot(pigment, half3(0.2126h, 0.7152h, 0.0722h));
@@ -457,24 +459,6 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         const half nose = portraitZone(pixel, float2(768, 375), float2(40, 92));
         const half lowerLip = portraitZone(pixel, float2(768,527), float2(90,14));
         moisture = max(max(forehead, nose), 0.84h * lowerLip);
-        // Tighten the reflection only within the opening between the
-        // lids. The painted eye already includes a small catchlight.
-        const float2 opening = float2(eye.x, sampleEye.y - 3.0f - 0.0014f*eye.x*eye.x);
-        cornea = half(1.0f - smoothstep(0.63f,1.0f,length(opening/float2(57,17))))
-               * half(1.0f - smoothstep(0.0f,0.78f,expression.x));
-        pigment += cornea * half3(0.009h,0.007h,0.005h);
-        // A soft window reflection follows the photographed iris.
-        // Limit the light to the open lids so a blink stays opaque.
-        const float2 iris = float2(eye.x, sampleEye.y) - glance;
-        const float white = smoothstep(18.0f,29.0f,length(iris));
-        const float shine = 1.0f-smoothstep(1.2f,5.0f+2.6f*distant,
-                                            length(iris-float2(0,-5)));
-        const float rim = 1.0f-smoothstep(0.64f,1.0f,length(opening/float2(53,16)));
-        const half exposed = half(rim*open)*0.36h;
-        pigment += exposed * half(white) * half3(0.14h,0.16h,0.17h);
-        eyeLight = exposed * (half(0.034f+0.09f*distant)*half(white)
-                              + half(shine*(0.16f+0.31f*distant))) * half3(0.96h,0.99h,1.0h);
-        eyeLight += half(rim*open*shine)*half3(0.038h,0.036h,0.033h);
         pigment += half(brow*distant)*half3(0.048h,0.028h,0.016h);
         // Retain the source hair strokes without a near-black brow band.
         const half darkHair = half(brow)*(1.0h-smoothstep(0.035h,0.16h,luminance));

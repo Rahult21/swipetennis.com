@@ -284,22 +284,36 @@ extension AthleteModel {
 /// Keep the expression in the recorded pose's time domain, including on seeks.
 struct RaulExpression {
   enum Control: String, CaseIterable {
-    case upperLip, lowerLip, mouthL, mouthR, cheekL, cheekR, chin
+    case upperLip, lowerLip, mouthL, mouthR, cheekL, cheekR, chin, browL, browR
   }
 
   let smile: SIMD2<Float>
-  let jaw, round, focus: Float
+  let jaw, round, focus, blink: Float
+  let glance: SIMD2<Float>
+
+  // Two signed offsets in eighths of an atlas pixel. Leave the fractional
+  // channel for sweat and keep X strictly inside ±64 for signed decoding.
+  var packedGlance: Float {
+    (glance.x*8).rounded() + 128*(glance.y*8).rounded()
+  }
 
   init(_ pose: AthletePose) {
     let effort = min(1,max(0,pose.reactionFist))
     focus = min(1,max(0,pose.focus))
     jaw = min(1,max(0,pose.jawOpen))
     round = min(1,max(0,pose.lipRound))
-    let rest = 0.018*(1-0.58*focus)*(1-0.75*round)*(1-jaw)
-    let corners = simd_max(pose.smile,SIMD2(rest,0.94*rest))
+    // Follow the recorded target relative to the head. Ease into the
+    // limits of the photographed eye instead of stopping abruptly.
+    let delta = (pose.eyeTarget ?? pose.gaze) - pose.gaze
+    glance = [7.5*tanh(6*delta.x),-5.25*tanh(6*delta.y)]
+    let tracking = max(pose.contactWeight,pose.serviceArmWeight)
+    blink = min(1,max(0,pose.blink))*(1-Self.ramp(tracking))
+
+    // A quiet face has no forced smile. Keep each corner independently
+    // expressive, easing the pull during speech, exertion and concentration.
     let speech = min(1,max(0,pose.portraitSpeech))
-    let scale: Float = 0.88*(1-0.62*effort)*(1-0.38*speech)
-    smile = simd_clamp(corners*scale,.zero,.one)
+    let scale: Float = 0.84*(1-0.62*effort)*(1-0.42*speech)*(1-0.48*focus)
+    smile = simd_clamp(pose.smile,.zero,.one)*scale
   }
 
   private static func ramp(_ v: Float) -> Float {
@@ -522,7 +536,7 @@ struct RaulExpression {
   /// Translation relative to the posed head. The upper lip stays quiet
   /// through a vowel while the lower lip and chin travel together.
   func offset(_ control: Control) -> CourtPoint3D {
-    let side: Float = control == .mouthL || control == .cheekL ? -1 : 1
+    let side: Float = control == .mouthL || control == .cheekL || control == .browL ? -1 : 1
     let lift = (side < 0 ? smile.x : smile.y)*(1-0.56*round)
     switch control {
     case .upperLip:
@@ -534,7 +548,10 @@ struct RaulExpression {
     case .mouthL, .mouthR:
       return [side*(0.0032*lift-0.0045*round),0.0063*lift-0.0019*jaw,-0.0012*lift+0.0018*round]
     case .cheekL, .cheekR:
-      return [side*0.0009*lift,0.0044*lift,0.0016*lift]
+      return [side*0.0008*lift,0.0039*lift,0.0015*lift]
+    case .browL, .browR:
+      let rise = 0.0013*lift - 0.0017*focus - 0.00045*blink
+      return [-side*0.0007*focus,rise-0.00014*glance.y,0]
     }
   }
 
@@ -542,7 +559,7 @@ struct RaulExpression {
   /// eyes, nose, ears and shared boundary with the neck on the head joint.
   static func weights(at pixel: SIMD2<Float>) -> [(Control,Float)] {
     let x = abs(pixel.x-768), y = pixel.y
-    guard x < 266, y > 360, y < 694 else { return [] }
+    guard x < 266, y > 228, y < 694 else { return [] }
     func ramp(_ v: Float, _ a: Float, _ b: Float) -> Float {
       let t = min(1,max(0,(v-a)/(b-a)))
       return t*t*(3-2*t)
@@ -552,6 +569,12 @@ struct RaulExpression {
       return 1-ramp(r,0.16,1)
     }
     let left = pixel.x < 768
+    if y <= 360 {
+      // Anchor the brow above the lash line. The iris and both canthi
+      // stay rigidly attached to the head even at full concentration.
+      let weight = zone(left ? 105 : 112,left ? 273 : 276,86,29)
+      return weight > 0.0001 ? [(left ? .browL : .browR,0.94*weight)] : []
+    }
     let seam = 516-3*min(1,x*x/(109*109))
     let below = ramp(y-seam,-9,9)
     let corner = zone(95,514,93,63)

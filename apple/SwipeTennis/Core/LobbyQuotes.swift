@@ -211,7 +211,10 @@ enum RaulLobbyMotion {
     }
     let breath = sin(1.64*elapsed+0.21*sin(elapsed))
     p.gaze += SIMD2<Float>(0.009*sin(elapsed*1.17),0.011*breath)*relaxed
-    target.x += 0.024*relaxed*tanh(4*sin(2.03*elapsed))
+    // Short fixations only while free of the pen, ball or interviewer.
+    let check = beat(0.68,0.77,1.23,1.35)
+    let returnLook = beat(3.06,3.18,3.49,3.63)
+    target += SIMD2<Float>(0.043*check-0.027*returnLook,-0.014*check)*relaxed
     p.eyeTarget = target
     p.smile *= SIMD2<Float>(0.72+0.055*breath,0.67+0.038*sin(1.64*elapsed-0.35))
   }
@@ -247,9 +250,23 @@ enum RaulLocker {
   static func expression(_ pose: inout AthletePose, time t: Float) {
     let phase = t*(2 * .pi / Float(period))
     let breath = sin(2*phase-0.35)
-    pose.gaze = [0.015+0.021*sin(phase),-0.018+0.009*breath]
-    pose.eyeTarget = pose.gaze+[0.014*sin(3*phase),0.005*cos(phase)]
-    pose.smile = [0.20,0.18]+SIMD2<Float>(0.039,0.036)*breath
+    func rise(_ start: Float, _ duration: Float) -> Float {
+      let u = min(1,max(0,(t-start)/duration))
+      return u*u*(3-2*u)
+    }
+    func blink(_ start: Float) -> Float {
+      rise(start,0.064)-rise(start+0.090,0.126)
+    }
+    // Acquire a point just off camera and let the head catch up. The
+    // second blink is lighter. All cues settle before the loop wraps.
+    let aside = rise(1.24,0.10)-rise(3.08,0.13)
+    let follow = rise(1.34,0.37)-rise(3.19,0.42)
+    let down = rise(5.81,0.12)-rise(6.60,0.14)
+    pose.gaze = [0.009+0.024*follow,-0.014+0.006*breath-0.010*down]
+    pose.eyeTarget = pose.gaze+[0.018*aside-0.013*follow,-0.012*down]
+    pose.blink = max(blink(3.02),blink(6.55)*0.96)
+    let recognition = rise(3.27,0.54)-rise(4.38,1.06)
+    pose.smile = SIMD2<Float>(0.25,0.22)*recognition
     pose.jawOpen = 0
     pose.lipRound = 0
     pose.portraitSpeech = 0
