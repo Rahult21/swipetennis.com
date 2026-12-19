@@ -1352,7 +1352,10 @@ import UIKit
     let trackKnees = fittedMan || fittedWoman || slide
     let diveLanding = fittedMan && p.diveWeight > 0.75 && p.floorBrace > 0
       && [.remy,.ellis,.finn,.luca,.tomas,.anton,.man].contains(hairStyle)
-    let rollTime = fittedMan ? p.sampleTime : nil
+    // Raúl's measured rig also needs continuity when a straightening
+    // leg changes its bend plane. Leave serves and dives on their own solve.
+    let measuredStride = usesMeasuredFit && fittedMatch && p.serviceArmWeight == 0 && p.diveWeight == 0
+    let rollTime = fittedMan || measuredStride ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -2611,7 +2614,7 @@ import UIKit
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
-      } else if (standardMen && fittedMatch) || fittedWoman || slide {
+      } else if (standardMen && fittedMatch) || fittedWoman || slide || measuredStride {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,

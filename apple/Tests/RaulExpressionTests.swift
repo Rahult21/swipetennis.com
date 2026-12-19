@@ -593,3 +593,66 @@ final class RaulEyeTests: XCTestCase {
     XCTAssertEqual(sample(6.9).blink,0)
   }
 }
+
+final class RaulMovementTests: XCTestCase {
+  func testFittedLegsLeaveTheAnklesAndWaistFixed() {
+    for p: CourtPoint3D in [[-0.1945,0.09,0.01],[0.2044,0.09,0.01],
+                             [-0.1087,0.93,0],[0.0733,0.93,0]] {
+      XCTAssertEqual(CourtGarmentFit.raulLeg(p),p)
+    }
+    for side: Float in [-1,1] {
+      for (height,diameter,ratio) in [(Float(0.38),Float(0.14),Float(0.82)),(0.70,0.176,0.838)] {
+        let inside = CourtPoint3D(side*0.04,height,0.02)
+        let outside = inside+CourtPoint3D(side*diameter,0,0)
+        let a = CourtGarmentFit.raulLeg(inside), b = CourtGarmentFit.raulLeg(outside)
+        XCTAssertEqual(a.y,height)
+        XCTAssertEqual(b.y,height)
+        XCTAssertEqual(abs(a.x-b.x)/diameter,ratio,accuracy:0.001)
+      }
+      let waist = CourtPoint3D(side*0.18,1.05,0.1)
+      XCTAssertEqual(CourtGarmentFit.raulShorts(waist),waist)
+      var last: Float = 0
+      for mm in 707...1086 {
+        let row = CourtGarmentFit.raulShorts([side*0.21,Float(mm)/1000,0.13])
+        XCTAssertGreaterThan(row.y,last)
+        last = row.y
+      }
+    }
+  }
+
+  func testCompactRunTurnsOverSoonerAndHoldsItsPlantsAtBothEnds() {
+    for facing: Float in [-1,1] {
+      for heading: Float in [-1.57,0,1.57] {
+        let direction = CourtPoint3D(sin(heading)*facing,0,-cos(heading)*facing)
+        func stride(compact: Bool) -> (steps: Int, peak: Float) {
+          var feet = CourtFootwork(), centre = CourtPoint3D.zero
+          let dt: Float = 1/120
+          var steps = 0, plants = 0
+          var peak: Float = 0
+          for tick in 0..<600 {
+            let previous = [feet.left,feet.right]
+            let velocity = direction*min(5.6,Float(tick)*dt*12)
+            centre += velocity*dt
+            feet.advance(centre:centre,velocity:velocity,destination:centre+direction*4,
+                         facing:facing,strideBias:.zero,dt:dt,compactRun:compact)
+            guard tick >= 120 else { continue }
+            for (shoe,prior) in zip([feet.left,feet.right],previous) {
+              peak = max(peak,shoe.y)
+              if prior.y > 0.015 && shoe.y <= 0.015 { steps += 1 }
+              if prior.y < 0.0005 && shoe.y < 0.0005 {
+                XCTAssertLessThan(simd_distance(prior,shoe),0.003)
+                plants += 1
+              }
+            }
+          }
+          XCTAssertGreaterThan(plants,190)
+          return (steps,peak)
+        }
+        let standard = stride(compact:false), compact = stride(compact:true)
+        XCTAssertGreaterThan(compact.steps,standard.steps)
+        XCTAssertLessThan(compact.peak,standard.peak*0.90)
+        XCTAssertGreaterThan(compact.peak,standard.peak*0.75)
+      }
+    }
+  }
+}

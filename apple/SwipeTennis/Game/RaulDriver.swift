@@ -199,8 +199,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     fit[.palmL] = flip.act([0.263,0.954,0.060])
     fit[.gripAxisR] = flip.act(Self.palmCenter+Self.fingerAxis*0.055)
     fit[.gripAxisL] = fit[.palmL]! + flip.act(norm3([0.35,0,1])*0.055)
-    fit[.eyeL] = fit[.head]! + flip.act([0.037,0.105,0.086])
-    fit[.eyeR] = fit[.head]! + flip.act([-0.037,0.105,0.086])
+    let scale = CourtGarmentFit.raulHeadScale
+    fit[.eyeL] = fit[.head]! + flip.act([0.037,0.105,0.086])*scale
+    fit[.eyeR] = fit[.head]! + flip.act([-0.037,0.105,0.086])*scale
     // Flat outsole contact measured at the front and back of each shoe.
     for (foot,toe,heel) in [(12,Joint.toeR,Joint.heelR),(20,.toeL,.heelL)] {
       let ankle = flip.act(bind[foot])
@@ -293,6 +294,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let solved = solver.solvedJoint(joint)
       put(native,solved.point,solved.rotation*Self.courtBasis)
     }
+    // Hair, ears and the face share this joint in every presentation.
+    posed[5].scale = V3(repeating:CourtGarmentFit.raulHeadScale)
     let pelvisForward = solver.solvedJoint(.pelvis).rotation.act([0,0,-1])
     let levelShorts = Q(angle:atan2(-pelvisForward.x,-pelvisForward.z),axis:[0,1,0])*Self.courtBasis
     for (foot,footJoint,thigh,thighJoint,shinJoint,hem,hemJoint) in [
@@ -318,14 +321,21 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         // even when the thigh pitches or the rear shoe splays.
         panel = levelShorts
       } else {
-        panel = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.65)
+        // Keep the centre over the thigh, but let the fabric hang back
+        // slightly when the knee lifts. Limit the cuff's outward kick.
+        let raise = max(0,min(1,(thighFrame.act([0,-1,0]).y+0.94)/0.82))
+        let drape = simd_slerp(fabric.rotation*Self.courtBasis,thighFrame,0.32)
+        panel = simd_slerp(drape,levelShorts,0.14*raise)
       }
       // Rotate each leg opening around the same hip pivot as its thigh.
-      let follow = plantedPortrait ? thighFrame : panel
-      put(hem,leg.point+follow.act(bind[hem]-bind[thigh]),panel)
+      // The new cuff is 34 mm above the original pivot. Rotate around
+      // its actual centre so the pitched opening cannot drift off the leg.
+      let cuff = V3(0,0.034,0)
+      let center = leg.point+thighFrame.act(bind[hem]+cuff-bind[thigh])
+      put(hem,center-panel.act(cuff),panel)
       if plantedPortrait {
         // Taper the visible width and keep front-to-back clearance for the thigh.
-        posed[hem].scale = [1.012,1,1.09]
+        posed[hem].scale = [1,1,1.035]
       }
     }
     // This rig uses its own skinned mesh instead of the solver's mesh.
@@ -392,7 +402,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let head = posed[5]
       for (i,control) in RaulExpression.Control.allCases.enumerated() {
         var joint = head
-        joint.translation += head.rotation.act(features.offset(control))
+        joint.translation += head.rotation.act(features.offset(control)*head.scale)
         posed[Self.bodyNames.count+i] = joint
       }
     }

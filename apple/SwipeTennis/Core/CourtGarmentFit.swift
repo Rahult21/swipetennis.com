@@ -8,6 +8,41 @@ enum CourtGarmentFit {
     return t*t*(3-2*t)
   }
 
+  // The fitted standing model measures 1.81 m from sole to crown and
+  // 244 mm from chin to crown. Scale around the skull base for a ratio
+  // near 7.5, keeping the neck, gaze and all head attachments together.
+  static let raulHeadScale: Float = 0.984
+
+  // Work about each leg's own axis. The two sockets on the native mesh
+  // are asymmetric. Never pull the ankles together or move the kneecaps.
+  static func raulLeg(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard p.y > 0.247, p.y < 0.93 else { return p }
+    let right = p.x < 0
+    let knee: Float = right ? -0.139 : 0.152
+    let ankle: Float = right ? -0.1945 : 0.2044
+    let hip: Float = right ? -0.1087 : 0.0733
+    let above = max(0,(p.y-0.52)/0.41)
+    let below = max(0,(0.52-p.y)/0.43)
+    let axis = knee + above*(hip-knee) + below*(ankle-knee)
+    let calf = ramp(p.y,0.247,0.338)*(1-ramp(p.y,0.397,0.51))
+    let thigh = ramp(p.y,0.524,0.662)*(1-ramp(p.y,0.807,0.93))
+    let support = ramp(p.y,0.247,0.302)*(1-ramp(p.y,0.807,0.93))
+    let width = 0.066*support + 0.114*calf + 0.096*thigh
+    let depth = 0.046*support + 0.106*calf + 0.090*thigh
+    let middle = 0.013*(1-above-below)-0.021*calf
+    return [p.x+(axis-p.x)*width,p.y,p.z+(middle-p.z)*depth]
+  }
+
+  // Apply the same cut to the trunks and both stripes. Open up the
+  // space over the knee, leaving the waistband and centre seam fixed.
+  static func raulShorts(_ p: CourtPoint3D) -> CourtPoint3D {
+    let opening = 1-ramp(p.y,0.71,0.974)
+    let side = ramp(abs(p.x),0.085,0.24)
+    let taper = (1-ramp(p.y,0.81,1.04))*side
+    let innerRise = 0.008*(1-ramp(abs(p.x),0.003,0.072))
+    return [p.x*(1-0.085*taper),p.y+(0.034+innerRise)*opening,p.z*(1-0.114*opening)]
+  }
+
   // Raúl faces +Z, so his racket arm lies on negative X. Expand each
   // fitted cross-section about its own centre, leaving the rig at rest.
   static func raulRightArm(_ p: CourtPoint3D, sleeve: Bool = false) -> CourtPoint3D {

@@ -53,7 +53,8 @@ struct CourtFootwork {
 
   mutating func advance(centre: CourtPoint3D, velocity: CourtPoint3D, destination: CourtPoint3D,
     facing: Float, strideBias: CourtPoint3D, dt: Float, readiness: Float = 1, surface: CourtSurface = .hard, rightStrideBias: CourtPoint3D = .zero, lateralDriveTime: Float? = nil, readyWidth: Float = 0, compactApproach: Bool = false, brakingVolley: Bool = false, runningDrive: Float? = nil,
-    approach: (base: CourtPoint3D, lead: Float, baseline: Bool)? = nil) {
+    approach: (base: CourtPoint3D, lead: Float, baseline: Bool)? = nil,
+    compactRun: Bool = false) {
     let restarted = previous.map { simd_distance(centre,$0) >= 1.8 } ?? true
     let forward = -velocity.z*facing
     let remaining = simd_distance(destination,centre)
@@ -201,7 +202,11 @@ struct CourtFootwork {
     // Cadence is bounded. Extra distance comes from stride length and a flight
     // phase between toe-off and the opposite foot's next ground contact.
     let lateralRally = lateral && lateralDriveTime != nil
-    let stepsPerSecond = min(5.15,3.10+strideSpeed*0.19+(lateralRally ? 0.24 : 0))
+    // Raúl recovers the trailing shoe sooner on open runs. Derive
+    // reach from the shorter period to retain ground speed at the plant.
+    let quick: Float = compactRun ? min(1,max(0,(strideSpeed-1.5)/2.5)) : 0
+    let cadence = 3.10+strideSpeed*0.19+(lateralRally ? 0.24 : 0)
+    let stepsPerSecond = min(5.15+0.20*quick,cadence+0.33*quick)
     let period = 2/stepsPerSecond
     gaitPhase = (gaitPhase+dt/period).truncatingRemainder(dividingBy:1)
     // Stay closer to the court on a baseline chase so a player can brake or
@@ -230,8 +235,9 @@ struct CourtFootwork {
         let arc = sin(.pi*flight)
         // Recover the heel early, then lower the shoe as the knee swings
         // forward. A long, high float made ordinary chases look like bounds.
-        lift = min(0.275,0.135+0.019*strideSpeed)*arc*(1.26-0.66*flight)*(lateralRally ? 0.72 : 1)
-        pitch = 0.47*(1-eased)-0.13*eased+0.36*arc
+        let height = min(0.275,0.135+0.019*strideSpeed)*arc*(1.26-0.66*flight)*(lateralRally ? 0.72 : 1)
+        lift = height*(1-quick*(0.10+0.16*flight))
+        pitch = 0.47*(1-eased)-0.13*eased+(0.36-0.09*quick)*arc
       }
       var shoe = centre+lane+direction*travel+CourtPoint3D(0,lift,0)
       if phase < support {

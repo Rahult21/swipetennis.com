@@ -1893,6 +1893,7 @@ struct AthleteMotion {
     let footworkTime = arrival != nil || elapsed != nil ? time : driveRecoveryTime.flatMap { $0 < 0.90 ? $0 : nil }
     let lateralDriveTime = !reduceMotion && game.phase == .live && swing.style == .groundstroke
       && effort == nil && activePower == nil ? footworkTime : nil
+    let compactRun = model == .raul && fitted && game.phase == .live && effort == nil && activePower == nil
     feet.advance(centre: centre, velocity: velocity, destination: position(player.destination.world())+stanceOffset,
       facing: sign, strideBias: step*(1-stepIn)+leftSet, dt: Float(dt), readiness: max(stance,driveSet), surface: game.settings.surface,
       rightStrideBias: rightSet, lateralDriveTime: lateralDriveTime, readyWidth:readyWidth,
@@ -1902,7 +1903,8 @@ struct AthleteMotion {
         && activePower == nil && game.flight?.hitter == side && game.flight?.stroke == .volley
         && (game.flight?.elapsed ?? 0) > 0.30,
       runningDrive: lateralDrive && stanceSerial == serial && wideDrive > 0.55 ? sideOfBall : nil,
-      approach: approach.map { ($0.runner + (elapsed == nil ? wantedOffset : plantedOffset),$0.lead,$0.baseline) })
+      approach: approach.map { ($0.runner + (elapsed == nil ? wantedOffset : plantedOffset),$0.lead,$0.baseline) },
+      compactRun: compactRun)
     // Retain the running preparation through the outgoing flight. A
     // reversal into recovery must not change the swing halfway through.
     // Clear the thigh on the penultimate step, before the heel lands.
@@ -2294,6 +2296,11 @@ struct AthleteMotion {
       let shuffle = 1-running
       let locomotion = rush*(1-serviceWeight)*(1-jump)*(1-dive)*(1-pushOff)
       pelvis.y -= locomotion*(0.028+0.044*shuffle+0.043*feet.supportCompression)
+      if compactRun {
+        // Keep the recovery stride light. The authored knee load and
+        // contact height take over unmodified when preparing the shot.
+        pelvis.y += locomotion*runWeight*(0.011+0.017*feet.supportCompression)
+      }
     }
     pelvis += relative(receiver.hips) + forward*0.065*transfer*driveSet*swingDrive
     pelvis.y += (runner?.trunk.z ?? 0)*runWeight

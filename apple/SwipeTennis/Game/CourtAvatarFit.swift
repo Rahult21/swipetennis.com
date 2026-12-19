@@ -1286,8 +1286,8 @@ extension AthleteModel {
         let flare = 1-smoothRamp(p.y,1.04,1.20)
         let bias = 0.008+0.033*p.x+0.002*sin(p.x*31)
         q.y -= flare*bias
-        q.x *= 1+0.057*flare
-        q.z *= 1+0.15*flare
+        q.x *= 1+0.035*flare
+        q.z *= 1+0.11*flare
         if trim {
           let rim = smoothRamp(p.y,1.037,1.046)
           q.y -= 0.004*(1-rim)
@@ -1303,7 +1303,7 @@ extension AthleteModel {
         let dx = abs(p.x)-0.097
         let crease = p.y-0.910-2.5*dx*dx-0.042*p.x
         let fold = sin(112*crease)*exp(-108*crease*crease)
-        return p+[0,0,0.004*front*fold]
+        return CourtGarmentFit.raulShorts(p+[0,0,0.004*front*fold])
       }
     case "Arms":
       return { p in
@@ -1311,13 +1311,13 @@ extension AthleteModel {
         let upper = smoothRamp(p.y,1.245,1.285)
         return CourtGarmentFit.raulArm(p+(raulTorso(p)-p+nicoArmOffset(p))*upper)
       }
-    case "Legs": return { $0 }
+    case "Legs": return CourtGarmentFit.raulLeg
     case "Neck": return { RaulExpression.neck(raulFace(raulNeckline($0))) }
     case "Head":
       return { RaulExpression.face(raulFace($0)) }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
-      return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : RaulExpression.profile(hair($0,sara:false),hair:true) }
+      return { $0.y > 0.63 && $0.y < 1.08 ? CourtGarmentFit.raulShorts(snugShorts($0)) : RaulExpression.profile(hair($0,sara:false),hair:true) }
     case "HairBase", "Waves", "Strands":
       return { RaulExpression.profile(RaulExpression.sweptHair(hair($0,sara:false)),hair:true) }
     default: return nil
