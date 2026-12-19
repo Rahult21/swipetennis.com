@@ -555,7 +555,9 @@ import UIKit
         let portrait: Float = kit.customFace == nil
           ? (kit.model.isWoman ? 1 : -1)*(1+kit.model.ageFraction)
           : (kit.model.isWoman ? 0 : 0.5)
-        skin.custom.value = [0,kit.headwear == .visor ? 1 : 0,portrait,0]
+        // Bit zero selects visor shading. Bit one selects Mara's facial finish.
+        let finish: Float = kit.model == .mara && kit.customFace == nil ? 2 : 0
+        skin.custom.value = [0,finish + (kit.headwear == .visor ? 1 : 0),portrait,0]
         if name != "HairRoots" {
           // Negative values select the UV0 atlas on older systems.
           let detail = 1+kit.model.limbHair
@@ -712,7 +714,7 @@ import UIKit
       mat.faceCulling = .none
       let lashOpacity: Float = kit.model.isWoman ? 0.85 : kit.customFace?.rig?.illustrated == true ? 0.42 : 0.59
       let pilot = kit.customFace == nil && TourPortrait(kit.model) != nil
-      let lash = pilot ? (kit.model.isWoman ? Float(0.64) : 0.36) : lashOpacity
+      let lash = pilot ? (kit.model == .mara ? Float(0.48) : kit.model.isWoman ? 0.64 : 0.36) : lashOpacity
       let brow: Float = pilot ? (kit.model.isWoman ? 0.80 : 0.71) : 0.89
       mat.blending = .transparent(opacity:.init(floatLiteral:name == "Lashes" ? lash : brow))
       mat.opacityThreshold = kit.model.isWoman ? 0.23 : 0.26
@@ -816,7 +818,9 @@ import UIKit
       case .sara, .iconPlayer, .woman, .mara, .etta, .faye, .zuri, .man, .nico, .tomas, .luca, .tessa, .midnightBlue, .raul: image = "UmberEyes.jpg"
       }
       if let eyes = kit.customFace?.eyes { image = eyes.texture }
-      color = UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
+      color = kit.model == .mara && kit.customFace == nil
+        ? UIColor(red:0.85,green:0.82,blue:0.79,alpha:1)
+        : UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
       mat.roughness = .init(floatLiteral:0.24)
       mat.specular = .init(floatLiteral:0.28)
       mat.clearcoat = .init(floatLiteral:0.30)
@@ -1607,12 +1611,13 @@ import UIKit
     let headCenter = neck+neckFrame.act(anchor(.head)-anchor(.neck))
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
-    let restingSmile: Float = 0.14 * ease
+    let mara = hairStyle == .mara && tourPortrait
+    let restingSmile: Float = (mara ? 0.08 : 0.14) * ease
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     if hairStyle.hasClosedSmile {
       if tourPortrait {
         // Keep the speaking lip free while letting the closed smile reach the eyes.
-        let amount: Float = hairStyle == .nico ? 0.83 : 0.72
+        let amount: Float = mara ? 0.76 : hairStyle == .nico ? 0.83 : 0.72
         smile = simd_clamp(smile*amount, .zero, SIMD2(0.62,0.59))
       } else {
         smile = simd_clamp(smile*0.58, .zero, SIMD2(0.32,0.30))
@@ -1621,7 +1626,7 @@ import UIKit
     // Open on the effort beat and relax as the fist drops.
     // The tour jaw pivots behind the mouth. It needs less travel than
     // Sara's translating lip or Raúl's independent controls.
-    let travel: Float = plantedPortrait && hairStyle != .sara ? 0.72 : 1
+    let travel: Float = plantedPortrait && hairStyle != .sara ? (mara ? 0.91 : 0.72) : 1
     let jawOpen = max(1.12*fistAccent,p.jawOpen*travel)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
@@ -1636,6 +1641,7 @@ import UIKit
       // Let the upper margin meet the lower one at rest. The jaw still opens for speech.
       lip += SIMD3<Float>(0,-0.0024 + 0.0014*min(1,jawOpen),-0.0009)*modelScale
       if plantedPortrait { lip.z -= 0.003*p.lipRound*modelScale }
+      if mara { lip.y -= 0.00050*max(0,1-4*jawOpen)*modelScale }
     } else if jawLedPortrait {
       // In a silent smile the center lifts and retracts less than the corners.
       // During a line the jaw carries the syllables beneath a settled upper lip.
@@ -1666,6 +1672,7 @@ import UIKit
       let eyeSmile = lid == .lidTopL || lid == .lidBottomL ? smile.x : smile.y
       let relaxedLid: Float = upperLid ? (hairStyle.isWoman ? 0.045 : 0.018) : 0
       let smileLid = (upperLid ? 0.055 : 0.22) * eyeSmile
+        + (mara ? (upperLid ? 0.018 : 0.12)*eyeSmile : 0)
       let rest = max(0.07,min(0.32,0.155+gaze.y*0.16+0.050*p.focus))+relaxedLid+smileLid
       // The fitted women's inner corners need a little more travel at the
       // end of the blink to bring the upper and lower lash roots together.
@@ -1700,6 +1707,13 @@ import UIKit
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
       mouth += SIMD3<Float>(sign*0.0065,0.0016,0.004)*spread
+      if mara {
+        // Let the cheeks follow the smile without pulling the mouth
+        // sideways during the rounded part of a spoken vowel.
+        let response = cheekSmile*(1-p.lipRound)*(1-p.portraitSpeech)
+        mouth += SIMD3<Float>(sign*0.0020,-0.0010,0.00035)*response*modelScale
+        lift += SIMD3<Float>(sign*0.0005,0.0024,-0.0010)*response*modelScale
+      }
       var cornerFrame = head
       if jawLedPortrait {
         mouth += SIMD3<Float>(-sign*0.005*p.lipRound,-0.001*jawOpen,-0.002*p.lipRound)*modelScale

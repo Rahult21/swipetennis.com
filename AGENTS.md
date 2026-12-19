@@ -1,3 +1,7 @@
+# GitHub publishing
+
+The user has authorized publishing completed SwipeTennis changes to `Rahult21/swipetennis.com` on GitHub `main` by default. Run the relevant checks, push the latest completed changes, and verify the remote commit without asking again unless the user requests otherwise. Publish even when device deployment is blocked. Preserve unrelated work, use fast-forward updates only, and never include credentials or local build artifacts. If Git cannot reach GitHub, use the GitHub connector with the expected branch head and verify the resulting tree against the tested tree.
+
 # Working with other SwipeTennis workers
 
 1. Confirm the remote is `Rahult21/swipetennis.com`. Fetch `origin/main`, read its current `AGENTS.md`, and start from that commit. Use a separate worktree for concurrent work. Preserve other workers’ edits and stage only your own changes.

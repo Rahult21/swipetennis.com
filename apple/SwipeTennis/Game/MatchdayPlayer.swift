@@ -510,6 +510,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var jaw: Float = 0
     private var rounding: Float = 0
     private var speech: Float = 0
+    private let stockPortrait: Bool
 
     private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
       let portrait = LobbyPose.portraitSmile(model)
@@ -544,6 +545,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       if moving {
         pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
         pose.smile += (warmth-pose.smile)*face.smile
+        if stockPortrait && move == .interview {
+          TourPortrait.interview(&pose,athlete:model,time:time,afterLineSmile:face.smile)
+        }
       }
     }
     private let reviewTime: Double?
@@ -561,6 +565,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       reviewTime = nil
       #endif
       let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
+      stockPortrait = kit.customFace == nil
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil

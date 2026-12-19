@@ -160,9 +160,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   var courtAnchors: [AnatomicalAthlete.Joint: CourtPoint3D] {
     let flip = Self.courtBasis
     var fit = Dictionary(uniqueKeysWithValues:Self.jointMap.map { ($0.1,flip.act(bind[$0.0])) })
-    // His source head pivot sits below the ears. Seat it closer to the
-    // collar in the neck frame so the jaw stays connected as he turns.
-    fit[.head] = flip.act(bind[5]+[0,-0.016,0.006])
+    // Center the head over the collar. The eye anchors
+    // follow the same pivot through a turn.
+    fit[.head] = flip.act(bind[5]+[0,-0.011,-0.006])
     fit[.palmR] = flip.act(Self.palmCenter)
     fit[.palmL] = flip.act([0.263,0.954,0.060])
     fit[.gripAxisR] = flip.act(Self.palmCenter+Self.fingerAxis*0.055)

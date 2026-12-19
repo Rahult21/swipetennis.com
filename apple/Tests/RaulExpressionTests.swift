@@ -3,6 +3,196 @@ import simd
 @testable import TennisCore
 
 final class RaulExpressionTests: XCTestCase {
+  func testContourPreservesLipSeamAndForeheadAndSoftensChin() {
+    for point: CourtPoint3D in [[0,1.637,0.124],[0,1.723,0.118],[0.032,1.711,0.109]] {
+      XCTAssertEqual(RaulExpression.contour(point),point)
+    }
+    let chin = CourtPoint3D(0,1.600,0.119)
+    let fitted = RaulExpression.contour(chin)
+    XCTAssertGreaterThan(fitted.y,chin.y)
+    XCTAssertLessThan(fitted.z,chin.z)
+    for x: Float in [-0.060,-0.030,0,0.030,0.060] {
+      for z: Float in [-0.04,0.04,0.11] {
+        var last = -Float.infinity
+        for mm in 1590...1835 {
+          let p = RaulExpression.contour([x,Float(mm)/1000,z])
+          XCTAssertGreaterThan(p.y,last)
+          last = p.y
+        }
+      }
+    }
+  }
+
+  func testBothEarRimsTuckInAndHairClearsTheNape() {
+    for sign: Float in [-1,1] {
+      let rim = CourtPoint3D(sign*0.095,1.665,0.020)
+      let fitted = RaulExpression.ear(rim)
+      XCTAssertLessThan(abs(fitted.x),abs(rim.x))
+      XCTAssertGreaterThan(fitted.y,rim.y)
+      XCTAssertEqual(fitted.z,rim.z)
+      let end = CourtPoint3D(sign*0.030,1.621,-0.043)
+      XCTAssertGreaterThan(RaulExpression.haircut(end).y,end.y+0.009)
+      let wisp = CourtPoint3D(sign*0.094,1.755,-0.063)
+      XCTAssertLessThan(abs(RaulExpression.haircut(wisp).x),abs(wisp.x))
+    }
+  }
+
+  func testRaulInterviewSettlesChinWithoutMovingEyeTargetOrChangingSpeech() {
+    var pose = AthletePose()
+    pose.gaze = [0.11,0.031]
+    pose.eyeTarget = [0.16,0.037]
+    pose.jawOpen = 0.28
+    pose.lipRound = 0.2
+    var result = pose
+    TourPortrait.interview(&result,athlete:.raul,time:4,afterLineSmile:1)
+    XCTAssertLessThan(result.gaze.y,pose.gaze.y)
+    XCTAssertEqual(result.eyeTarget,pose.eyeTarget)
+    XCTAssertEqual(result.jawOpen,pose.jawOpen)
+    XCTAssertEqual(result.lipRound,pose.lipRound)
+    var mara = pose
+    TourPortrait.interview(&mara,athlete:.mara,time:4,afterLineSmile:1)
+    XCTAssertEqual(mara.gaze,pose.gaze)
+  }
+
+  func testForeheadMeetsFringeWithoutAdvancingBrowOrCrown() {
+    let brow = CourtPoint3D(0,1.720,0.118)
+    for p: CourtPoint3D in [brow,[0,1.700,0.120],[0,1.822,0.060],[0.078,1.760,0.061]] {
+      XCTAssertEqual(RaulExpression.forehead(p),p)
+    }
+    for sign: Float in [-1,1] {
+      let hairline = RaulExpression.forehead([sign*0.01,1.765,0.101])
+      XCTAssertGreaterThan(hairline.z,brow.z-0.005)
+      XCTAssertLessThan(hairline.z,brow.z)
+      var previous = -Float.infinity
+      for mm in 45...125 {
+        let p = CourtPoint3D(sign*0.042,1.770,Float(mm)/1000)
+        let fitted = RaulExpression.forehead(p)
+        XCTAssertGreaterThan(fitted.z,previous)
+        XCTAssertEqual(fitted.x,p.x)
+        XCTAssertEqual(fitted.y,p.y)
+        previous = fitted.z
+      }
+    }
+  }
+
+  func testRearJawTaperAndCheekLightingAreBilateral() {
+    for sign: Float in [-1,1] {
+      let jaw = CourtPoint3D(sign*0.053,1.64,-0.02)
+      let fitted = RaulExpression.jaw(jaw)
+      XCTAssertLessThan(abs(fitted.x),abs(jaw.x))
+      XCTAssertGreaterThan(fitted.z,jaw.z)
+      let ear = CourtPoint3D(sign*0.084,1.683,0.012)
+      XCTAssertEqual(RaulExpression.jaw(ear),ear)
+      let p = CourtPoint3D(sign*0.066,1.669,0.049)
+      let normal = RaulExpression.jawNormal(at:p,normal:[0,-1,0])
+      XCTAssertEqual(simd_length(normal),1,accuracy:0.0001)
+      XCTAssertGreaterThan(normal.x*sign,0.8)
+    }
+  }
+
+  func testJawAndNeckMeetWithCommonLightingAndFixedLandmarks() {
+    let lip = CourtPoint3D(0.003,1.641,0.124)
+    let collar = CourtPoint3D(0.064,1.526,0.059)
+    XCTAssertEqual(RaulExpression.jaw(lip),lip)
+    XCTAssertEqual(RaulExpression.neck(collar),collar)
+    for sign: Float in [-1,1] {
+      let join = CourtPoint3D(sign*0.052,1.640,0.016)
+      let head = RaulExpression.jawNormal(at:join,normal:[0,-1,0])
+      let neck = RaulExpression.jawNormal(at:join,normal:[sign,0,0])
+      XCTAssertLessThan(simd_distance(head,neck),0.000001)
+      XCTAssertEqual(simd_length(neck),1,accuracy:0.0001)
+      XCTAssertGreaterThan(head.x*sign,0.8)
+      XCTAssertLessThan(head.y,0)
+      let side = CourtPoint3D(sign*0.061,1.624,0.006)
+      XCTAssertLessThan(abs(RaulExpression.neck(side).x),0.056)
+    }
+  }
+
+  func testNeckTapersContinuouslyWithoutFolding() {
+    for y: Float in [1.54,1.57,1.59,1.596,1.60,1.61,1.63,1.65] {
+      for x: Float in [0,0.024,0.052] {
+        var last = -Float.infinity
+        for z in -70...90 {
+          let p = CourtPoint3D(x,y,Float(z)/1000)
+          let q = RaulExpression.neck(p)
+          XCTAssertGreaterThan(q.z,last)
+          XCTAssertEqual(q.y,p.y)
+          last = q.z
+        }
+      }
+    }
+  }
+
+  func testProfileShortensBothSidesWithoutMovingTheFaceOrCollar() {
+    for side: Float in [-1,1] {
+      for point: CourtPoint3D in [[side*0.038,1.71,0.098], [0,1.67,0.133],
+                                 [side*0.02,1.637,0.107], [side*0.05,1.55,-0.045]] {
+        XCTAssertEqual(RaulExpression.profile(point),point)
+      }
+      let temple = CourtPoint3D(side*0.073,1.70,0.062)
+      let ear = CourtPoint3D(side*0.084,1.681,-0.002)
+      let rear = CourtPoint3D(side*0.030,1.70,-0.118)
+      let fitted = RaulExpression.profile(ear)
+      XCTAssertEqual(fitted,RaulExpression.profile(ear,hair:true))
+      XCTAssertEqual(fitted.x,ear.x)
+      XCTAssertEqual(fitted.y,ear.y)
+      // The extra compression stops in front of the ear, preserving
+      // the ear's own depth and the spacing to the posterior hair.
+      let span = RaulExpression.profile(temple).z-fitted.z
+      XCTAssertEqual(span,0.043,accuracy:0.001)
+      let rim = CourtPoint3D(side*0.084,1.681,0.016)
+      XCTAssertEqual(RaulExpression.profile(rim).z-fitted.z,0.78*(rim.z-ear.z),accuracy:0.0001)
+      XCTAssertEqual(fitted.z-RaulExpression.profile(rear,hair:true).z,0.78*(ear.z-rear.z),accuracy:0.001)
+    }
+  }
+
+  func testBothLipsProjectPastTheSeamInProfile() {
+    // Sample the central Head_0 rows from the base of the nose to the chin.
+    for side: Float in [-1,1] {
+      func depth(_ y: Float, _ z: Float) -> Float {
+        let point = CourtPoint3D(side*0.003,y,z)
+        let fitted = RaulExpression.mouthProfile(point)
+        XCTAssertEqual(point.x,fitted.x)
+        XCTAssertEqual(point.y,fitted.y)
+        return fitted.z
+      }
+      let upper = depth(1.6411,0.1202)
+      let seam = depth(1.6368,0.1227)
+      let lower = depth(1.6330,0.1235)
+      XCTAssertGreaterThan(upper,lower)
+      XCTAssertLessThan(upper-lower,0.002)
+      XCTAssertGreaterThan(lower-seam,0.0008)
+      XCTAssertLessThan(upper-seam,0.003)
+      XCTAssertGreaterThan(upper,depth(1.653,0.113))
+      XCTAssertLessThan(depth(1.620,0.120),depth(1.605,0.120))
+    }
+  }
+
+  func testMouthProfileLeavesCornersNoseAndJawAnchorsAlone() {
+    for point: CourtPoint3D in [[0,1.667,0.133], [0.035,1.64,0.112], [-0.035,1.64,0.112],
+                               [0,1.601,0.12], [0,1.64,-0.077]] {
+      XCTAssertEqual(RaulExpression.mouthProfile(point),point)
+    }
+  }
+
+  func testProfilePreservesDepthOrderAndTucksTheNape() {
+    for y: Float in [1.55,1.57,1.59,1.61,1.646,1.68,1.75,1.84] {
+      for hair in [false,true] {
+        var last: Float = -.infinity
+        for millimeters in -130...135 {
+          let p = CourtPoint3D(0.054,y,Float(millimeters)/1000)
+          let q = RaulExpression.profile(p,hair:hair)
+          XCTAssertGreaterThan(q.z,last)
+          last = q.z
+        }
+      }
+    }
+    let tip = CourtPoint3D(0.032,1.597,-0.116)
+    let trimmed = RaulExpression.profile(tip,hair:true)
+    XCTAssertGreaterThan(trimmed.y,tip.y)
+    XCTAssertGreaterThan(trimmed.z,RaulExpression.profile([tip.x,1.7,tip.z],hair:true).z)
+  }
+
   func testCheekContourEasesTheHollowAndPreservesAdjacentFeatures() {
     for sign: Float in [-1,1] {
       let ridge = CourtPoint3D(sign*0.039,1.687,0.106)

@@ -86,6 +86,21 @@ final class TourHairTests: XCTestCase {
     }
   }
 
+  func testMaraCurlsStayAttachedAtBandAndTie() throws {
+    let (p,u) = chart(), (tail,uv) = chart(tail:true)
+    let hair = try XCTUnwrap(TourHair(.mara,points:p,uv:u))
+    let sweep = hair.sweep()
+    check(sweep)
+    XCTAssertTrue(sweep.vertices.filter { $0.uv.y == 1 }.allSatisfy { $0.weight == 0 })
+    let pony = try XCTUnwrap(hair.pony(points:tail,uv:uv))
+    check(pony)
+    for root in pony.vertices where root.uv.y == 1 {
+      XCTAssertEqual(root.weight,0)
+      XCTAssertLessThan(simd_distance(root.point,[0,1.745,0.061]),0.022)
+    }
+    XCTAssertTrue(pony.vertices.filter { $0.uv.y == 0 }.allSatisfy { $0.weight == 1 })
+  }
+
   func testEllipticalBandOnlyTucksHairNearTheFabric() throws {
     let strip: [Point] = (0..<48).map { i in
       let a = Float(i)*2*Float.pi/48

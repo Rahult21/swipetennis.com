@@ -1,7 +1,36 @@
+import simd
 import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testMaraSoftensSkinCreasesWithoutFlippingEitherWinding() {
+    for point: CourtPoint3D in [[0,1.582,-0.164],[0,1.612,-0.173],
+                                [0.022,1.631,-0.164],[-0.031,1.689,-0.156]] {
+      let n = CourtPoint3D(0,-0.8,-0.6)
+      let a = TourPortrait.maraCheekNormal(at:point,normal:n)
+      let b = TourPortrait.maraCheekNormal(at:point,normal:-n)
+      for v in [a,b] {
+        XCTAssertEqual(simd_length(v),1,accuracy:0.0001)
+        XCTAssertLessThan(abs(v.y),abs(n.y))
+      }
+      XCTAssertLessThan(a.z,0)
+      XCTAssertGreaterThan(b.z,0)
+    }
+  }
+
+  func testMaraCheekShadingPreservesTheLipsEyesAndNeck() {
+    let n = CourtPoint3D(0,0,-1)
+    for p: CourtPoint3D in [[0.012,1.595,-0.159],[0.04,1.666,-0.148],[0.036,1.54,-0.070]] {
+      XCTAssertEqual(TourPortrait.maraCheekNormal(at:p,normal:n),n)
+    }
+    for sign: Float in [-1,1] {
+      let cheek = TourPortrait.maraCheekNormal(at:[sign*0.049,1.62,-0.148],normal:n)
+      XCTAssertEqual(simd_length(cheek),1,accuracy:0.0001)
+      XCTAssertGreaterThan(sign*cheek.x,0.3)
+      XCTAssertLessThan(cheek.z,-0.8)
+    }
+  }
+
   func testSaraRetainsAuthoredCheeksAndJawOnBothSides() {
     XCTAssertNil(CheekContour.profile(for:.sara))
     XCTAssertNil(WomensCheekFit(.sara))
@@ -522,6 +551,63 @@ final class CourtLimbSkinTests: XCTestCase {
       XCTAssertLessThan(uv.x-last.x,0.015)
       XCTAssertTrue(uv.y.isFinite)
       last = uv
+    }
+  }
+}
+
+extension CourtFaceFitTests {
+  func testInterviewFollowsTheSpeakerWithoutChangingBallTrackingOrOtherPlayers() {
+    var input = AthletePose()
+    input.gaze = [0.15,0.04]
+    input.eyeTarget = [0.21,0.035]
+    input.smile = [0.58,0.51]
+    input.jawOpen = 0.4
+    input.lipRound = 0.28
+    input.portraitSpeech = 1
+    for model in AthleteModel.allCases {
+      var sample = input
+      TourPortrait.interview(&sample,athlete:model,time:1.5)
+      XCTAssertEqual(sample.jawOpen,input.jawOpen)
+      XCTAssertEqual(sample.lipRound,input.lipRound)
+      XCTAssertEqual(sample.blink,input.blink)
+      if model == .mara || model == .raul {
+        XCTAssertLessThan(sample.smile.x,input.smile.x)
+        XCTAssertLessThan(sample.eyeTarget!.y,input.eyeTarget!.y)
+        XCTAssertLessThan(simd_distance(sample.eyeTarget!,input.eyeTarget!),0.09)
+        var repeatPose = input
+        TourPortrait.interview(&repeatPose,athlete:model,time:1.5)
+        XCTAssertEqual(sample.gaze,repeatPose.gaze)
+        XCTAssertEqual(sample.eyeTarget,repeatPose.eyeTarget)
+        var settled = input
+        TourPortrait.interview(&settled,athlete:model,time:2.3)
+        XCTAssertEqual(settled.gaze,input.gaze)
+        XCTAssertEqual(settled.eyeTarget,input.eyeTarget)
+      } else {
+        XCTAssertEqual(sample.smile,input.smile)
+        XCTAssertEqual(sample.eyeTarget,input.eyeTarget)
+        XCTAssertEqual(sample.gaze,input.gaze)
+      }
+    }
+  }
+
+  func testPairFittingPreservesLipOrderAndHairAttachment() throws {
+    for model in [AthleteModel.raul,.mara] {
+      let fit = try XCTUnwrap(TourPortrait(model))
+      let z: Float = model == .raul ? 0.113 : -0.162
+      let seam: Float = model == .raul ? 1.637 : 1.595
+      for x in stride(from:Float(-0.04),through:0.04,by:0.002) {
+        for y in stride(from:seam-0.016,through:seam+0.016,by:0.001) {
+          let p = CourtPoint3D(x,y,z)
+          XCTAssertGreaterThan(fit.fitted(p+[0,0.001,0]).y,fit.fitted(p).y)
+          XCTAssertGreaterThan(fit.fitted(p+[0.001,0,0]).x,fit.fitted(p).x)
+        }
+      }
+    }
+    let root = CourtPoint3D(0.074,1.71,0.065)
+    XCTAssertEqual(RaulExpression.sweptHair(root),root)
+    for x in stride(from:Float(-0.10),through:0.10,by:0.002) {
+      let p = CourtPoint3D(x,1.844,0.072)
+      XCTAssertLessThan(simd_distance(p,RaulExpression.sweptHair(p)),0.015)
     }
   }
 }

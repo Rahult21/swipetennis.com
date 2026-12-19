@@ -238,6 +238,19 @@ extension AthleteModel {
         if let portrait, portrait.includes(material), reshape(&part,using:portrait.fitted) {
           changed = true
         }
+        if athlete == .raul, let name = material.split(separator:"_").first,
+           name == "Head" || name == "Neck", let normals = part.normals {
+          part.normals = .init(zip(part.positions,normals).map { p,n in
+            RaulExpression.jawNormal(at:p,normal:n)
+          })
+          changed = true
+        }
+        if athlete == .mara, !personal, faceSkin || material == "Skin", let normals = part.normals {
+          part.normals = .init(zip(part.positions,normals).map { p,n in
+            TourPortrait.maraCheekNormal(at:p,normal:n)
+          })
+          changed = true
+        }
         if athlete == .sara, material == "Eye" || material == "SaraEye" {
           // Sample a round iris in the fitted socket. The shipping mesh
           // has the equivalent UV projection for its original bind shape.
@@ -318,7 +331,7 @@ extension AthleteModel {
           softenShortsRise(&part,hip:hipHeight)
           bindShorts(&part,joints:rig.joints.map { String($0.name.split(separator:"/").last ?? "") })
         }
-        if athlete == .raul, refineRaulHair(&part, strands:material.hasPrefix("Strands")) {
+        if athlete == .raul, refineRaulHair(&part,material:material) {
           changed = true
         }
         if athlete == .sara, material.contains("DetailBrows_9") {
@@ -1242,12 +1255,18 @@ extension AthleteModel {
         return CourtGarmentFit.raulArm(p+(raulTorso(p)-p+nicoArmOffset(p))*upper)
       }
     case "Legs": return { $0 }
-    case "Neck": return { raulFace(raulNeckline($0)) }
-    case "Head": return { RaulExpression.fitCheek(raulFace($0)) }
-    case "Ears", "EarInset", "Helix": return raulFace
+    case "Neck": return { RaulExpression.neck(raulFace(raulNeckline($0))) }
+    case "Head":
+      return { p in
+        let face = RaulExpression.forehead(RaulExpression.fitCheek(raulFace(p)))
+        let fitted = RaulExpression.profile(RaulExpression.mouthProfile(face))
+        return RaulExpression.contour(RaulExpression.jaw(fitted))
+      }
+    case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
-      return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : hair($0,sara:false) }
-    case "HairBase", "Waves", "Strands": return { hair($0, sara:false) }
+      return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : RaulExpression.profile(hair($0,sara:false),hair:true) }
+    case "HairBase", "Waves", "Strands":
+      return { RaulExpression.profile(RaulExpression.sweptHair(hair($0,sara:false)),hair:true) }
     default: return nil
     }
   }
@@ -1523,11 +1542,16 @@ extension AthleteModel {
 
   // HairBase, Waves and Strands can arrive merged with other MFFFFFF
   // surfaces. Only their shared atlas strip above the ears and nape is hair.
-  private static func refineRaulHair(_ part: inout MeshResource.Part, strands: Bool) -> Bool {
+  private static func refineRaulHair(_ part: inout MeshResource.Part, material: String) -> Bool {
     guard let texture = part.textureCoordinates, let source = part.normals,
           texture.count == part.positions.count, source.count == part.positions.count,
           part.positions.contains(where: { $0.y > 1.59 }),
           texture.contains(where: { (0.45...0.70).contains($0.y) }) else { return false }
+    // Accessory materials can use the same texture coordinates.
+    let panel = material.split(separator:"_").first
+    let strands = panel == "Strands"
+    let groom = strands || panel == "HairBase" || panel == "Waves" ||
+      panel == "MFFFFFF" || panel == "MC37D4E"
     var points = Array(part.positions)
     var normals = Array(source)
     var changed = false
@@ -1549,6 +1573,7 @@ extension AthleteModel {
       p.z += 0.51*back*back/(back+0.007)
       let fringe = falloff(p.x,at:0.026,radius:0.027)*falloff(p.z,at:0.10,radius:0.034)
       p.y += 0.007*fringe*falloff(p.y,at:1.778,radius:0.020)
+      if groom { p = RaulExpression.haircut(p) }
       points[i] = p
       // Blend the individual tube normals into the volume of the sweep.
       // Keep more of the sculpted wave over the forehead than at the sides.

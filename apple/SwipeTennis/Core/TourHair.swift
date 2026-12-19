@@ -66,7 +66,7 @@ struct TourHair {
     switch athlete {
     case .woman:        (part,hand,lift,curl) = (0.22,1,3,0.16)
     case .iconPlayer:   (part,hand,lift,curl) = (-0.13,1,4,0.28)
-    case .mara:         (part,hand,lift,curl) = (-0.60,-1,4,0.67)
+    case .mara:         (part,hand,lift,curl) = (-0.60,-1,5.5,0.79)
     case .zuri:         (part,hand,lift,curl) = (0,1,0,0)
     case .lina:         (part,hand,lift,curl) = (-0.36,-1,3,0.18)
     case .bea:          (part,hand,lift,curl) = (-0.18,-1,3,0.37)
@@ -131,6 +131,14 @@ struct TourHair {
         let corner = min(1,max(0,(abs(p.x)-0.052)/0.039))
         p.x *= 1-0.15*high*corner
       }
+      if athlete == .mara {
+        // Pull the squared-off corners of the cap into a rounder crown.
+        // Preserve the band seat and keep every copy of the pole together.
+        let high = min(1,max(0,(p.y-1.724)/0.075))
+        let corner = min(1,max(0,(abs(p.x)-0.039)/0.053))
+        p.x *= 1-0.065*high*corner
+        p.y += high*(0.007-0.010*corner*corner-3.4*p.x*p.x)
+      }
       cap[i] = p+n*(depth*sin(.pi*t)+clearance)
     }
   }
@@ -168,7 +176,7 @@ struct TourHair {
     var locks = Surface()
     guard lift > 0 else { return locks }
     let coiled = curl > 0.80
-    let count = coiled ? 36 : athlete.isWoman ? 31 : 27
+    let count = athlete == .mara ? 48 : coiled ? 36 : athlete.isWoman ? 31 : 27
     for j in 0..<count {
       let phase = Float(j)*2.399963
       let a = part+Self.tau*(Float(j)+0.5+0.13*sin(phase))/Float(count)
@@ -177,19 +185,31 @@ struct TourHair {
       let start = 0.95 - 0.035*sin(phase)
       let end = 0.10 + 0.075*cos(phase)
       let bone = cos(a) < -0.57 ? "groomNape" : sin(a) < 0 ? "groomCrownL" : "groomCrownR"
-      locks.sheet(columns:6,rows:18) { c,r in
-        let u = Float(6-c)/6, t = Float(r)/18
+      let rows = athlete == .mara ? 28 : 18
+      locks.sheet(columns:6,rows:rows) { c,r in
+        let u = Float(6-c)/6, t = Float(r)/Float(rows)
         let arc = sin(.pi*t), side = 2*u-1
-        let loop = phase+t*(coiled ? 16 : 11)
+        let loop = phase+t*(athlete == .mara ? 21+2*cos(phase) : coiled ? 16 : 11)
         let wave = (coiled ? 0.16 : 0.09)*curl*sin(loop)*arc + 0.062*sin(phase+t*5)*arc
-        let angle = a+turn*t+wave + side*(0.21+0.05*sin(phase))*(1-0.68*t*t)
+        let width: Float = athlete == .mara ? 0.125 : 0.21
+        let angle = a+turn*t+wave + side*(width+0.05*sin(phase))*(1-0.68*t*t)
         let v = min(0.986,start+(end-start)*t+(coiled ? 0.039*cos(loop)*arc : 0))
         let p = sample(angle,v), n = outward(p)
         let across = Point(cos(angle),0,sin(angle))
         let roll = (1-side*side)*(0.75+0.25*sin(phase+5*t))
         let coil = coiled ? 0.28+0.45*cos(loop) : 0.20*curl*sin(phase+15*t)
-        let height = lift*0.001*arc*(roll+coil*(1-side*side))-0.001
-        let ridge = side*arc*(0.075+0.14*curl)
+        // Vary the height of Mara’s short curls, pinning both ends and
+        // the edges of each ribbon to the existing headband clearance.
+        let relief: Float = athlete == .mara ? 0.0032*arc*roll*(1+sin(loop+phase)) : 0
+        let height = lift*0.001*arc*(roll+coil*(1-side*side))-0.001+relief
+        let ridge = side*arc*(athlete == .mara ? 0.53 : 0.075+0.14*curl)
+        if athlete == .mara {
+          let along = simd_cross(n,across)
+          let crown = min(1,max(0,(p.y-1.79)/0.028))
+          let rise = height*(1-0.48*crown)
+          let flow = n+across*ridge+along*(0.35*arc*roll*cos(loop+phase))
+          return Vertex(p+n*rise,simd_normalize(flow),u,1-t,bone,0.12*arc*arc)
+        }
         let normal = simd_normalize(n+across*(ridge+(coiled ? 0.13*sin(loop)*arc : 0)))
         return Vertex(p+n*height,normal,u,1-t,bone,0.12*arc*arc)
       }
@@ -335,7 +355,12 @@ struct TourHair {
         let radius = volume + relief*(1-v*v*v) - (core ? 0 : 0.001)
         let radial = x*cos(angle)+z*(0.80*sin(angle))
         let fan = core ? 0 : (0.004+0.003*curl)*v*v*v
-        let offset = radial*(radius+fan)+bridge
+        var offset = radial*(radius+fan)+bridge
+        if athlete == .mara && !core {
+          // Stagger the loose curls while keeping the tie and guides fixed.
+          let bend = phase+17*t
+          offset += (x*sin(bend)+z*cos(bend))*(0.004*open*v)
+        }
         let tilt: Float = core ? 0 : 0.18*(2*u-1)
         let n = simd_normalize(x*(0.80*cos(angle+tilt))+z*sin(angle+tilt))
         // The shortest lock ends at 92.9% of the guide. Complete the

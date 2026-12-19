@@ -92,6 +92,19 @@ static half3 cheekTone(half3 pigment, half3 broad, half3 cheek, half weight) {
     return mix(pigment,cheek*.977h+texture*.78h,weight);
 }
 
+// Mara's skin chart runs from forehead to chin along U. Mirror each
+// feature about the nose. The brows themselves are separate geometry.
+static float maraSkinWeight(float u, float across) {
+    const float face = smoothstep(.804f,.818f,u)*(1.f-smoothstep(.929f,.963f,u))
+                     * (1.f-smoothstep(.068f,.103f,across));
+    const float eye = length(float2((u-.838f)/.009f,(across-.034f)/.022f));
+    const float lip = length(float2((u-.909f)/.0145f,across/.0185f));
+    const float nostril = length(float2((u-.8785f)/.0036f,(across-.0081f)/.0034f));
+    const float exposed = smoothstep(.76f,1.46f,eye)*smoothstep(.94f,1.26f,lip)
+                        * smoothstep(.68f,1.68f,nostril);
+    return face*exposed;
+}
+
 [[visible]]
 void tourSkin(realitykit::surface_parameters parameters) {
     constexpr sampler textureSampler(coord::normalized, address::clamp_to_edge,
@@ -102,8 +115,17 @@ void tourSkin(realitykit::surface_parameters parameters) {
     auto surface = parameters.surface();
     const half3 zones = textures.custom().sample(textureSampler, uv).rgb;
     const float4 motion = parameters.uniforms().custom_parameter();
+    const bool mara = motion.y >= 2.f;
     const half flush = (0.24h + 0.76h * half(motion.x)) * zones.r;
     half3 pigment = textures.base_color().sample(textureSampler, uv).rgb;
+    // Mara's inner mouth occupies a separate island from both lip rings.
+    // Shade the cavity at depth without colouring the moving outer edge.
+    if (mara && st.y < .144f && abs(st.x-.841f) < .073f) {
+        const float inside = smoothstep(.012f,.028f,st.y)
+                           * (1.f-smoothstep(.126f,.144f,st.y))
+                           * (1.f-smoothstep(.047f,.073f,abs(st.x-.841f)));
+        pigment *= mix(half3(1.h),half3(.16h,.105h,.12h),half(inside));
+    }
     // Saved photo atlases predate the baked transition. Soften only the
     // pigment border, retaining the player's lip colour and moving seam.
     if (motion.z == 0.5f) {
@@ -138,6 +160,18 @@ void tourSkin(realitykit::surface_parameters parameters) {
                                 +map.sample(textureSampler,float2(.868f,v+side*.006f),level(3.5f)).rgb);
         pigment = cheekTone(pigment,broad,cheek,lowerLid*(motion.z < 0.f ? .94h : .74h));
     }
+    // Rebalance broad shadows on the brow, cheeks, nose and around the
+    // mouth using her own upper cheek. Preserve the high-frequency detail.
+    half fresh = 0.h;
+    if (mara && uv.x > .804f && uv.x < .963f && across < .103f) {
+        fresh = half(maraSkinWeight(uv.x,across));
+        const auto map = textures.base_color();
+        const float signV = uv.y < .51684f ? -1.f : 1.f;
+        const half3 sampleTone = map.sample(textureSampler,float2(.865f,.51684f+signV*.032f),level(4.f)).rgb;
+        const half3 broad = map.sample(textureSampler,uv,level(3.2f)).rgb;
+        pigment = cheekTone(pigment,broad,sampleTone,.83h*fresh);
+        pigment *= 1.h+fresh*half3(.075h,.034h,.032h);
+    }
     const half3 skin = pigment * half3(parameters.material_constants().base_color_tint());
     // Multiply the underlying pigment so the flush follows the selected complexion.
     const float2 region = motion.w > 0.f ? parameters.geometry().uv1()
@@ -149,20 +183,23 @@ void tourSkin(realitykit::surface_parameters parameters) {
                                          + cheek * half3(.066h,.012h,-.011h)));
     // A small amount of warm bounce makes the shadow-side cheek
     // readable on low-reflectance complexions without tinting the eyes.
-    surface.set_emissive_color(skin*(deep*cheek*half3(.074h,.060h,.049h)
+    surface.set_emissive_color(skin*(.083h*fresh+deep*cheek*half3(.074h,.060h,.049h)
                                     +lowerLid*(.046h+.038h*deep)));
-    const half visorShade = half(motion.y) * zones.g;
+    const half visorShade = half(motion.y - (mara ? 2.f : 0.f)) * zones.g;
     surface.set_ambient_occlusion(1.0h - 0.26h * visorShade);
     // The cheek and forehead masks follow each athlete’s own skin atlas.
     const half face = max(zones.r, zones.g);
+    // Keep a broad, low highlight on the cheek instead of a flat matte
+    // patch. The map moves with the skin and never includes the sclera.
+    const half cheekSheen = mara ? zones.r*(1.h-.65h*lowerLid) : 0.h;
     const half sheen = zones.g*(.52h+.48h*deep);
     // Sweat collects first on the brow and upper cheeks. A broader,
     // weaker highlight follows the forearms as the rally continues.
     const half damp = smoothstep(.14h,.94h,half(motion.x)) *
                       max(.44h*limb.gloss,max(.72h*zones.r,zones.g));
-    surface.set_specular(.126h*damp+.20h*(1.h-.28h*zones.b)-.075h*face+.085h*sheen+.068h*limb.gloss);
+    surface.set_specular(.126h*damp+.20h*(1.h-.28h*zones.b)-.075h*face+.043h*cheekSheen+.085h*sheen+.068h*limb.gloss);
     const half ageTexture = maturity-.5h;
-    surface.set_roughness(.66h-.17h*damp+.095h*face-.124h*sheen-.11h*limb.gloss+.036h*limb.joint
+    surface.set_roughness(.66h-.17h*damp+.095h*face-.055h*cheekSheen-.039h*fresh-.124h*sheen-.11h*limb.gloss+.036h*limb.joint
                           +ageTexture*(.022h+.043h*face)+.028h*lowerLid);
     const float3 pores = float3(realitykit::unpack_normal(textures.normal().sample(textureSampler, uv).rgb));
     // Resolve the pore normal in portraits and fade it at replay distance.
@@ -230,8 +267,8 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         const half3 broad = atlas.sample(linearAtlas, pixel / size, bias(2.0f)).rgb;
         const half3 brown = half3(0.019h, 0.010h, 0.007h);
         auto hair = parameters.surface();
-        hair.set_base_color(mix(mix(pigment, broad, 0.30h), brown, 0.48h) * complexion);
-        hair.set_roughness(0.73h);
+        hair.set_base_color(mix(mix(pigment, broad, 0.18h), brown, 0.36h) * complexion);
+        hair.set_roughness(0.65h);
         hair.set_specular(0.12h);
         hair.set_metallic(0.0h);
         return;
@@ -269,7 +306,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     // At full-body scale the dark brow and top lid occupy the same
     // filtered texel. Separate them as the photograph gets smaller.
     const float distant = portrait ? smoothstep(2.0f,9.0f,fwidth(eye.y)) : 0.0f;
-    const float aperture = 0.18f - 0.06f*smile + (portrait ? 0.045f + 0.145f*distant : 0.0f);
+    const float aperture = 0.16f - 0.085f*smile - 0.03f*focus + (portrait ? 0.04f + 0.15f*distant : 0.0f);
     const float2 sampleEye = eye - float2(0.0f,eye.y * span * open * aperture);
     const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
     const float vertical = round(expression.w / 128.0f);
@@ -401,8 +438,12 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     // softly along the collar, without painting a line across the chin.
     half light = 1.0h;
     if (pixel.x < 1040 && pixel.y >= 800 && pixel.y <= 1022) {
-        light = 0.77h + 0.23h*half(smoothstep(854.0f,900.0f,pixel.y))
-              - 0.115h*half(smoothstep(898.0f,930.0f,pixel.y));
+        // The neck starts under the ear at row 800. Let the jaw's
+        // shadow build gradually below the overlap of the two shells.
+        const float shade = smoothstep(821.f,859.f,pixel.y)
+                          * (1.f-smoothstep(859.f,900.f,pixel.y));
+        light = 1.h - .16h*half(shade)
+              - .115h*half(smoothstep(898.f,930.f,pixel.y));
     }
     half moisture = 0.0h;
     half cornea = 0.0h;
@@ -450,7 +491,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     const half softness = (portrait ? .035h : .010h)*(1.h-cornea);
     const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);
     surface.set_specular(.12h*damp + 0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
-    surface.set_roughness(0.68h + softness - .15h*damp - 0.18h * moisture - 0.39h * cornea);
+    surface.set_roughness(0.68h + softness - 0.046h*warmth - .15h*damp - 0.18h * moisture - 0.39h * cornea);
     surface.set_metallic(0.0h);
 }
 
