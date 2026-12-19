@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain, lobbyRaul: Bool = false) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -101,7 +101,8 @@ extension AthleteModel {
       }
     }
     var changed = false
-    let portrait = tourPortrait && !personal ? TourPortrait(athlete) : nil
+    // Raúl's dedicated fit already includes his facial landmarks.
+    let portrait = tourPortrait && !personal && athlete != .raul ? TourPortrait(athlete) : nil
     var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
@@ -123,7 +124,7 @@ extension AthleteModel {
           changed = true
           return panel
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara,lobbyRaul:lobbyRaul) else {
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else {
           // Brows and lashes are separate from the skin on shared rigs.
           guard let portrait, portrait.includes(material) else { return original }
           var detail = original
@@ -383,7 +384,7 @@ extension AthleteModel {
   /// MFFFFFF is shared by the hair, shoes, socks and shorts. Replace only
   /// triangles on the scalp and keep the original rig if the asset changes.
   @available(iOS 18, *)
-  static func fitRaulLobbyHair(_ model: ModelEntity, material: CustomMaterial) {
+  static func fitRaulHair(_ model: ModelEntity, material: CustomMaterial) {
     guard var component = model.model else { return }
     var contents = component.mesh.contents
     let labels = component.materials.map { $0.name?.split(separator:"_").first }
@@ -392,8 +393,8 @@ extension AthleteModel {
           let slot = labels.firstIndex(of:"Head"),
           let face = contents.models.flatMap({ $0.parts }).first(where:{ $0.materialIndex == slot }),
           let uv = face.textureCoordinates,
-          let hair = RaulLobbyHair.make(points:Array(face.positions),uv:Array(uv)) else { return }
-    var cap = MeshResource.Part(id:face.id+"-home-hair",materialIndex:component.materials.count)
+          let hair = RaulHair.make(points:Array(face.positions),uv:Array(uv)) else { return }
+    var cap = MeshResource.Part(id:face.id+"-swept-hair",materialIndex:component.materials.count)
     cap.skeletonID = face.skeletonID
     cap.positions = .init(hair.vertices.map(\.point))
     cap.normals = .init(hair.vertices.map(\.normal))
@@ -1166,7 +1167,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float, personal: Bool, lobbySara: Bool, lobbyRaul: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, personal: Bool, lobbySara: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(SaraFaceFit.fitted(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
@@ -1313,12 +1314,7 @@ extension AthleteModel {
     case "Legs": return { $0 }
     case "Neck": return { RaulExpression.neck(raulFace(raulNeckline($0))) }
     case "Head":
-      return { p in
-        let face = RaulExpression.forehead(RaulExpression.fitCheek(raulFace(p)))
-        if lobbyRaul { return RaulExpression.lobbyFace(face) }
-        let fitted = RaulExpression.profile(RaulExpression.mouthProfile(face))
-        return RaulExpression.contour(RaulExpression.jaw(fitted))
-      }
+      return { RaulExpression.face(raulFace($0)) }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
       return { $0.y > 0.63 && $0.y < 1.08 ? snugShorts($0) : RaulExpression.profile(hair($0,sara:false),hair:true) }

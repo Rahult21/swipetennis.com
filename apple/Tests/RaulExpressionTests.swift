@@ -210,15 +210,16 @@ final class RaulExpressionTests: XCTestCase {
     }
   }
   func testSpeechAndBreathPreserveBothCornersAndTheEyes() {
-    for portrait in [true,false] {
+    for effort: Float in [0,1] {
       for open: Float in [0,0.03,0.36,0.74,1] {
         for round: Float in [0,0.20,0.55,1] {
           var p = AthletePose()
           p.smile = [0.78,0.27]
+          p.reactionFist = effort
           p.focus = 0.63
           p.jawOpen = open
           p.lipRound = round
-          let f = RaulExpression(p,portrait:portrait)
+          let f = RaulExpression(p)
           for skinned in [false,true] {
             for glance: Float in [-4136,-8,0,10,4136] {
               let v = f.material(blink:0.96,skinned:skinned,glance:glance,sweat:0.81)
@@ -245,14 +246,14 @@ final class RaulExpressionTests: XCTestCase {
   func testRoundAndOpenAreIndependentAndReplayable() {
     var p = AthletePose()
     p.smile = [0.55,0.4]
-    let rest = RaulExpression(p,portrait:true)
+    let rest = RaulExpression(p)
     p.jawOpen = 0.85
-    let open = RaulExpression(p,portrait:true)
+    let open = RaulExpression(p)
     XCTAssertLessThan(open.offset(.lowerLip).y,-0.005)
     XCTAssertLessThan(open.offset(.chin).y,-0.004)
     XCTAssertLessThan(abs(open.offset(.upperLip).y-rest.offset(.upperLip).y),0.002)
     p.lipRound = 0.88
-    let rounded = RaulExpression(p,portrait:true)
+    let rounded = RaulExpression(p)
     XCTAssertGreaterThan(rounded.offset(.upperLip).z,open.offset(.upperLip).z)
     XCTAssertGreaterThan(rounded.offset(.lowerLip).z,open.offset(.lowerLip).z)
     XCTAssertLessThan(rounded.offset(.mouthR).x,open.offset(.mouthR).x)
@@ -260,11 +261,11 @@ final class RaulExpressionTests: XCTestCase {
     var neutral = p
     neutral.jawOpen = 0
     neutral.lipRound = 0
-    let mid = RaulExpression(neutral.blended(to:p,by:0.5),portrait:true)
+    let mid = RaulExpression(neutral.blended(to:p,by:0.5))
     XCTAssertEqual(mid.jaw,0.425,accuracy:0.0001)
     XCTAssertEqual(mid.round,0.44,accuracy:0.0001)
     for c in RaulExpression.Control.allCases {
-      XCTAssertEqual(RaulExpression(neutral,portrait:true).offset(c),rest.offset(c))
+      XCTAssertEqual(RaulExpression(neutral).offset(c),rest.offset(c))
     }
   }
 
@@ -343,10 +344,15 @@ final class RaulHomeLobbyTests: XCTestCase {
         uv.append([u,0.77742857+v*0.222])
       }
     }
-    let cap = try XCTUnwrap(RaulLobbyHair.make(points:points,uv:uv))
+    let cap = try XCTUnwrap(RaulHair.make(points:points,uv:uv))
     let flipped = uv.map { SIMD2<Float>($0.x,1-$0.y) }
-    let shuffled = try XCTUnwrap(RaulLobbyHair.make(points:points.reversed(),uv:flipped.reversed()))
-    XCTAssertEqual(cap.indices.count,256*64*6)
+    let shuffled = try XCTUnwrap(RaulHair.make(points:points.reversed(),uv:flipped.reversed()))
+    XCTAssertGreaterThan(cap.indices.count,256*64*6)
+    let layers = Dictionary(grouping:cap.vertices) { Int(floor($0.uv.x)) }
+    XCTAssertEqual(layers[0]?.count,RaulHair.foundationCount)
+    XCTAssertEqual(Set(layers.keys),[0,1,2,3])
+    XCTAssertTrue(cap.vertices.allSatisfy { (0...1).contains($0.uv.y) })
+    XCTAssertEqual(cap.indices,shuffled.indices)
     XCTAssertTrue(cap.indices.allSatisfy { Int($0) < cap.vertices.count })
     for (a,b) in zip(cap.vertices,shuffled.vertices) {
       XCTAssertEqual(simd_length(a.normal),1,accuracy:0.0001)
@@ -355,18 +361,32 @@ final class RaulHomeLobbyTests: XCTestCase {
     for row in 0...64 {
       XCTAssertLessThan(simd_distance(cap.vertices[row*257].point,cap.vertices[row*257+256].point),0.00001)
     }
-    XCTAssertNil(RaulLobbyHair.make(points:Array(points.dropLast(500)),uv:Array(uv.dropLast(500))))
+    XCTAssertNil(RaulHair.make(points:Array(points.dropLast(500)),uv:Array(uv.dropLast(500))))
   }
 
-  func testHomeFitPinsEyesAndSoftensTheChin() {
+  func testHairMotionIsBoundedAndReproducibleAfterAReplaySeek() {
+    var pose = AthletePose()
+    XCTAssertEqual(RaulHair.movement(pose),.zero)
+    pose.hairWind = [0.4,-0.5]
+    let recorded = RaulHair.movement(pose)
+    XCTAssertGreaterThan(recorded.x,0)
+    XCTAssertLessThan(recorded.y,0)
+    var sprint = pose
+    sprint.hairSway = [-8,5]
+    sprint.hairTipWind = [1,1]
+    XCTAssertLessThan(simd_length(RaulHair.movement(sprint)),0.00185)
+    XCTAssertEqual(RaulHair.movement(pose),recorded)
+  }
+
+  func testUnifiedFitPinsEyesAndSoftensTheChin() {
     for x: Float in [-0.035,0.035] {
       let iris = CourtPoint3D(x,1.710,0.104)
       let old = RaulExpression.contour(RaulExpression.jaw(RaulExpression.profile(iris)))
-      XCTAssertLessThan(simd_distance(RaulExpression.lobbyFace(iris),old),0.0002)
+      XCTAssertLessThan(simd_distance(RaulExpression.face(iris),old),0.0002)
     }
     let chin = CourtPoint3D(0,1.597,0.120)
     let old = RaulExpression.contour(RaulExpression.jaw(RaulExpression.profile(chin)))
-    let new = RaulExpression.lobbyFace(chin)
+    let new = RaulExpression.face(chin)
     XCTAssertLessThan(new.z,old.z)
     XCTAssertEqual(new.y,old.y)
   }

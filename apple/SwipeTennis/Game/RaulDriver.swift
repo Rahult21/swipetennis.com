@@ -15,16 +15,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private static var source: Entity?
-  private static var homeSource: Entity?
+  private var hairSlots = [(ModelEntity,Int)]()
+  private var lastSway = SIMD2<Float>.zero
   private static let portraitShaders = MTLCreateSystemDefaultDevice()
     .flatMap { try? $0.makeDefaultLibrary(bundle: .main) }
     .map { library in
       (standard: CustomMaterial.SurfaceShader(named:"raulPortrait",in:library),
        limbs: CustomMaterial.SurfaceShader(named:"raulLimbs",in:library),
-       night: CustomMaterial.SurfaceShader(named:"raulNightPortrait",in:library),
-       hair: CustomMaterial.SurfaceShader(named:"raulHomeHair",in:library),
-       home: CustomMaterial.SurfaceShader(named:"raulHomeFace",in:library),
-       lobby: CustomMaterial.SurfaceShader(named:"raulLobbyPortrait",in:library))
+       hair: CustomMaterial.SurfaceShader(named:"raulHair",in:library),
+       movement: CustomMaterial.GeometryModifier(named:"raulHairMovement",in:library))
     }
   private var faces: [(ModelEntity, Int)] = []
   private var expression = SIMD4<Float>.zero
@@ -44,17 +43,21 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let names = bodyNames + faceNames
   private var skinnedFace = false
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  init?(kit: AthleteKit, nightCourt: Bool = false, portrait: Bool = false, lobbyRaul: Bool = false) {
-    if (lobbyRaul ? Self.homeSource : Self.source) == nil,
+  // All presentation paths clone the same fitted body and facial rig.
+  // Only pose, wardrobe and scene lighting may differ between them.
+  init?(kit: AthleteKit) {
+    if Self.source == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
       func fit(_ entity: Entity) {
         if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
-          CourtAvatarFit.refine(model,athlete:.raul,tourPortrait:!lobbyRaul,lobbyRaul:lobbyRaul)
+          CourtAvatarFit.refine(model,athlete:.raul)
           if #available(iOS 18, *) {
-            if lobbyRaul, let shaders = Self.portraitShaders,
-               let hair = try? CustomMaterial(surfaceShader:shaders.hair,lightingModel:.lit) {
-              CourtAvatarFit.fitRaulLobbyHair(model,material:hair)
+            if let shaders = Self.portraitShaders,
+               var hair = try? CustomMaterial(surfaceShader:shaders.hair,geometryModifier:shaders.movement,lightingModel:.lit) {
+              // Tag the added material independently of the imported slot order.
+              hair.custom.value = [0,0,0,1]
+              CourtAvatarFit.fitRaulHair(model,material:hair)
             }
             CourtAvatarFit.bindRaulFace(model)
           }
@@ -62,9 +65,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         for child in entity.children { fit(child) }
       }
       fit(asset)
-      if lobbyRaul { Self.homeSource = asset } else { Self.source = asset }
+      Self.source = asset
     }
-    guard let asset = (lobbyRaul ? Self.homeSource : Self.source)?.clone(recursive:true) else { return nil }
+    guard let asset = Self.source?.clone(recursive:true) else { return nil }
     root = asset
     func visit(_ entity: Entity) {
       if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
@@ -80,6 +83,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         if var component = model.model {
           let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
           for (slot, material) in component.materials.enumerated() {
+            if let hair = material as? CustomMaterial, hair.custom.value.w == 1 {
+              hairSlots.append((model,slot))
+              continue
+            }
             guard var base = material as? PhysicallyBasedMaterial else { continue }
             let label: String
             if #available(iOS 18.0, *), let name = material.name { label = name }
@@ -113,8 +120,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             }
             let head = part == "Head"
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
-               var face = (head && (nightCourt || portrait) ? try? CustomMaterial(from:base,surfaceShader:portrait ? (lobbyRaul ? shaders.home : shaders.lobby) : shaders.night) : nil)
-                          ?? (try? CustomMaterial(from:base,surfaceShader:shaders.standard)) {
+               var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
               face.custom.value = .zero
               component.materials[slot] = face
               if head { faces.append((model,slot)) }
@@ -217,9 +223,20 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // Use eighth-pixel increments so the iris follows the toss smoothly.
     let delta = (p.eyeTarget ?? p.gaze) - p.gaze
     let horizontal = max(-40, min(40, (delta.x*256).rounded()))
-    let vertical = plantedPortrait ? max(-32, min(32, (-delta.y*176).rounded())) : 0
+    let vertical = max(-32, min(32, (-delta.y*176).rounded()))
     let glance = horizontal + 128*vertical
-    let features = RaulExpression(p,portrait:plantedPortrait)
+    let features = RaulExpression(p)
+    let sway = RaulHair.movement(p)
+    if sway != lastSway {
+      for (node,slot) in hairSlots {
+        guard var component = node.model,
+              var hair = component.materials[slot] as? CustomMaterial else { continue }
+        hair.custom.value = [sway.x,sway.y,0,1]
+        component.materials[slot] = hair
+        node.model = component
+      }
+      lastSway = sway
+    }
     let load = CourtFabricLoad(p)
     if load != shownLoad {
       for (node,slot) in cloth {

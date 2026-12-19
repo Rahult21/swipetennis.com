@@ -290,15 +290,15 @@ struct RaulExpression {
   let smile: SIMD2<Float>
   let jaw, round, focus: Float
 
-  init(_ pose: AthletePose, portrait: Bool) {
+  init(_ pose: AthletePose) {
     let effort = min(1,max(0,pose.reactionFist))
     focus = min(1,max(0,pose.focus))
     jaw = min(1,max(0,pose.jawOpen))
     round = min(1,max(0,pose.lipRound))
-    let rest = 0.055*(1-0.58*focus)*(1-0.75*round)*(1-jaw)
+    let rest = 0.018*(1-0.58*focus)*(1-0.75*round)*(1-jaw)
     let corners = simd_max(pose.smile,SIMD2(rest,0.94*rest))
     let speech = min(1,max(0,pose.portraitSpeech))
-    let scale: Float = (portrait ? 0.88 : 1)*(1-0.62*effort)*(1-0.38*speech)
+    let scale: Float = 0.88*(1-0.62*effort)*(1-0.38*speech)
     smile = simd_clamp(corners*scale,.zero,.one)
   }
 
@@ -354,7 +354,7 @@ struct RaulExpression {
     let rise = min(1,max(0,(q.y-1.612)/0.041))
     let nape = rise*rise*ramp((0.032-q.z)/0.035)
     let forward = (0.010*curve+0.015*join)*throat-0.003*upper
-    return q + CourtPoint3D(q.x*(0.191*nape-0.138*upper),0,forward-0.020*nape)
+    return q + CourtPoint3D(q.x*(0.191*nape-0.138*upper),0,forward-0.012*nape)
   }
 
   /// The head and neck are separate shells. Across their intersection,
@@ -384,19 +384,31 @@ struct RaulExpression {
     return simd_normalize(surface+(simd_normalize(target)-surface)*w)
   }
 
-  /// Preserve Raúl's features while easing the protruding upper lip,
-  /// squared jaw corners and brow ledge in a close portrait.
-  static func lobbyFace(_ face: CourtPoint3D) -> CourtPoint3D {
-    let mouth = mouthProfile(face)
-    let p = contour(jaw(profile(face+(mouth-face)*0.64)))
+  /// One neutral sculpt in bind space, before any facial joint moves.
+  /// Mouth and jaw adjustments taper out before the eye line and ear.
+  static func face(_ source: CourtPoint3D) -> CourtPoint3D {
+    let cheek = fitCheek(source)
+    let upper = forehead(cheek)
+    let base = cheek+(upper-cheek)*0.78
+    let p = contour(jaw(profile(base+(mouthProfile(base)-base)*0.46)))
+    let x = abs(p.x)
     let front = ramp((p.z-0.043)/0.052)
-    let chin = ramp((1.638-p.y)/0.040)
-    let side = ramp((abs(p.x)-0.022)/0.042)
-    let corner = side*ramp((1.659-p.y)/0.039)*ramp((p.z-0.017)/0.030)
-    let nose = ramp(1-abs(p.y-1.669)/0.025)*ramp(1-abs(p.x)/0.022)
-    let brow = ramp(1-abs(p.y-1.729)/0.021)
-    let depth = 0.003*chin+0.003*nose+0.0028*brow
-    return p+CourtPoint3D(-p.x*0.045*corner,0.0018*corner,-front*depth)
+    let chin = ramp((1.634-p.y)/0.037)
+    let corner = ramp((x-0.023)/0.044)*ramp((1.663-p.y)/0.043)*ramp((p.z-0.016)/0.032)
+    let nose = ramp(1-abs(p.y-1.669)/0.029)*ramp(1-x/0.022)
+    let bridge = ramp(1-abs(p.y-1.690)/0.023)*ramp(1-x/0.017)
+    let brow = ramp(1-abs(p.y-1.731)/0.020)*ramp((0.074-x)/0.023)
+    let temple = ramp((x-0.050)/0.027)*ramp(1-abs(p.y-1.765)/0.050)
+    let throat = ramp((1.647-p.y)/0.038)*ramp((p.z-0.042)/0.045)
+    let depth = 0.004*chin+0.0042*nose+0.0012*bridge+0.0024*brow
+    // Blend the wide section under the earlobe into the hinge and neck.
+    let hinge = ramp((x-0.036)/0.034)*ramp(1-abs(p.y-1.649)/0.045)
+    let lateral = -p.x*(0.059*corner+0.032*temple+0.023*throat+0.084*hinge)
+    let q = p + CourtPoint3D(lateral,0.0021*corner,-front*depth)
+    // Keep the atlas iris centers fixed as the lids and cheek move around them.
+    let socket = ramp(1-abs(x-0.035)/0.020)*ramp(1-abs(p.y-1.710)/0.011)
+    let fitted = TourPortrait(.raul)?.fitted(q) ?? q
+    return q+(fitted-q)*(1-socket)
   }
 
   /// Round the angle below the ear and soften the straight edge running
@@ -464,7 +476,8 @@ struct RaulExpression {
   /// toward the base of the nose. Tuck the outer rim closer to the skull.
   static func ear(_ p: CourtPoint3D) -> CourtPoint3D {
     let rim = ramp((abs(p.x)-0.069)/0.030)
-    return p + CourtPoint3D(-p.x*0.068*rim,0.009-0.10*(p.y-1.681),0)
+    let lobe = ramp((1.691-p.y)/0.041)
+    return p + CourtPoint3D(-p.x*(0.068*rim+0.061*lobe),0.009-0.10*(p.y-1.681),0)
   }
 
   /// Round the back above the ears and graduate the loose ends into
@@ -627,7 +640,7 @@ struct TourPortrait {
     case .mara: (jaw,chin,cheek,arch,smile,width,lid) = (3.8,1.4,1.0,1.6,1.4,2.4,0.74)
     case .man:  (jaw,chin,cheek,arch,smile,width,lid) = (-2.2,2.4,1.4,1.4,2.0,0.6,0.48)
     case .nico: (jaw,chin,cheek,arch,smile,width,lid) = (-3.4,1.2,2.0,1.9,2.5,2.6,0.42)
-    case .raul: (jaw,chin,cheek,arch,smile,width,lid) = (-1.0,0.7,1.6,1.6,0.6,1.45,0.54)
+    case .raul: (jaw,chin,cheek,arch,smile,width,lid) = (0,0.15,0.68,0.94,0,0.12,0.28)
     default: return nil
     }
   }
@@ -739,13 +752,11 @@ struct TourPortrait {
       dy += smile*corner*(1+0.10*side)+0.5*pad
       dz += cheek*pad+chin*tip-0.9*corner
       if reverse {
-        // Relax the baked grin and carry the lower lip into the chin.
-        // Keep the bridge, nostrils and outer jaw clear of this falloff.
-        let lip = fade(x,27)*fade(y-1634,12)
-        dz += 1.25*lip - 0.85*fade(x,24)*fade(y-1622,8)
-        dy -= 0.7*fade(x-35,22)*fade(y-1642,15)
-        dz += 1.25*fade(x-36,25)*fade(y-1698,14)
-        dx -= 1.3*fade(x-54,24)*fade(y-1624,34)
+        // Release the baked smile, support the lower eyelid and
+        // carry the cheek smoothly into the masseter.
+        dy -= 1.12*fade(x-34,22)*fade(y-1642,17)
+        dz += 0.72*fade(x-36,27)*fade(y-1698,14)
+        dz += 0.62*fade(x-49,24)*fade(y-1660,29)
       } else if athlete == .mara {
         // The hollow under the zygoma was strongly faceted in side light.
         // Support it from below and taper gently into the jaw and chin.

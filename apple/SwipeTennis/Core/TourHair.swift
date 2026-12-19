@@ -418,9 +418,20 @@ struct TourHair {
   }
 }
 
-/// Raúl's portrait uses the UV grid of Head_0 as a scalp. The grid is
+/// Raúl uses the UV grid of Head_0 as a scalp. The grid is
 /// reconstructed by chart coordinates because RealityKit can reorder vertices.
-enum RaulLobbyHair {
+enum RaulHair {
+  // The driver uses recorded pose inputs so slow motion and replay seeks
+  // cannot give a different result. Values are displacements in metres.
+  static func movement(_ pose: AthletePose) -> SIMD2<Float> {
+    let v = pose.hairSway*0.004 + pose.hairWind*0.0008 + pose.hairTipWind*0.0005
+    let limited = v*(0.0018/max(0.0018,simd_length(v)))
+    return (limited*20000).rounded(.toNearestOrAwayFromZero)/20000
+  }
+
+  static let columns = 256, rows = 64
+  static let foundationCount = (columns+1)*(rows+1)
+
   typealias P = SIMD3<Float>
   static func make(points: [P], uv: [SIMD2<Float>]) -> TourHair.Surface? {
     guard points.count == uv.count else { return nil }
@@ -446,12 +457,12 @@ enum RaulLobbyHair {
     }
     // Trace the temples, short sideburns, ear clearance and tapered nape
     // in chart rows. Each side of the scan has a slightly different hairline.
-    let line: [(Float,Float)] = [(0,80),(0.36,81),(0.64,79),(0.82,76),
-      (1.05,73),(1.21,68),(1.33,57),(1.38,57),(1.46,66),(1.58,69),
-      (1.72,67),(1.91,53),(2.16,44),(2.64,36),(.pi,34)]
-    let across = 256, up = 64
+    let line: [(Float,Float)] = [(0,80),(0.36,81),(0.64,80),(0.82,78),
+      (1.05,74),(1.21,69),(1.33,61),(1.38,60),(1.46,66),(1.58,69),
+      (1.72,67),(1.91,53),(2.16,43),(2.64,35),(.pi,33)]
+    let across = Self.columns, up = Self.rows
     var points3D = [P](), chart = [SIMD2<Float>]()
-    let peak = P(0.002,1.837,0.024)
+    let peak = P(-0.003,1.838,0.025)
     for c in 0...across {
       let u = Float(c)/Float(across)
       let a = (u-0.5)*2*Float.pi
@@ -459,39 +470,40 @@ enum RaulLobbyHair {
       let i = line.firstIndex { $0.0 >= angle } ?? line.count-1
       let lo = line[max(0,i-1)], hi = line[i]
       let ratio = ease((angle-lo.0)/max(0.001,hi.0-lo.0))
-      let wisps = 0.40*sin(5*a)+0.22*sin(17*a)+0.12*sin(41*a)
+      let wisps = 0.34*sin(5*a)+0.19*sin(17*a)+0.14*sin(41*a)+0.074*sin(87*a)
       let edge = lo.1+(hi.1-lo.1)*ratio + wisps-1.1*ease(1-abs(a+0.65)/0.35)
       let front = ease((1.59-angle)/1.19)
-      let crest = front*(0.73+0.27*cos(3*a+0.87))
+      let crest = front*(0.66+0.34*cos(2.7*a+0.71))
       for r in 0...up {
         let t = Float(r)/Float(up)
         let row = edge+(108-edge)*t
         let p = sample(u,row)
         let radial = simd_normalize(P(p.x*1.32,p.y-1.729,p.z-0.026))
         let fade = ease((row-edge)/5)
-        let top = ease((row-76)/26)
+        let top = ease((row-77)/26)
         let sweep = sin(t*Float.pi)
         let comb = sin(a)*0.42*t + front*(0.49*sweep+0.15*t)
-        let flow = a - comb + (0.065*sin(3*a)+0.022*sin(9*a))*sweep
+        let turn = 0.18*ease((angle-1.65)/1.05)*ease((.pi-angle)/0.50)
+        let flow = a - comb - turn*sweep + (0.065*sin(3*a)+0.022*sin(9*a))*sweep
         let wave = sin(21*flow+0.58*sin(7*flow))+0.38*sin(37*flow+0.61)
-        let volume = 0.0045 + 0.011*top + 0.008*crest*sweep
-        let relief = (0.00045+0.00096*front)*wave*ease((107-row)/9)
+        let volume = 0.0027 + 0.011*top + 0.009*crest*sweep
+        let relief = (0.00024+0.00067*front)*wave*ease((107-row)/9)
         let depth = (volume+relief+0.0015)*fade-0.0015
         var q = p+radial*depth
-        q.y += crest*fade*sweep*0.009
+        q.y += crest*fade*sweep*0.011
         q.x -= crest*fade*sweep*0.008
         q.z += crest*fade*sin(2*t*Float.pi)*0.004
         // Smooth the dip behind the ears and let the rear fringe turn inward.
         let rear = ease((-p.z+0.021)/0.062)
         let y = (q.y-1.736)/0.105
         let x = q.x/0.094
-        let shell = 0.023-0.105*sqrt(max(0.04,1-y*y-x*x))
+        let shell = 0.024-0.100*sqrt(max(0.04,1-y*y-x*x))
         let tuck = ease((1.729-q.y)/0.071)
         let rounded = shell+0.008*tuck
         q.z += rear*fade*ease((1.835-q.y)/0.042)*(rounded-q.z)*0.91
-        q += (peak-q)*ease((row-102)/6)
+        q += (peak-q)*ease((row-101)/7)
         points3D.append(q)
-        chart.append([0.5+flow/(2*Float.pi),t])
+        chart.append([min(0.99999,max(0,0.5+flow/(2*Float.pi))),t])
       }
     }
     var result = TourHair.Surface()
@@ -507,6 +519,62 @@ enum RaulLobbyHair {
       let normal = simd_length_squared(n) > 1e-16 ? simd_normalize(n) : radial
       let blend = 0.54*ease((1-chart[k].y)*6)
       return TourHair.Vertex(p,simd_normalize(radial+(normal-radial)*blend),chart[k].x,chart[k].y)
+    }
+    // Keep the cap opaque. Narrow strips ride on its curved surface,
+    // forming a swept crest, finer temple hairs and a broken hairline.
+    let base = result.vertices
+    func at(_ u: Float, _ v: Float) -> (P,P) {
+      let x = (u-floor(u))*Float(across), y = min(0.98,max(0,v))*Float(up)
+      let i = min(across-1,Int(x)), j = Int(y), k = j*(across+1)+i
+      let a = x-Float(i), b = y-Float(j)
+      func mix(_ key: KeyPath<TourHair.Vertex,P>) -> P {
+        let next = k+across+1
+        let lower = base[k][keyPath:key]*(1-a)+base[k+1][keyPath:key]*a
+        let upper = base[next][keyPath:key]*(1-a)+base[next+1][keyPath:key]*a
+        return lower+(upper-lower)*b
+      }
+      return (mix(\.point),simd_normalize(mix(\.normal)))
+    }
+    // Integer U bands select the shader treatment. V is distance from
+    // the root, shared with the cap so wind cannot detach the layers.
+    func tuft(_ seed: Int, layer: Int, u: Float, start: Float, length: Float,
+              width: Float, height: Float, bend: Float) {
+      let steps = layer == 1 ? 13 : 7
+      let slices = layer == 1 ? 4 : 1
+      let phase = Float(seed)*2.399963
+      let front = ease(1-abs(u-0.5)*4.1)
+      let side = sin((u-0.5)*2*Float.pi)
+      result.sheet(columns:slices,rows:steps) { c,r in
+        let t = Float(r)/Float(steps), across = Float(c)*2/Float(slices)-1
+        let v = start+length*t
+        let arch = sin(Float.pi*t)
+        let lift = arch*(0.87+0.13*sin(phase+4*t))
+        let part = front*(0.071*sin(.pi*v)+0.018*v)+0.066*side*v
+        let center = u+part+bend*t+0.0045*arch*sin(phase+3*t)
+        let halfWidth = width*(0.20+0.80*arch)*(1-0.86*t*t)
+        let (point,n) = at(center+across*halfWidth,v)
+        let ridge = layer == 1 ? 1-across*across : 1
+        let depth = height*lift*ridge - 0.00028*(1-lift)
+        let tangent = P(cos((center-0.5)*2*Float.pi),0,-sin((center-0.5)*2*Float.pi))
+        let normal = simd_normalize(n+tangent*(layer == 1 ? 0.21*across : 0))
+        let shade = 0.5+0.32*sin(phase)+0.08*across
+        return TourHair.Vertex(point+n*depth,normal,Float(layer)+shade,v)
+      }
+    }
+    for i in 0..<50 {
+      let f = Float(i), u = (f+0.5+0.22*sin(f*3.7))/50
+      let top = ease(1-abs(u-0.5)*4)
+      tuft(i,layer:1,u:u,start:0.034+0.022*sin(f*2.4),length:0.57+0.18*top+0.057*sin(f),
+           width:0.012+0.006*top,height:0.0019+top*(0.0026+0.0009*cos(f*1.32)),bend:0.011*cos(f))
+    }
+    for i in 0..<310 {
+      let f = Float(i), u = (f+0.5+0.35*sin(17*f))/310
+      let top = ease(1-abs(u-0.5)*4)
+      let loose = i.isMultiple(of:7)
+      tuft(i,layer:loose ? 3 : 2,u:u,start:loose ? 0.16+0.12*cos(f) : 0.008,
+           length:loose ? 0.31 : 0.20+0.09*sin(f)+0.18*top,
+           width:loose ? 0.00046 : 0.00084,
+           height:loose ? 0.0028+0.0034*top : 0.00145+0.0012*top,bend:0.014*sin(f*2.17))
     }
     return result
   }

@@ -251,7 +251,8 @@ void raulLimbs(realitykit::surface_parameters parameters) {
 
 // Raul's face is painted into the upper panel of his 1536 x 3584 atlas.
 // Work in source pixels to isolate the eyelids, irises and mouth corners.
-static inline void shadeRaul(realitykit::surface_parameters parameters, bool night, bool portrait = false, bool home = false) {
+[[visible]]
+void raulPortrait(realitykit::surface_parameters parameters) {
     constexpr sampler linearAtlas(coord::normalized, address::clamp_to_edge,
                                    filter::linear, mip_filter::linear);
     const half3 complexion = half3(parameters.material_constants().base_color_tint());
@@ -305,17 +306,17 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
                      * (1.0f - smoothstep(17.0f,39.0f,abs(eye.y)));
     // At full-body scale the dark brow and top lid occupy the same
     // filtered texel. Separate them as the photograph gets smaller.
-    const float distant = portrait ? smoothstep(2.0f,9.0f,fwidth(eye.y)) : 0.0f;
-    const float aperture = home ? 0.10f + 0.055f*distant - 0.06f*smile - 0.02f*focus : 0.16f - 0.085f*smile - 0.03f*focus + (portrait ? 0.04f + 0.15f*distant : 0.0f);
+    const float distant = smoothstep(2.0f,9.0f,fwidth(eye.y));
+    const float aperture = 0.10f + 0.055f*distant - 0.06f*smile - 0.02f*focus;
     const float2 sampleEye = eye - float2(0.0f,eye.y * span * open * aperture);
     const float pupil = 1.0f - smoothstep(17.0f,32.0f,length(eye));
     const float vertical = round(expression.w / 128.0f);
     const float2 glance = float2(expression.w - 128.0f*vertical, vertical) / 8.0f;
     pixel -= pupil * glance;
-    pixel.x -= (eye.x - glance.x) * pupil * open * (home ? 0.025f : 0.085f);
+    pixel.x -= (eye.x - glance.x) * pupil * open * 0.025f;
     pixel.y += sampleEye.y - eye.y;
     pixel.y += brow * (smile * 4.0f + 5.0f * smoothstep(-36.0f,38.0f,inner));
-    pixel.y += brow * distant * ((home ? 2.0f : 6.0f) + 1.5f*smile);
+    pixel.y += brow * distant * (2.0f + 1.5f*smile);
     pixel.y -= brow * focus * smoothstep(-32.0f,54.0f,inner)*4.0f;
     // Thin the outer third about the photographed brow arch.
     const float tail = smoothstep(16.0f,70.0f,-inner)*brow;
@@ -329,13 +330,13 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     pixel.y += residual*cheekMotion*lift*8.0f;
     const float2 local = pixel-float2(768,514);
     const float corner = 1.0f-smoothstep(0.0f,1.0f,length((abs(local)-float2(100,0))/float2(103,67)));
-    pixel.y += corner*(residual*(13.0f*lift-3.0f*voice)-5.0f);
+    pixel.y += corner*(residual*(13.0f*lift-3.0f*voice)-7.0f);
     // Narrow the vowel horizontally without drawing the nose or beard in.
     const float pad = 1.0f-smoothstep(0.52f,1.0f,length(local/float2(175,55)));
     pixel.x += local.x*residual*pad*(0.18f*rounding-0.044f*lift);
     const float2 mouth = pixel-float2(768,514);
     const float fullness = 1.0f-smoothstep(0.35f,1.0f,length(mouth/float2(112,32)));
-    pixel.y -= (mouth.y-1.5f)*fullness*((home ? 0.045f : 0.13f)+0.065f*rounding);
+    pixel.y -= (mouth.y-1.5f)*fullness*(0.045f+0.065f*rounding);
     // Keep the aperture on the curved lip line, even in a one-sided smile.
     // Lower the jaw while the upper lip only rolls up slightly.
     const float sideLip = min(1.0f,abs(mouth.x)/109.0f);
@@ -368,7 +369,7 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         const half3 inside = mix(half3(0.029h,0.009h,0.009h),half3(0.092h,0.025h,0.022h),reflected);
         pigment = mix(pigment,inside,half(opening));
     }
-    if (portrait && abs(eye.x) < 75.0f && abs(eye.y) < 38.0f) {
+    if (abs(eye.x) < 75.0f && abs(eye.y) < 38.0f) {
         // Keep the original iris, lash line and catchlight legible before
         // the animated eyelid covers the photographed eye.
         const half3 detail = parameters.textures().base_color().sample(
@@ -462,21 +463,19 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
         cornea = half(1.0f - smoothstep(0.63f,1.0f,length(opening/float2(57,17))))
                * half(1.0f - smoothstep(0.0f,0.78f,expression.x));
         pigment += cornea * half3(0.009h,0.007h,0.005h);
-        if (portrait) {
-            // A soft window reflection follows the photographed iris.
-            // Limit the light to the open lids so a blink stays opaque.
-            const float2 iris = float2(eye.x, sampleEye.y) - glance;
-            const float white = smoothstep(18.0f,29.0f,length(iris));
-            const float shine = 1.0f-smoothstep(1.2f,5.0f+2.6f*distant,
-                                                length(iris-float2(0,-5)));
-            const float rim = 1.0f-smoothstep(0.64f,1.0f,length(opening/float2(53,16)));
-            const half exposed = half(rim*open)*(home ? 0.40h : 1.0h);
-            pigment += exposed * half(white) * half3(0.14h,0.16h,0.17h);
-            eyeLight = exposed * (half(0.034f+0.09f*distant)*half(white)
-                                  + half(shine*(0.16f+0.31f*distant))) * half3(0.96h,0.99h,1.0h);
-            if (home) eyeLight += half(rim*open*shine)*half3(0.038h,0.036h,0.033h);
-            pigment += half(brow*distant)*half3(0.048h,0.028h,0.016h);
-        }
+        // A soft window reflection follows the photographed iris.
+        // Limit the light to the open lids so a blink stays opaque.
+        const float2 iris = float2(eye.x, sampleEye.y) - glance;
+        const float white = smoothstep(18.0f,29.0f,length(iris));
+        const float shine = 1.0f-smoothstep(1.2f,5.0f+2.6f*distant,
+                                            length(iris-float2(0,-5)));
+        const float rim = 1.0f-smoothstep(0.64f,1.0f,length(opening/float2(53,16)));
+        const half exposed = half(rim*open)*0.36h;
+        pigment += exposed * half(white) * half3(0.14h,0.16h,0.17h);
+        eyeLight = exposed * (half(0.034f+0.09f*distant)*half(white)
+                              + half(shine*(0.16f+0.31f*distant))) * half3(0.96h,0.99h,1.0h);
+        eyeLight += half(rim*open*shine)*half3(0.038h,0.036h,0.033h);
+        pigment += half(brow*distant)*half3(0.048h,0.028h,0.016h);
         // Retain the source hair strokes without a near-black brow band.
         const half darkHair = half(brow)*(1.0h-smoothstep(0.035h,0.16h,luminance));
         pigment = mix(pigment,half3(0.045h,0.022h,0.014h),0.36h*darkHair);
@@ -487,53 +486,52 @@ static inline void shadeRaul(realitykit::surface_parameters parameters, bool nig
     surface.set_base_color(skinTone);
     // A bounded diffuse fill keeps the recessed side from going dark
     // again when the head turns. It follows the selected complexion.
-    const half fill = cheekFill * (night ? 0.10h : 0.055h);
+    const half fill = cheekFill * 0.060h;
     surface.set_emissive_color(fill * skinTone + eyeLight);
-    const half softness = (portrait ? .035h : .010h)*(1.h-cornea);
+    const half softness = .035h*(1.h-cornea);
     const half damp = load*max(moisture,.67h*warmth)*(1.h-cornea);
     surface.set_specular(.12h*damp + 0.18h - softness + 0.12h * moisture + 0.15h * cornea - 0.045h * cheekFill);
     surface.set_roughness(0.68h + softness - 0.046h*warmth - .15h*damp - 0.18h * moisture - 0.39h * cornea);
     surface.set_metallic(0.0h);
 }
 
+// The cap and three layers share a root-to-crown coordinate. Anchor
+// the hairline and move the tips together in the player's local space.
 [[visible]]
-void raulPortrait(realitykit::surface_parameters parameters) {
-    shadeRaul(parameters, false);
+void raulHairMovement(realitykit::geometry_parameters parameters) {
+    auto geometry = parameters.geometry();
+    const float weight = smoothstep(0.06f,0.56f,geometry.uv0().y);
+    const float2 offset = parameters.uniforms().custom_parameter().xy;
+    geometry.set_model_position_offset(float3(offset.x,0.f,offset.y)*weight);
 }
 
 [[visible]]
-void raulLobbyPortrait(realitykit::surface_parameters parameters) {
-    shadeRaul(parameters, false, true);
-}
-
-[[visible]]
-void raulHomeFace(realitykit::surface_parameters parameters) {
-    shadeRaul(parameters, false, true, true);
-}
-
-// Follow the swept chart built on Head_0. Filter the wisps at distance so
-// the turns in the idle loop never turn them into flickering stripes.
-[[visible]]
-void raulHomeHair(realitykit::surface_parameters parameters) {
+void raulHair(realitykit::surface_parameters parameters) {
     const float2 st = parameters.geometry().uv0();
-    const float a = (st.x - 0.5f) * 6.2831853f;
+    const float band = floor(st.x);
+    const float edge = 1.f-smoothstep(0.f,0.14f,st.y);
+    const float a = (st.x-0.5f)*6.2831853f;
     const float footprint = fwidth(a);
-    const float locks = sin(21.f*a+0.58f*sin(7.f*a))+0.38f*sin(37.f*a+0.61f);
-    const float fibres = sin(171.f*a+2.f*sin(47.f*a))+sin(311.f*a+sin(13.f*a));
-    const float grain = fibres * (1.f-smoothstep(0.004f,0.019f,footprint));
-    const float sheen = locks * (1.f-smoothstep(0.045f,0.18f,footprint));
-    const float edge = 1.f-smoothstep(0.f,0.12f,st.y);
-    const float variation = (1.f-smoothstep(0.82f,1.f,st.y))*(0.21f*sheen+0.084f*grain);
+    float variation;
+    if (band < 1.f) {
+        // Fade the finest strokes first to prevent shimmer at court distance.
+        const float locks = sin(21.f*a+0.58f*sin(7.f*a))+0.38f*sin(37.f*a+0.61f);
+        const float fibres = sin(171.f*a+2.f*sin(47.f*a))+sin(311.f*a+sin(13.f*a));
+        const float grain = fibres * (1.f-smoothstep(0.004f,0.019f,footprint));
+        const float sheen = locks * (1.f-smoothstep(0.045f,0.18f,footprint));
+        variation = (1.f-smoothstep(0.82f,1.f,st.y))*(0.18f*sheen+0.081f*grain);
+    } else {
+        const float tint = fract(st.x)-0.5f;
+        variation = tint*0.56f + (band < 2.f ? 0.065f : 0.16f);
+    }
     auto hair = parameters.surface();
-    hair.set_base_color(half3(0.053h,0.023h,0.017h)*half(1.f+variation-0.17f*edge));
-    hair.set_roughness(half(0.55f+0.09f*edge-0.11f*variation));
-    hair.set_specular(half(0.20f+0.13f*variation));
+    // Gradually expose the warmer roots along the close-cut perimeter.
+    const half roots = half(edge*edge*(band < 1.f ? 1.f : 0.24f));
+    const half3 pigment = half3(0.044h,0.021h,0.015h)+roots*half3(0.052h,0.026h,0.015h);
+    hair.set_base_color(pigment*half(1.f+variation));
+    hair.set_roughness(half(0.54f+0.10f*edge-0.11f*variation));
+    hair.set_specular(half(0.19f+0.12f*variation));
     hair.set_metallic(0.0h);
-}
-
-[[visible]]
-void raulNightPortrait(realitykit::surface_parameters parameters) {
-    shadeRaul(parameters, true);
 }
 
 // Sara's atlas stores the face in the upper left quadrant. Tint only
