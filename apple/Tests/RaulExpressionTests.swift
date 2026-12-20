@@ -663,7 +663,7 @@ final class RaulMovementTests: XCTestCase {
       XCTAssertEqual(CourtGarmentFit.raulLeg(p),p)
     }
     for side: Float in [-1,1] {
-      for (height,diameter,ratio) in [(Float(0.38),Float(0.14),Float(0.82)),(0.70,0.176,0.838)] {
+      for (height,diameter,ratio) in [(Float(0.38),Float(0.14),Float(0.82)),(0.70,0.176,0.8255)] {
         let inside = CourtPoint3D(side*0.04,height,0.02)
         let outside = inside+CourtPoint3D(side*diameter,0,0)
         let a = CourtGarmentFit.raulLeg(inside), b = CourtGarmentFit.raulLeg(outside)
@@ -706,6 +706,38 @@ final class RaulMovementTests: XCTestCase {
       for (a,b) in zip(fitted,fitted.dropFirst()) {
         XCTAssertLessThan(abs(a-b),0.011)
       }
+    }
+  }
+
+  func testRaulThighsWidenFromAboveTheKneeToTheHemInBothViews() {
+    // Native cross-section bounds in mm, ordered from knee to cuff.
+    // Each side has a different hip offset and a different inner edge.
+    typealias Ring = (height: Int, minX: Int, maxX: Int, back: Int, front: Int)
+    let right: [Ring] = [
+      (570,-197,-79,-56,78), (601,-205,-71,-68,89), (619,-211,-65,-75,97),
+      (640,-217,-56,-82,105), (665,-218,-50,-86,106), (693,-214,-40,-93,101),
+      (723,-203,-30,-97,98), (750,-196,-28,-96,96)
+    ]
+    let left: [Ring] = [
+      (570,84,203,-56,78), (601,69,204,-68,89), (619,59,204,-75,98),
+      (640,46,204,-82,105), (665,34,200,-86,106), (693,23,191,-93,100),
+      (723,8,177,-96,98), (750,3,168,-94,96)
+    ]
+    for leg in [right,left] {
+      let sizes = leg.map { ring -> (width: Float, depth: Float) in
+        func fit(_ x: Int, _ z: Int) -> CourtPoint3D {
+          CourtGarmentFit.raulLeg([Float(x),Float(ring.height),Float(z)]/1000)
+        }
+        let width = fit(ring.maxX,0).x-fit(ring.minX,0).x
+        let depth = fit(ring.minX,ring.front).z-fit(ring.minX,ring.back).z
+        return (width,depth)
+      }
+      for (a,b) in zip(sizes,sizes.dropFirst()) {
+        XCTAssertGreaterThan(b.width,a.width)
+        XCTAssertGreaterThan(b.depth,a.depth)
+      }
+      XCTAssertTrue((0.150...0.160).contains(sizes.last!.width))
+      XCTAssertGreaterThan(sizes.last!.width,sizes[4].width*1.15)
     }
   }
 

@@ -27,17 +27,20 @@ enum CourtGarmentFit {
     let calf = ramp(p.y,0.247,0.338)*(1-ramp(p.y,0.397,0.51))
     let thigh = ramp(p.y,0.524,0.662)*(1-ramp(p.y,0.807,0.93))
     let support = ramp(p.y,0.247,0.302)*(1-ramp(p.y,0.807,0.93))
-    let width = 0.066*support + 0.114*calf + 0.096*thigh
-    let depth = 0.046*support + 0.106*calf + 0.090*thigh
+    // The native quads bulge above the knee, then narrow at the shorts.
+    // Redistribute that volume along the bone in both views. Fade back
+    // to the underlying mesh inside the shorts, clear of the hip joints.
+    let lower = ramp(p.y,0.566,0.653)*(1-ramp(p.y,0.653,0.728))
+    let upper = ramp(p.y,0.686,0.764)*(1-ramp(p.y,0.764,0.808))
+    // The front-to-back bulge spans more rings than the lateral one.
+    let profile = ramp(p.y,0.566,0.647)*(1-ramp(p.y,0.650,0.760))
+    let width = 0.066*support + 0.114*calf + 0.096*thigh + 0.043*lower - 0.055*upper
+    let depth = 0.046*support + 0.106*calf + 0.090*thigh + 0.060*profile - 0.022*upper
     let middle = 0.013*(1-above-below)-0.021*calf
-    // The two native thigh rings curve sharply inward just below the
-    // cuffs. Ease the quadriceps into the upper ring without widening
-    // the stance or moving the inner seam as the legs cross.
+    // The left thigh's outer edge falls away faster at the opening.
     let side: Float = right ? -1 : 1
     let outer = ramp((p.x-axis)*side,0.012,0.072)
-    let quad = ramp(p.y,0.57,0.657)*(1-ramp(p.y,0.657,0.70))
-    let upper = ramp(p.y,0.70,0.752)*(1-ramp(p.y,0.765,0.84))
-    let supportAtHem = (right ? Float(0.005) : 0.006)*upper-0.004*quad
+    let supportAtHem = (right ? Float(0.006) : 0.008)*upper-0.004*lower
     let x = p.x+(axis-p.x)*width+side*outer*supportAtHem
     return [x,p.y,p.z+(middle-p.z)*depth]
   }
@@ -53,9 +56,8 @@ enum CourtGarmentFit {
     let seam = p.x+0.011
     let inner = 1-ramp(abs(seam),0.003,0.072)
     let right = seam < 0
-    // The outer rails originally reached -241 and +222 mm. Leave about
-    // 10 mm of ease over the fitted thighs and release it toward the hip.
-    let cut = (right ? Float(0.195) : 0.229)*(1-ramp(p.y,0.745,0.995))
+    // Keep the piping and cloth about 6 mm outside the fitted thighs.
+    let cut = (right ? Float(0.175) : 0.202)*(1-ramp(p.y,0.745,0.995))
     let opening = 1-ramp(p.y,0.728,0.914)
     let inset = 0.009*max(-1,min(1,seam/0.020))*inner*opening
     // The piping rises off the front panel above the hip on the source
