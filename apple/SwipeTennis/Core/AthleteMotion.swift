@@ -46,6 +46,7 @@ enum LobbyTapFeed {
 struct LobbyTapArm {
   let lane: Float
   let rise: Float
+  var rest: Float = 0
 
   init(grip: CourtPoint3D) {
     lane = (grip.x-0.27)/0.125
@@ -58,14 +59,18 @@ struct LobbyTapArm {
     // Open the forearm toward the outside bounce instead of flaring the elbow.
     let side: Float = right ? 1 : -1
     let upper = simd_normalize(CourtPoint3D(side*(0.205+0.025*lane),-1,0.21+0.75*rise))
-    let elbow = shoulder+upper*arm.upper
+    let hanging = CourtPoint3D(0.17*side,-1,0.045)
+    let direction = rest > 0 ? simd_normalize(upper+(hanging-upper)*rest) : upper
+    let elbow = shoulder+direction*arm.upper
     let yaw = side*(-0.095+0.22*lane)
     // Let the wrist rise toward elbow height on the lift without
     // rolling the palm underneath the handle at the top of the bounce.
     let pitch = min(-0.045,max(-0.23,-0.15+rise))
     let forward = cos(pitch)
     let lower = CourtPoint3D(sin(yaw)*forward,sin(pitch),-cos(yaw)*forward)
-    return (elbow,elbow+lower*arm.lower)
+    let relaxed = CourtPoint3D(0.10*side,-0.96,-0.27)
+    let forearm = rest > 0 ? simd_normalize(lower+(relaxed-lower)*rest) : lower
+    return (elbow,elbow+forearm*arm.lower)
   }
 }
 

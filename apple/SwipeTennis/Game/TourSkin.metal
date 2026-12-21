@@ -939,6 +939,8 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const bool womens = (layout & 32768) != 0;
     const bool tailored = mens || womens;
     const bool seamless = (layout & 8192) != 0;
+    // Only Raúl's studio polo combines the seamless yoke and piqué.
+    const bool portraitPolo = seamless && pique && mens;
     const auto textures = parameters.textures();
     const float2 original = parameters.geometry().uv0();
     const float2 cloth = parameters.geometry().uv1();
@@ -1139,20 +1141,28 @@ void tourApparel(realitykit::surface_parameters parameters) {
             // Folds under the arm run down and in toward the ribs.
             const float ribs = smoothstep(.055f,.14f,x) * (1.0f-smoothstep(.175f,.21f,x));
             const float d = y-1.206f-.64f*x-.026f*sin(19.f*original.x);
-            const float pull = ribs * detail * exp(-75.f*d*d);
+            const float pull = ribs * detail * exp(-75.f*d*d) * (portraitPolo ? .22f : 1.f);
             const float t = 114.f*d+1.4f*sin(33.f*x);
             slope += float2(sign(original.x)*.13f,-.19f)*pull*cos(t);
             color *= half(1.f + .115f*pull*sin(t));
             const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
             const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
             if (pique) color *= half(1.f-front*(.42f*shade+.24f*edge));
+            if (portraitPolo) {
+                // Two tonal buttons and the stitched edges of the placket.
+                const float dy = min(abs(y-1.474f),abs(y-1.435f));
+                const float button = 1.f-smoothstep(.003f,.006f,length(float2(x,dy)));
+                color = mix(color,accent,half(.56f*button*front*detail));
+                stitch = max(stitch,front*edge*apparelLine(x-.015f,.0013f));
+            }
         } else if (mens && piece == 1 && !seamless) {
             if (pique) facing = max(facing,smoothstep(.126f,.129f,y));
             stitch = apparelLine(y-.125f,.0011f);
             color *= half(1.f-.2f*apparelLine(y-.127f,.002f));
         } else if (piece == 4 && pique) {
             if (womens) facing = max(apparelLine(y-.84f,.032f),apparelLine(y-.91f,.019f));
-            color *= half(.72f+.24f*sin(2.85f*original.y)+.035f*cos(740.f*original.x)*detail);
+            const float collarTone = portraitPolo ? .93f : .72f+.24f*sin(2.85f*original.y);
+            color *= half(collarTone+.035f*cos(740.f*original.x)*detail);
             stitch = apparelLine(original.y-.936f,.009f);
             slope.y += .22f*smoothstep(.88f,1.f,original.y);
         } else if (piece == 5) {

@@ -7,6 +7,7 @@ import UIKit
   let model: AthleteModel
   let usesAnatomicalMesh: Bool
   private let raul: RaulDriver?
+  private let uprightPortrait: Bool
   private var racketVisible = true
   private let usesNativeRacket: Bool
   private var showingHandshake = false
@@ -21,12 +22,14 @@ import UIKit
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
        kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false,
-       portrait: Bool = false, projectShadow: Bool = false) {
+       portrait: Bool = false, projectShadow: Bool = false, raulShowcase: Bool = false) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
     // to the native asset's joint centres, palm and outsole measurements.
-    let customRig = model == .raul ? RaulDriver(kit:kit) : nil
+    let showcase = portrait && raulShowcase && kit.isRaulPortrait
+    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase) : nil
+    uprightPortrait = showcase && customRig != nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
                                nightCourt:nightCourt,lobby:portrait)
@@ -74,7 +77,8 @@ import UIKit
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
-                  plantedPortrait:plantedPortrait,interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
+                  plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,
+                  interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
     showingHandshake = handshake
     fallback?.draw(pose,handshake:handshake)
     racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]

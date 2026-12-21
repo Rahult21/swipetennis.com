@@ -203,7 +203,8 @@ enum ReplayAngle: String, CaseIterable {
       dot.isEnabled = false
       return dot
     }
-    raulPortrait = studio && previewKit?.isRaulPortrait == true
+    let showcase = studio && previewKit?.isRaulPortrait == true
+    raulPortrait = showcase
     let stamp = raulPortrait ? Self.shadowStamp(opacity:0.34) : Self.shadowStamp()
     let footShadow = raulPortrait ? Self.shadowStamp(opacity:0.64) : (studio ? nil : Self.shadowStamp(opacity:0.66))
     shadow = stamp
@@ -214,7 +215,8 @@ enum ReplayAngle: String, CaseIterable {
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,
                            kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting,
-                           portrait:previewKit != nil,projectShadow:studio)
+                           portrait:previewKit != nil,projectShadow:studio,
+                           raulShowcase:showcase)
     }
     super.init(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
     renderOptions.formUnion([.disableGroundingShadows,.disableMotionBlur,.disableDepthOfField])

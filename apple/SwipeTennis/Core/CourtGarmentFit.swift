@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 // Corrections in metres, applied once in the imported rig's rest pose.
 // Standard tops face -Z. Sara and Raúl have separate meshes and fitting paths.
@@ -585,5 +586,171 @@ struct CourtLowerLeg {
     let lateral = dx*side*(0.107*calf-0.095*tendon-0.044*bell(t-0.095,0.09))
     let depth = 0.0058*cap-0.006*back*calf+0.002*shin+0.002*back*tendon
     return p+[lateral,0,forward*depth]
+  }
+}
+
+/// Raúl's close-up cut, in metres on the +Z-facing import. Fit the mesh
+/// once, leaving match geometry and the shared skeleton untouched.
+enum RaulPortraitFit {
+  typealias Point = CourtPoint3D
+
+  private static func ramp(_ value: Float, _ a: Float, _ b: Float) -> Float {
+    let t = min(1,max(0,(value-a)/(b-a)))
+    return t*t*(3-2*t)
+  }
+
+  static let headDrop: Float = 0.012
+  static let shoulderSpread: Float = 0.010
+
+  static func neck(_ p: Point) -> Point {
+    let band = ramp(p.y,1.502,1.562)
+    let join = ramp(p.y,1.554,1.635)
+    let nape = ramp(-p.z,-0.012,0.043)
+    // The upper rings already follow the head. Continue the nape into
+    // the occiput while keeping the throat tucked behind the chin.
+    let tuck = ramp(p.y,1.606,1.655)
+    let side = band*(0.094+0.067*join-0.19*tuck)
+    let back = nape*band*(0.006+0.013*join-0.024*tuck)
+    return p+[p.x*side,0,-back]
+  }
+
+  static func thigh(_ p: Point) -> Point {
+    let quad = ramp(p.y,0.515,0.685)*(1-ramp(p.y,0.757,0.865))
+    guard quad > 0 else { return p }
+    let h = (p.y-0.52)/0.41
+    let center = p.x < 0 ? -0.139+0.0303*h : 0.152-0.0787*h
+    let outer: Float = (p.x-center)*p.x > 0 ? 0.155 : 0.068
+    let front: Float = p.z > 0 ? 0.132 : 0.092
+    return p+Point((p.x-center)*outer,0,(p.z-0.013*(1-h))*front)*quad
+  }
+
+  static func isShorts(_ p: Point) -> Bool {
+    abs(p.x) < 0.27 && (0.70...1.10).contains(p.y)
+  }
+
+  static func shorts(_ p: Point) -> Point {
+    guard isShorts(p) else { return p }
+    let opening = 1-ramp(p.y,0.755,0.937)
+    let outside = ramp(abs(p.x+0.011),0.035,0.153)
+    let side: Float = p.x < -0.011 ? -1 : 1
+    let crease = p.y-0.858-0.52*abs(p.x+0.011)
+    let tension = exp(-360*crease*crease)*ramp(p.z,0.045,0.097)
+    let hem = 1-ramp(p.y,0.748,0.767)
+    let x = side*outside*(0.012*opening+0.002*hem)
+    let z = p.z*(0.113*opening+0.018*hem)+0.0028*tension*sin(79*crease)
+    return p+[x,0.006*outside*opening,z]
+  }
+
+  static func shortsNormal(_ p: Point, _ n: Point) -> Point {
+    guard isShorts(p), abs(n.z) > 0.64 else { return n }
+    // Quiet the dimples in the imported front panels without softening
+    // the pressed hem, the inseam or the silhouette.
+    let panel = ramp(abs(n.z),0.64,0.96)*ramp(abs(p.x),0.008,0.042)
+    let field = ramp(p.y,0.751,0.789)*(1-ramp(p.y,0.961,1.02))
+    let axis = Point(n.x*0.82,n.y*0.21,n.z)
+    return simd_normalize(n+(axis-n)*(panel*field))
+  }
+
+  static func arm(_ p: Point) -> Point {
+    let bulk = ramp(p.y,1.111,1.24)*(1-ramp(p.y,1.348,1.438))
+    let axis = (p.x < 0 ? Float(-1) : 1)*(0.2545-0.295*(p.y-1.25))
+    return p+Point(p.x-axis,0,p.z-0.004)*(0.065*bulk)
+  }
+
+  static func top(_ p: Point) -> Point {
+    let x = abs(p.x)
+    let y = p.y
+    let shoulder = ramp(y,1.326,1.49)*ramp(x,0.065,0.19)
+    let taper = ramp(y,1.093,1.369)*(1-ramp(x,0.178,0.242))
+    let chest = ramp(y,1.183,1.37)*(1-ramp(y,1.433,1.53))*(1-ramp(x,0.145,0.198))
+    let seam = ramp(x,0.085,0.158)*(1-ramp(x,0.16,0.202))
+    let pull = 0.0025*seam*exp(-160*(y-1.166)*(y-1.166))*sin((y-0.42*x)*61)
+    // Give the chest and shoulder caps room. Keep the front smooth and
+    // concentrate the small amount of fabric tension at the side seams.
+    let dx = p.x*(0.050*taper+0.019*shoulder)
+    let dy = 0.010*shoulder+0.006*ramp(y,1.455,1.527)*(1-ramp(x,0.082,0.188))
+    let panel = ramp(y,1.04,1.095)*(1-ramp(y,1.258,1.345))*(1-ramp(x,0.108,0.165))
+    let curve = 0.108+0.023*ramp(y,1.12,1.32)-1.04*x*x
+    let smooth = (curve-p.z)*panel*ramp(p.z,0.038,0.088)*0.86
+    return p+[dx,dy,p.z*0.084*chest+smooth+pull*ramp(p.z,0.015,0.082)]
+  }
+}
+
+extension RaulPortraitFit {
+  /// Two mirrored leaves folded over the original neckline. Both edges
+  /// follow the chest, leaving the head free to turn inside the collar.
+  struct Collar {
+    var points = [Point]()
+    var normals = [Point]()
+    var uv = [SIMD2<Float>]()
+    var indices = [UInt32]()
+
+    init() {
+      let fold: [Point] = [
+        [0.014,1.521,0.088], [0.042,1.545,0.075], [0.066,1.556,0.048],
+        [0.078,1.561,0.006], [0.063,1.562,-0.046], [0.035,1.562,-0.066], [0,1.562,-0.071]
+      ]
+      let edge: [Point] = [
+        [0.073,1.456,0.130], [0.101,1.497,0.109], [0.114,1.525,0.084],
+        [0.112,1.536,0.005], [0.093,1.533,-0.069], [0.053,1.530,-0.089], [0,1.53,-0.091]
+      ]
+      let steps = 4
+      for sign: Float in [-1,1] {
+        for row in 0...(fold.count-1)*steps {
+          let i = min(row/steps,fold.count-2)
+          let t = Float(row-i*steps)/Float(steps)
+          func along(_ path: [Point]) -> Point {
+            let a = path[i], b = path[i+1]
+            let m = (b-path[max(i-1,0)])*0.5
+            let n = (path[min(i+2,path.count-1)]-a)*0.5
+            return a+(b-a)*(t*t*(3-2*t))+(m*(1-t)-n*t)*(t*(1-t))
+          }
+          let inside = along(fold), outside = along(edge)
+          for col in 0...steps {
+            let v = Float(col)/Float(steps)
+            var p = inside+(outside-inside)*v
+            // Bow the leaf out above the chest, then turn the edge
+            // underneath so the collar has thickness in profile.
+            p.y += 0.016*v*(1-v)
+            p.z += 0.017*v*(1-v)*ramp(p.z,0.055,0.085)
+            p.x *= sign
+            points.append(p)
+            normals.append(.zero)
+            uv.append([-p.x,p.y])
+            guard row > 0, col > 0 else { continue }
+            let d = points.count-1, a = d-steps-2
+            for (b,c) in [(a+1,d),(d,d-1)] {
+              let u = sign > 0 ? b : c, w = sign > 0 ? c : b
+              let normal = simd_cross(points[u]-points[a],points[w]-points[a])
+              for k in [a,u,w] {
+                indices.append(UInt32(k))
+                normals[k] += normal
+              }
+            }
+          }
+        }
+      }
+      normals = normals.map { simd_normalize($0) }
+      let half = points.count/2
+      for start in [0,half] {
+        var previous = 0
+        for k in stride(from:start+steps,to:start+half,by:steps+1) {
+          let p = points[k]
+          let inset = simd_normalize(Point(p.x*0.25,0.036,p.z))
+          let next = points.count
+          let normal = simd_normalize(p-points[k-steps])
+          for q in [p,p-inset*0.014] {
+            points.append(q)
+            normals.append(normal)
+            uv.append([-q.x,q.y])
+          }
+          if previous > 0 {
+            let face = [previous,previous+1,next,next,previous+1,next+1]
+            indices += (start == 0 ? Array(face.reversed()) : face).map(UInt32.init)
+          }
+          previous = next
+        }
+      }
+    }
   }
 }

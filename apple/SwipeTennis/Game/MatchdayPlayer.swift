@@ -295,6 +295,7 @@ private enum LobbyPose {
     }
     if raulMotion { RaulLobbyMotion.settle(&pose,move:move,time:t) }
     if speaking { interviewGesture(&pose,sara:sara,time:t) }
+    if raulMotion { RaulLobbyMotion.align(&pose,move:move) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width: Float = Float(model.heightCM) * (closeStance ? 0.115/173 : 0.146/188)
@@ -615,7 +616,8 @@ struct MatchdayPlayer: UIViewRepresentable {
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
-      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true)
+      player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true,
+                             raulShowcase:raulMotion)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -674,6 +676,7 @@ struct MatchdayPlayer: UIViewRepresentable {
           return player.stringContact(above:index >= 2)
         }
       }
+      if raulMotion && move == .racketTaps { moveTime = move.duration+RaulLobbyMotion.pause/2 }
       drawPose(at:0,moving:false)
       // On a cold launch the custom skin and cloth pipelines can finish
       // after the basic equipment materials. Reveal the portrait as one unit.
@@ -746,8 +749,9 @@ struct MatchdayPlayer: UIViewRepresentable {
         elapsed += step
         if bodyMoving {
           moveTime += step
-          if moveTime >= move.duration {
-            moveTime -= move.duration
+          let loop = move.duration + (raulMotion && move == .racketTaps ? RaulLobbyMotion.pause : 0)
+          if moveTime >= loop {
+            moveTime -= loop
             releasePosition = nil
           }
         }
@@ -777,7 +781,8 @@ struct MatchdayPlayer: UIViewRepresentable {
     #endif
 
     private func drawPose(at time: Double, moving: Bool) {
-      let clipTime = reviewTime ?? (moving ? moveTime : move.stillTime)
+      let resting = raulMotion && move == .racketTaps && reviewTime == nil && (!moving || moveTime >= move.duration)
+      let clipTime = resting ? 0 : reviewTime ?? (moving ? moveTime : move.stillTime)
       if move == .autograph {
         drawAutograph(time:clipTime,moving:moving)
         return
@@ -809,7 +814,8 @@ struct MatchdayPlayer: UIViewRepresentable {
           sequence.smile = [0.36,0.31] + SIMD2<Float>(0.31,0.28)*catchBall
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
-        let pose = draw(sequence, time: time, clip:t, moving: moving)
+        let rest = resting ? (moving ? RaulLobbyMotion.restWeight(moveTime-move.duration) : 1) : 0
+        let pose = draw(sequence, time: time, clip:t, moving: moving, rest:rest)
         ball.isEnabled = true
         ball.position = taps.ball(contacts:tapContacts,release:tapRelease,held:heldTapBall(pose,at:t))
         ball.orientation = .init(angle: t*8, axis:[1,0,0])
@@ -860,7 +866,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
     }
 
-    @discardableResult private func draw(_ original: AthletePose, time: Double, clip: Float, moving: Bool) -> AthletePose {
+    @discardableResult private func draw(_ original: AthletePose, time: Double, clip: Float, moving: Bool, rest: Float = 0) -> AthletePose {
       var pose = original
       // Both the five cached ball contacts and the displayed pose pass here.
       // Read the lane before weight transfer or handedness changes the grip.
@@ -879,6 +885,14 @@ struct MatchdayPlayer: UIViewRepresentable {
       if model == .sara && !moving { pose.sampleTime = nil }
       let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
+      if rest > 0 {
+        RaulLobbyMotion.lowerRacket(&pose,by:rest)
+        let phase = Float(moveTime-move.duration)
+        if moving {
+          pose.recoveryBreath += 0.11*rest*sin(phase*2.25)
+          pose.blink = max(pose.blink,rest*LobbyPose.blink(phase,at:2.37))
+        }
+      }
       let cup: Float = move == .racketTaps
         ? 1-LobbyPose.ease(clip,LobbyTapFeed.release-0.08,LobbyTapFeed.release+0.03)+LobbyPose.ease(clip,4.92,5.05) : 0
       let up: Float = move == .racketTaps

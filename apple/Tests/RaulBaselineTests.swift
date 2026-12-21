@@ -231,6 +231,75 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testPortraitNapeAndCollar() {
+    let nape = CourtPoint3D(0.032,1.596,-0.040)
+    let fitted = RaulPortraitFit.neck(nape)
+    XCTAssertGreaterThan(fitted.x,nape.x)
+    XCTAssertLessThan(fitted.z,nape.z)
+    // Tuck the end of the neck shell inside the head, even at the back.
+    let rim = RaulPortraitFit.neck([0.068,1.653,-0.067])
+    XCTAssertGreaterThan(rim.z,-0.067)
+    XCTAssertLessThan(rim.x,0.068)
+    let collar = RaulPortraitFit.Collar()
+    XCTAssertFalse(collar.indices.isEmpty)
+    XCTAssertEqual(collar.indices.count % 3,0)
+    XCTAssertEqual(collar.points.count,collar.uv.count)
+    XCTAssertEqual(collar.normals.count,collar.points.count)
+    XCTAssertTrue(collar.indices.allSatisfy { Int($0) < collar.points.count })
+    let surface = Set(collar.points)
+    for (p,n) in zip(collar.points,collar.normals) {
+      XCTAssertTrue(surface.contains(p*CourtPoint3D(-1,1,1)))
+      XCTAssertEqual(simd_length(n),1,accuracy:0.0001)
+    }
+  }
+
+  func testPortraitFitProtectsKneesEquipmentAndShortsClearance() {
+    for sign: Float in [-1,1] {
+      let knee = CourtPoint3D(sign*0.14,0.51,0.05)
+      XCTAssertEqual(RaulPortraitFit.thigh(knee),knee)
+      let quad = CourtPoint3D(sign*0.182,0.747,0.069)
+      let cuff = CourtPoint3D(sign*0.191,0.747,0.080)
+      let fitted = RaulPortraitFit.thigh(quad)
+      let opening = RaulPortraitFit.shorts(cuff)
+      XCTAssertGreaterThan(abs(fitted.x),abs(quad.x))
+      XCTAssertGreaterThan(abs(opening.x)-abs(fitted.x),0.006)
+      XCTAssertGreaterThan(opening.z-fitted.z,0.006)
+    }
+    for other: CourtPoint3D in [[0,1.8,0],[0.1,0.1,0],[-0.32,0.81,0]] {
+      XCTAssertFalse(RaulPortraitFit.isShorts(other))
+      XCTAssertEqual(RaulPortraitFit.shorts(other),other)
+    }
+  }
+
+  func testLobbyShouldersAndLoweredRacketLoop() {
+    let pause = RaulLobbyMotion.pause
+    XCTAssertEqual(RaulLobbyMotion.restWeight(0),0)
+    XCTAssertEqual(RaulLobbyMotion.restWeight(pause),0)
+    XCTAssertEqual(RaulLobbyMotion.restWeight(pause/2),1)
+    var p = RaulLocker.stance(phase:0.9)
+    RaulLobbyMotion.lowerRacket(&p,by:1)
+    XCTAssertEqual(p[.strings],.zero)
+    p[.grip] = [0.29,1.01,-0.31]
+    p[.strings] = p[.grip]+[0.33,0.03,-0.40]
+    p[.racketEdge] = p[.strings]+[0.09,0,0.074]
+    p.lobbyTap = LobbyTapArm(grip:p[.grip])
+    let foot = p[.rightShoe]
+    let length = simd_distance(p[.strings],p[.grip])
+    p[.rightShoulder].z += 0.16
+    RaulLobbyMotion.align(&p,move:.racketTaps)
+    XCTAssertLessThanOrEqual(abs(p[.leftShoulder].z-p[.rightShoulder].z),0.0121)
+    for step in 0...72 {
+      let t = Double(step)/10
+      let w = RaulLobbyMotion.restWeight(t)
+      XCTAssertEqual(w,RaulLobbyMotion.restWeight(pause-t),accuracy:0.0001)
+      var sample = p
+      RaulLobbyMotion.lowerRacket(&sample,by:w)
+      XCTAssertEqual(sample[.rightShoe],foot)
+      XCTAssertEqual(simd_distance(sample[.strings],sample[.grip]),length,accuracy:0.0001)
+      if w == 1 { XCTAssertLessThan(sample[.strings].y,sample[.grip].y) }
+    }
+  }
+
   func testOrbitAndGreeting() {
     XCTAssertEqual(Set(RaulBaseline.orbit).count,24)
     for angle in [0,90,180,270] { XCTAssertTrue(RaulBaseline.orbit.contains(angle)) }

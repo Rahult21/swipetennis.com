@@ -177,6 +177,49 @@ enum RaulLobbyMotion {
     p[.leftHip].z += 0.003*hip
   }
 
+  // Keep the pelvis over the planted shoes. The hand targets retain the
+  // timing of the autograph, interview and bounce sequence.
+  static func align(_ p: inout AthletePose, move: LobbyMove) {
+    let hips = (p[.rightHip]+p[.leftHip])*0.5
+    let chest = (p[.rightShoulder]+p[.leftShoulder])*0.5
+    let center = CourtPoint3D(0.30*hips.x,0.964,0.004)
+    let stack = center + CourtPoint3D((chest.x-hips.x)*0.24,0.50+0.002*p.recoveryBreath,
+                                     move == .autograph ? -0.014 : -0.004)
+    let tilt = (p[.rightShoulder]-p[.leftShoulder])*0.5
+    let half = CourtPoint3D(0.185,max(-0.004,min(0.004,tilt.y*0.15)),
+                           max(-0.006,min(0.006,tilt.z*0.18)))
+    p[.leftHip] = center + [-0.10,0.0022,0]
+    p[.rightHip] = center + [0.10,-0.0022,0]
+    p[.leftShoulder] = stack-half
+    p[.rightShoulder] = stack+half
+    p[.head] += stack-chest
+  }
+
+  // The ball stays cupped during this pause. Enter and leave at the
+  // authored first pose so the cached bounce times are unchanged.
+  static let pause = 7.2
+  static func restWeight(_ elapsed: Double) -> Float {
+    ease(Float(min(elapsed,pause-elapsed))/0.86)
+  }
+
+  static func lowerRacket(_ p: inout AthletePose, by weight: Float) {
+    guard weight > 0 else { return }
+    let hand = p[.grip]
+    let shaft = p[.strings]-hand
+    guard simd_length_squared(shaft) > 0.000001 else { return }
+    p.lobbyTap?.rest = weight
+    let down = simd_normalize(CourtPoint3D(0.30,-0.91,-0.38))
+    let rotation = simd_slerp(simd_quatf(real:1,imag:.zero),
+                             simd_quatf(from:simd_normalize(shaft),to:down),weight)
+    let grip = hand+(CourtPoint3D(0.30,0.98,-0.11)-hand)*weight
+    for joint in [BodyJoint.strings,.racketEdge] { p[joint] = grip+rotation.act(p[joint]-hand) }
+    p[.grip] = grip
+    p[.leftHand] += (CourtPoint3D(-0.29,0.996,-0.146)-p[.leftHand])*weight
+    p[.leftElbow] += (CourtPoint3D(-0.246,1.206,0.018)-p[.leftElbow])*weight
+    p.gaze += (SIMD2<Float>(0.018,-0.012)-p.gaze)*weight
+    p.eyeTarget = (p.eyeTarget ?? p.gaze)*(1-weight)+p.gaze*weight
+  }
+
   static func look(_ p: inout AthletePose, move: LobbyMove, time t: Float, elapsed: Float) {
     func beat(_ a: Float, _ b: Float, _ c: Float, _ d: Float) -> Float {
       ease((t-a)/(b-a))*(1-ease((t-c)/(d-c)))

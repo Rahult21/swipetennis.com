@@ -1335,6 +1335,7 @@ import UIKit
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
+            uprightPortrait: Bool = false,
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
@@ -1597,6 +1598,7 @@ import UIKit
     // In a balanced lobby pose, let the arms follow the props
     // while the rib cage stays stacked vertically above the pelvis.
     var torso: SIMD3<Float> = balancedLobby ? [0,1,0] : simd_normalize(capturedShoulder+reachLean-hip)
+    if uprightPortrait && plantedPortrait { torso = simd_normalize(capturedShoulder-hip) }
     if fittedMatch && (woman || usesMeasuredFit) && p.serviceArmWeight == 0 && p.diveWeight > 0 {
       torso = LimbGeometry.divePosture(torso,hip:hip,headReach:simd_distance(anchor(.head),hipMid),
                                        grip:p[p.racketHand],weight:p.diveWeight,brace:p.floorBrace)

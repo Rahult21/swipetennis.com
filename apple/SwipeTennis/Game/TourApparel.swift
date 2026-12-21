@@ -146,7 +146,7 @@ enum TourApparel {
     let baseColor: UInt32
     switch piece {
     case .shorts, .skort, .liner: baseColor = bottom
-    case .collar: baseColor = kit.model == .iconPlayer || kit.shirt == .crew ? top : trim
+    case .collar: baseColor = kit.model == .iconPlayer || kit.shirt == .crew || (kit.model == .raul && label == "Crew") ? top : trim
     case .cuff: baseColor = kit.model == .iconPlayer ? top : trim
     case .binding: baseColor = kit.model == .tessa ? 0x272A34 : trim
     case .solidTrim: baseColor = trim

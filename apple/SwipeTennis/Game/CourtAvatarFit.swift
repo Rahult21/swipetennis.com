@@ -58,7 +58,7 @@ extension AthleteModel {
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain) {
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain, raulShowcase: Bool = false) {
     guard #available(iOS 18, *), let component = model.model else { return }
     var contents = component.mesh.contents
     guard !contents.skeletons.isEmpty else { return }
@@ -124,7 +124,7 @@ extension AthleteModel {
           changed = true
           return panel
         }
-        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara) else {
+        guard let fit = sculpt(athlete:athlete,material:material,hipHeight:hipHeight,personal:personal,lobbySara:speakingSara,showcase:raulShowcase && athlete == .raul) else {
           // Brows and lashes are separate from the skin on shared rigs.
           guard let portrait, portrait.includes(material) else { return original }
           var detail = original
@@ -378,7 +378,84 @@ extension AthleteModel {
     if fitHair(&contents,athlete:athlete,headwear:headwear,labels:component.materials.map { $0.name ?? "" },joints:joints) {
       changed = true
     }
-    if changed { install(contents,on:model) }
+    if changed {
+      let labels = raulShowcase && athlete == .raul
+        ? portraitKit(&contents,labels:component.materials.map { $0.name ?? "" },joints:joints) : []
+      install(contents,on:model,adding:labels)
+    }
+  }
+
+  // Imported material names are read-only. Carry the new names with
+  // each clone even when a hair material is appended to the rig later.
+  struct PortraitSlots: Component {
+    let names: [Int:String]
+  }
+
+  /// The import shares materials across shorts, footwear, hair and racket.
+  /// Split only the triangles in the shorts region, retaining skin weights.
+  @available(iOS 18, *)
+  private static func portraitKit(_ contents: inout MeshResource.Contents, labels: [String],
+                                  joints: [String]) -> [String] {
+    var additions = [String]()
+    var collarAdded = false
+    func slot(_ name: String) -> Int {
+      if let i = additions.firstIndex(of:name) { return labels.count+i }
+      additions.append(name)
+      return labels.count+additions.count-1
+    }
+    contents.models = .init(contents.models.map { mesh in
+      var parts = [MeshResource.Part]()
+      for original in mesh.parts {
+        guard labels.indices.contains(original.materialIndex) else { parts.append(original); continue }
+        let name = labels[original.materialIndex].split(separator:"_").first
+        if name == "Crew", !collarAdded, let chest = joints.firstIndex(of:"chest") {
+          let cut = RaulPortraitFit.Collar()
+          var collar = MeshResource.Part(id:original.id+"-polo",materialIndex:original.materialIndex)
+          collar.skeletonID = original.skeletonID
+          collar.positions = .init(cut.points)
+          collar.normals = .init(cut.normals)
+          collar.textureCoordinates = .init(cut.uv)
+          if #available(iOS 27, *) { collar.textureCoordinates1 = .init(cut.uv) }
+          collar.triangleIndices = .init(cut.indices)
+          let weights = Array(repeating:MeshJointInfluence(jointIndex:chest,weight:1),count:cut.points.count)
+          collar.jointInfluences = .init(influences:.init(weights),influencesPerVertex:1)
+          parts.append(collar)
+          collarAdded = true
+        }
+        guard name == "MFFFFFF" || name == "MC37D4E", let indices = original.triangleIndices else {
+          parts.append(original)
+          continue
+        }
+        let inside = original.positions.map(RaulPortraitFit.isShorts)
+        let triangles = Array(indices)
+        var keep = [UInt32](), selected = [UInt32]()
+        for i in stride(from:0,to:triangles.count,by:3) {
+          let face = triangles[i...i+2]
+          if face.allSatisfy({ inside[Int($0)] }) { selected += face }
+          else { keep += face }
+        }
+        guard !selected.isEmpty else { parts.append(original); continue }
+        if !keep.isEmpty {
+          var other = original
+          other.triangleIndices = .init(keep)
+          parts.append(other)
+        }
+        let index = slot(name == "MFFFFFF" ? "Shorts" : "ShortsTrim")
+        var shorts = MeshResource.Part(id:original.id+"-shorts",materialIndex:index)
+        shorts.skeletonID = original.skeletonID
+        shorts.jointInfluences = original.jointInfluences
+        shorts.positions = original.positions
+        if let normals = original.normals, name == "MFFFFFF" {
+          shorts.normals = .init(zip(original.positions,normals).map(RaulPortraitFit.shortsNormal))
+        } else { shorts.normals = original.normals }
+        shorts.triangleIndices = .init(selected)
+        shorts.textureCoordinates = .init(original.positions.map { [-$0.x,$0.y+0.014] })
+        if #available(iOS 27, *) { shorts.textureCoordinates1 = original.textureCoordinates1 }
+        parts.append(shorts)
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
+    })
+    return additions
   }
 
   /// MFFFFFF is shared by the hair, shoes, socks and shorts. Replace only
@@ -586,18 +663,23 @@ extension AthleteModel {
     return true
   }
 
-  private static func install(_ contents: MeshResource.Contents, on model: ModelEntity) {
+  private static func install(_ contents: MeshResource.Contents, on model: ModelEntity, adding labels: [String] = []) {
     guard var component = model.model, let fitted = try? MeshResource.generate(from:contents) else { return }
     let original = component
     let joints = model.jointNames
     let transforms = model.jointTransforms
     component.mesh = fitted
+    for _ in labels { component.materials.append(PhysicallyBasedMaterial()) }
     model.model = component
     guard model.jointNames == joints else {
       model.model = original
       return
     }
     model.jointTransforms = transforms
+    if !labels.isEmpty {
+      let pairs = labels.enumerated().map { (original.materials.count+$0.offset,$0.element) }
+      model.components.set(PortraitSlots(names:Dictionary(uniqueKeysWithValues:pairs)))
+    }
   }
 
   private struct SocketVertex {
@@ -1167,7 +1249,7 @@ extension AthleteModel {
   }
 
   private static func sculpt(athlete: AthleteModel, material: String,
-                             hipHeight: Float, personal: Bool, lobbySara: Bool) -> ((CourtPoint3D) -> CourtPoint3D)? {
+                             hipHeight: Float, personal: Bool, lobbySara: Bool, showcase: Bool = false) -> ((CourtPoint3D) -> CourtPoint3D)? {
     if athlete == .sara {
       switch material {
       case "Skin", "SaraSkin": return { CourtGarmentFit.hipVolume(SaraFaceFit.fitted(saraSkin(thighFit($0,hipHeight:hipHeight))),hip:hipHeight) }
@@ -1280,11 +1362,12 @@ extension AthleteModel {
       let joined = material.hasPrefix("Jersey") || material.hasPrefix("Cuffs")
       return { p in
         let sleeve: Float = joined ? smoothRamp(abs(p.x),0.199,0.241) : 0
-        var q = snugTop(raulFabric(p)+nicoArmOffset(p,sleeve:true)*sleeve)
+        let fabric = showcase ? raulTorso(p) : raulFabric(p)
+        var q = snugTop(fabric+nicoArmOffset(p,sleeve:true)*sleeve)
         // Keep the flank piping seated while flaring the shirt clear of
         // the shorts. Turn the existing narrow hem down over the seam.
         let flare = 1-smoothRamp(p.y,1.04,1.20)
-        let bias = 0.008+0.033*p.x+0.002*sin(p.x*31)
+        let bias: Float = showcase ? 0.011 : 0.008+0.033*p.x+0.002*sin(p.x*31)
         q.y -= flare*bias
         q.x *= 1+0.035*flare
         q.z *= 1+0.11*flare
@@ -1294,12 +1377,14 @@ extension AthleteModel {
           q.x *= 1.018
           q.z *= 1.024
         }
-        return joined ? CourtGarmentFit.raulRightArm(q,sleeve:true) : q
+        let panel = joined ? CourtGarmentFit.raulRightArm(q,sleeve:true) : q
+        return showcase ? RaulPortraitFit.top(panel) : panel
       }
     case "Shorts", "ShortsTrim":
       // Use the existing shorts pivots and retain the separate side tapes.
       return { p in
         let front = smoothRamp(p.z,0.032,0.11)
+        if showcase { return RaulPortraitFit.shorts(CourtGarmentFit.raulShorts(p,trim:material.hasPrefix("ShortsTrim"))) }
         let dx = abs(p.x)-0.097
         let crease = p.y-0.910-2.5*dx*dx-0.042*p.x
         let fold = sin(112*crease)*exp(-108*crease*crease)
@@ -1309,15 +1394,28 @@ extension AthleteModel {
       return { p in
         // Keep the waist adjustment off the forearm as it enters the band.
         let upper = smoothRamp(p.y,1.245,1.285)
-        return CourtGarmentFit.raulArm(p+(raulTorso(p)-p+nicoArmOffset(p))*upper)
+        let arm = CourtGarmentFit.raulArm(p+(raulTorso(p)-p+nicoArmOffset(p))*upper)
+        return showcase ? RaulPortraitFit.arm(arm) : arm
       }
-    case "Legs": return CourtGarmentFit.raulLeg
-    case "Neck": return { RaulExpression.neck(raulFace(raulNeckline($0))) }
+    case "Legs":
+      return { p in
+        let leg = CourtGarmentFit.raulLeg(p)
+        return showcase ? RaulPortraitFit.thigh(leg) : leg
+      }
+    case "Neck":
+      return { p in
+        let neck = RaulExpression.neck(raulFace(raulNeckline(p)))
+        return showcase ? RaulPortraitFit.neck(neck) : neck
+      }
     case "Head":
       return { RaulExpression.face(raulFace($0)) }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
-      return { $0.y < 1.55 ? CourtGarmentFit.raulShorts($0,trim:material.hasPrefix("MC37D4E")) : RaulExpression.profile(hair($0,sara:false),hair:true) }
+      return { p in
+        if p.y >= 1.55 { return RaulExpression.profile(hair(p,sara:false),hair:true) }
+        let cloth = CourtGarmentFit.raulShorts(p,trim:material.hasPrefix("MC37D4E"))
+        return showcase ? RaulPortraitFit.shorts(cloth) : cloth
+      }
     case "HairBase", "Waves", "Strands":
       return { RaulExpression.profile(RaulExpression.sweptHair(hair($0,sara:false)),hair:true) }
     default: return nil

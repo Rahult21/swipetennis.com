@@ -15,7 +15,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 @MainActor final class RaulDriver {
   let root: Entity
   private var nodes = [ModelEntity]()
+  private let showcase: Bool
   private static var source: Entity?
+  private static var portraitSource: Entity?
   private static let rootMap: TextureResource? = {
     let width = RaulHair.columns+1
     guard let provider = CGDataProvider(data:Data(RaulHair.rootPixels) as CFData),
@@ -55,15 +57,18 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let names = bodyNames + faceNames
   private var skinnedFace = false
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  // All presentation paths clone the same fitted body and facial rig.
-  // Only pose, wardrobe and scene lighting may differ between them.
-  init?(kit: AthleteKit) {
-    if Self.source == nil,
+  // Keep the studio fit isolated. Both variants use the native face,
+  // skin weights, hair and expression rig from the same asset.
+  init?(kit: AthleteKit, showcase: Bool) {
+    self.showcase = showcase
+    let kit = showcase ? kit.raulShowcaseKit : kit
+    var template = showcase ? Self.portraitSource : Self.source
+    if template == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
       func fit(_ entity: Entity) {
         if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
-          CourtAvatarFit.refine(model,athlete:.raul)
+          CourtAvatarFit.refine(model,athlete:.raul,raulShowcase:showcase)
           if #available(iOS 18, *) {
             if let shaders = Self.portraitShaders,
                var hair = try? CustomMaterial(surfaceShader:shaders.hair,geometryModifier:shaders.movement,lightingModel:.lit) {
@@ -77,9 +82,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         for child in entity.children { fit(child) }
       }
       fit(asset)
-      Self.source = asset
+      if showcase { Self.portraitSource = asset } else { Self.source = asset }
+      template = asset
     }
-    guard let asset = Self.source?.clone(recursive:true) else { return nil }
+    guard let asset = template?.clone(recursive:true) else { return nil }
     root = asset
     func visit(_ entity: Entity) {
       if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
@@ -93,6 +99,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
         if var component = model.model {
+          let extra = showcase ? model.components[CourtAvatarFit.PortraitSlots.self]?.names : nil
           let fittedHair = component.materials.contains { ($0 as? CustomMaterial)?.custom.value.w == 1 }
           let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
           for (slot, material) in component.materials.enumerated() {
@@ -102,14 +109,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             }
             guard var base = material as? PhysicallyBasedMaterial else { continue }
             let label: String
-            if #available(iOS 18.0, *), let name = material.name { label = name }
+            if #available(iOS 18.0, *), let name = extra?[slot] ?? material.name { label = name }
             else { label = slot < parts.count ? parts[slot] : model.name }
             if AnatomicalAthlete.accessorySurfaces.contains(label) {
               component.materials[slot] = AnatomicalAthlete.material(label,kit:kit)
               continue
             }
             let part = label.split(separator:"_").first.map(String.init) ?? label
-            if part == "Wristbands", kit.accessories.terryWristbands {
+            if part == "Wristbands", showcase || kit.accessories.terryWristbands {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue
             }
@@ -195,6 +202,11 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // Center the head over the collar. The eye anchors
     // follow the same pivot through a turn.
     fit[.head] = flip.act(bind[5]+[0,-0.011,-0.006])
+    if showcase {
+      fit[.head]!.y -= RaulPortraitFit.headDrop
+      fit[.upperArmL]!.x -= RaulPortraitFit.shoulderSpread
+      fit[.upperArmR]!.x += RaulPortraitFit.shoulderSpread
+    }
     fit[.palmR] = flip.act(Self.palmCenter)
     fit[.palmL] = flip.act([0.263,0.954,0.060])
     fit[.gripAxisR] = flip.act(Self.palmCenter+Self.fingerAxis*0.055)

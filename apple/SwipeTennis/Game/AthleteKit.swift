@@ -37,6 +37,20 @@ extension SkinTone {
 
 extension AthleteKit {
   var isRaulPortrait: Bool { model == .raul && customFace == nil }
+  // Derive a display-only outfit. Never write it back to a saved player.
+  var raulShowcaseKit: Self {
+    guard isRaulPortrait else { return self }
+    var look = self
+    look.shirt = .polo
+    if outfit == nil, color == .navy, bottomColor == .graphite,
+       AvatarLockerState(data:UserDefaults.standard.data(forKey:AvatarLockerState.key) ?? Data()).active(for:.raul) == nil {
+      look.outfit = .navy
+      look.bottomColor = .white
+      look.wristband = .chalk
+    }
+    return look
+  }
+
   var liveRaulPreview: Bool {
     #if targetEnvironment(simulator)
     // Keep the snapshot fallback for the simulator's Form compositor.
@@ -81,7 +95,9 @@ struct AthleteKit {
   var preferredSkort: Bool?
   var skort: Bool { model.wearsSkort(preference:preferredSkort) }
   var skinTone = SkinTone.bronze
-  let model: AthleteModel, shirt: TennisKit, color: KitColor, prop: KitProp
+  let model: AthleteModel
+  var shirt: TennisKit
+  let color: KitColor, prop: KitProp
   var headwear: KitProp { accessories.retroVisor ? .visor : prop }
 
   static func dressed(_ model: AthleteModel, _ look: AvatarWardrobe, face: CustomFaceAsset? = nil) -> Self {
@@ -149,7 +165,8 @@ struct LockerRoom: View {
   private var kit: AthleteKit { .dressed(base,look,face:personal) }
   private var fixedCut: Bool { base == .sara || base == .raul }
   private var previewLabel: String {
-    "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
+    let shirt = kit.isRaulPortrait ? TennisKit.polo : kit.shirt
+    return "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
     + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
   }
