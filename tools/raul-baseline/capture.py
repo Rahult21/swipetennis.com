@@ -18,11 +18,15 @@ OFFSETS = {
 }
 
 
-def expected():
+def expected(build=354):
     names = {"lobby-racketTaps", "lobby-interview", "kit"}
     names.update(f"select-{angle:03d}" for angle in range(0, 360, 15))
     names.update(f"face-{angle}" for angle in (-90, 0, 45, 90))
     for venue in VENUES:
+        if int(build) >= 354:
+            names.update(f"{venue}-walk-{i}" for i in range(4))
+            names.update(f"{venue}-{side}-{mode}-{i}" for side in ("player", "bot")
+                         for mode in ("recorded", "replay") for i in OFFSETS["Serve"])
         names.update(f"{venue}-greeting-{i}" for i in range(5))
         for shot, frames in OFFSETS.items():
             stem = f"{venue}-{shot}"
@@ -41,7 +45,7 @@ def verify(folder, build, revision):
     report = json.loads((folder / "report.json").read_bytes())
     check(report["build"] == str(build) and report["revision"] == revision, "Wrong revision")
     check(report["source"] == "iPhone" and report["schema"] == 1, "Wrong capture source")
-    names = expected()
+    names = expected(build)
     check(set(report["captures"]) == names and len(report["captures"]) == len(names), "Incomplete manifest")
     sizes = set()
     for name in names:

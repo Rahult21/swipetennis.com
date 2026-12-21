@@ -294,6 +294,39 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       let solved = solver.solvedJoint(joint)
       put(native,solved.point,solved.rotation*Self.courtBasis)
     }
+    if p.fittedMatch && !plantedPortrait && p.walkWeight == 0 {
+      // The native spine has independent, absolute joint transforms.
+      // Reorient the jersey around the collar so neither the neck seam
+      // nor the solved shoulder sockets, hands, racket or feet are moved.
+      // The waist frame already follows the measured hip-to-shoulder axis.
+      let spine = posed[2].rotation.act([0,1,0])
+      let chest = posed[3].rotation
+      let ribs = RaulTorso.ribs(chest:chest,spine:spine)
+      let collar = bind[4]-bind[3]
+      posed[3].translation += chest.act(collar)-ribs.act(collar)
+      posed[3].rotation = ribs
+      let width = RaulTorso.waistWidth(hips:posed[1].rotation,ribs:ribs)
+      posed[2].scale = [width,1,width]
+      // This mesh has no deltoid joint. Carry the sleeve's intermediate
+      // clavicle weights around the socket as the arm rises. Use the
+      // outside of the shoulder even when the arm passes straight up.
+      for arm in [7,15] {
+        let socket = posed[arm].translation
+        let direction = norm3(posed[arm+1].translation-socket)
+        let height = simd_dot(direction,spine)
+        let lift = min(1,max(0,(height+0.32)/1.20))
+        guard lift > 0 else { continue }
+        let amount = lift*lift*(3-2*lift)
+        let sign: Float = arm == 7 ? -1 : 1
+        let cap = ribs*Q(angle:sign*(0.68+0.65*lift),axis:[0,0,1])
+        let clav = arm-1
+        let previous = posed[clav]
+        let rotation = simd_slerp(previous.rotation,cap,amount)
+        let offset = (rotation*previous.rotation.inverse).act(previous.translation-socket)
+        posed[clav].translation = socket+offset
+        posed[clav].rotation = rotation
+      }
+    }
     // Hair, ears and the face share this joint in every presentation.
     posed[5].scale = V3(repeating:CourtGarmentFit.raulHeadScale)
     let pelvisForward = solver.solvedJoint(.pelvis).rotation.act([0,0,-1])

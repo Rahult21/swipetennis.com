@@ -484,10 +484,7 @@ extension RaulLocker {
   static func pose(at seconds: Double?) -> AthletePose {
     let t = Float((seconds ?? 0).truncatingRemainder(dividingBy:period))
     let phase = t*(2 * .pi / Float(period))
-    var pose = LobbyPose.standing()
-    // Use the lobby's standing proportions, breathing and planted knee solve.
-    // Only the slow weight transfer is needed here, without the signing gesture.
-    LobbyPose.stageStance(&pose,model:.raul,transfer:0.075*sin(phase),move:.autograph,time:t)
+    var pose = stance(phase:phase)
     LobbyPose.relaxArm(&pose,weight:1,sway:sin(phase))
     LobbyPose.relaxArm(&pose,right:true,weight:1,sway:sin(phase-0.3))
     pose[.leftHand] += [-0.034,0,-0.024]

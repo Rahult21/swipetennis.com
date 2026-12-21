@@ -144,7 +144,40 @@ struct RaulCapture: UIViewControllerRepresentable {
           time:time,ceremony:time,handshakeCamera:greeting.camera(at:time,aspect:aspect,reduceMotion:false))
         try await save(label+"-greeting-\(index)")
       }
+      // Keep the original five greeting frames. Add the approach and
+      // departure so a sliding foot can be checked against the court.
+      let steps = [0.20*greeting.arrival,0.55*greeting.arrival,greeting.duration-1.5,greeting.duration-0.6]
+      for (i,time) in steps.enumerated() {
+        court.draw(greeting.frame(at:time),angle:.neutral,reduceMotion:false,powerBeat:nil,handshake:true,
+          time:time,ceremony:time,handshakeCamera:greeting.camera(at:time,aspect:aspect,reduceMotion:false))
+        try await save(label+"-walk-\(i)")
+      }
       try await profile(court,clips,label)
+      guard let serve = clips.first(where: { $0.clip.stroke == .serve }) else { throw Failure.invalidClip }
+      try await compareServe(court,serve.clip.recording,serve.contact,label+"-player",aspect)
+    }
+
+    // Hold the inspection camera fixed between each recorded and replayed
+    // pose. A cut to a different lens can otherwise conceal deformation.
+    private func compareServe(_ court: CourtReplayView,_ clip: PointReplay,_ contact: Int,
+                              _ label: String,_ aspect: Float) async throws {
+      guard let lens = ReplayStrokeCamera(clip)?.frame(aspect:aspect) else { throw Failure.invalidClip }
+      for offset in RaulBaseline.serveOffsets {
+        let tick = contact+offset
+        let time = Double(tick)*PointReplay.tick
+        guard let replay = clip.frame(at:time) else { throw Failure.invalidClip }
+        court.draw(clip.frames[tick],angle:.stroke,reduceMotion:false,powerBeat:nil,strokeCamera:lens,time:time)
+        try await save(label+"-recorded-\(offset)")
+        court.draw(replay,angle:.stroke,reduceMotion:false,powerBeat:nil,strokeCamera:lens,time:time)
+        try await save(label+"-replay-\(offset)")
+      }
+    }
+
+    private func opponentReview(_ venue: TennisVenue,_ recording: PointReplay,_ contact: Int) async throws {
+      let court = CourtReplayView(surface:.hard,venue:venue,models:RaulBaseline.opponentModels,reviewTourKit:true)
+      try await mount(court)
+      let aspect = Float(view.bounds.width / view.bounds.height)
+      try await compareServe(court,recording,contact,venue == .night ? "night-bot" : "day-bot",aspect)
     }
 
     // Separate from PNG encoding. These are display callback intervals and touch-to-next
@@ -220,7 +253,11 @@ struct RaulCapture: UIViewControllerRepresentable {
         let clips = RaulBaseline.strokes.compactMap { RaulBaseline($0) }
         guard clips.count == RaulBaseline.strokes.count else { throw Failure.invalidClip }
         try await portraits()
-        for venue in [TennisVenue.harbor,.night] { try await courtReview(venue,clips) }
+        guard let bot = RaulBaseline.opponentServe() else { throw Failure.invalidClip }
+        for venue in [TennisVenue.harbor,.night] {
+          try await courtReview(venue,clips)
+          try await opponentReview(venue,bot.recording,bot.contact)
+        }
         #if targetEnvironment(simulator)
         let source = "simulator"
         #else
@@ -230,7 +267,7 @@ struct RaulCapture: UIViewControllerRepresentable {
         let report: [String:Any] = ["schema":1,"source":source,"surface":"scripted RealityKit",
           "build":info["CFBundleVersion"] ?? "", "revision":info["SwipeTennisSourceRevision"] ?? "",
           "os":UIDevice.current.systemVersion,"captures":captures,"performance":metrics,
-          "contactTicks":clips.map { $0.contact }]
+          "contactTicks":clips.map { $0.contact },"opponentContactTick":bot.contact]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys])
           .write(to:folder.appending(path:"report.json"),options:.atomic)
         status.text = "Raúl • \(captures.count) views saved"

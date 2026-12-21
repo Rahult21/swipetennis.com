@@ -21,7 +21,12 @@ report outside Git. An empty touch sample array means no input measurement.
 
 ## Review protocol
 
-The 129 PNGs are scripted RealityKit surface captures without controls. Keep
+Build 354 retains the original 129 views and adds 56. In each venue compare
+the player and far-side bot serves at six times with the same stroke camera
+for recorded and replay poses. Four more frames show the approach and exit.
+Check continuous motion separately with a screen recording.
+
+The 185 PNGs are scripted RealityKit surface captures without controls. Keep
 these separate from actual gameplay screenshots, screen recordings and
 offline mesh renders. Compare identical device, OS, screen orientation, build
 configuration and image name. Inspect both framing and contact before accepting

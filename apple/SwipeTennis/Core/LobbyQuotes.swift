@@ -232,6 +232,32 @@ enum RaulLocker {
   static let period = 7.2
 
 
+  /// A quiet standing loop independent of the leaning autograph animation.
+  /// The shoe marks stay fixed while the pelvis transfers weight between them.
+  static func stance(phase: Float) -> AthletePose {
+    var pose = AthletePose()
+    let transfer = sin(phase)
+    let breath = sin(2*phase-0.35)
+    let hips = CourtPoint3D(0.009*transfer,0.964,0.004)
+    let chest = hips + CourtPoint3D(-0.002*transfer,0.50+0.002*breath,0)
+    let leg = LimbGeometry(upper:0.465,lower:0.445)
+    for right in [false,true] {
+      let sign: Float = right ? 1 : -1
+      // The native left chain is about five millimetres longer.
+      let hip = hips + CourtPoint3D(0.10*sign,sign*(0.0006*transfer-0.0022),0)
+      let shoe = CourtPoint3D(0.135*sign,0.060,0.012*sign)
+      let forward = CourtPoint3D(0.10*sign,0,-1)
+      pose[right ? .rightShoe : .leftShoe] = shoe
+      pose[right ? .rightHip : .leftHip] = hip
+      pose[right ? .rightKnee : .leftKnee] = leg.hinge(from:hip,to:shoe,guide:hip+forward,fallback:forward,extensionLimit:0.998)
+      pose[right ? .rightShoulder : .leftShoulder] = chest + CourtPoint3D(0.175*sign,-0.003*sign*transfer,0)
+    }
+    pose[.head] = chest + [0,0.19,-0.008]
+    pose.soleHeading = [0.10,-0.10]
+    pose.recoveryBreath = 0.15+0.14*breath
+    return pose
+  }
+
   static func camera(azimuth: Float, closeUp: Bool, detail: Bool, eyes: CourtPoint3D?) -> PlayerCamera {
     let direction = CourtPoint3D(sin(azimuth),0,-cos(azimuth))
     if closeUp {

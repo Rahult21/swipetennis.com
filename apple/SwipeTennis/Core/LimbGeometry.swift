@@ -216,3 +216,27 @@ struct ServiceArm {
     return Rotations(upper:humerus,forearm:forearm,elbowHalf:elbowHalf)
   }
 }
+
+/// Raúl's shirt is weighted to the spine, chest and clavicles. A lifted
+/// shoulder can tilt much farther than the ribs underneath it. Separate
+/// those motions without feeding any changes back into the arm or leg IK.
+enum RaulTorso {
+  static func ribs(chest: simd_quatf, spine: CourtPoint3D) -> simd_quatf {
+    let chestUp = chest.act([0,1,0])
+    let sideways = simd_cross(chestUp,spine)
+    let bend = simd_length_squared(sideways)
+    guard bend > 0.000001, simd_dot(chestUp,spine) > 0 else { return chest }
+    // Retain small bends. Progressively transfer excess shoulder roll to
+    // the clavicles while retaining the player's lean and axial rotation.
+    let support = 0.62*bend/(bend+0.095)
+    let target = simd_normalize(chestUp+(spine-chestUp)*support)
+    return simd_quatf(from:chestUp,to:target)*chest
+  }
+
+  /// Bound the loss of width where adjacent rotations blend on the shirt.
+  /// Squared quaternion dot is sign independent, including replay seeks.
+  static func waistWidth(hips: simd_quatf, ribs: simd_quatf) -> Float {
+    let dot = simd_dot(hips.vector,ribs.vector)
+    return 1+0.055*max(0,1-dot*dot)
+  }
+}

@@ -22,11 +22,37 @@ struct RaulBaseline {
     self.clip = clip
     contact = Int((clip.impact / PointReplay.tick).rounded())
     switch stroke {
-    case .serve: offsets = [-72, -24, 0, 18, 48, 66]
+    case .serve: offsets = Self.serveOffsets
     case .chase: offsets = [-84, -60, -36, -12, 0, 36]
     default: offsets = [-60, -36, -12, 0, 12, 36, 66, 96]
     }
     guard contact + offsets[0] >= 0, contact + offsets.last! < clip.recording.frames.count else { return nil }
+  }
+
+  /// Exercise the opponent's real automatic serve, including the far-side
+  /// pose solver and replay corrections, with a repeatable random stream.
+  static let opponentModels: [AthleteModel] = [.sara,.raul]
+  static let serveOffsets = [-72,-24,0,18,48,66]
+  static func opponentServe() -> (recording: PointReplay, contact: Int)? {
+    var settings = PracticeSettings(surface:.hard,allCourtTraining:false)
+    settings.avatarBot = .raul
+    var game = PracticeEngine(settings:settings)
+    game.playerModels = opponentModels
+    game.avatarAppearance = .init(model:.sara,wardrobe:.tour(.sara))
+    game.scoring = PracticeScore(format:.tennis,firstServer:1)
+    game.start(random:{0.8})
+    var performance = CourtPerformance(game:game)
+    for _ in 0..<900 {
+      game.step(PointReplay.tick,random:{0.8})
+      performance.update(game:game,dt:PointReplay.tick)
+      guard let strike = performance.replay.strikes.first(where: { $0.serve && $0.hitter == 1 }) else { continue }
+      let index = Int((strike.time/PointReplay.tick).rounded())
+      if index+serveOffsets.last! < performance.replay.frames.count {
+        guard index+serveOffsets[0] >= 0, performance.replay.playerModels == opponentModels else { return nil }
+        return (performance.replay,index)
+      }
+    }
+    return nil
   }
 
   static func greeting(_ venue: TennisVenue) -> MatchHandshake {

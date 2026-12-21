@@ -6,10 +6,17 @@ import capture
 
 
 class CaptureValidation(unittest.TestCase):
+    def test_matched_serve_and_walk(self):
+        names = capture.expected(354)
+        self.assertEqual(len(names), 185)
+        self.assertLess(capture.expected(352), names)
+        for name in ["night-bot-replay--24", "day-player-recorded-0", "day-walk-3"]:
+            self.assertIn(name, names)
+
     def test_identity_and_partial_runs(self):
         with tempfile.TemporaryDirectory() as path:
             folder = Path(path)
-            names = sorted(capture.expected())
+            names = sorted(capture.expected(352))
             self.assertEqual(len(names), 129)
             report = dict(schema=1, build="352", revision="tested", source="iPhone",
                           captures=names, performance=[
