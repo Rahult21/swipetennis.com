@@ -27,19 +27,28 @@ struct StrokeStudioClip {
   var contactTime: Double { impact-start }
   func frame(_ time: Double) -> RallyFrame? { recording.frame(at:start+clamp(time,0,duration)) }
 
-  init?(_ stroke: StudioStroke, wideBall: Bool = false) {
+  init?(_ stroke: StudioStroke, wideBall: Bool = false,
+        reviewPair: (AthleteModel, AthleteModel)? = nil) {
     self.stroke = stroke
     self.wideBall = wideBall && stroke.supportsWideBall
     let wide = self.wideBall
     var game: PracticeEngine
+    // Reproduce a review without selecting an athlete or writing to the locker.
+    func configureReview(_ game: inout PracticeEngine) {
+      guard let (player, rival) = reviewPair else { return }
+      game.playerModels = [player, rival]
+      game.avatarAppearance = .init(model:player, wardrobe:.tour(player))
+    }
     if stroke == .serve {
       game = TrainingFeed.serve(.wide,surface:.hard)
+      configureReview(&game)
       game.requestServe(0)
     } else {
       game = PracticeEngine(settings:.init(local:true,surface:.hard,allCourtTraining:false))
+      configureReview(&game)
       game.phase = .live
       let net = stroke == .volley
-      let side = (stroke == .backhand) != AthleteModel.selected.leftHanded ? -1.0 : 1.0
+      let side = (stroke == .backhand) != (reviewPair?.0 ?? AthleteModel.selected).leftHanded ? -1.0 : 1.0
       let startX = wide ? 4.115-side*0.45 : stroke == .chase ? 1.78 : 4.115
       game.players[0].pos = Vec(x:startX,y:net ? 15.6 : 22.6)
       game.players[1].pos = Vec(x:4.115,y:1)

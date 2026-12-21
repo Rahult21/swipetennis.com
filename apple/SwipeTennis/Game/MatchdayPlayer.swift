@@ -601,7 +601,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private let reviewTime: Double?
     private let camera = PerspectiveCamera()
 
-    init(model: AthleteModel, move: LobbyMove, homeLobby: Bool) {
+    init(model: AthleteModel, move: LobbyMove, homeLobby: Bool, reviewKit: AthleteKit? = nil) {
       self.model = model
       self.move = move
       #if targetEnvironment(simulator)
@@ -612,7 +612,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       #else
       reviewTime = nil
       #endif
-      let kit = AthleteKit.current(side:0,localSide:0,modelOverride:model)
+      let kit = reviewKit ?? AthleteKit.current(side:0,localSide:0,modelOverride:model)
       stockPortrait = kit.customFace == nil
       raulMotion = homeLobby && model == .raul && kit.customFace == nil
       let refined = model.usesRefinedCourtModel
@@ -769,6 +769,15 @@ struct MatchdayPlayer: UIViewRepresentable {
       let edge = CourtPoint3D(model.leftHanded ? -0.049 : 0.049,-0.009,-0.017)
       return held + edge*(roll*roll)
     }
+
+    #if DEBUG
+    func reviewPose(at time: Double) {
+      stopAnimating()
+      moveTime = time
+      elapsed = time
+      drawPose(at:time,moving:true)
+    }
+    #endif
 
     private func drawPose(at time: Double, moving: Bool) {
       let clipTime = reviewTime ?? (moving ? moveTime : move.stillTime)

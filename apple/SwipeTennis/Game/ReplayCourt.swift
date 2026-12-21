@@ -185,7 +185,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
-       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, tourStop: ProTourStop? = nil) {
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, tourStop: ProTourStop? = nil, reviewTourKit: Bool = false) {
     let selectedVenue = venue ?? .standard(surface)
     let usesNightLighting = !studio && selectedVenue == .night
     matchVenue = selectedVenue
@@ -210,7 +210,7 @@ enum ReplayAngle: String, CaseIterable {
     // Kit previews draw one rig directly and never enter rally playback.
     players = (studio ? [0] : [0, 1]).map { side in
       let model = models.flatMap { $0.count == 2 ? $0[side] : nil }
-      let kit = (side == localSide ? previewKit : nil)
+      let kit = (reviewTourKit ? model.map(AthleteKit.tour) : nil) ?? (side == localSide ? previewKit : nil)
         ?? AthleteKit.current(side:side,localSide:localSide,modelOverride:model,matchAppearance:matchAppearance)
       return ReplayAthlete(side:side,sphere:sphere,shadow:stamp.clone(recursive:true),localSide:localSide,
                            kitOverride:kit,footShadow:footShadow,nightCourt:usesNightLighting,

@@ -8,6 +8,9 @@ import SwiftUI
   @State private var lobbyMove = SwipeTennisApp.openingMove
   private static let openingMove = nextLobbyMove()
   private static func nextLobbyMove() -> LobbyMove {
+    #if DEBUG
+    if RaulCapture.runID != nil { return .racketTaps }
+    #endif
     #if targetEnvironment(simulator)
     switch ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_LOBBY_MOVE"] {
     case "autograph": return .autograph
@@ -179,6 +182,19 @@ import SwiftUI
 
   var body: some Scene {
     WindowGroup {
+      #if DEBUG
+      if let id = RaulCapture.runID {
+        RaulCapture(id:id).ignoresSafeArea()
+      } else {
+        gameRoot
+      }
+      #else
+      gameRoot
+      #endif
+    }
+  }
+
+  private var gameRoot: some View {
       Group {
         if isLaunching { Color.black.ignoresSafeArea() }
         else if completedQuickStart { courtHome }
@@ -233,7 +249,6 @@ import SwiftUI
           await alerts.monitor(owner: owner, account: coachAccount, store: store)
         }
         .task { await coachAccount.restore() }.tint(TennisTheme.accent)
-    }
   }
 }
 struct RootView: View {
