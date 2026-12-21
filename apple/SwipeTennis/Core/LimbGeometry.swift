@@ -233,10 +233,80 @@ enum RaulTorso {
     return simd_quatf(from:chestUp,to:target)*chest
   }
 
+  /// Remove only excess roll about the upper arm. Fade out near full
+  /// overhead extension where the shortest swing has no unique axis.
+  static func serveSleeve(rotation: simd_quatf, ribs: simd_quatf, rest: CourtPoint3D,
+                          direction: CourtPoint3D, weight: Float) -> simd_quatf {
+    let source = ribs.act(rest)
+    let blend = min(1,max(0,(simd_dot(source,direction)+0.45)*2))
+    guard blend > 0 else { return rotation }
+    let neutral = simd_quatf(from:source,to:direction)*ribs
+    let roll = rotation*neutral.inverse
+    // sin(angle) is continuous for either quaternion sign and on seeks.
+    let turn = 2*roll.real*simd_dot(roll.imag,direction)
+    let correction = -1.7*turn*simd_length_squared(roll.imag)*weight*blend*blend*(3-2*blend)
+    return simd_quatf(angle:correction,axis:direction)*rotation
+  }
+
   /// Bound the loss of width where adjacent rotations blend on the shirt.
   /// Squared quaternion dot is sign independent, including replay seeks.
   static func waistWidth(hips: simd_quatf, ribs: simd_quatf) -> Float {
     let dot = simd_dot(hips.vector,ribs.vector)
     return 1+0.055*max(0,1-dot*dot)
+  }
+}
+
+/// Fit the recorded motion to Raúl's shorter leg chains. All displacements
+/// are in court metres. The foot and racket targets stay in court space.
+enum RaulLeg {
+  /// Both segments face the same hinge plane. The native ankles are
+  /// offset laterally, so a rest-pose shin is an unreliable roll guide.
+  static func frames(upper: CourtPoint3D, lower: CourtPoint3D, restUpper: CourtPoint3D,
+                     restLower: CourtPoint3D) -> (thigh: simd_quatf, shin: simd_quatf)? {
+    let normal = simd_cross(upper,lower)
+    guard simd_length_squared(normal) > 0.000001 else { return nil }
+    let axis = simd_normalize(normal)
+    func rotation(_ bone: CourtPoint3D,_ rest: CourtPoint3D) -> simd_quatf {
+      let up = -simd_normalize(bone)
+      let bindUp = -simd_normalize(rest)
+      let bindX = simd_normalize(simd_cross(bindUp,[0,0,-1]))
+      let bind = simd_float3x3(columns:(bindX,bindUp,simd_cross(bindX,bindUp)))
+      let posed = simd_float3x3(columns:(axis,up,simd_cross(axis,up)))
+      return simd_quatf(posed*bind.transpose)
+    }
+    return (rotation(upper,restUpper),rotation(lower,restLower))
+  }
+
+  /// A reference knee can open away from the toes during a deep load.
+  /// Only the projection normal to the hip-ankle line affects the hinge.
+  static func guide(hip: CourtPoint3D, ankle: CourtPoint3D, recorded: CourtPoint3D,
+                    forward: CourtPoint3D, service: Float) -> CourtPoint3D {
+    let ray = ankle-hip
+    let axis = ray/max(0.0001,simd_length(ray))
+    let toe = forward-axis*simd_dot(forward,axis)
+    let offset = recorded-hip
+    let bend = offset-axis*simd_dot(offset,axis)
+    // Trust the recorded plane when the ankle points down along the shin.
+    // With a planted shoe the serve needs more support than a lateral cut.
+    let weight = (0.28+0.60*service)*min(1,4*simd_length_squared(toe))
+    return hip+bend*(1-weight)+toe*(0.32*weight)
+  }
+
+  /// Ease out of excessive compression on the supporting leg. Leave the
+  /// swing foot, contact reach and the opposite leg's reach limit alone.
+  static func supportLift(span: Float, length: Float, clearance: Float) -> Float {
+    let compression = max(0,0.835*length-span)
+    let grounded = max(0,1-max(0,clearance)/0.095)
+    return compression*compression/(compression+0.09)*grounded*grounded
+  }
+
+  /// Finish the leg drive while both feet are airborne. Release the rear
+  /// ankle as it folds up for the landing. Never pull a planted toe down.
+  static func extensionDrop(hip: CourtPoint3D, ankle: CourtPoint3D, length: Float,
+                            clearance: Float, drive: Float) -> Float {
+    let ray = hip-ankle
+    let reach = length*0.985
+    let height = sqrt(max(0,reach*reach-ray.x*ray.x-ray.z*ray.z))
+    return min(max(0,clearance-0.015),max(0,height-ray.y))*drive
   }
 }

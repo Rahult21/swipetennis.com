@@ -314,6 +314,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let socket = posed[arm].translation
         let direction = norm3(posed[arm+1].translation-socket)
         let height = simd_dot(direction,spine)
+        if p.serviceArmWeight > 0 {
+          // Ease sleeve twist independently of the elbow and grip as
+          // the tossing arm folds back against the shirt.
+          posed[arm].rotation = RaulTorso.serveSleeve(rotation:posed[arm].rotation,ribs:ribs,
+            rest:norm3(bind[arm+1]-bind[arm]),direction:direction,weight:p.serviceArmWeight)
+        }
         let lift = min(1,max(0,(height+0.32)/1.20))
         guard lift > 0 else { continue }
         let amount = lift*lift*(3-2*lift)

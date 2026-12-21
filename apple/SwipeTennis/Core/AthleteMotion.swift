@@ -1638,6 +1638,7 @@ struct AthleteMotion {
     }
     let motionWeight = ramp(time,-0.79,-0.47) * (1 - ramp(time,0.27,0.58))
     let measured = motionWeight > 0 && !blocked && !slice ? CapturedStroke.sample(captureKind,at:time) : nil
+    let raulServe = fitted && model == .raul && swing.style == .serve && activePower == nil
     let saraServe = fitted && model == .sara && swing.style == .serve && activePower == nil
     func relative(_ v: CourtPoint3D) -> CourtPoint3D { right*v.x + up*v.y + forward*v.z }
     let readiness: Float
@@ -1790,7 +1791,7 @@ struct AthleteMotion {
     case .serve:
       gather = ramp(time, -0.62, -0.28)
       extend = ramp(time, -0.235, -0.075)
-      depth = activePower == .ace ? 0.265 : 0.235
+      depth = activePower == .ace ? 0.265 : raulServe ? 0.185 : 0.235
     case .overhead:
       gather = ramp(time,-0.39,-0.23)
       extend = ramp(time,-0.23,-0.045)
@@ -2245,6 +2246,16 @@ struct AthleteMotion {
         // lands. Lead with the chest without dragging the loaded toe.
         pelvis += firstStride*(model.isWoman ? 0.039 : 0.009) - up*(0.033*simd_length(firstStride))
       }
+    }
+    if raulServe {
+      // Coil over the rear shoe, then press toward the lead toe. Let
+      // the authored contact pass through unchanged before moving the
+      // belt over the landing leg and recovering to the split step.
+      let rock = ramp(time,-0.62,-0.33)*(1-ramp(time,-0.31,-0.16))
+      let press = ramp(time,-0.32,-0.17)*(1-ramp(time,-0.155,-0.06))
+      let land = ramp(time,0.08,0.34)*(1-ramp(time,0.40,0.60))
+      pelvis += (right*0.026-forward*0.012)*rock + (forward*0.043-right*0.048)*press
+      pelvis += (forward*0.045-right*0.069)*land
     }
     if saraServe {
       // Drive from the loaded back leg toward the front toe. Clear the
@@ -3651,8 +3662,16 @@ struct AthleteMotion {
       let around = (-shoulders*0.18+chestFront*0.22) * (4*fold*(1-fold))
       offHand = tossHand+(tucked-tossHand)*fold+around
     } else if swing.style == .serve, let after = elapsed {
-      let tuck = 1 - ramp(Float(after),0.10,0.31)
-      offHand += (chest - shoulders * 0.07 - up * 0.19 + forward * 0.17 - offHand) * tuck
+      if raulServe {
+        // Carry the same tossing hand across impact and release it as
+        // the lead leg receives the landing, clear of the racket path.
+        let release = ramp(Float(after),0.14,0.53)
+        let pocket = chest-shoulders*0.10-up*0.21+chestFront*0.22
+        offHand += (pocket-offHand)*(1-release)
+      } else {
+        let tuck = 1 - ramp(Float(after),0.10,0.31)
+        offHand += (chest - shoulders * 0.07 - up * 0.19 + forward * 0.17 - offHand) * tuck
+      }
     } else if swing.style == .overhead {
       let locate = ramp(time,-0.75,-0.38)*(1-ramp(time,-0.17,0.025))
       let tuck = ramp(time,-0.17,0.025)*(1-ramp(time,0.18,0.45))
@@ -3845,6 +3864,11 @@ struct AthleteMotion {
       if let reaction, !reduceMotion, side == 0 && reaction.affirmation != nil && game.flight?.acknowledge != true {
         let t = ramp(Float(game.pointResolution?.elapsed ?? 0), 0.12, 0.4)
         pose[.leftHand] += (chest + forward * 0.15 - pose[.leftHand]) * t
+      }
+      if raulServe {
+        let fold = ramp(time,-0.12,0.025)*(1-ramp(time,0.28,0.55))
+        let tucked = unit(-shoulders*0.21-up*0.91-chestFront*0.12,fallback:-up)
+        leftPole += (tucked-leftPole)*fold
       }
       if model.isWoman, fitted, let progress = service?.tossProgress {
         // Lead the trophy turn with the elbow below the hand. When the

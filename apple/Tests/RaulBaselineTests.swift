@@ -85,6 +85,79 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testHingePreservesBothBoneAxesOnEitherSideOfTheNet() throws {
+    let right = CourtPoint3D(1,0,0)
+    let down = CourtPoint3D(0,-1,0)
+    // The two measured rest chains have different lateral offsets.
+    for (thigh,shin) in [(CourtPoint3D(0.0303,-0.41,-0.013),CourtPoint3D(0.0555,-0.43,0.003)),
+                         ([-0.0787,-0.41,-0.013],[-0.0524,-0.43,0.003])] {
+      XCTAssertNil(RaulLeg.frames(upper:down,lower:down,restUpper:thigh,restLower:shin))
+      for yaw in [Float.zero,0.71,Float.pi] {
+        let turn = simd_quatf(angle:yaw,axis:-down)
+        for degrees in stride(from:10,through:120,by:5) {
+          let flex = Float(degrees) * .pi/360
+          let upper = turn.act(simd_quatf(angle:flex,axis:right).act(down))*simd_length(thigh)
+          let lower = turn.act(simd_quatf(angle:-flex,axis:right).act(down))*simd_length(shin)
+          let frame = try XCTUnwrap(RaulLeg.frames(upper:upper,lower:lower,restUpper:thigh,restLower:shin))
+          for (rest,goal,rotation) in [(thigh,upper,frame.thigh),(shin,lower,frame.shin)] {
+            XCTAssertLessThan(simd_distance(rotation.act(rest),goal),0.00001)
+            let front = rotation.act([0,0,-1])
+            XCTAssertGreaterThan(simd_dot(front,turn.act([0,0,-1])),0.44)
+            XCTAssertLessThan(abs(simd_dot(front,turn.act(right))),0.01)
+          }
+        }
+      }
+    }
+  }
+
+  func testServeExtensionRespectsSupportAndCourtClearance() {
+    let hip = CourtPoint3D(0,0.93,0)
+    let ankle = CourtPoint3D(0.04,0.23,-0.03)
+    for clearance: Float in [0,0.01,0.05,0.14] {
+      let drop = RaulLeg.extensionDrop(hip:hip,ankle:ankle,length:0.85,clearance:clearance,drive:1)
+      XCTAssertLessThanOrEqual(drop,max(0,clearance-0.015))
+      if clearance > 0.015 { XCTAssertGreaterThan(drop,0) }
+      XCTAssertEqual(RaulLeg.extensionDrop(hip:hip,ankle:ankle,length:0.85,clearance:clearance,drive:0),0)
+    }
+    XCTAssertEqual(RaulLeg.supportLift(span:0.8,length:0.85,clearance:0),0)
+    XCTAssertEqual(RaulLeg.supportLift(span:0.5,length:0.85,clearance:0.11),0)
+    XCTAssertGreaterThan(RaulLeg.supportLift(span:0.5,length:0.85,clearance:0),0.08)
+  }
+
+  func testSleeveRotationKeepsElbowFixedDuringTossAndRelease() {
+    let axis = CourtPoint3D(0,-1,0)
+    for angle in stride(from:Float.zero,through:.pi,by:0.05) {
+      let arm = simd_quatf(angle:angle,axis:[1,0,0])*simd_quatf(angle:1.2,axis:axis)
+      let ray = arm.act(axis)
+      let sleeve = RaulTorso.serveSleeve(rotation:arm,ribs:simd_quatf(real:1,imag:.zero),
+                                         rest:axis,direction:ray,weight:1)
+      XCTAssertLessThan(simd_distance(sleeve.act(axis),ray),0.00001)
+      if angle == 0 { XCTAssertLessThan(sleeve.angle,1.2) }
+    }
+  }
+
+  func testBothServersLoadExtendAndKeepContactThroughReplaySeeks() throws {
+    let player = try XCTUnwrap(RaulBaseline(.serve))
+    let bot = try XCTUnwrap(RaulBaseline.opponentServe())
+    for (clip,index,side) in [(player.clip.recording,player.contact,0),(bot.recording,bot.contact,1)] {
+      func athlete(_ frame: RallyFrame) -> AthletePose { side == 0 ? frame.near : frame.far }
+      let live = athlete(clip.frames[index])
+      XCTAssertLessThan(simd_distance(live[.strings],clip.frames[index].ball),0.001)
+      for tick in [-36,0,42,0,-36] {
+        let p = athlete(try XCTUnwrap(clip.frame(at:Double(index+tick)*PointReplay.tick)))
+        if tick == 0 {
+          XCTAssertLessThan(simd_distance(p[.strings],live[.strings]),0.001)
+          XCTAssertLessThan(simd_distance(p[.grip],live[.grip]),0.001)
+        }
+        for (a,b,c) in [(BodyJoint.rightHip,BodyJoint.rightKnee,BodyJoint.rightShoe),
+                        (.leftHip,.leftKnee,.leftShoe)] {
+          let guide = RaulLeg.guide(hip:p[a],ankle:p[c],recorded:p[b],forward:[0,0,side == 0 ? -1 : 1],service:p.serviceArmWeight)
+          XCTAssertTrue(simd_length(guide).isFinite)
+        }
+      }
+    }
+  }
+
   func testOrbitAndGreeting() {
     XCTAssertEqual(Set(RaulBaseline.orbit).count,24)
     for angle in [0,90,180,270] { XCTAssertTrue(RaulBaseline.orbit.contains(angle)) }

@@ -1352,9 +1352,9 @@ import UIKit
     let trackKnees = fittedMan || fittedWoman || slide
     let diveLanding = fittedMan && p.diveWeight > 0.75 && p.floorBrace > 0
       && [.remy,.ellis,.finn,.luca,.tomas,.anton,.man].contains(hairStyle)
-    // Raúl's measured rig also needs continuity when a straightening
-    // leg changes its bend plane. Leave serves and dives on their own solve.
+    // Keep the existing arm roll timing during normal running strokes.
     let measuredStride = usesMeasuredFit && fittedMatch && p.serviceArmWeight == 0 && p.diveWeight == 0
+    let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
     let rollTime = fittedMan || measuredStride ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
@@ -1486,6 +1486,22 @@ import UIKit
       } else { settle = max(settle,drop) }
     }
     hip.y -= min(0.21,settle)
+    if raulLegs {
+      // Share the deepest part of a load between both feet. Apply this
+      // before the normal leg reach passes so the far sole stays planted.
+      var relief: Float = 0
+      for i in 0...1 {
+        let target = i == 0 ? feetTargets.left : feetTargets.right
+        let socket = hip+hipAxis*(anchor(i == 0 ? .thighL : .thighR).x-hipMid.x)
+        let clearance = target.ankle.y+min(target.rotation.act(target.heel).y,target.rotation.act(target.toe).y)
+        let lift = RaulLeg.supportLift(span:simd_distance(socket,target.ankle),
+                                       length:legs[i].upper+legs[i].lower,clearance:clearance)
+        relief = max(relief,lift)
+      }
+      let rise = relief*(1-p.contactWeight)*(1-p.airborneReach)
+      hip.y += rise
+      capturedShoulder.y += rise
+    }
     if fittedMatch && !usesMeasuredFit && (p.reachTransfer != .zero || (p.saraGroundstroke && p.contactWeight > 0)) {
       // Fit the reach after the pelvis settles. The shoulder can be
       // lower than the marker even when the target arm looks reachable.
@@ -2568,6 +2584,14 @@ import UIKit
         let low = min(1,(0.64-hip.y)/0.24)
         ankleTarget.z -= sign*0.13*air*air*(3-2*air)*low*low*(3-2*low)
       }
+      if raulLegs && p.serviceArmWeight > 0 && p.airborneReach > 0 {
+        let clearance = ankleTarget.y+min(feet.act(target.toe).y,feet.act(target.heel).y)
+        let kick = p[.rightShoe].y-p[.leftShoe].y
+        let release: Float = right ? min(1,max(0,(kick-0.055)/0.13)) : 0
+        let drive = p.serviceArmWeight*p.airborneReach*(1-release*release*(3-2*release))
+        ankleTarget.y -= RaulLeg.extensionDrop(hip:h,ankle:ankleTarget,length:legs[index].upper+legs[index].lower,
+                                              clearance:clearance,drive:drive)
+      }
       let ankle = legs[index].reachable(from:h,toward:ankleTarget,extensionLimit:legLimit)
       // On a turning step a nearly straight leg has an ambiguous bend plane.
       // The kneecap tracks the heading of the planted shoe as weight transfers.
@@ -2604,6 +2628,10 @@ import UIKit
         let axis = simd_normalize(hipAxis*(right ? 0.11 : -0.11)+simd_cross([0,1,0],hipAxis))
         kneeGuide = h + axis*0.38 + forwardKnee*0.62
       }
+      if raulLegs {
+        kneeGuide = RaulLeg.guide(hip:h,ankle:ankle,recorded:kneeGuide,
+                                  forward:feet.act([0,0,-1]),service:p.serviceArmWeight)
+      }
       let hinge = legs[index].hinge(from:h,to:ankle,guide:kneeGuide,fallback:forwardKnee,extensionLimit:legLimit)
       let k: SIMD3<Float>
       let floorEase: Float = trackKnees ? 0.16*legs[index].upper : 0
@@ -2614,7 +2642,7 @@ import UIKit
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
-      } else if (standardMen && fittedMatch) || fittedWoman || slide || measuredStride {
+      } else if (standardMen && fittedMatch) || fittedWoman || slide || measuredStride || raulLegs {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
@@ -2624,11 +2652,16 @@ import UIKit
         kneeBends[index] = LimbBend()
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)
       }
-      let aimed = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
-      // A deep bend can reverse the apparent knee pole while the foot
-      // stays planted. Carry the thigh and its shorts panel together.
-      let femur = thighRoll[index].follow(aimed,from:h,to:k,time:rollTime,speed:9)
-      let tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
+      let femur, tibia: simd_quatf
+      if raulLegs, let frames = RaulLeg.frames(upper:k-h,lower:ankle-k,
+        restUpper:anchor(shin)-anchor(thigh),restLower:anchor(foot)-anchor(shin)) {
+        femur = frames.thigh
+        tibia = frames.shin
+      } else {
+        let aimed = align(thigh,end:shin,from:h,to:k,base:hips,pole:(anchor(foot)-anchor(shin),ankle-k))
+        femur = thighRoll[index].follow(aimed,from:h,to:k,time:rollTime,speed:9)
+        tibia = align(shin,end:foot,from:k,to:ankle,base:femur)
+      }
       set(thigh,at:h,rotation:femur)
       let downLeg = simd_normalize(k-h)
       let drift = SIMD3<Float>(p.hemDrift.x,0,p.hemDrift.y) * (right ? 0.92 : 1.04) * hemMotion
