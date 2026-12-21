@@ -484,6 +484,7 @@ struct PointBroadcast {
 /// Tuned only for the final ceremony. Keep the rally solver, opening walk
 /// and the wire model independent of these presentation choices.
 struct CeremonyStyle {
+  let model: AthleteModel
   let stride, lane, swing, carry, roll, transfer, turn, warmth, anticipation: Float
 
   static func profile(_ model: AthleteModel) -> Self? {
@@ -502,7 +503,7 @@ struct CeremonyStyle {
     default: return nil
     }
     let (lane,arm,carry,roll,transfer,turn,smile,look) = values
-    return Self(stride:Float(model.heightCM)*0.01*rhythm,lane:lane,swing:arm,
+    return Self(model:model,stride:Float(model.heightCM)*0.01*rhythm,lane:lane,swing:arm,
                 carry:carry,roll:roll,transfer:transfer,turn:turn,warmth:smile,anticipation:look)
   }
 }
@@ -542,9 +543,12 @@ enum CourtWalk {
     let nominalStride = style?.stride ?? (strideLength*(womenStride ? 0.936 : side == 0 ? 1 : 0.96))
     // Footprints draw closer as the player starts and stops. In the middle
     // of the path the stride clock advances metre for metre with the hips.
-    // Longer gathering zone spreads braking over more than one footfall.
     // The distance map and its inverse below must use the same radius.
-    let ramp = min(nominalStride*(style == nil ? 1 : 1.36),total/2)
+    // Match Raúl’s footprint ramp to the travel clock. A longer ramp
+    // squeezes extra footfalls into the first and last few centimetres.
+    let raul = style?.model == .raul
+    let rampLength = raul ? Float(cruisingSpeed*rampTime) : nominalStride*(style == nil ? 1 : 1.36)
+    let ramp = min(rampLength,total/2)
     let path = total+ramp
     func footprintDistance(_ mark: Float) -> Float {
       let s = min(path,max(0,mark))
@@ -560,8 +564,8 @@ enum CourtWalk {
     let effort = Float(StrokeAnimation.ease(Double(min(distance,total-distance))/(womenStride ? 0.58 : 0.36)))
     // Keep the captured cadence. Land the next heel closer under the body
     // so the leading knee can take weight without pulling the torso down.
-    let lead: Float = style != nil ? 0.22 : womenStride ? 0.210 : 0.18
-    let toeOff: Float = style != nil ? 0.555 : womenStride ? 0.567 : 0.582
+    let lead: Float = raul ? 0.24 : style != nil ? 0.22 : womenStride ? 0.210 : 0.18
+    let toeOff: Float = raul ? 0.57 : style != nil ? 0.555 : womenStride ? 0.567 : 0.582
     let cycle = clock/stride+lead+(side == 0 ? 0 : 0.5)
     let phase = cycle.truncatingRemainder(dividingBy:1)
     func cyclic(_ track: [CourtPoint3D], phase: Float) -> CourtPoint3D {
@@ -586,8 +590,8 @@ enum CourtWalk {
       // Move over the support foot before lifting the other heel. Keep
       // the seat highest at midstance, lower during double support.
       let load = cos(2*Float.pi*(phase-0.29))
-      weightShift.x = -style.transfer*load+0.32*pelvis.x
-      weightShift.y = -0.012+0.003*(2*load*load-1)
+      weightShift.x = raul ? -0.032*load+0.18*pelvis.x : -style.transfer*load+0.32*pelvis.x
+      weightShift.y = (raul ? -0.005 : -0.012)+(raul ? 0.010 : 0.003)*(2*load*load-1)
       weightShift.z = 0.24*pelvis.z
     }
     let center = CourtPoint3D(0,hipHeight,0)+weightShift*effort
@@ -607,8 +611,13 @@ enum CourtWalk {
       let ankle: BodyJoint = right ? .rightShoe : .leftShoe
       let shoulder: BodyJoint = right ? .rightShoulder : .leftShoulder
       let elbow: BodyJoint = right ? .rightElbow : .leftElbow, hand: BodyJoint = right ? .grip : .leftHand
-      let footPhase = (cycle+Float(i)*0.5).truncatingRemainder(dividingBy:1)
-      let mark = clock+(lead-footPhase)*stride
+      let beat = cycle+Float(i)*0.5
+      let footPhase = beat.truncatingRemainder(dividingBy:1)
+      // Use an integer step index for Raúl. Subtracting two phases
+      // can put the initial support mark on either side of zero,
+      // alternating between the opening swing and the planted roll.
+      let offset = Float(side+i)*0.5
+      let mark = raul ? (beat.rounded(.down)-offset)*stride : clock+(lead-footPhase)*stride
       let from = footprintDistance(mark), to = footprintDistance(mark+stride)
       let collecting = mark+stride > path+0.001 && mark < path
       // Once the opposite heel lands, the trailing shoe finishes the
@@ -657,7 +666,16 @@ enum CourtWalk {
       let heel = ease(0.29,0.59)*(1-ease(0.61,0.88))
       let toe = 1-ease(0,0.16)+ease(0.81,0.985)
       let pitch: Float
-      if let style {
+      if raul, let style {
+        // Roll off the planted toe, flex the knee in flight, then lead
+        // with the heel. The last trailing foot gathers flat without a
+        // second toe lift. Do not fade the first push with root speed.
+        let rise = mark < 0 ? Float(StrokeAnimation.ease(Double(swing)/0.45)) : ease(0.35,0.57)
+        let push = rise*(1-Float(StrokeAnimation.ease(Double(swing-0.08)/0.61)))
+        let strike = collecting ? 0 : Float(StrokeAnimation.ease(Double(swing-0.62)/0.36))
+        let settle = from > 0 ? 1-ease(0,0.155) : 0
+        pitch = style.roll*push*(0.32+0.88*step)-0.18*(strike+settle)
+      } else if let style {
         // Share the push between ankle and knee. Lower the toe gently
         // after strike, with a continuous angle across the phase seam.
         let release = ease(0.31,0.56)*(1-ease(0.57,0.83))
@@ -669,7 +687,16 @@ enum CourtWalk {
       p.footRoll[i] = pitch
       // Low swing with zero vertical velocity at lift-off and heel strike.
       let lift: Float = style != nil ? 0.032 : womenStride ? 0.035 : 0.039
-      let clearance = (lift+0.009*(1-swing))*arc*arc*step
+      // A short step still needs room for the outsole, especially when
+      // the first free foot rotates to leave the net.
+      let clearance: Float
+      if raul {
+        let size = min(1,simd_distance(front,back)/0.22)
+        let taper = collecting || mark < 0 ? arc : 1
+        clearance = (0.038+0.021*step+0.010*(1-swing))*size*arc*arc*taper
+      } else {
+        clearance = (lift+0.009*(1-swing))*arc*arc*step
+      }
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
       p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])

@@ -158,6 +158,79 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testRaulWalkLiftsEachFootAndRollsContinuouslyThroughBothTurns() {
+    for leader in 0...1 {
+      let scene = MatchHandshake(afterFinalPointAt:[Vec(x:0.4,y:22),Vec(x:0.2,y:1)],
+        ball:.zero,venue:.harbor,startTime:0,firstSpeaker:leader,models:[.raul,.raul])
+      for side in 0...1 {
+        let exit = scene.arrival+scene.greetingRange(.reply).upperBound+(side == leader ? 0 : 0.51)
+        let feet: [BodyJoint] = [.leftShoe,.rightShoe]
+        var height = SIMD2<Float>.zero
+        var approach = [Float](), departure = [Float]()
+        var last: AthletePose?
+        var roll: Float = 0, heelStrike: Float = 0
+        for tick in 0...Int(scene.duration*120) {
+          let time = Double(tick)/120
+          let frame = scene.frame(at:time)
+          let pose = side == 0 ? frame.near : frame.far
+          for (i,foot) in feet.enumerated() {
+            let lift = pose[foot].y-0.060
+            height[i] = max(height[i],lift)
+            if lift < 0.0001 && height[i] > 0.001 {
+              if time < exit { approach.append(height[i]) } else { departure.append(height[i]) }
+              height[i] = 0
+            }
+            if let last {
+              XCTAssertLessThan(abs(pose.footRoll[i]-last.footRoll[i]),0.06)
+              if max(last[foot].y,pose[foot].y) < 0.060001 {
+                XCTAssertLessThan(simd_distance(last[foot],pose[foot]),0.0002)
+              }
+            }
+            if (scene.arrival...exit).contains(time) {
+              XCTAssertEqual(lift,0,accuracy:0.00001)
+              XCTAssertEqual(pose.footRoll[i],0,accuracy:0.0001)
+            }
+            if lift < 0.0001 {
+              roll = max(roll,pose.footRoll[i])
+              heelStrike = min(heelStrike,pose.footRoll[i])
+            }
+          }
+          XCTAssertLessThanOrEqual(min(pose[.leftShoe].y,pose[.rightShoe].y),0.0601)
+          last = pose
+        }
+        for steps in [approach,departure] {
+          XCTAssertGreaterThan(steps.count,5)
+          XCTAssertGreaterThan(steps.min() ?? 0,0.035)
+          XCTAssertGreaterThan(steps.max() ?? 0,0.055)
+          XCTAssertLessThan(steps.max() ?? 1,0.075)
+        }
+        XCTAssertGreaterThan(roll,0.50)
+        XCTAssertLessThan(heelStrike,-0.13)
+      }
+    }
+  }
+
+  func testRaulArrivesOnCueWithoutMovingTheOtherPlayer() {
+    for side in 0...1 {
+      func ceremony(_ player: AthleteModel) -> MatchHandshake {
+        MatchHandshake(starts:[Vec(x:4,y:16),Vec(x:4,y:7)],ball:.zero,
+                       models:side == 0 ? [player,.sara] : [.sara,player])
+      }
+      let scene = ceremony(.raul), control = ceremony(.nico)
+      XCTAssertEqual(scene.arrival,control.arrival)
+      XCTAssertEqual(scene.duration,control.duration)
+      for t in stride(from:0.0,through:scene.duration,by:1.0/30) {
+        let f = scene.frame(at:t), c = control.frame(at:t)
+        let other = side == 0 ? f.far : f.near
+        let original = side == 0 ? c.far : c.near
+        for joint in BodyJoint.allCases { XCTAssertEqual(other[joint],original[joint]) }
+        if (0.38...1.02).contains(t-scene.arrival) {
+          XCTAssertLessThan(simd_distance(f.near[.grip],f.far[.grip]),0.0001)
+        }
+      }
+    }
+  }
+
   func testOrbitAndGreeting() {
     XCTAssertEqual(Set(RaulBaseline.orbit).count,24)
     for angle in [0,90,180,270] { XCTAssertTrue(RaulBaseline.orbit.contains(angle)) }

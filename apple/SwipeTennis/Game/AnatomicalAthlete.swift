@@ -1354,6 +1354,7 @@ import UIKit
       && [.remy,.ellis,.finn,.luca,.tomas,.anton,.man].contains(hairStyle)
     // Keep the existing arm roll timing during normal running strokes.
     let measuredStride = usesMeasuredFit && fittedMatch && p.serviceArmWeight == 0 && p.diveWeight == 0
+    let raulWalk = usesMeasuredFit && handshake && p.walking
     let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
     let rollTime = fittedMan || measuredStride ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
@@ -1433,7 +1434,8 @@ import UIKit
     if p.walkWeight > 0 {
       let ankleHeight = anchor(.footL).y-min(anchor(.heelL).y,anchor(.toeL).y)
       let weightShift = hip.y-CourtWalk.hipHeight
-      hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*0.977+weightShift-hip.y)*p.walkWeight
+      let extensionRatio: Float = raulWalk ? 0.989 : 0.977
+      hip.y += (ankleHeight+(legs[0].upper+legs[0].lower)*extensionRatio+weightShift-hip.y)*p.walkWeight
     }
     // A taller player's natural knee flex needs a higher socket, even if
     // the reference hip is already within reach. Preserve the low airborne
@@ -1477,7 +1479,9 @@ import UIKit
         // Round the handoff between the two reach limits. A sharp max
         // makes the seat change vertical direction in a single frame
         // as the leading heel arrives. The extra flex keeps both marks.
-        let range: Float = handshake ? 0.082 : 0.065
+        // The measured rig needs less overlap or both legs crouch
+        // together even when the supporting shoe is under the hip.
+        let range: Float = raulWalk ? 0.032 : handshake ? 0.082 : 0.065
         let blend = max(0,1-abs(settle-drop)/range)
         settle = max(settle,drop)+0.25*range*blend*blend
       } else if i == 1 && athletic > 0 {
@@ -2622,7 +2626,7 @@ import UIKit
         kneeGuide += (h+thigh-kneeGuide)*(low*low*(3-2*low))
       }
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
-      if handshake && woman && p.walking {
+      if handshake && (woman || raulWalk) && p.walking {
         // Bend along the sole while it carries weight. A second hinge
         // inherited from the taller capture snaps when that leg straightens.
         let axis = simd_normalize(hipAxis*(right ? 0.11 : -0.11)+simd_cross([0,1,0],hipAxis))
@@ -2653,7 +2657,7 @@ import UIKit
         k = LimbGeometry.clearingCourt(hinge,from:h,to:ankle,clearance:0.106*modelScale,outward:outside)
       }
       let femur, tibia: simd_quatf
-      if raulLegs, let frames = RaulLeg.frames(upper:k-h,lower:ankle-k,
+      if raulLegs || raulWalk, let frames = RaulLeg.frames(upper:k-h,lower:ankle-k,
         restUpper:anchor(shin)-anchor(thigh),restLower:anchor(foot)-anchor(shin)) {
         femur = frames.thigh
         tibia = frames.shin
