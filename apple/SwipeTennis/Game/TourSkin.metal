@@ -255,10 +255,15 @@ void raulLimbs(realitykit::surface_parameters parameters) {
         const half elbow = half(1.f-smoothstep(.045f,.143f,abs(region.x-1.f)));
         const half3 local = map.sample(atlas,uv,level(2.5f)).rgb;
         const half3 detail = clamp(source-local,-.016h,.016h);
-        source = mix(source,half3(.59h,.274h,.142h)+detail,.94h*elbow);
+        // Across the close-up elbow keep only fine grain. The source
+        // photograph's flexion line otherwise moves across the new hinge.
+        const half coverage = control.x > 1.5f
+            ? half(1.f-smoothstep(.080f,.169f,abs(region.x-1.f))) : .94h*elbow;
+        source = mix(source,half3(.59h,.274h,.142h)+detail,coverage);
     }
-    // Only the lobby and Avatar Select leg material carries -2.
-    if (control.x < -1.5f) {
+    // The lobby (-3) models both quadriceps heads in the surface.
+    // Retain the existing atlas treatment on Avatar Select (-2).
+    if (control.x < -1.5f && control.x > -2.5f) {
         source *= raulQuadTone(float2(st.x*1536.f,row),region,control.w > .5f);
     }
     const half3 skin = source*half3(parameters.material_constants().base_color_tint());
@@ -965,6 +970,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const bool seamless = (layout & 8192) != 0;
     // Only Raúl's studio polo combines the seamless yoke and piqué.
     const bool portraitPolo = seamless && pique && mens;
+    const bool lobbyShorts = piece == 7 && seamless && (layout & 4096) != 0;
     const auto textures = parameters.textures();
     const float2 original = parameters.geometry().uv0();
     const float2 cloth = parameters.geometry().uv1();
@@ -1043,7 +1049,11 @@ void tourApparel(realitykit::surface_parameters parameters) {
         facing = max(apparelLine(v-.18f,.054f),apparelLine(v-.32f,.040f));
         textureStrength = .56f;
     } else if (piece == 7) {
-        const float outerSeam = min(abs(cloth.x-.5f),abs(cloth.x));
+        // The imported leg panels each start at the inseam. Use the
+        // actual distance across the shorts to keep trim at the outside.
+        const float panelX = abs(original.x-.011f);
+        const float outerSeam = lobbyShorts ? max(0.f,(.222f-panelX)*.83f)
+                                            : min(abs(cloth.x-.5f),abs(cloth.x));
         const float hem = v - (.043f + .039f*(1.0f-smoothstep(.01f,.054f,outerSeam)));
         const float pocket = outerSeam - (.064f + .25f*(v-.63f));
         const float pocketEnds = smoothstep(.45f,.49f,v) * (1.0f-smoothstep(.74f,.80f,v));
@@ -1066,6 +1076,16 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float fly = abs(cloth.x-.25f);
         const float flyLength = smoothstep(.49f,.57f,v)*(1.0f-smoothstep(.84f,.89f,v));
         color *= half(1.0f-.12f*flyLength*apparelLine(fly,.0032f));
+        if (lobbyShorts) {
+            const float lip = original.y-.765f;
+            const float pocketLine = panelX-.160f-.29f*(original.y-.91f);
+            const float ends = smoothstep(.836f,.874f,original.y)*(1.f-smoothstep(.957f,.991f,original.y));
+            const float welt = apparelLine(pocketLine,.0018f)*ends;
+            stitch = max(apparelLine(lip,.00085f),apparelLine(lip-.004f,.00075f));
+            stitch = max(stitch,ends*apparelLine(pocketLine+.004f,.00085f));
+            facing = .26f*smoothstep(.211f,.219f,panelX);
+            color *= half(1.f-.17f*welt-.06f*(1.f-smoothstep(-.003f,.003f,lip)));
+        }
         const float dart = outerSeam - (.104f+.043f*v);
         slope.x += .055f*sin(65.0f*dart)*smoothstep(.04f,.23f,v)*(1.0f-smoothstep(.40f,.72f,v));
         stitch = max(stitch,apparelLine(hem-.017f,.0028f));
@@ -1222,7 +1242,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
             slope.y += .42f*mask*dot(1.f-2.f*q*q,ridges);
             slope.x += .25f*mask*sign(original.x)*folds;
             const float contact = womens ? 0.f : smoothstep(.986f,1.036f,y+.044f*original.x);
-            const float seam = (1.f-smoothstep(.0f,.040f,x))*smoothstep(.799f,.910f,y);
+            const float seam = lobbyShorts
+                ? .29f*apparelLine(original.x-.011f,.0015f)*smoothstep(.796f,.862f,y)
+                : (1.f-smoothstep(.0f,.040f,x))*smoothstep(.799f,.910f,y);
             const float gather = smoothstep(.72f,.78f,y)*(1.f-smoothstep(.78f,.90f,y));
             color *= half(1.f+.052f*gather*sin(49.f*y+72.f*original.x));
             color *= half(1.f-.52f*contact-.28f*seam);

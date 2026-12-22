@@ -16,6 +16,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private let showcase: Bool
+  private let lobby: Bool
   private static var source: Entity?
   private static var portraitSource: Entity?
   private static var lobbyMesh: MeshResource?
@@ -64,6 +65,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   // skin weights, hair and expression rig from the same asset.
   init?(kit: AthleteKit, showcase: Bool, lobby: Bool) {
     self.showcase = showcase
+    self.lobby = lobby
     let kit = showcase ? kit.raulShowcaseKit : kit
     var template = showcase ? Self.portraitSource : Self.source
     if template == nil,
@@ -132,7 +134,13 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue
             }
-            if let apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
+            if var apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
+              if lobby, part == "Shorts", var fabric = apparel as? CustomMaterial {
+                // These two yoke flags are mutually exclusive on the tour.
+                // Their combination identifies the lobby cut in tourApparel.
+                fabric.custom.value.w = Float(Int(fabric.custom.value.w) | 4096 | 8192)
+                apparel = fabric
+              }
               if TourApparel.followsPose(part) { cloth.append((model,slot)) }
               component.materials[slot] = apparel
               continue
@@ -144,7 +152,9 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             if part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
                base.baseColor.texture != nil,
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
-              limb.custom.value = [part == "Arms" ? 1 : (showcase ? -2 : -1),kit.model.limbHair,0,0]
+              let arm: Float = lobby ? 2 : 1
+              let leg: Float = lobby ? -3 : (showcase ? -2 : -1)
+              limb.custom.value = [part == "Arms" ? arm : leg,kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
               skin.append((model,slot))
               component.materials[slot] = limb
@@ -410,10 +420,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let relaxed = plantedPortrait ? p.relaxedFreeArm*max(0,1-gripAmount)*(1-ballHold) : 0
     // Relax the fingers in a cascade, letting the little finger curl most.
     let fan: [Float] = [-0.115,-0.032,0.039,0.112]
-    let restingBend: [Float] = [0.24,0.30,0.38,0.47]
+    // The lobby mesh already has a curved distal phalanx. Add just
+    // enough flexion to stagger the fingertips when the hand is empty.
+    let restingBend: [Float] = lobby ? [0.038,0.063,0.105,0.15] : [0.24,0.30,0.38,0.47]
     let relaxedJointBend: [Float] = [0.43,0.96,0.59]
     let gripJointBend: [Float] = [0.20,1.04,1.13]
-    posed[17].rotation *= Q(angle:-0.38*relaxed,axis:norm3([0,-1,0.24]))
+    posed[17].rotation *= Q(angle:(lobby ? 0.10 : -0.38)*relaxed,axis:norm3([0,-1,0.24]))
     let wrist = posed[17]
     // Index leads the opening. The little finger folds back first.
     // Keep the wrist and every grip target on the existing arm solution.
@@ -439,7 +451,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let rest = gripBend+(looseBend-gripBend)*relaxed
         let bend = rest+(extensionBend[digit]*relaxedJointBend[segment]-rest)*open
         let curl = Q(angle:-bend,axis:norm3([0.35,0,1]))
-        let base = fan[digit]*relaxed
+        let base = fan[digit]*relaxed*(lobby ? 0.58 : 1)
         let turn = segment == 0 ? Q(angle:base+(spread[digit]-base)*open,axis:[1,0,0])*curl : curl
         posed[joint] = Transform(scale:.one,rotation:parent.rotation*turn,translation:pivot)
         previous = joint

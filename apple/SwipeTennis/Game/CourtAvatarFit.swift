@@ -436,6 +436,13 @@ extension AthleteModel {
             let cap = RaulLobbyHands.endCap(Array(original.positions),origin:bind[racket])
             if !cap.isEmpty { part.triangleIndices = .init(Array(indices)+cap) }
           }
+        case "Arms","Legs":
+          let arm = label.hasPrefix("Arms")
+          if reshape(&part,using:arm ? RaulPortraitFit.lobbyElbow : RaulPortraitFit.lobbyQuad),
+             let normals = part.normals, let triangles = part.triangleIndices {
+            part.normals = .init(RaulPortraitFit.lobbyNormals(Array(part.positions),Array(normals),
+                                                            triangles:Array(triangles),arm:arm))
+          }
         case "Wristbands":
           return surface(RaulLobbyHands.bands(joints:joints,bind:bind),original)
         case "Fingers":
@@ -447,7 +454,7 @@ extension AthleteModel {
         case "Jersey","FlankPiping","Hem":
           _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
         case "Shorts","ShortsTrim":
-          _ = reshape(&part,using:RaulPortraitFit.lobbyWaist)
+          _ = reshape(&part,using:RaulPortraitFit.lobbyShorts)
         default: break
         }
         return part

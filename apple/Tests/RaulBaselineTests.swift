@@ -348,6 +348,50 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testLobbyContoursRespectJointAndGarmentBoundaries() throws {
+    for side: Float in [-1,1] {
+      let pivot = CourtPoint3D(0.2545*side,1.25,0)
+      XCTAssertEqual(RaulPortraitFit.lobbyElbow(pivot),pivot)
+      for h: Float in [1.03,1.09,1.38,1.48] {
+        let p = CourtPoint3D(side*0.26,h,0.036)
+        XCTAssertEqual(RaulPortraitFit.lobbyElbow(p),p)
+      }
+      let arm = try XCTUnwrap(RaulLobbyAction(move:.autograph,time:6.18).arm(right:side > 0,rest:0))
+      let bend = acos(simd_dot(arm.upper,arm.lower))*180/Float.pi
+      XCTAssertTrue((7...13).contains(bend))
+      XCTAssertLessThan(abs(arm.upper.x-arm.lower.x),0.01)
+
+      func relief(_ x: Float, _ h: Float) -> Float {
+        let axis: Float = side < 0 ? 0.139-0.074*h : 0.152-0.192*h
+        let p = CourtPoint3D(side*(axis+x),0.52+h,0.078)
+        return RaulPortraitFit.lobbyQuad(p).z-p.z
+      }
+      XCTAssertEqual(relief(0,0),0)
+      XCTAssertEqual(relief(0.04,0.231),0)
+      XCTAssertGreaterThan(relief(-0.033,0.056),relief(0,0.056)+0.005)
+      XCTAssertGreaterThan(relief(0.044,0.107),relief(0,0.107)+0.004)
+      XCTAssertGreaterThan(relief(-0.033,0.056),relief(-0.033,0.107))
+      XCTAssertGreaterThan(relief(0.044,0.107),relief(0.044,0.056))
+      let cuff = CourtPoint3D(side*0.191,0.747,0.080)
+      let quad = CourtPoint3D(side*0.182,0.747,0.069)
+      let opening = RaulPortraitFit.lobbyShorts(RaulPortraitFit.shorts(cuff))
+      let thigh = RaulPortraitFit.lobbyQuad(RaulPortraitFit.thigh(quad))
+      XCTAssertGreaterThan(abs(opening.x)-abs(thigh.x),0.004)
+      XCTAssertGreaterThan(opening.z-thigh.z,0.005)
+      let belt = CourtPoint3D(side*0.145,1.02,0.04)
+      XCTAssertEqual(RaulPortraitFit.lobbyShorts(belt),RaulPortraitFit.lobbyWaist(belt))
+    }
+  }
+
+  func testLobbySurfaceNormalsStayOutwardAndHandleEmptyFaces() {
+    let points: [CourtPoint3D] = [[0,1.25,0],[0.02,1.25,0],[0,1.27,0],[0,1.44,0]]
+    let normals = Array(repeating:simd_normalize(CourtPoint3D(0,0.2,1)),count:4)
+    let fit = RaulPortraitFit.lobbyNormals(points,normals,triangles:[0,2,1,1,1,1],arm:true)
+    XCTAssertEqual(fit[3],normals[3])
+    XCTAssertGreaterThan(fit[0].z,0.999)
+    XCTAssertEqual(RaulPortraitFit.lobbyNormals(points,normals,triangles:[0,2,6],arm:true),normals)
+  }
+
   func testLobbyGestureLengthsAndLoopContinuity() throws {
     for move in LobbyMove.allCases {
       for right in [false,true] {

@@ -391,8 +391,8 @@ struct RaulLobbyAction {
     let sign: Float = right ? 1 : -1
     let period = Float(move.duration)
     let phase = time*2*Float.pi / period
-    var upper = V(0.204*sign,-1,-0.028)
-    var lower = V(0.104*sign,-1,-0.24+0.034*sin(phase))
+    var upper = V(0.164*sign,-1,0.022)
+    var lower = V(0.164*sign,-1,-0.149+0.021*sin(phase))
     var roll: Float = 0
     func arc(_ a: V, _ b: V, _ t: Float) -> V {
       let start = simd_normalize(a)

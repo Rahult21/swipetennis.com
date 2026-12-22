@@ -805,6 +805,101 @@ extension RaulPortraitFit {
     return p+[side*0.044*lower,-0.0381*drop,p.z*0.014*lower]
   }
 
+  // Additional shaping is applied once to the lobby clone, after the
+  // shared portrait fit. All distances below are in metres.
+  static func lobbyElbow(_ p: Point) -> Point {
+    let h = p.y-1.25
+    let weight = ramp(h,-0.149,-0.077)*(1-ramp(h,0.064,0.120))
+    guard weight > 0 else { return p }
+    let right = p.x < 0
+    let side: Float = right ? -1 : 1
+    let below = (sqrt(h*h+0.0004)-h)*0.5
+    let center = Point(side*(0.2545-0.286*(h+below)+(right ? 0.283 : 0.136)*below),
+                       p.y,0.164*below)
+    let radial = p-center
+    let length = simd_length(radial)
+    guard length > 0.008 else { return p }
+    let n = radial/length
+    // A shallow narrowing between biceps and forearm, a bony point
+    // behind the hinge and a little more width across the epicondyles.
+    let hinge = exp(-pow((h-0.001)/0.028,2))
+    let belly = exp(-pow((h+0.067)/0.054,2))
+    let upper = ramp(h,0.018,0.108)
+    let width = 0.036+0.003*hinge+0.007*belly+0.013*upper
+    let depth = 0.037+0.006*belly+0.011*upper
+    let back = ramp(-n.z,0.25,0.95)
+    let tip = 0.006*back*hinge
+    let inside = 0.003*ramp(n.z,0.30,0.94)*hinge
+    let contour = center+Point(n.x*width,0,n.z*depth-tip-inside)
+    return p+(contour-p)*(0.84*weight)
+  }
+
+  // Average adjacent face normals on the sculpted sections. Projecting
+  // every vertex onto an oval compresses the radial derivative, which
+  // otherwise gives the inside of the elbow a dark, pinched crease.
+  static func lobbyNormals(_ points: [Point], _ normals: [Point], triangles: [UInt32], arm: Bool) -> [Point] {
+    guard points.count == normals.count, triangles.count % 3 == 0 else { return normals }
+    var area = [Point](repeating:.zero,count:points.count)
+    for k in stride(from:0,to:triangles.count,by:3) {
+      let a = Int(triangles[k]), b = Int(triangles[k+1]), c = Int(triangles[k+2])
+      guard max(a,b,c) < points.count else { return normals }
+      let n = simd_cross(points[b]-points[a],points[c]-points[a])
+      area[a] += n
+      area[b] += n
+      area[c] += n
+    }
+    return points.indices.map { i in
+      let y = points[i].y
+      let w = arm ? ramp(y,1.098,1.16)*(1-ramp(y,1.327,1.37))
+                  : ramp(y,0.522,0.551)*(1-ramp(y,0.68,0.74))
+      guard w > 0, simd_length_squared(area[i]) > 1e-16 else { return normals[i] }
+      let n = simd_normalize(area[i])
+      let outward = simd_dot(n,normals[i]) < 0 ? -n : n
+      return simd_normalize(normals[i]+(outward-normals[i])*w)
+    }
+  }
+
+  static func lobbyQuad(_ p: Point) -> Point {
+    let h = p.y-0.52
+    let mask = ramp(h,0.005,0.036)*(1-ramp(h,0.151,0.214))
+    guard mask > 0 else { return p }
+    let side: Float = p.x < 0 ? -1 : 1
+    let axis: Float = p.x < 0 ? 0.139-0.074*h : 0.152-0.192*h
+    let x = p.x*side-axis
+    let front = ramp(p.z,0.002,0.068)
+    // The lower medial teardrop and higher lateral sweep flank the
+    // quadriceps tendon. Use broad relief and let the normals catch light.
+    let low = exp(-pow((h-0.056)/0.048,2))
+    let high = exp(-pow((h-0.107)/0.075,2))
+    let medial = low*exp(-pow((x+0.039-0.105*h)/0.028,2))
+    let lateral = high*exp(-pow((x-0.034-0.094*h)/0.032,2))
+    let tendon = exp(-pow((x+0.004)/0.021,2))*low
+    let height = 0.0075*medial+0.007*lateral-0.0018*tendon
+    let breadth = 0.005*high*ramp(x,0.018,0.061)-0.005*low*ramp(-x,0.017,0.056)
+    return p+Point(side*breadth,0,height*front)*mask
+  }
+
+  static func lobbyShorts(_ p: Point) -> Point {
+    guard isShorts(p) else { return p }
+    let q = lobbyWaist(p)
+    let x = abs(p.x+0.011)
+    let leg = 1-ramp(p.y,0.764,0.927)
+    let outside = ramp(x,0.141,0.222)
+    let edge = 1-ramp(p.y,0.744,0.777)
+    // Raise the outside of the opening and turn a narrow hem back
+    // over the leg. The side tapes use exactly the same cut.
+    let side: Float = p.x < -0.011 ? -1 : 1
+    let y = leg*(0.010*outside+0.004*ramp(x,0.004,0.047))
+    let lip = 0.0016*edge
+    let front = ramp(p.z,0.041,0.093)
+    let rise = ramp(p.y,0.782,0.902)*(1-ramp(p.y,0.949,1.033))
+    let gather = p.y-0.877-1.36*(x-0.082)*(x-0.082)+0.027*p.x
+    let fold = gather*exp(-pow(gather/0.023,2))*0.32
+    let pull = fold*ramp(x,0.009,0.068)*(1-ramp(x,0.139,0.222))
+    let bridge = 0.007*rise*(1-ramp(x,0,0.047))
+    return q+Point(side*outside*(lip-0.003*leg),y,front*(pull+bridge)+p.z*lip*8)
+  }
+
   static func lobbyWaist(_ p: Point) -> Point {
     guard isShorts(p) else { return p }
     // Take in the hidden band and both side tapes. Release the fabric
@@ -909,8 +1004,8 @@ struct RaulLobbyHands {
     let shaft = simd_normalize(V(-0.135,0,1))
     let across = simd_cross(V(0,1,0),shaft)
     let handle = V(-0.314,0.951,0.065)
-    let tips: [V] = [[0.264,0.898,0.094],[0.256,0.891,0.076],
-                     [0.250,0.897,0.057],[0.244,0.910,0.040]]
+    let tips: [V] = [[0.266,0.892,0.093],[0.256,0.885,0.074],
+                     [0.250,0.891,0.055],[0.245,0.907,0.037]]
     // Position along the finger (0, 1, 2 are the three hinges) and
     // section radius in mm. Narrow the creases and round the fingertip.
     let profile: [(Float,Float)] = [
@@ -934,17 +1029,28 @@ struct RaulLobbyHands {
             return handle+shaft*lane-radial*(0.0155+0.008*size)
           }
           let k = min(2,max(0,Int(t)))
+          // Smooth the tangent through each joint instead of joining
+          // straight segments at a hard corner. Keep every pivot in place.
           let a = bind[bones[k]], b = k == 2 ? tips[digit] : bind[bones[k+1]]
-          // A broader knuckle arc fades to the recorded tip positions.
+          let prev = k == 0 ? a-(b-a) : bind[bones[k-1]]
+          let next = k == 0 ? bind[bones[2]] : (k == 1 ? tips[digit] : b+(b-a))
+          let u = t-Float(k)
+          let tangent = (b-prev)*(1-u)-(next-a)*u
+          let arc = (b-a)*(u*u*(3-2*u))+tangent*(0.5*u*(1-u))
           let fan = spread*0.003*max(0,1-t/3)
-          return a+(b-a)*(t-Float(k))+V(0,0,fan)
+          let center = a+arc+V(0,0,fan)
+          // Seat the proximal ring inside the metacarpals. The skin
+          // emerges gradually below the knuckles, even with a flat hand.
+          let root = min(1,max(0,(0.49-t)/0.79))
+          let heel = V(0.276,center.y,0.052)
+          return center+(heel-center)*(0.58*root*root)
         }
         mesh.surface(sides:12,rows:profile.count,closeTip:true) { row,c,s in
           let (t,radius) = profile[row]
           let direction = simd_normalize(center(t+0.08)-center(t-0.08))
           let depth = simd_normalize(simd_cross(direction,shaft))
           let width = simd_cross(depth,direction)
-          let pad: Float = t > 2.2 ? 0.85 : 1.04
+          let pad: Float = 1.04-0.19*min(1,max(0,(t-2.08)/0.50))
           let offset = width*c+depth*(s*pad)
           let point = center(t)+offset*(radius*size*0.001)
           let k = min(2,max(0,Int(t+0.5)))
@@ -968,7 +1074,8 @@ struct RaulLobbyHands {
     let pad = max(0,1-simd_distance(p,tip)/0.022)
     var q = p
     q.z += (p.z-base.z)*root*0.44
-    q.x += (free ? 0.005 : -0.003)*root
+    q.x += (free ? 0.010 : -0.003)*root
+    if free { q.z -= 0.005*root }
     q.x += (p.x-tip.x)*pad*0.20
     q.z += (p.z-tip.z)*pad*0.21
     return q
