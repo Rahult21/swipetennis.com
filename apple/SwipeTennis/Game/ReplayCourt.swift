@@ -203,7 +203,7 @@ enum ReplayAngle: String, CaseIterable {
       dot.isEnabled = false
       return dot
     }
-    let showcase = studio && previewKit?.isRaulPortrait == true
+    let showcase = studio && previewKit?.isStockRaul == true
     raulPortrait = showcase
     let stamp = raulPortrait ? Self.shadowStamp(opacity:0.34) : Self.shadowStamp()
     let footShadow = raulPortrait ? Self.shadowStamp(opacity:0.64) : (studio ? nil : Self.shadowStamp(opacity:0.66))

@@ -272,6 +272,50 @@ final class CourtPresentationTests: XCTestCase {
     XCTAssertTrue(woman.model.leftHanded)
   }
 
+  func testRaulTourKitAndCustomLooksSurvivePracticeAndReplay() throws {
+    let suite = "RaulKit-\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName:suite))
+    defer { defaults.removePersistentDomain(forName:suite) }
+    let tour = AvatarWardrobe.tour(.raul)
+    XCTAssertEqual(tour,AvatarWardrobe(shirt:.polo,color:.navy,bottoms:.white,
+      wristband:.chalk,shoe:.midnight,racket:.classic,skinTone:.honey,outfit:.navy))
+    var locker = AvatarLockerState()
+    defaults.set(locker.data,forKey:AvatarLockerState.key)
+    XCTAssertEqual(AvatarLockerState.wardrobe(for:.raul,defaults:defaults),tour)
+    defaults.set(KitColor.ember.rawValue,forKey:"kitColor")
+    let pieces = tour.applyingLegacySettings(defaults)
+    XCTAssertNil(pieces.outfit)
+    XCTAssertEqual(pieces.color,.ember)
+    for look in [tour,pieces,.previousRaul] {
+      locker.save(.init(model:.raul,name:"Custom",wardrobe:look))
+      defaults.set(locker.data,forKey:AvatarLockerState.key)
+      let selected = AvatarLockerState.wardrobe(for:.raul,defaults:defaults)
+      XCTAssertEqual(selected,look)
+      var game = PracticeEngine(settings:.init())
+      game.avatarAppearance = .init(model:.raul,wardrobe:selected)
+      game.phase = .live
+      let restored = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
+      var replay = PointReplay()
+      replay.record(RallyFrame(near:AthletePose(),far:AthletePose(),ball:.zero),game:restored,hit:false)
+      XCTAssertEqual(replay.suffix(from:0).avatarAppearance?.playbackWardrobe(saved:nil),look)
+    }
+  }
+
+  func testOldRaulMatchResolvesOnlyUnclaimedTourUniform() throws {
+    struct OldSnapshot: Encodable {
+      let model: AthleteModel
+      let wardrobe: AvatarWardrobe
+    }
+    for model in [AthleteModel.raul,.sara] {
+      let old = OldSnapshot(model:model,wardrobe:.previousRaul)
+      let snapshot = try JSONDecoder().decode(MatchAvatarAppearance.self,from:JSONEncoder().encode(old))
+      XCTAssertEqual(snapshot.playbackWardrobe(saved:nil),model == .raul ? .tour(.raul) : old.wardrobe)
+      let saved = SavedAvatar(model:model,name:"Original",wardrobe:old.wardrobe)
+      XCTAssertEqual(snapshot.playbackWardrobe(saved:saved),old.wardrobe)
+      XCTAssertEqual(snapshot.wardrobe,old.wardrobe)
+    }
+  }
+
   func testMatchKeepsItsOutfitAcrossSaveAndReplay() throws {
     var engine = PracticeEngine(settings:.init())
     var look = AvatarWardrobe.tour(.tessa)

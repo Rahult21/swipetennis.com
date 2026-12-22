@@ -28,9 +28,11 @@ import UIKit
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
     // to the native asset's joint centres, palm and outsole measurements.
-    let showcase = portrait && raulShowcase && kit.isRaulPortrait
+    // Presentation controls the pose (and the pen grip), never the
+    // model or wardrobe used on court.
+    let showcase = portrait && raulShowcase && kit.isStockRaul
     self.lobbyMove = showcase ? lobbyMove : nil
-    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase,signing:self.lobbyMove == .autograph) : nil
+    let customRig = model == .raul ? RaulDriver(kit:kit,signing:self.lobbyMove == .autograph) : nil
     uprightPortrait = showcase && customRig != nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],

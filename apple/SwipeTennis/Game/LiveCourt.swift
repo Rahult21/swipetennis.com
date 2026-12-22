@@ -103,7 +103,7 @@ struct KitPreview: UIViewRepresentable {
   }
 
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
-    if previewKit.isRaulPortrait {
+    if previewKit.isStockRaul {
       holder.windTime = windTime
       view.drawPortrait(RaulLocker.pose(at:windTime),planted:true)
       return

@@ -36,27 +36,13 @@ extension SkinTone {
 }
 
 extension AthleteKit {
-  var isRaulPortrait: Bool { model == .raul && customFace == nil }
-  // Derive a display-only outfit. Never write it back to a saved player.
-  var raulShowcaseKit: Self {
-    guard isRaulPortrait else { return self }
-    var look = self
-    look.shirt = .polo
-    if outfit == nil, color == .navy, bottomColor == .graphite,
-       AvatarLockerState(data:UserDefaults.standard.data(forKey:AvatarLockerState.key) ?? Data()).active(for:.raul) == nil {
-      look.outfit = .navy
-      look.bottomColor = .white
-      look.wristband = .chalk
-    }
-    return look
-  }
-
+  var isStockRaul: Bool { model == .raul && customFace == nil }
   var liveRaulPreview: Bool {
     #if targetEnvironment(simulator)
     // Keep the snapshot fallback for the simulator's Form compositor.
     false
     #else
-    isRaulPortrait
+    isStockRaul
     #endif
   }
 }
@@ -103,7 +89,7 @@ struct AthleteKit {
   static func dressed(_ model: AthleteModel, _ look: AvatarWardrobe, face: CustomFaceAsset? = nil) -> Self {
     Self(shoe:look.shoe,racket:look.racket,outfit:look.outfit,customFace:face,accessories:look.accessories,
          bottomColor:look.bottoms,wristband:look.wristband,preferredSkort:look.skort,skinTone:look.skinTone,
-         model:model,shirt:model == .raul ? .crew : look.shirt,color:look.color,prop:look.headwear)
+         model:model,shirt:model == .raul ? (face == nil ? .polo : .crew) : look.shirt,color:look.color,prop:look.headwear)
   }
 
   @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil,
@@ -112,7 +98,8 @@ struct AthleteKit {
     let model = modelOverride ?? AthleteModel.roster(localSide:localSide,selected:selected)[side]
     if side == localSide {
       let look = if let matchAppearance, matchAppearance.model == model {
-        matchAppearance.wardrobe
+        matchAppearance.playbackWardrobe(saved:AvatarLockerState(
+          data:UserDefaults.standard.data(forKey:AvatarLockerState.key) ?? Data()).men)
       } else {
         AvatarLockerState.wardrobe(for:model)
       }
@@ -125,7 +112,8 @@ struct AthleteKit {
     let face = LocalPlayerMedia.shared.face
     let personal = face?.enabled == true && face?.model == selected ? face?.personalKit : nil
     let playerColor = personal?.color ?? matchAppearance?.wardrobe.color ?? AvatarLockerState.wardrobe(for:selected).color
-    if playerColor == look.color {
+    // Raúl's tour appearance is also his identity when he is the opponent.
+    if playerColor == look.color && model != .raul {
       look.color = playerColor == .ember ? .navy : .ember
       look.outfit = nil
     }
@@ -165,8 +153,7 @@ struct LockerRoom: View {
   private var kit: AthleteKit { .dressed(base,look,face:personal) }
   private var fixedCut: Bool { base == .sara || base == .raul }
   private var previewLabel: String {
-    let shirt = kit.isRaulPortrait ? TennisKit.polo : kit.shirt
-    return "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(shirt.rawValue), "
+    return "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "
     + "\(look.outfit?.rawValue ?? "individual pieces"), \(look.racket.rawValue), \(look.shoe.rawValue)"
   }
@@ -228,7 +215,7 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let rotation = orbit + Float(drag) * 0.012
-      let cameraAngle: Float = face && !kit.isRaulPortrait ? 0.18 : angle.radians + rotation
+      let cameraAngle: Float = face && !kit.isStockRaul ? 0.18 : angle.radians + rotation
       LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }

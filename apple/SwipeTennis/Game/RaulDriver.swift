@@ -15,17 +15,17 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 @MainActor final class RaulDriver {
   let root: Entity
   private var nodes = [ModelEntity]()
-  private let showcase: Bool
+  private let stock: Bool
   private var fittedRig = false
   private(set) var marker: RaulLobbyHands.Marker.Placement?
-  private static var source: Entity?
-  private static var portraitSource: Entity?
-  // The studio and home use the same polo. Court materials retain their
-  // own slots. Only autograph scenes use the narrow writing grip.
-  private enum Surface { case court, polo, autograph }
+  // Keep personal-face assets isolated. Every stock player clones the
+  // same bind pose, scalp, skin, collar and garment material slots.
+  private static var personalSource: Entity?
+  private static var masterSource: Entity?
+  private enum Surface { case standard, autograph }
   private static var surfaces: [Surface:(mesh:MeshResource,helpers:Bool)] = [:]
-  private static let rootMap = makeRootMap(showcase:false)
-  private static let portraitRoots = makeRootMap(showcase:true)
+  private static let personalRoots = makeRootMap(showcase:false)
+  private static let masterRoots = makeRootMap(showcase:true)
   private static func makeRootMap(showcase: Bool) -> TextureResource? {
     let width = RaulHair.columns+1
     guard let provider = CGDataProvider(data:Data(RaulHair.rootPixels(showcase:showcase)) as CFData),
@@ -65,26 +65,23 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let names = bodyNames + faceNames
   private var skinnedFace = false
   private lazy var bind = [V3](repeating: .zero, count: names.count)
-  // Keep the studio fit isolated. Both variants use the native face,
-  // skin weights, hair and expression rig from the same asset.
-  init?(kit: AthleteKit, showcase: Bool, signing: Bool) {
-    self.showcase = showcase
-    let stock = kit.isRaulPortrait
-    let surface: Surface = signing ? .autograph : (showcase ? .polo : .court)
-    let kit = showcase ? kit.raulShowcaseKit : kit
-    var template = showcase ? Self.portraitSource : Self.source
+  init?(kit: AthleteKit, signing: Bool) {
+    let stock = kit.isStockRaul
+    self.stock = stock
+    let surface: Surface = signing ? .autograph : .standard
+    var template = stock ? Self.masterSource : Self.personalSource
     if template == nil,
        let url = Bundle.main.url(forResource: AthleteModel.raul.meshName, withExtension: "usdz"),
        let asset = try? Entity.load(contentsOf: url) {
       func fit(_ entity: Entity) {
         if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
-          CourtAvatarFit.refine(model,athlete:.raul,raulShowcase:showcase)
+          CourtAvatarFit.refine(model,athlete:.raul,raulShowcase:stock)
           if #available(iOS 18, *) {
             if let shaders = Self.portraitShaders,
                var hair = try? CustomMaterial(surfaceShader:shaders.hair,geometryModifier:shaders.movement,lightingModel:.lit) {
               // Tag the added material independently of the imported slot order.
               hair.custom.value = [0,0,0,1]
-              CourtAvatarFit.fitRaulHair(model,material:hair,showcase:showcase)
+              CourtAvatarFit.fitRaulHair(model,material:hair,showcase:stock)
             }
             CourtAvatarFit.bindRaulFace(model)
           }
@@ -92,7 +89,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         for child in entity.children { fit(child) }
       }
       fit(asset)
-      if showcase { Self.portraitSource = asset } else { Self.source = asset }
+      if stock { Self.masterSource = asset } else { Self.personalSource = asset }
       template = asset
     }
     guard let asset = template?.clone(recursive:true) else { return nil }
@@ -145,7 +142,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
           }
         }
         if var component = model.model {
-          let extra = showcase ? model.components[CourtAvatarFit.PortraitSlots.self]?.names : nil
+          let extra = stock ? model.components[CourtAvatarFit.PortraitSlots.self]?.names : nil
           let fittedHair = component.materials.contains { ($0 as? CustomMaterial)?.custom.value.w == 1 }
           let parts = model.children.map(\.name).filter { $0 != "Skeleton" }
           for (slot, material) in component.materials.enumerated() {
@@ -162,14 +159,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             let part = label.split(separator:"_").first.map(String.init) ?? label
-            if part == "Wristbands", showcase || kit.accessories.terryWristbands {
+            if part == "Wristbands", stock || kit.accessories.terryWristbands {
               component.materials[slot] = AnatomicalAthlete.material("Wristband",kit:kit)
               continue
             }
             if var apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
               if fittedRig, part == "Shorts", var fabric = apparel as? CustomMaterial {
                 // These two yoke flags are mutually exclusive on the tour.
-                // Their combination identifies the lobby cut in tourApparel.
+                // Their combination identifies the fitted cut in tourApparel.
                 fabric.custom.value.w = Float(Int(fabric.custom.value.w) | 4096 | 8192)
                 apparel = fabric
               }
@@ -186,7 +183,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                base.baseColor.texture != nil,
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
               let arm: Float = fittedRig ? 2 : 1
-              let leg: Float = fittedRig ? -3 : (showcase ? -2 : -1)
+              let leg: Float = fittedRig ? -3 : (stock ? -2 : -1)
               let surface: Float = digits ? (part == "Thumbs" ? 4 : 3) : (part == "Arms" ? arm : leg)
               limb.custom.value = [surface,kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
@@ -199,7 +196,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
               let skinDetail = ["Head","Neck","Ears","EarInset","Helix"].contains(part)
               face.custom.value = [fittedRig && skinDetail ? 1024 : 0,0,0,0]
-              if head, fittedHair, let map = showcase ? Self.portraitRoots : Self.rootMap {
+              if head, fittedHair, let map = stock ? Self.masterRoots : Self.personalRoots {
                 face.custom.texture = .init(map)
                 rootedHair = true
               }
@@ -259,7 +256,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     // Center the head over the collar. The eye anchors
     // follow the same pivot through a turn.
     fit[.head] = flip.act(bind[5]+[0,-0.011,-0.006])
-    if showcase {
+    if stock {
       fit[.head]!.y -= RaulPortraitFit.headDrop
       fit[.upperArmL]!.x -= RaulPortraitFit.shoulderSpread
       fit[.upperArmR]!.x += RaulPortraitFit.shoulderSpread

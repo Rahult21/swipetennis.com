@@ -124,7 +124,9 @@ enum TourApparel {
 
   static func material(_ label: String, kit: AthleteKit, base: PhysicallyBasedMaterial) -> (any Material)? {
     guard let piece = Piece(label) else { return nil }
-    let defaultLook = AvatarWardrobe.tour(kit.model)
+    // A preset has its own palette. For individual pieces Raúl's original
+    // shoulder design still has a graphite base, even with a white tour kit.
+    let defaultLook = kit.model == .raul ? AvatarWardrobe.previousRaul : .tour(kit.model)
     let playerDesign = design(for: kit.model)
     let design = kit.outfit.map(playerDesign.withPreset) ?? playerDesign
     let hasSelectedPalette = kit.color == (kit.outfit?.color ?? defaultLook.color)

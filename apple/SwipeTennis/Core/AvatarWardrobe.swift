@@ -109,9 +109,15 @@ struct AvatarWardrobe: Codable, Equatable {
     case .tomas: return look(.polo,.ember,.white,.coral,.ember,.umber)
     case .ellis: return look(.sleeveless,.violet,.match,.lilac,.iris,.espresso,wrist:.match)
     case .midnightBlue: return look(.crew,.navy,.graphite,.chalk,.frost,.honey,headwear:.band,wrist:.match)
-    case .raul: return look(.crew,.navy,.graphite,.midnight,.classic,.honey,wrist:.match)
+    case .raul: return look(.polo,.navy,.white,.midnight,.classic,.honey,outfit:.navy)
     }
   }
+
+  // Older match snapshots stored the previous tour outfit in full, with
+  // no flag distinguishing a saved kit from the default. Never rewrite
+  // the snapshot or a named locker entry when resolving an old match.
+  static let previousRaul = Self(shirt:.crew,color:.navy,bottoms:.graphite,
+                                 wristband:.match,shoe:.midnight,skinTone:.honey)
 
   static let legacyKeys = ["kitShirt","kitColor","kitBottomColor","kitSkort","kitProp","kitWrist",
                            "kitShoes","kitRacket","kitSkin","tourOutfit","kitSatinBow","kitRetroVisor",
@@ -119,6 +125,12 @@ struct AvatarWardrobe: Codable, Equatable {
 
   func applyingLegacySettings(_ defaults: UserDefaults) -> Self {
     var look = self
+    // Selecting individual pieces in the old locker did not imply a
+    // preset. Do not let the new navy pattern mask those selections.
+    if self == Self.tour(.raul), defaults.string(forKey:"tourOutfit") == nil,
+       ["kitShirt","kitColor","kitBottomColor"].contains(where:{ defaults.object(forKey:$0) != nil }) {
+      look.outfit = nil
+    }
     if let value = defaults.string(forKey:"kitShirt").flatMap(TennisKit.init(rawValue:)) { look.shirt = value }
     if let value = defaults.string(forKey:"kitColor").flatMap(KitColor.init(rawValue:)) { look.color = value }
     if let value = defaults.string(forKey:"kitBottomColor").flatMap(KitBottomColor.init(rawValue:)) { look.bottoms = value }
@@ -188,6 +200,22 @@ struct AvatarLockerState: Codable, Equatable {
 struct MatchAvatarAppearance: Codable {
   let model: AthleteModel
   let wardrobe: AvatarWardrobe
+
+  // In new matches the former default can only be an explicit choice.
+  // Keep that intent even if the locker changes before the next replay.
+  private let explicitKit: Bool?
+
+  init(model: AthleteModel, wardrobe: AvatarWardrobe) {
+    self.model = model
+    self.wardrobe = wardrobe
+    explicitKit = model == .raul && wardrobe == .previousRaul ? true : nil
+  }
+
+  func playbackWardrobe(saved: @autoclosure () -> SavedAvatar?) -> AvatarWardrobe {
+    guard model == .raul, wardrobe == .previousRaul, explicitKit != true else { return wardrobe }
+    if let saved = saved(), saved.model == model, saved.wardrobe == wardrobe { return wardrobe }
+    return .tour(model)
+  }
 
   static func current() -> Self {
     let model = AthleteModel.selected
