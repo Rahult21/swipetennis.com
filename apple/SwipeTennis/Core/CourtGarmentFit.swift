@@ -794,3 +794,22 @@ extension RaulPortraitFit {
     }
   }
 }
+
+extension RaulPortraitFit {
+  // Millimetres of overlap are measured in bind space. The bottom rings
+  // of the polo and the waistband both follow the pelvis.
+  static func lobbyShirt(_ p: Point) -> Point {
+    let drop = 1-ramp(p.y,1.040,1.211)
+    let lower = 1-ramp(p.y,1.054,1.159)
+    let side = p.x+0.016
+    return p+[side*0.044*lower,-0.0381*drop,p.z*0.014*lower]
+  }
+
+  static func lobbyWaist(_ p: Point) -> Point {
+    guard isShorts(p) else { return p }
+    // Take in the hidden band and both side tapes. Release the fabric
+    // gradually below the new hem, leaving the thighs and cuff untouched.
+    let tuck = ramp(p.y,0.933,1.031)
+    return p-Point((p.x+0.016)*0.082,0,p.z*0.060)*tuck
+  }
+}

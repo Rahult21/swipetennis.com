@@ -4,6 +4,10 @@ import simd
 enum LobbyMove: String, CaseIterable {
   case autograph, racketTaps, interview
 
+  var duration: Double {
+    switch self { case .autograph: 7.2; case .racketTaps: 5.6; case .interview: 6.5 }
+  }
+
   /// Remember the moves already shown in this round across app launches.
   static func next(in defaults: UserDefaults = .standard) -> Self {
     let key = "lobbyMovesShown"
@@ -339,5 +343,81 @@ enum RaulLocker {
     pose.jawOpen = 0
     pose.lipRound = 0
     pose.portraitSpeech = 0
+  }
+}
+
+/// Local directions for Raúl's lobby gestures. Interpolate the upper arm
+/// and forearm separately so folding or straightening cannot flip the elbow.
+struct RaulLobbyAction {
+  typealias V = CourtPoint3D
+  let move: LobbyMove
+  let time: Float
+  struct Arm {
+    let upper, lower: V
+    let supination: Float
+  }
+
+  private func ease(_ start: Float, _ end: Float) -> Float {
+    let t = max(0,min(1,(time-start)/(end-start)))
+    return t*t*(3-2*t)
+  }
+
+  private var prepareCatch: Float { ease(6.42,Float(LobbyMove.autograph.duration)) }
+
+  func autographCup(release: Float) -> Float {
+    1-ease(release-0.28,release)+prepareCatch
+  }
+
+  func arm(right: Bool, rest: Float) -> Arm? {
+    let sign: Float = right ? 1 : -1
+    let period = Float(move.duration)
+    let phase = time*2*Float.pi / period
+    var upper = V(0.204*sign,-1,-0.028)
+    var lower = V(0.104*sign,-1,-0.24+0.034*sin(phase))
+    var roll: Float = 0
+    func arc(_ a: V, _ b: V, _ t: Float) -> V {
+      let start = simd_normalize(a)
+      let turn = simd_quatf(from:start,to:simd_normalize(b))
+      return simd_slerp(simd_quatf(real:1,imag:.zero),turn,t).act(start)
+    }
+    switch move {
+    case .racketTaps:
+      // The racket hand retains the five authored string contacts.
+      guard !right else { return nil }
+      let feed = ease(0,0.155)-ease(0.155,0.43)
+      let reach = ease(0.06,0.31)-ease(0.31,0.75)
+      let lift = (1-ease(0.25,0.91)+ease(3.96,4.78))*(1-rest)
+      let catchLift = ease(4.18,4.86)-ease(4.86,5.54)
+      upper = arc(upper,[-0.18+0.23*reach,-0.92,-0.38-0.16*reach],lift)
+      lower = arc(lower,[0.52+0.15*reach,-0.28+0.42*feed-0.25*reach+0.12*catchLift,-0.91],lift)
+      roll = (1-ease(0.20,0.70)+ease(4.10,4.81))*(1-0.52*rest)
+    case .autograph:
+      if right {
+        // Lead with the elbow. The pen arrives as the wrist finishes
+        // the arc, then leaves the ball before the arm drops.
+        let lift = ease(0.13,0.80)-ease(2.92,3.65)
+        let write = ease(0.23,0.84)-ease(2.80,3.52)
+        let pen = ease(0.85,2.8)
+        let stroke = sin(5*Float.pi*pen)*(1-pen)
+        upper = arc(upper,[0.25,-0.82,-0.54],lift)
+        lower = arc(lower,[-0.73+0.18*pen,0.225+0.031*stroke,-0.76],write)
+      } else {
+        let lift = ease(0,0.71)-ease(3.22,4.03)
+        let toss = ease(4.03,4.76)-ease(4.91,5.89)
+        upper = arc(upper,[-0.31,-0.91,-0.39],lift)
+        lower = arc(lower,[0.70,-0.01,-0.72],lift)
+        upper = arc(upper,[-0.20,-0.55,-0.83],toss)
+        lower = arc(lower,[0.27,0.33,-0.91],toss)
+        // Prepare the palm before the loop wraps, rather than flipping
+        // from fingers-down to a fully open palm on the first frame.
+        roll = 0.42*(1-ease(0,0.72)+prepareCatch)+ease(0,0.72)-ease(4.40,4.99)
+      }
+    case .interview:
+      guard !right else { return nil } // microphone follows its handle
+      upper = arc(upper,[-0.29,-1,-0.12],ease(1.15,1.86)-ease(2.07,2.76))
+      lower = arc(lower,[0.14,-0.20,-1],ease(1.29,1.99)-ease(2.14,2.91))
+      roll = 0.24*(ease(1.50,2.05)-ease(2.25,2.90))
+    }
+    return Arm(upper:simd_normalize(upper),lower:simd_normalize(lower),supination:roll)
   }
 }

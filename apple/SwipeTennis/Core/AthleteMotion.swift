@@ -59,7 +59,9 @@ struct LobbyTapArm {
     // Open the forearm toward the outside bounce instead of flaring the elbow.
     let side: Float = right ? 1 : -1
     let upper = simd_normalize(CourtPoint3D(side*(0.205+0.025*lane),-1,0.21+0.75*rise))
-    let hanging = CourtPoint3D(0.17*side,-1,0.045)
+    // Only Raúl's lobby pause lowers the racket. Clear the hem with
+    // the knuckles while leaving all five active tap positions intact.
+    let hanging = CourtPoint3D(0.25*side,-1,-0.025)
     let direction = rest > 0 ? simd_normalize(upper+(hanging-upper)*rest) : upper
     let elbow = shoulder+direction*arm.upper
     let yaw = side*(-0.095+0.22*lane)
@@ -68,7 +70,7 @@ struct LobbyTapArm {
     let pitch = min(-0.045,max(-0.23,-0.15+rise))
     let forward = cos(pitch)
     let lower = CourtPoint3D(sin(yaw)*forward,sin(pitch),-cos(yaw)*forward)
-    let relaxed = CourtPoint3D(0.10*side,-0.96,-0.27)
+    let relaxed = CourtPoint3D(0.225*side,-0.96,-0.36)
     let forearm = rest > 0 ? simd_normalize(lower+(relaxed-lower)*rest) : lower
     return (elbow,elbow+forearm*arm.lower)
   }

@@ -14,6 +14,14 @@ private struct Autograph {
   var signature: Float { ramp(0.85,2.8) }
   var contact: Float { ramp(0.28,0.82)*(1-ramp(2.83,3.28)) }
 
+  // Bring the next unsigned ball in from outside the frame. Its path
+  // ends at the cupped palm on the first frame of the next autograph.
+  var incomingOffset: CourtPoint3D? {
+    let dt = Float(LobbyMove.autograph.duration)-t
+    guard dt <= 0.60 else { return nil }
+    return [-1.38*dt,3.55*dt-4.905*dt*dt,-1.32*dt]
+  }
+
   // A looping initial and a trailing stroke lie on the front of the felt.
   static func inkPoint(_ u: Float) -> CourtPoint3D {
     let x = -0.020 + u*0.041 + 0.003*sin(u*5 * .pi)
@@ -101,10 +109,6 @@ private struct Autograph {
 }
 
 extension LobbyMove {
-  var duration: Double {
-    switch self { case .autograph: 7.2; case .racketTaps: 5.6; case .interview: 6.5 }
-  }
-
   var stillTime: Double {
     switch self { case .autograph: 2.6; case .racketTaps: Double(RacketTapSequence.hits[2]); case .interview: 2.05 }
   }
@@ -617,7 +621,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
       player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true,
-                             raulShowcase:raulMotion)
+                             raulShowcase:raulMotion,lobbyMove:move)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -677,7 +681,9 @@ struct MatchdayPlayer: UIViewRepresentable {
         }
       }
       if raulMotion && move == .racketTaps { moveTime = move.duration+RaulLobbyMotion.pause/2 }
-      drawPose(at:0,moving:false)
+      // Show the opening frame before the first scene update. Reduced
+      // motion keeps the original posed still.
+      drawPose(at:0,moving:raulMotion && move != .racketTaps && !UIAccessibility.isReduceMotionEnabled)
       // On a cold launch the custom skin and cloth pipelines can finish
       // after the basic equipment materials. Reveal the portrait as one unit.
       layer.opacity = 0.001
@@ -745,7 +751,9 @@ struct MatchdayPlayer: UIViewRepresentable {
         guard let self else { return }
         // Reduce Motion keeps the body still. Only articulate the voice.
         if !bodyMoving && speech < 0.001 && !Immersion.shared.isSpeaking(inLobby:model) { return }
-        let step = min(event.deltaTime,0.10)
+        // Avoid skipping a large part of a hand gesture after a slow
+        // frame or an app resume. Props and body use the same clock.
+        let step = min(event.deltaTime,raulMotion ? 1.0/30 : 0.10)
         elapsed += step
         if bodyMoving {
           moveTime += step
@@ -897,7 +905,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         ? 1-LobbyPose.ease(clip,LobbyTapFeed.release-0.08,LobbyTapFeed.release+0.03)+LobbyPose.ease(clip,4.92,5.05) : 0
       let up: Float = move == .racketTaps
         ? 1-LobbyPose.ease(clip,LobbyTapFeed.release,0.40)+LobbyPose.ease(clip,4.48,4.80) : 0
-      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup,palmUp:up)
+      player.draw(pose,plantedPortrait:true,interviewTime:interviewTime,ballHold:cup,palmUp:up,lobbyTime:clip)
       return pose
     }
 
@@ -910,12 +918,18 @@ struct MatchdayPlayer: UIViewRepresentable {
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)
-      let cup: Float = 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release)
-      player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup)
+      let cup = raulMotion
+        ? RaulLobbyAction(move:.autograph,time:beat.t).autographCup(release:Autograph.release)
+        : 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release)
+      player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup,lobbyTime:beat.t)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
       let held = player.cuppedBall.map { $0 + CourtPoint3D(0,0.005*cup,0) } ?? (holding + CourtPoint3D(0,0.026,-0.019))
-      if beat.t < Autograph.release {
+      let incoming = raulMotion ? beat.incomingOffset : nil
+      if let incoming {
+        ball.position = held+incoming
+        ball.orientation = .init(angle:incoming.y*4,axis:[1,0,0])
+      } else if beat.t < Autograph.release {
         releasePosition = nil
         ball.position = held
         ball.orientation = .init(angle:0,axis:[0,1,0])
@@ -927,11 +941,14 @@ struct MatchdayPlayer: UIViewRepresentable {
         ball.position = origin + CourtPoint3D(0.52*side*dt,3.4*dt-4.905*dt*dt,-3.9*dt)
         ball.orientation = .init(angle:dt*6,axis:[1,0,0])
       }
-      ball.isEnabled = beat.t < Autograph.release+1.0
-      for (i,segment) in ink.enumerated() { segment.isEnabled = Float(i+1)/32 <= beat.signature }
+      ball.isEnabled = incoming != nil || beat.t < Autograph.release+1.0
+      for (i,segment) in ink.enumerated() { segment.isEnabled = incoming == nil && Float(i+1)/32 <= beat.signature }
       let onBall = held + Autograph.inkPoint(beat.signature)
       let parked = writing + CourtPoint3D(model.leftHanded ? 0.055 : -0.055,-0.032,-0.015)
-      let tip = parked+(onBall-parked)*beat.contact
+      // A fixed-length pen follows the fingers on the way in and out.
+      // Touch the felt only once it is within reach of the barrel.
+      let contact = raulMotion ? beat.contact*(1-LobbyPose.ease(simd_distance(writing,onBall),0.101,0.135)) : beat.contact
+      let tip = parked+(onBall-parked)*contact
       marker.position = tip
       let direction = writing-tip
       if simd_length_squared(direction)>0.00001 {

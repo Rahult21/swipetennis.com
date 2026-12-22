@@ -308,6 +308,54 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testLobbyHemOverlapsShortsWithoutMovingChestOrCuffs() {
+    for side: Float in [-1,1] {
+      let hem = CourtPoint3D(-0.016+side*0.190,1.030,0)
+      let fitted = RaulPortraitFit.lobbyShirt(hem)
+      XCTAssertEqual(hem.y-fitted.y,0.0381,accuracy:0.0001)
+      let shorts = RaulPortraitFit.lobbyWaist([hem.x,fitted.y,0])
+      XCTAssertGreaterThan(side*(fitted.x-shorts.x),0.008)
+      let chest = CourtPoint3D(side*0.180,1.35,0.12)
+      let cuff = CourtPoint3D(side*0.180,0.76,0.06)
+      XCTAssertEqual(RaulPortraitFit.lobbyShirt(chest),chest)
+      XCTAssertEqual(RaulPortraitFit.lobbyWaist(cuff),cuff)
+    }
+  }
+
+  func testLobbyGestureLengthsAndLoopContinuity() throws {
+    for move in LobbyMove.allCases {
+      for right in [false,true] {
+        func sample(_ time: Float) -> RaulLobbyAction.Arm? {
+          RaulLobbyAction(move:move,time:time).arm(right:right,rest:0)
+        }
+        if right && move != .autograph {
+          XCTAssertNil(sample(0)) // racket and microphone keep their authored grip
+          continue
+        }
+        let start = try XCTUnwrap(sample(0))
+        var previous = start
+        for frame in 1...Int((move.duration*60).rounded()) {
+          let arm = try XCTUnwrap(sample(Float(frame)/60))
+          XCTAssertEqual(simd_length(arm.upper),1,accuracy:0.00001)
+          XCTAssertEqual(simd_length(arm.lower),1,accuracy:0.00001)
+          XCTAssertLessThan(simd_distance(previous.upper,arm.upper),0.05)
+          XCTAssertLessThan(simd_distance(previous.lower,arm.lower),0.09)
+          XCTAssertLessThan(abs(previous.supination-arm.supination),0.06)
+          previous = arm
+        }
+        XCTAssertLessThan(simd_distance(start.upper,previous.upper),0.0001)
+        XCTAssertLessThan(simd_distance(start.lower,previous.lower),0.0001)
+        XCTAssertEqual(start.supination,previous.supination,accuracy:0.0001)
+      }
+    }
+    func cup(_ t: Float) -> Float {
+      RaulLobbyAction(move:.autograph,time:t).autographCup(release:4.58)
+    }
+    XCTAssertEqual(cup(0),cup(Float(LobbyMove.autograph.duration)))
+    XCTAssertEqual(cup(4.58),0)
+    XCTAssertLessThan(abs(cup(7.2)-cup(7.2-1.0/60)),0.003)
+  }
+
   func testLobbyShouldersAndLoweredRacketLoop() {
     let pause = RaulLobbyMotion.pause
     XCTAssertEqual(RaulLobbyMotion.restWeight(0),0)

@@ -1335,7 +1335,7 @@ import UIKit
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
-            uprightPortrait: Bool = false,
+            uprightPortrait: Bool = false, lobbyAction: RaulLobbyAction? = nil,
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
@@ -2058,11 +2058,14 @@ import UIKit
       let index = right ? 1 : 0
       let capturedElbow = p[right ? .rightElbow : .leftElbow]
       let tap = plantedPortrait && hitting ? p.lobbyTap : nil
+      let gesture = uprightPortrait && plantedPortrait ? lobbyAction?.arm(right:right,rest:p.lobbyTap?.rest ?? 0) : nil
       var elbowGuide = outsideTorso(capturedElbow,right:right)
       let clav: Joint = right ? .clavR : .clavL
       let pivot = shoulder+chest.act(anchor(clav)-shoulderMid)
       let socket = shoulder+chest.act(anchor(upper)-shoulderMid)
-      if let tap {
+      if let gesture {
+        elbowGuide = socket+chest.act(gesture.upper)*arms[index].upper
+      } else if let tap {
         elbowGuide = tap.joints(from:socket,arm:arms[index],right:right).elbow
       }
       let arm = simd_normalize(elbowGuide-socket)
@@ -2239,6 +2242,10 @@ import UIKit
         palm.y += p.overheadLift(head:headCenter,palm:palm)
       }
       let offset = anchor(hand)-anchor(palmJoint)
+      // The fitted grip landmarks describe the actual palm, including
+      // the thumb side. The proxy mesh has a different wrist orientation.
+      let fittedPad = gesture != nil && !hitting
+        ? simd_normalize(simd_cross(-offset,anchor(across)-anchor(palmJoint))) : leftPalmNormal
       // The free hand follows a high lob past the fitted arm’s reach.
       // Ease toward full extension so the elbow can open and fold back
       // without a hard stop. Leave the swing and all held grips alone.
@@ -2316,6 +2323,25 @@ import UIKit
           let turn = simd_quatf(from:palmAxis,to:alongArm)
           guard turn.angle > allowed, turn.angle > 0.001 else { return held }
           return simd_slerp(simd_quatf(real:1,imag:.zero),turn,1-allowed/turn.angle)*held
+        }
+        if let gesture {
+          // Work in the shoulder frame, with a rigid joint-to-joint span.
+          // No collision branch or near-straight IK pole can change sides.
+          let e = s+chest.act(gesture.upper)*arms[index].upper
+          let direction = chest.act(gesture.lower)
+          let wrist = e+direction*arms[index].lower
+          let upperFrame = align(upper,end:fore,from:s,to:e,base:chest)
+          let lowerFrame = align(fore,end:hand,from:e,to:wrist,base:upperFrame)
+          var hand = simd_quatf(from:chest.act(restHand),to:direction)*chest
+          if gesture.supination > 0 {
+            // Turn the finger pads up around the forearm as the ball
+            // arrives. Keep a stable horizontal bearing near the hip.
+            let bearing = simd_normalize(gesture.lower+SIMD3<Float>(0.16,0,-0.15))
+            let shelf = handBasis(chest.act([bearing.x,0,bearing.z]),towardWrist:up)
+              * handBasis(restHand,towardWrist:fittedPad).inverse
+            hand = simd_slerp(hand,shelf,gesture.supination)
+          }
+          return (upperFrame,lowerFrame,hand)
         }
         if let tap {
           // Drive the wrist from the fitted elbow. A fixed low palm target
@@ -2509,7 +2535,7 @@ import UIKit
       } else {
         (upperRotation,proximal,handRotation) = strokeArm()
       }
-      if palmUp > 0 && !hitting {
+      if gesture == nil && palmUp > 0 && !hitting {
         // Supinate before the ball arrives so its lower hemisphere settles on the pads.
         let axis = simd_normalize(proximal.act(anchor(hand)-anchor(fore)))
         let pad = handRotation.act(leftPalmNormal * SIMD3<Float>(right ? -1 : 1,1,1))
@@ -2535,7 +2561,8 @@ import UIKit
       set(fore,at:e,rotation:foreFrame)
       palms[index] = wristPoint-handRotation.act(offset)
       if !hitting && plantedPortrait {
-        cuppedBall = wristPoint + handRotation.act(ballOffset * SIMD3<Float>(right ? -1 : 1,1,1))
+        let center = gesture == nil ? ballOffset * SIMD3<Float>(right ? -1 : 1,1,1) : -offset+0.031*fittedPad
+        cuppedBall = wristPoint + handRotation.act(center)
       }
       if hitting {
         gripCorrection = palms[index]-palm

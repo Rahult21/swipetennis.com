@@ -18,6 +18,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let showcase: Bool
   private static var source: Entity?
   private static var portraitSource: Entity?
+  private static var lobbyMesh: MeshResource?
   private static let rootMap = makeRootMap(showcase:false)
   private static let portraitRoots = makeRootMap(showcase:true)
   private static func makeRootMap(showcase: Bool) -> TextureResource? {
@@ -61,7 +62,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private lazy var bind = [V3](repeating: .zero, count: names.count)
   // Keep the studio fit isolated. Both variants use the native face,
   // skin weights, hair and expression rig from the same asset.
-  init?(kit: AthleteKit, showcase: Bool) {
+  init?(kit: AthleteKit, showcase: Bool, lobby: Bool) {
     self.showcase = showcase
     let kit = showcase ? kit.raulShowcaseKit : kit
     var template = showcase ? Self.portraitSource : Self.source
@@ -100,6 +101,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               ids.count == Self.bodyNames.count || ids.count == names.count else { return }
         skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
+        if lobby, #available(iOS 18, *) {
+          if Self.lobbyMesh == nil { Self.lobbyMesh = CourtAvatarFit.lobbyGarments(model) }
+          if let mesh = Self.lobbyMesh, var fitted = model.model {
+            let transforms = model.jointTransforms
+            fitted.mesh = mesh
+            model.model = fitted
+            model.jointTransforms = transforms
+          }
+        }
         if var component = model.model {
           let extra = showcase ? model.components[CourtAvatarFit.PortraitSlots.self]?.names : nil
           let fittedHair = component.materials.contains { ($0 as? CustomMaterial)?.custom.value.w == 1 }

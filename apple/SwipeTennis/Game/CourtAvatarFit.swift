@@ -392,6 +392,33 @@ extension AthleteModel {
     let names: [Int:String]
   }
 
+  /// Refine just the garment panels on the portrait clone. The
+  /// cached Avatar Select template and the shared equipment stay intact.
+  @available(iOS 18, *)
+  static func lobbyGarments(_ model: ModelEntity) -> MeshResource? {
+    guard let component = model.model else { return nil }
+    let extra = model.components[PortraitSlots.self]?.names
+    var contents = component.mesh.contents
+    contents.models = .init(contents.models.map { mesh in
+      let parts = mesh.parts.map { original in
+        let index = original.materialIndex
+        guard component.materials.indices.contains(index),
+              let label = extra?[index] ?? component.materials[index].name else { return original }
+        var part = original
+        switch label.split(separator:"_").first {
+        case "Jersey","FlankPiping","Hem":
+          _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
+        case "Shorts","ShortsTrim":
+          _ = reshape(&part,using:RaulPortraitFit.lobbyWaist)
+        default: break
+        }
+        return part
+      }
+      return MeshResource.Model(id:mesh.id,parts:parts)
+    })
+    return try? MeshResource.generate(from:contents)
+  }
+
   /// The import shares materials across shorts, footwear, hair and racket.
   /// Split only the triangles in the shorts region, retaining skin weights.
   @available(iOS 18, *)

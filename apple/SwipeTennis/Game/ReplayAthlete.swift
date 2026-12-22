@@ -8,6 +8,7 @@ import UIKit
   let usesAnatomicalMesh: Bool
   private let raul: RaulDriver?
   private let uprightPortrait: Bool
+  private let lobbyMove: LobbyMove?
   private var racketVisible = true
   private let usesNativeRacket: Bool
   private var showingHandshake = false
@@ -22,13 +23,14 @@ import UIKit
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
        kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false,
-       portrait: Bool = false, projectShadow: Bool = false, raulShowcase: Bool = false) {
+       portrait: Bool = false, projectShadow: Bool = false, raulShowcase: Bool = false, lobbyMove: LobbyMove? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
     // to the native asset's joint centres, palm and outsole measurements.
     let showcase = portrait && raulShowcase && kit.isRaulPortrait
-    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase) : nil
+    self.lobbyMove = showcase ? lobbyMove : nil
+    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase,lobby:self.lobbyMove != nil) : nil
     uprightPortrait = showcase && customRig != nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
@@ -74,10 +76,11 @@ import UIKit
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
+            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0, lobbyTime: Float = 0) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
                   plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,
+                  lobbyAction:lobbyMove.map { RaulLobbyAction(move:$0,time:lobbyTime) },
                   interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
     showingHandshake = handshake
     fallback?.draw(pose,handshake:handshake)
