@@ -242,7 +242,8 @@ extension AthleteModel {
         if athlete == .raul, let name = material.split(separator:"_").first,
            name == "Head" || name == "Neck", let normals = part.normals {
           part.normals = .init(zip(part.positions,normals).map { p,n in
-            RaulExpression.jawNormal(at:p,normal:n)
+            let jaw = RaulExpression.jawNormal(at:p,normal:n)
+            return raulShowcase ? RaulPortraitFit.napeNormal(p,jaw) : jaw
           })
           changed = true
         }
@@ -461,7 +462,7 @@ extension AthleteModel {
   /// MFFFFFF is shared by the hair, shoes, socks and shorts. Replace only
   /// triangles on the scalp and keep the original rig if the asset changes.
   @available(iOS 18, *)
-  static func fitRaulHair(_ model: ModelEntity, material: CustomMaterial) {
+  static func fitRaulHair(_ model: ModelEntity, material: CustomMaterial, showcase: Bool) {
     guard var component = model.model else { return }
     var contents = component.mesh.contents
     let labels = component.materials.map { $0.name?.split(separator:"_").first }
@@ -470,7 +471,7 @@ extension AthleteModel {
           let slot = labels.firstIndex(of:"Head"),
           let face = contents.models.flatMap({ $0.parts }).first(where:{ $0.materialIndex == slot }),
           let uv = face.textureCoordinates,
-          let hair = RaulHair.make(points:Array(face.positions),uv:Array(uv)) else { return }
+          let hair = RaulHair.make(points:Array(face.positions),uv:Array(uv),showcase:showcase) else { return }
     var cap = MeshResource.Part(id:face.id+"-swept-hair",materialIndex:component.materials.count)
     cap.skeletonID = face.skeletonID
     cap.positions = .init(hair.vertices.map(\.point))
@@ -1408,7 +1409,10 @@ extension AthleteModel {
         return showcase ? RaulPortraitFit.neck(neck) : neck
       }
     case "Head":
-      return { RaulExpression.face(raulFace($0)) }
+      return { p in
+        let head = RaulExpression.face(raulFace(p))
+        return showcase ? RaulPortraitFit.napeSurface(head,skull:true) : head
+      }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":
       return { p in

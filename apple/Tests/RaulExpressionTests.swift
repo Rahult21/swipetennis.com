@@ -439,6 +439,24 @@ final class RaulHomeLobbyTests: XCTestCase {
       }
     }
     let cap = try XCTUnwrap(RaulHair.make(points:points,uv:uv))
+    let display = try XCTUnwrap(RaulHair.make(points:points,uv:uv,showcase:true))
+    XCTAssertEqual(display.vertices.count,cap.vertices.count)
+    XCTAssertEqual(display.indices.count,cap.indices.count)
+    let line = RaulHair.portraitLine
+    let roots = RaulHair.rootPixels(showcase:true)
+    XCTAssertLessThan(line[0],RaulHair.hairline[0]-11)
+    XCTAssertEqual(line[0],line[RaulHair.columns],accuracy:0.001)
+    for c in line.indices {
+      let row = Float(roots[c*4])+Float(roots[c*4+1])/255
+      XCTAssertEqual(row,line[c],accuracy:0.002)
+      XCTAssertGreaterThan(row,24)
+      if (60...196).contains(c) { XCTAssertEqual(line[c],RaulHair.hairline[c]) }
+    }
+    for r in 0...64 {
+      let left = display.vertices[r*257], right = display.vertices[r*257+256]
+      XCTAssertLessThan(simd_distance(left.point,right.point),0.00001)
+    }
+    XCTAssertTrue(display.vertices.allSatisfy { simd_length_squared($0.point).isFinite })
     let flipped = uv.map { SIMD2<Float>($0.x,1-$0.y) }
     let shuffled = try XCTUnwrap(RaulHair.make(points:points.reversed(),uv:flipped.reversed()))
     XCTAssertGreaterThan(cap.indices.count,256*64*6)

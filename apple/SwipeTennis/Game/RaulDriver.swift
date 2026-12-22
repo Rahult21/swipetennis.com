@@ -18,16 +18,18 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private let showcase: Bool
   private static var source: Entity?
   private static var portraitSource: Entity?
-  private static let rootMap: TextureResource? = {
+  private static let rootMap = makeRootMap(showcase:false)
+  private static let portraitRoots = makeRootMap(showcase:true)
+  private static func makeRootMap(showcase: Bool) -> TextureResource? {
     let width = RaulHair.columns+1
-    guard let provider = CGDataProvider(data:Data(RaulHair.rootPixels) as CFData),
+    guard let provider = CGDataProvider(data:Data(RaulHair.rootPixels(showcase:showcase)) as CFData),
           let image = CGImage(width:width,height:1,bitsPerComponent:8,bitsPerPixel:32,
                               bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.premultipliedLast.rawValue),
                               provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)
     else { return nil }
     return try? TextureResource.generate(from:image,options:.init(semantic:.raw))
-  }()
+  }
   private var rootedHair = false
   private var hairSlots = [(ModelEntity,Int)]()
   private var lastSway = SIMD2<Float>.zero
@@ -74,7 +76,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                var hair = try? CustomMaterial(surfaceShader:shaders.hair,geometryModifier:shaders.movement,lightingModel:.lit) {
               // Tag the added material independently of the imported slot order.
               hair.custom.value = [0,0,0,1]
-              CourtAvatarFit.fitRaulHair(model,material:hair)
+              CourtAvatarFit.fitRaulHair(model,material:hair,showcase:showcase)
             }
             CourtAvatarFit.bindRaulFace(model)
           }
@@ -132,7 +134,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             if part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
                base.baseColor.texture != nil,
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
-              limb.custom.value = [part == "Arms" ? 1 : -1,kit.model.limbHair,0,0]
+              limb.custom.value = [part == "Arms" ? 1 : (showcase ? -2 : -1),kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
               skin.append((model,slot))
               component.materials[slot] = limb
@@ -142,7 +144,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
                var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
               face.custom.value = .zero
-              if head, fittedHair, let map = Self.rootMap {
+              if head, fittedHair, let map = showcase ? Self.portraitRoots : Self.rootMap {
                 face.custom.texture = .init(map)
                 rootedHair = true
               }

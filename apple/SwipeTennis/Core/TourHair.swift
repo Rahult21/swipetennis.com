@@ -451,10 +451,20 @@ enum RaulHair {
     }
   }()
 
+  // Continue the existing locks behind the ears onto the fitted nape.
+  // Keep the seam periodic and the forehead and temple rows unchanged.
+  static let portraitLine: [Float] = hairline.enumerated().map { c,row in
+    let a = (Float(c)/Float(columns)-0.5)*2*Float.pi
+    let back = ease((abs(a)-1.72)/0.87)
+    return row-back*(12.8+0.68*cos(6*a)+0.35*sin(15*a))
+  }
+
   // A single texel per cap column. Encode the integer and fraction
   // separately so linear filtering interpolates the row across each quad.
-  static var rootPixels: [UInt8] {
-    hairline.flatMap { row -> [UInt8] in
+  static var rootPixels: [UInt8] { rootPixels(showcase:false) }
+
+  static func rootPixels(showcase: Bool) -> [UInt8] {
+    (showcase ? portraitLine : hairline).flatMap { row -> [UInt8] in
       [UInt8(row),UInt8(((row-floor(row))*255).rounded()),0,255]
     }
   }
@@ -465,7 +475,7 @@ enum RaulHair {
   }
 
   typealias P = SIMD3<Float>
-  static func make(points: [P], uv: [SIMD2<Float>]) -> TourHair.Surface? {
+  static func make(points: [P], uv: [SIMD2<Float>], showcase: Bool = false) -> TourHair.Surface? {
     guard points.count == uv.count else { return nil }
     let columns = 160, rows = 109
     var scalp = [P](repeating:P(repeating:.nan),count:columns*rows)
@@ -475,7 +485,9 @@ enum RaulHair {
             abs(x.rounded()-x) < 0.35, abs(y.rounded()-y) < 0.35 else { return nil }
       scalp[Int(y.rounded())*columns+Int(x.rounded())] = p
     }
-    guard scalp.dropFirst(32*columns).allSatisfy({ $0.y > 1.57 && $0.y < 1.86 }) else { return nil }
+    let hairline = showcase ? portraitLine : Self.hairline
+    let firstRow = showcase ? 22 : 32
+    guard scalp.dropFirst(firstRow*columns).allSatisfy({ $0.y > 1.57 && $0.y < 1.86 }) else { return nil }
     func sample(_ u: Float, _ row: Float) -> P {
       let x = min(159,max(0,u*159)), i = min(158,Int(x)), j = min(107,Int(row))
       let k = j*columns+i
@@ -617,7 +629,13 @@ enum RaulHair {
     let count = 384
     for i in 0..<count {
       let phase = Float(i)*2.399963
-      let angle = ((Float(i)+0.5+0.38*sin(phase*3.7))/Float(count)-0.5)*3.73
+      // Reuse a sixth of the short ribbons for a feathered rear edge.
+      // Keep each strand on one side of the UV seam.
+      var angle = ((Float(i)+0.5+0.38*sin(phase*3.7))/Float(count)-0.5)*3.73
+      if showcase && i.isMultiple(of:6) {
+        let side: Float = i.isMultiple(of:12) ? -1 : 1
+        angle = side*(1.89+1.19*(Float(i/12)+0.5+0.23*sin(phase))/32)
+      }
       let u = 0.5+angle/(2*Float.pi)
       let front = ease((1.52-abs(angle))/0.76)
       let fine = i.isMultiple(of:5)

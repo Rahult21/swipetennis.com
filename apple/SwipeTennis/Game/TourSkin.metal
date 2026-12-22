@@ -212,6 +212,24 @@ void tourSkin(realitykit::surface_parameters parameters) {
 
 // Raúl uses a separate photographic atlas. Limb materials never receive
 // the expression uniforms used by the head, even during a blink or smile.
+// The two exposed quads share an atlas tile. Use the knee-relative
+// height when available, with the imported rows for older devices.
+// The centre follows the slight diagonal of the texture on both legs.
+static half3 raulQuadTone(float2 pixel, float2 region, bool measured) {
+    const float h = measured ? region.x+1.f : (3076.f-pixel.y)*.0021f;
+    const float mask = smoothstep(.012f,.055f,h)*(1.f-smoothstep(.215f,.275f,h));
+    const float side = measured && region.y < 0.f ? -1.f : 1.f;
+    const float x = side*(pixel.x-372.f-31.f*min(h,.15f))*.0043f;
+    const float inner = 1.f-smoothstep(.002f,.052f,abs(x+.035f));
+    const float low = 1.f-smoothstep(.009f,.081f,abs(h-.062f));
+    const float sweep = smoothstep(.031f,.12f,h);
+    const float ridge = abs(x-.008f+.10f*(h-.09f));
+    const float line = 1.f-smoothstep(.001f,.019f,abs(ridge-.028f));
+    const float light = 1.f-smoothstep(.004f,.028f,ridge);
+    const float contour = .085f*inner*low+sweep*(.076f*light-.116f*line);
+    return 1.h+half(mask)*(half(contour)*half3(.85h,1.h,1.12h)+half3(.023h,.004h,-.009h));
+}
+
 [[visible]]
 void raulLimbs(realitykit::surface_parameters parameters) {
     constexpr sampler atlas(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
@@ -238,6 +256,10 @@ void raulLimbs(realitykit::surface_parameters parameters) {
         const half3 local = map.sample(atlas,uv,level(2.5f)).rgb;
         const half3 detail = clamp(source-local,-.016h,.016h);
         source = mix(source,half3(.59h,.274h,.142h)+detail,.94h*elbow);
+    }
+    // Only the lobby and Avatar Select leg material carries -2.
+    if (control.x < -1.5f) {
+        source *= raulQuadTone(float2(st.x*1536.f,row),region,control.w > .5f);
     }
     const half3 skin = source*half3(parameters.material_constants().base_color_tint());
     const LimbFinish limb = finishLimb(region,skin,control.y);
@@ -496,7 +518,9 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     half roots = 0.0h;
     const float angle = (st.x-0.5f)*6.2831853f;
     const float footprint = fwidth(angle);
-    if (rooted && pixel.y < 610.0f) {
+    // Include the lower nape rows. The per-column depth still excludes
+    // skin below each hairline, including the original match cut.
+    if (rooted && pixel.y < 648.0f) {
         const float2 rootUV = float2((st.x*256.f+0.5f)/257.f,0.5f);
         const float2 code = float2(parameters.textures().custom().sample(linearAtlas,rootUV,level(0.f)).rg);
         const float row = (0.22257143f-(1.f-st.y))*(108.f/0.222f);

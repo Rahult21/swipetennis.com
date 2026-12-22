@@ -600,7 +600,7 @@ enum RaulPortraitFit {
   }
 
   static let headDrop: Float = 0.012
-  static let shoulderSpread: Float = 0.010
+  static let shoulderSpread: Float = -0.001
 
   static func neck(_ p: Point) -> Point {
     let band = ramp(p.y,1.502,1.562)
@@ -611,17 +611,52 @@ enum RaulPortraitFit {
     let tuck = ramp(p.y,1.606,1.655)
     let side = band*(0.094+0.067*join-0.19*tuck)
     let back = nape*band*(0.006+0.013*join-0.024*tuck)
-    return p+[p.x*side,0,-back]
+    return napeSurface(p+[p.x*side,0,-back],skull:false)
+  }
+
+  // The two meshes meet behind the ear. Match depth and tangent over
+  // their overlap, then turn the last neck rings inside the skull.
+  private static func napeWeight(_ p: Point) -> Float {
+    let back = ramp(-p.z,-0.002,0.016)*(1-ramp(abs(p.x),0.036,0.063))
+    return back*ramp(p.y,1.586,1.615)*(1-ramp(p.y,1.653,1.676))
+  }
+
+  static func napeSurface(_ p: Point, skull: Bool) -> Point {
+    let w = napeWeight(p)
+    guard w > 0 else { return p }
+    let y = p.y-1.627
+    let contour = -0.034-10*y*y+8.2*p.x*p.x
+    let inset = skull ? 0.007*(1-ramp(p.y,1.619,1.637)) : 0.010*ramp(p.y,1.634,1.653)
+    return p+[0,0,w*(contour+inset-p.z)]
+  }
+
+  static func napeNormal(_ p: Point, _ normal: Point) -> Point {
+    let w = napeWeight(p)
+    guard w > 0 else { return normal }
+    let tangent = simd_normalize(Point(16.4*p.x,-20*(p.y-1.627),-1))
+    return simd_normalize(normal+(tangent-normal)*w)
   }
 
   static func thigh(_ p: Point) -> Point {
-    let quad = ramp(p.y,0.515,0.685)*(1-ramp(p.y,0.757,0.865))
+    let quad = ramp(p.y,0.520,0.665)*(1-ramp(p.y,0.757,0.865))
     guard quad > 0 else { return p }
     let h = (p.y-0.52)/0.41
     let center = p.x < 0 ? -0.139+0.0303*h : 0.152-0.0787*h
-    let outer: Float = (p.x-center)*p.x > 0 ? 0.155 : 0.068
-    let front: Float = p.z > 0 ? 0.132 : 0.092
-    return p+Point((p.x-center)*outer,0,(p.z-0.013*(1-h))*front)*quad
+    let dx = p.x-center
+    let lateral = p.x < 0 ? -dx : dx
+    let front = ramp(p.z,0.010,0.075)
+    // Outside sweep runs high. The medial head sits lower, just above
+    // the patella. Fade both reliefs before the cloth covers the leg.
+    let sweep = ramp(p.y,0.538,0.625)*(1-ramp(p.y,0.695,0.753))
+    let medial = ramp(p.y,0.524,0.569)*(1-ramp(p.y,0.584,0.678))
+    let outside = ramp(lateral,-0.026,0.033)
+    let width = quad*(0.064+0.139*outside)+0.074*sweep+0.100*medial*(1-outside)
+    let inner = 1-ramp(abs(lateral+0.036),0.005,0.037)
+    let outer = 1-ramp(abs(lateral-0.052),0.003,0.050)
+    let ridge = 1-ramp(abs(lateral-0.009+0.08*(p.y-0.614)),0,0.039)
+    let relief = 0.007*inner*medial + sweep*(0.005*outer+0.006*ridge)
+    let depth = (p.z-0.013*(1-h))*(0.104+0.061*front)*quad
+    return p+[dx*width,0,depth+front*relief]
   }
 
   static func isShorts(_ p: Point) -> Bool {
@@ -636,9 +671,9 @@ enum RaulPortraitFit {
     let crease = p.y-0.858-0.52*abs(p.x+0.011)
     let tension = exp(-360*crease*crease)*ramp(p.z,0.045,0.097)
     let hem = 1-ramp(p.y,0.748,0.767)
-    let x = side*outside*(0.012*opening+0.002*hem)
-    let z = p.z*(0.113*opening+0.018*hem)+0.0028*tension*sin(79*crease)
-    return p+[x,0.006*outside*opening,z]
+    let x = side*outside*(0.016*opening+0.002*hem)
+    let z = p.z*(0.148*opening+0.018*hem)+0.0028*tension*sin(79*crease)
+    return p+[x,(0.014+0.006*outside)*opening,z]
   }
 
   static func shortsNormal(_ p: Point, _ n: Point) -> Point {
@@ -654,7 +689,7 @@ enum RaulPortraitFit {
   static func arm(_ p: Point) -> Point {
     let bulk = ramp(p.y,1.111,1.24)*(1-ramp(p.y,1.348,1.438))
     let axis = (p.x < 0 ? Float(-1) : 1)*(0.2545-0.295*(p.y-1.25))
-    return p+Point(p.x-axis,0,p.z-0.004)*(0.065*bulk)
+    return p+Point(p.x-axis,0,p.z-0.004)*(0.008*bulk)
   }
 
   static func top(_ p: Point) -> Point {
@@ -662,17 +697,22 @@ enum RaulPortraitFit {
     let y = p.y
     let shoulder = ramp(y,1.326,1.49)*ramp(x,0.065,0.19)
     let taper = ramp(y,1.093,1.369)*(1-ramp(x,0.178,0.242))
-    let chest = ramp(y,1.183,1.37)*(1-ramp(y,1.433,1.53))*(1-ramp(x,0.145,0.198))
+    let chest = ramp(y,1.20,1.37)*(1-ramp(y,1.422,1.53))*(1-ramp(x,0.145,0.198))
     let seam = ramp(x,0.085,0.158)*(1-ramp(x,0.16,0.202))
     let pull = 0.0025*seam*exp(-160*(y-1.166)*(y-1.166))*sin((y-0.42*x)*61)
     // Give the chest and shoulder caps room. Keep the front smooth and
     // concentrate the small amount of fabric tension at the side seams.
-    let dx = p.x*(0.050*taper+0.019*shoulder)
-    let dy = 0.010*shoulder+0.006*ramp(y,1.455,1.527)*(1-ramp(x,0.082,0.188))
+    // Keep the waist and collar fixed. Take depth off the rib cage and
+    // round down the deltoids without scaling the entire sleeve inward.
+    let sleeve = ramp(x,0.192,0.241)*ramp(y,1.245,1.346)
+    let dx = -p.x*(0.015*taper+0.025*shoulder)-0.058*(p.x-copysign(0.205,p.x))*sleeve
+    let dy = -0.003*shoulder+0.006*ramp(y,1.455,1.527)*(1-ramp(x,0.082,0.188))
     let panel = ramp(y,1.04,1.095)*(1-ramp(y,1.258,1.345))*(1-ramp(x,0.108,0.165))
     let curve = 0.108+0.023*ramp(y,1.12,1.32)-1.04*x*x
     let smooth = (curve-p.z)*panel*ramp(p.z,0.038,0.088)*0.86
-    return p+[dx,dy,p.z*0.084*chest+smooth+pull*ramp(p.z,0.015,0.082)]
+    let collar = ramp(y,1.475,1.501)*(1-ramp(x,0.022,0.063))*ramp(p.z,0.04,0.07)
+    let depth = -p.z*(0.053*chest+0.055*sleeve)+smooth+0.002*collar
+    return p+[dx,dy,depth+pull*ramp(p.z,0.015,0.082)]
   }
 }
 
@@ -691,7 +731,7 @@ extension RaulPortraitFit {
         [0.078,1.561,0.006], [0.063,1.562,-0.046], [0.035,1.562,-0.066], [0,1.562,-0.071]
       ]
       let edge: [Point] = [
-        [0.073,1.456,0.130], [0.101,1.497,0.109], [0.114,1.525,0.084],
+        [0.073,1.456,0.113], [0.101,1.497,0.103], [0.114,1.525,0.082],
         [0.112,1.536,0.005], [0.093,1.533,-0.069], [0.053,1.530,-0.089], [0,1.53,-0.091]
       ]
       let steps = 4
@@ -712,7 +752,7 @@ extension RaulPortraitFit {
             // Bow the leaf out above the chest, then turn the edge
             // underneath so the collar has thickness in profile.
             p.y += 0.016*v*(1-v)
-            p.z += 0.017*v*(1-v)*ramp(p.z,0.055,0.085)
+            p.z += 0.011*v*(1-v)*ramp(p.z,0.055,0.085)
             p.x *= sign
             points.append(p)
             normals.append(.zero)
@@ -739,7 +779,7 @@ extension RaulPortraitFit {
           let inset = simd_normalize(Point(p.x*0.25,0.036,p.z))
           let next = points.count
           let normal = simd_normalize(p-points[k-steps])
-          for q in [p,p-inset*0.014] {
+          for q in [p,p-inset*0.010] {
             points.append(q)
             normals.append(normal)
             uv.append([-q.x,q.y])

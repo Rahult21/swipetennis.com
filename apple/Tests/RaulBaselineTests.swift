@@ -231,6 +231,43 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testPortraitShouldersChestAndThighBalance() {
+    XCTAssertEqual(RaulPortraitFit.shoulderSpread,-0.001,accuracy:0.0001)
+    let chest = RaulPortraitFit.top([0.10,1.377,0.132])
+    XCTAssertLessThan(chest.z,0.128)
+    XCTAssertGreaterThan(chest.z,0.119)
+    let shoulder = RaulPortraitFit.top([0.222,1.48,0.062])
+    XCTAssertLessThan(shoulder.x,0.222)
+    for sign: Float in [1,-1] {
+      let knee = CourtPoint3D(sign*0.143,0.52,0.08)
+      XCTAssertEqual(knee,RaulPortraitFit.thigh(knee))
+      let mid = CourtPoint3D(sign*0.18,0.657,0.062)
+      let quad = RaulPortraitFit.thigh(mid)
+      XCTAssertGreaterThan(abs(quad.x)-abs(mid.x),0.011)
+      XCTAssertGreaterThan(quad.z-mid.z,0.010)
+    }
+    // Imported outer bounds at the opening on Raúl's asymmetric rig.
+    for (edge,leg) in [(Float(-0.241),Float(-0.196)),(0.222,0.168)] {
+      let hem = RaulPortraitFit.shorts(CourtGarmentFit.raulShorts([edge,0.713,0]))
+      let thigh = RaulPortraitFit.thigh(CourtGarmentFit.raulLeg([leg,hem.y,0]))
+      XCTAssertTrue((0.005...0.022).contains(abs(hem.x)-abs(thigh.x)))
+    }
+  }
+
+  func testRearSkullAndNeckShareDepthAndLightingAtJoin() {
+    for x: Float in [-0.031,0,0.031] {
+      let head = RaulPortraitFit.napeSurface([x,1.636,-0.022],skull:true)
+      let neck = RaulPortraitFit.napeSurface([x,1.636,-0.019],skull:false)
+      XCTAssertLessThan(simd_distance(head,neck),0.0006)
+      let a = RaulPortraitFit.napeNormal(head,[0,-0.85,-0.53])
+      let b = RaulPortraitFit.napeNormal(neck,[0,0.3,-0.95])
+      XCTAssertGreaterThan(simd_dot(a,b),0.999)
+    }
+    for p: CourtPoint3D in [[0,1.61,0.11],[0.08,1.65,0],[0,1.70,-0.07]] {
+      XCTAssertEqual(RaulPortraitFit.napeSurface(p,skull:true),p)
+    }
+  }
+
   func testPortraitNapeAndCollar() {
     let nape = CourtPoint3D(0.032,1.596,-0.040)
     let fitted = RaulPortraitFit.neck(nape)
