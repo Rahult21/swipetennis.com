@@ -16,11 +16,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   let root: Entity
   private var nodes = [ModelEntity]()
   private let showcase: Bool
-  private let lobby: Bool
+  private var fittedRig = false
+  private(set) var marker: RaulLobbyHands.Marker.Placement?
   private static var source: Entity?
   private static var portraitSource: Entity?
-  private static var lobbyMesh: MeshResource?
-  private static var nativeLobbyMesh: MeshResource?
+  // The studio and home use the same polo. Court materials retain their
+  // own slots. Only autograph scenes use the narrow writing grip.
+  private enum Surface { case court, polo, autograph }
+  private static var surfaces: [Surface:(mesh:MeshResource,helpers:Bool)] = [:]
   private static let rootMap = makeRootMap(showcase:false)
   private static let portraitRoots = makeRootMap(showcase:true)
   private static func makeRootMap(showcase: Bool) -> TextureResource? {
@@ -64,9 +67,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private lazy var bind = [V3](repeating: .zero, count: names.count)
   // Keep the studio fit isolated. Both variants use the native face,
   // skin weights, hair and expression rig from the same asset.
-  init?(kit: AthleteKit, showcase: Bool, lobby: Bool) {
+  init?(kit: AthleteKit, showcase: Bool, signing: Bool) {
     self.showcase = showcase
-    self.lobby = lobby
+    let stock = kit.isRaulPortrait
+    let surface: Surface = signing ? .autograph : (showcase ? .polo : .court)
     let kit = showcase ? kit.raulShowcaseKit : kit
     var template = showcase ? Self.portraitSource : Self.source
     if template == nil,
@@ -104,14 +108,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               ids.count == Self.bodyNames.count || ids.count == names.count else { return }
         skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
-        if lobby, #available(iOS 18, *) {
+        if stock, #available(iOS 18, *) {
           // Some RealityKit versions retain the original skeleton when a
           // mesh is replaced. Retry with that layout so an optional elbow
           // helper cannot discard the fitted hands, bands and garments.
           for supported in [true,false] {
-            if supported && Self.nativeLobbyMesh != nil { continue }
-            let cached = supported ? Self.lobbyMesh : Self.nativeLobbyMesh
-            guard let mesh = cached ?? CourtAvatarFit.lobbyGarments(model,supportJoints:supported),
+            let entry = Self.surfaces[surface]
+            if supported && entry?.helpers == false { continue }
+            let cached = entry?.helpers == supported ? entry?.mesh : nil
+            guard let mesh = cached ?? CourtAvatarFit.raulGarments(model,supportJoints:supported,signing:signing),
                   var fitted = model.model else { continue }
             let transforms = model.jointTransforms
             let original = fitted
@@ -130,8 +135,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
                Set(updated) == expected {
               ids = updated
               model.jointTransforms = rest
-              if supported { Self.lobbyMesh = mesh }
-              else { Self.nativeLobbyMesh = mesh }
+              Self.surfaces[surface] = (mesh,supported)
+              fittedRig = true
               break
             } else {
               model.model = original
@@ -162,7 +167,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               continue
             }
             if var apparel = AnatomicalAthlete.apparelMaterial(part,kit:kit,base:base) {
-              if lobby, part == "Shorts", var fabric = apparel as? CustomMaterial {
+              if fittedRig, part == "Shorts", var fabric = apparel as? CustomMaterial {
                 // These two yoke flags are mutually exclusive on the tour.
                 // Their combination identifies the lobby cut in tourApparel.
                 fabric.custom.value.w = Float(Int(fabric.custom.value.w) | 4096 | 8192)
@@ -176,12 +181,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               base.baseColor.tint = kit.skinTone.pigment
             }
             component.materials[slot] = base
-            let digits = lobby && (part == "Fingers" || part == "Palms" || part == "Thumbs")
+            let digits = fittedRig && (part == "Fingers" || part == "Palms" || part == "Thumbs")
             if digits || part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
                base.baseColor.texture != nil,
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
-              let arm: Float = lobby ? 2 : 1
-              let leg: Float = lobby ? -3 : (showcase ? -2 : -1)
+              let arm: Float = fittedRig ? 2 : 1
+              let leg: Float = fittedRig ? -3 : (showcase ? -2 : -1)
               let surface: Float = digits ? (part == "Thumbs" ? 4 : 3) : (part == "Arms" ? arm : leg)
               limb.custom.value = [surface,kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
@@ -193,7 +198,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
                var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
               let skinDetail = ["Head","Neck","Ears","EarInset","Helix"].contains(part)
-              face.custom.value = [lobby && skinDetail ? 1024 : 0,0,0,0]
+              face.custom.value = [fittedRig && skinDetail ? 1024 : 0,0,0,0]
               if head, fittedHair, let map = showcase ? Self.portraitRoots : Self.rootMap {
                 face.custom.texture = .init(map)
                 rootedHair = true
@@ -300,7 +305,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,
              racketFrame: simd_quatf, showRacket: Bool, plantedPortrait: Bool,
-             interviewTime: Float? = nil, ballHold: Float = 0) {
+             interviewTime: Float? = nil, ballHold: Float = 0,
+             writing: RaulLobbyHands.Marker.Target? = nil) {
     let features = RaulExpression(p)
     let sway = RaulHair.movement(p)
     if sway != lastSway {
@@ -342,7 +348,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         guard var component = node.model,
               var face = component.materials[slot] as? CustomMaterial else { continue }
         face.custom.value = next
-        if lobby { face.custom.value.x += 1024 }
+        if fittedRig { face.custom.value.x += 1024 }
         component.materials[slot] = face
         node.model = component
       }
@@ -351,7 +357,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 
     let origin = solver.solvedJoint(.pelvis).point
     root.position = origin
-    var posed = [Transform](repeating:Transform(),count:names.count+(lobby ? 2 : 0))
+    var posed = [Transform](repeating:Transform(),count:names.count+(fittedRig ? 2 : 0))
     func put(_ i: Int, _ point: V3, _ rotation: Q) {
       posed[i] = Transform(scale:.one,rotation:rotation,translation:point-origin)
     }
@@ -443,6 +449,13 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       posed[22].translation.y = hemHeight
       posed[23].translation.y = hemHeight
     }
+    marker = nil
+    if fittedRig, let writing {
+      let placement = RaulLobbyHands.Marker.place(wrist:posed[9].translation+origin,rest:bind[9],
+        rotation:posed[9].rotation,target:solver.cuppedBall+writing.offset,contact:writing.contact)
+      posed[9].rotation = placement.rotation
+      marker = placement
+    }
     // Fold the support hand around the second grip during a backhand,
     // then release it for the toss, handshake and open-palm lobby poses.
     let restingCurl = min(0.32,p.fingerCurl[0]*0.52)
@@ -451,12 +464,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let relaxed = plantedPortrait ? p.relaxedFreeArm*max(0,1-gripAmount)*(1-ballHold) : 0
     // Relax the fingers in a cascade, letting the little finger curl most.
     let fan: [Float] = [-0.115,-0.032,0.039,0.112]
-    // The lobby mesh already has a curved distal phalanx. Add just
+    // The fitted mesh already has a curved distal phalanx. Add just
     // enough flexion to stagger the fingertips when the hand is empty.
-    let restingBend: [Float] = lobby ? [0.063,0.117,0.166,0.218] : [0.24,0.30,0.38,0.47]
+    let restingBend: [Float] = fittedRig ? [0.063,0.117,0.166,0.218] : [0.24,0.30,0.38,0.47]
     let relaxedJointBend: [Float] = [0.43,0.96,0.59]
     let gripJointBend: [Float] = [0.20,1.04,1.13]
-    posed[17].rotation *= Q(angle:(lobby ? -0.12 : -0.38)*relaxed,axis:norm3([0,-1,0.24]))
+    posed[17].rotation *= Q(angle:(fittedRig ? -0.12 : -0.38)*relaxed,axis:norm3([0,-1,0.24]))
     let wrist = posed[17]
     // Index leads the opening. The little finger folds back first.
     // Keep the wrist and every grip target on the existing arm solution.
@@ -482,7 +495,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let rest = gripBend+(looseBend-gripBend)*relaxed
         let bend = rest+(extensionBend[digit]*relaxedJointBend[segment]-rest)*open
         let curl = Q(angle:-bend,axis:norm3([0.35,0,1]))
-        let base = fan[digit]*relaxed*(lobby ? 0.36 : 1)
+        let base = fan[digit]*relaxed*(fittedRig ? 0.36 : 1)
         let turn = segment == 0 ? Q(angle:base+(spread[digit]-base)*open,axis:[1,0,0])*curl : curl
         posed[joint] = Transform(scale:.one,rotation:parent.rotation*turn,translation:pivot)
         previous = joint
@@ -495,7 +508,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     posed[37] = Transform(scale:.one,rotation:wrist.rotation*thumbRest*opposition,translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }
-    if lobby {
+    if fittedRig {
       // Face controls inherit the head scale below. Preserve the height
       // of the eyes and soles as well as all equipment contact points.
       let r = RaulPortraitFit.lobbyRadius
@@ -509,7 +522,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         posed[Self.bodyNames.count+i] = joint
       }
     }
-    if lobby {
+    if fittedRig {
       // Keep the pivot fixed at the solved elbow. Rotating the central
       // section halfway avoids collapsing its diameter during deep flexion.
       for (offset,i) in [8,16].enumerated() {

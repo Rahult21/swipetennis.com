@@ -418,8 +418,10 @@ struct RaulLobbyAction {
         let write = ease(0.23,0.84)-ease(2.80,3.52)
         let pen = ease(0.85,2.8)
         let stroke = sin(5*Float.pi*pen)*(1-pen)
-        upper = arc(upper,[0.25,-0.82,-0.54],lift)
-        lower = arc(lower,[-0.73+0.18*pen,0.225+0.031*stroke,-0.76],write)
+        // Lead the tip onto the front of the ball. The elbow comes
+        // back as the signature travels so the barrel clears the felt.
+        upper = arc(upper,[0.23+0.02*pen,-0.82,-0.90+0.36*pen],lift)
+        lower = arc(lower,[-0.73+0.18*pen,0.095+0.13*pen+0.031*stroke,-0.76],write)
       } else {
         let lift = ease(0,0.71)-ease(3.22,4.03)
         let toss = ease(4.03,4.76)-ease(4.91,5.89)

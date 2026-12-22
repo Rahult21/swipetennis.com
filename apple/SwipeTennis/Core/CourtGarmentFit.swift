@@ -1000,7 +1000,7 @@ extension RaulPortraitFit {
   }
 }
 
-/// Cached, bind-space surfaces for Raúl's home lobby. Dimensions in metres.
+/// Shared bind-space surfaces for Raúl's portraits and court rig. Dimensions in metres.
 /// Keep the original wrist, curl joints and handle attachment points.
 struct RaulLobbyHands {
   typealias V = CourtPoint3D
@@ -1063,6 +1063,76 @@ struct RaulLobbyHands {
     return result
   }
 
+  // One local coordinate system for the arm, both terry edges and the
+  // heel of the palm. The native arm stops inside the cuff, so the last
+  // wrist rings extend under it and are carried by the forearm alone.
+  struct Wrist {
+    let origin, axis, lateral, forward: V
+
+    init(elbow: V, hand: V) {
+      origin = hand
+      axis = simd_normalize(elbow-hand)
+      lateral = simd_normalize(simd_cross(axis,[0,0,1]))
+      forward = simd_cross(lateral,axis)
+    }
+
+    func point(_ height: Float, _ x: Float, _ z: Float) -> V {
+      origin + axis*height + lateral*x + forward*z
+    }
+
+    func forearm(_ p: V) -> V {
+      let h = (p.y-origin.y)/axis.y
+      guard h < 0.138 else { return p }
+      // Fade the imported offset out above the upper edge of the cuff.
+      // Keep a small, elliptical section tucked below the rolled seam.
+      let center = origin+axis*h
+      let radial = V(p.x-center.x,0,p.z-center.z)
+      let length = simd_length(radial)
+      guard length > 0.001 else { return p }
+      let n = radial/length
+      let u = max(0,min(1,(h-0.037)/0.070))
+      let radius = 0.025+0.010*u
+      let t = max(0,min(1,(0.138-h)/0.062))
+      let fitted = point(h,radius*n.x,radius*1.035*n.z)
+      return p+(fitted-p)*(t*t*(3-2*t))
+    }
+  }
+
+  // The marker passes between the index pad and the thumb. A separate
+  // grip keeps the much wider racket handle and microphone unchanged.
+  enum Marker {
+    static let pinch = V(-0.296,0.940,0.091)
+    static let direction = simd_normalize(V(0.38,-0.76,-0.53))
+
+    struct Target {
+      let offset: V
+      let contact: Float
+    }
+
+    struct Placement {
+      let rotation: simd_quatf
+      let tip, shaft: V
+    }
+
+    static func place(wrist: V, rest: V, rotation: simd_quatf, target: V, contact: Float) -> Placement {
+      let pad = pinch-rest
+      let delta = target-wrist
+      let projection = simd_dot(pad,direction)
+      // Intersect the pen line with the wrist-to-felt radius. Only the
+      // barrel can slide through the pinch. No bone is stretched.
+      let square = simd_length_squared(delta)-simd_length_squared(pad)+projection*projection
+      let reach = min(0.080,max(0.022,sqrt(max(0,square))-projection))
+      let extensionLength = 0.046+contact*(reach-0.046)
+      let local = pad+direction*extensionLength
+      let initial = rotation.act(local)
+      let directionToTarget = simd_length_squared(delta) > 1e-8 ? simd_normalize(delta) : simd_normalize(initial)
+      let correction = simd_quatf(from:simd_normalize(initial),to:directionToTarget)
+      let turn = simd_slerp(simd_quatf(real:1,imag:.zero),correction,contact)
+      let hand = turn*rotation
+      return Placement(rotation:hand,tip:wrist+hand.act(local),shaft:hand.act(-direction))
+    }
+  }
+
   static func bands(joints: [String], bind: [V]) -> Self? {
     guard joints.count == bind.count else { return nil }
     var mesh = Self()
@@ -1075,20 +1145,18 @@ struct RaulLobbyHands {
     for suffix in ["L","R"] {
       guard let fore = joints.firstIndex(of:"forearm"+suffix),
             let hand = joints.firstIndex(of:"hand"+suffix) else { return nil }
-      let axis = simd_normalize(bind[fore]-bind[hand])
-      let x = simd_normalize(simd_cross(axis,[0,0,1]))
-      let z = simd_cross(axis,x)
+      let frame = Wrist(elbow:bind[fore],hand:bind[hand])
       mesh.surface(sides:32,rows:section.count) { row,c,s in
         let (height,radius) = section[row]
-        let radial = (x*c+z*s)*RaulPortraitFit.lobbyRadius
-        let point = bind[hand]+(axis*height+radial*radius)*0.001
+        let r = radius*0.001*RaulPortraitFit.lobbyRadius
+        let point = frame.point(height*0.001,c*r,-s*r)
         return Vertex(point:point,normal:.zero,joint:fore,next:fore,blend:0)
       }
     }
     return mesh
   }
 
-  static func fingers(joints: [String], bind: [V], gripping: Bool? = nil) -> Self? {
+  static func fingers(joints: [String], bind: [V], gripping: Bool? = nil, signing: Bool = false) -> Self? {
     guard joints.count == bind.count, let free = joints.firstIndex(of:"handL"),
           let grip = joints.firstIndex(of:"handR"),
           let thumb = joints.firstIndex(of:"opposition") else { return nil }
@@ -1114,6 +1182,18 @@ struct RaulLobbyHands {
       for holding in [false,true] where gripping == nil || gripping == holding {
         func center(_ t: Float) -> V {
           if holding {
+            if signing {
+              // A bent index meets the narrow shaft, the middle finger
+              // supports it below and the last two fingers tuck inward.
+              let start = V(-0.340,0.960,0.065)+shaft*(spread*0.0168)
+              let end = [V(-0.2975,0.9344,0.0934),V(-0.2946,0.931,0.0776),
+                         V(-0.301,0.939,0.057),V(-0.305,0.945,0.041)][digit]
+              let u = t/3
+              let v = 1-u
+              let a = start+V(-0.002,-0.028,0.003)
+              let b = end+V(-0.015,-0.018,0.001)
+              return (start*v+a*(3*u))*(v*v)+(end*u+b*(3*v))*(u*u)
+            }
             // Curl from the back of the hand around the handle, leaving
             // the index a little higher and the small finger tucked in.
             let angle = -0.53+t*(1.17+0.024*Float(digit))
@@ -1155,7 +1235,8 @@ struct RaulLobbyHands {
     for hand in 0...1 where !roots[hand].isEmpty {
       guard let fore = joints.firstIndex(of:hand == 0 ? "forearmL" : "forearmR") else { return nil }
       let wrist = hand == 0 ? free : grip
-      mesh.joinPalm(roots[hand],wrist:wrist,fore:fore,origin:bind[wrist],thumb:thumb,holding:hand == 1,smoothing:&smoothing)
+      mesh.joinPalm(roots[hand],wrist:wrist,fore:fore,frame:Wrist(elbow:bind[fore],hand:bind[wrist]),
+                    thumb:hand == 0 ? thumb : grip,holding:hand == 1,signing:signing,smoothing:&smoothing)
     }
     mesh.softenWebs(smoothing)
     // Share normals as well as positions and joint weights across each web.
@@ -1198,7 +1279,8 @@ struct RaulLobbyHands {
     }
   }
 
-  private mutating func joinPalm(_ roots: [Int], wrist: Int, fore: Int, origin: V, thumb: Int, holding: Bool, smoothing: inout [Int:Float]) {
+  private mutating func joinPalm(_ roots: [Int], wrist: Int, fore: Int, frame: Wrist, thumb: Int,
+                                 holding: Bool, signing: Bool, smoothing: inout [Int:Float]) {
     for root in roots {
       for i in 0..<24 { smoothing[root+i] = i < 12 ? 0.52 : 0.17 }
     }
@@ -1220,8 +1302,11 @@ struct RaulLobbyHands {
     // onto the handle on the grip side and opens into a shallow cup on the left.
     let rows: [(Float,Float,Float)] = [
       (976,14,39),(984,17,39),(996,20,37),(1008,22,34),
-      (1020,23,31),(1030,24,28),(1044,24,27)
+      (1020,24,31),(1030,26,29),(1043,27,29),(1060,28,29),(1076,27,28)
     ]
+    let origin = frame.origin
+    // The two palms have opposite thumb sides but the same winding.
+    let first = holding ? rim.count-4 : 0
     var socket = [[Int]]()
     var last = rim
     for (row,section) in rows.enumerated() {
@@ -1236,15 +1321,19 @@ struct RaulLobbyHands {
         let z = width*0.001*c*(1.26-0.26*c*c)*RaulPortraitFit.lobbyRadius
         let x = -depth*0.001*s*(1.27-0.27*s*s)*RaulPortraitFit.lobbyRadius
         let tilt: Float = holding ? -0.135 : 0.23
-        ring.append(V(mid.x+x+tilt*z*(1-heel),height*0.001,mid.z+z))
+        if row >= 5 {
+          ring.append(frame.point(height*0.001-origin.y,x,z))
+        } else {
+          ring.append(V(mid.x+x+tilt*z*(1-heel),height*0.001,mid.z+z))
+        }
       }
       let fractions: [Float] = row == 0 ? [0.20,0.43,0.70,1] : [1]
       for u in fractions {
         var current = [Int](repeating:-1,count:rim.count)
         for i in rim.indices {
-          // Reserve a patch on the radial side of the free palm. Build
+          // Reserve a patch on the radial side of each palm. Build
           // the thumb directly on its boundary, without an inset tube.
-          if !holding && (1...3).contains(row) && (1...3).contains(i) { continue }
+          if (1...3).contains(row) && (1...3).contains(i-first) { continue }
           current[i] = vertices.count
           if row == 0 { smoothing[current[i]] = u < 1 ? 0.58 : 0.24 }
           let root = vertices[rim[i]]
@@ -1260,23 +1349,24 @@ struct RaulLobbyHands {
           if row == 0 && u < 1 {
             vertices.append(Vertex(point:point,normal:.zero,joint:root.joint,next:root.next,blend:root.blend*(1-u)))
           } else {
-            let influence = min(1,max(0,(height-1018)/24))
+            let influence: Float = row >= 5 ? 1 : (row == 4 ? 0.30 : 0)
             vertices.append(Vertex(point:point,normal:.zero,joint:fore,next:wrist,blend:1-influence))
           }
         }
         for i in rim.indices {
-          if !holding && (1...4).contains(row) && i < 4 { continue }
+          if (1...4).contains(row) && (0..<4).contains(i-first) { continue }
           let j = (i+1)%rim.count
           indices += [current[i],current[j],last[i],current[j],last[j],last[i]].map(UInt32.init)
         }
         last = current
-        if !holding && u == 1 && row <= 4 { socket.append(current) }
+        if u == 1 && row <= 4 { socket.append((0...4).map { current[(first+$0)%rim.count] }) }
       }
     }
-    if !holding { joinThumb(socket,wrist:wrist,thumb:thumb,smoothing:&smoothing) }
+    joinThumb(socket,wrist:wrist,thumb:thumb,holding:holding,signing:signing,smoothing:&smoothing)
   }
 
-  private mutating func joinThumb(_ socket: [[Int]], wrist: Int, thumb: Int, smoothing: inout [Int:Float]) {
+  private mutating func joinThumb(_ socket: [[Int]], wrist: Int, thumb: Int, holding: Bool,
+                                  signing: Bool, smoothing: inout [Int:Float]) {
     // Continue the four edges of the opening around the thenar pad.
     var last = (1...4).reversed().map { socket[0][$0] }
     last += (0..<4).map { socket[$0][0] }
@@ -1285,17 +1375,33 @@ struct RaulLobbyHands {
     for i in last { smoothing[i] = 0.56 }
 
     // Centre in mm, radius in mm and contribution of the opposition joint.
-    let path: [(V,Float,Float)] = [
-      ([260,997,72],13.5,0.20),([252,990,75],11.7,0.50),
-      ([246,980,77],10.2,0.82),([242,970,78],9.1,1),
-      ([239,961,78],9.3,1),([237,955,77],8.2,1),
-      ([236,951,76],6.5,1),([236,948,75],3.7,1),([236,947,75],0.5,1)
-    ]
+    let path: [(V,Float,Float)]
+    if holding && signing {
+      path = [
+        ([-301,994,78],13.8,0),([-294,985,83],12,0),([-289,973,87],10.5,0),
+        ([-286,962,89],9.5,0),([-286,952,89],9,0),([-286,947.5,89],8.2,0),
+        ([-287,943.5,89],6.3,0),([-288,940.5,89],3.7,0),([-289,939.5,89],0.5,0)
+      ]
+    } else if holding {
+      path = [
+        ([-301,995,77],13.6,0),([-295,986,82],12,0),([-291,977,85],10.5,0),
+        ([-291,969,86],9.8,0),([-294,963,84],9,0),([-297,960,82],8.1,0),
+        ([-299,958,80],6.5,0),([-301,957,78],3.7,0),([-302,956,77],0.5,0)
+      ]
+    } else {
+      path = [
+        ([260,997,72],13.5,0.20),([252,990,75],11.7,0.50),
+        ([246,980,77],10.2,0.82),([242,970,78],9.1,1),
+        ([239,961,78],9.3,1),([237,955,77],8.2,1),
+        ([236,951,76],6.5,1),([236,948,75],3.7,1),([236,947,75],0.5,1)
+      ]
+    }
+    let attachment = holding ? V(-312,998,72) : V(273,998,69)
     for (row,section) in path.enumerated() {
       let (center,radius,blend) = section
-      let previous = row == 0 ? V(273,998,69) : path[row-1].0
+      let previous = row == 0 ? attachment : path[row-1].0
       let axis = simd_normalize(path[min(row+1,path.count-1)].0-previous)
-      let a = simd_normalize(simd_cross(axis,V(-0.5,0,-0.86)))
+      let a = simd_normalize(simd_cross(axis,holding ? V(-0.5,0,0.86) : V(-0.5,0,-0.86)))
       let b = simd_cross(axis,a)
       let start = vertices.count
       for i in last.indices {
@@ -1309,19 +1415,5 @@ struct RaulLobbyHands {
       last = Array(start..<vertices.count)
     }
     for i in 2..<last.count { indices += [last[0],last[i-1],last[i]].map(UInt32.init) }
-  }
-
-  // Retain the original grip thumb at the handle contact point.
-  static func thumb(_ p: V) -> V {
-    let base = V(-0.315,0.997,0.061)
-    let tip = V(-0.287,0.936,0.075)
-    let root = max(0,1-simd_distance(p,base)/0.046)
-    let pad = max(0,1-simd_distance(p,tip)/0.022)
-    var q = p
-    q.z += (p.z-base.z)*root*0.44
-    q.x -= 0.009*root
-    q.x += (p.x-tip.x)*pad*0.09
-    q.z += (p.z-tip.z)*pad*0.10
-    return q
   }
 }

@@ -490,6 +490,49 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testRaulMarkerPivotPreservesBarrelAndInkContact() {
+    typealias Marker = RaulLobbyHands.Marker
+    let bind = CourtPoint3D(-0.3168,1.03,0.036)
+    let pivot = CourtPoint3D(0.11,1.22,-0.29)
+    let axis = simd_normalize(CourtPoint3D(0.08,0.21,-0.92))
+    for tick in 0...80 {
+      let u = Float(tick)/80
+      let rotation = simd_quatf(angle:u*3-1.5,axis:axis)
+      let pen = Marker.pinch-bind+Marker.direction*(0.025+0.048*u)
+      let target = pivot+rotation.act(pen)
+      for contact: Float in [0,0.25,0.75,1] {
+        let pose = Marker.place(wrist:pivot,rest:bind,rotation:simd_quatf(real:1,imag:.zero),
+                                target:target,contact:contact)
+        let pad = pivot+pose.rotation.act(Marker.pinch-bind)
+        let projection = simd_dot(pad-pose.tip,pose.shaft)
+        XCTAssertEqual(simd_length(pose.shaft),1,accuracy:0.00001)
+        XCTAssertTrue((0.021...0.081).contains(projection))
+        XCTAssertLessThan(simd_distance(pad,pose.tip+pose.shaft*projection),0.00001)
+        if contact == 1 { XCTAssertLessThan(simd_distance(pose.tip,target),0.00001) }
+      }
+    }
+  }
+
+  func testRaulHandAndCuffShareForearmCenterline() {
+    for right in [false,true] {
+      let hand = CourtPoint3D(right ? -0.3168 : 0.2845,1.03,0.036)
+      let elbow = CourtPoint3D(right ? -0.2545 : 0.2545,1.25,0)
+      let frame = RaulLobbyHands.Wrist(elbow:elbow,hand:hand)
+      for h: Float in [0.036,0.047,0.059,0.070] {
+        let center = hand+frame.axis*h
+        var mean = CourtPoint3D.zero
+        for i in 0..<36 {
+          let a = Float(i)*Float.pi/18
+          let p = frame.forearm(center+[0.035*cos(a),0,0.035*sin(a)])
+          mean += p/36
+          XCTAssertEqual(simd_dot(p-hand,frame.axis),h,accuracy:0.00001)
+          XCTAssertLessThan(simd_distance(p,center),0.031)
+        }
+        XCTAssertLessThan(simd_distance(mean,center),0.00001)
+      }
+    }
+  }
+
   func testLobbyHandsUseForearmCuffsAndIndependentFingerJoints() throws {
     // Bind landmarks from CourtRaul, in metres.
     let joints: [(String,CourtPoint3D)] = [
@@ -544,8 +587,36 @@ final class RaulBaselineTests: XCTestCase {
         abs(simd_length($0.normal)-1) < 0.001 && simd_length($0.point).isFinite && (0...1).contains($0.blend)
       })
     }
-    for grip in [false,true] {
-      let hand = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points,gripping:grip))
+    for (grip,signing) in [(false,false),(true,false),(true,true)] {
+      let hand = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points,gripping:grip,signing:signing))
+      if signing {
+        // The index, middle and thumb pads should just compress on
+        // the marker's 5.5 mm radius, without a visible air gap.
+        let pitch = RaulLobbyHands.Marker.direction
+        let palm = RaulLobbyHands.Marker.pinch
+        let size = 12*16
+        for section in [0..<size,size..<(2*size),(hand.vertices.count-16*9)..<hand.vertices.count] {
+          let d = hand.vertices[section].map { v -> Float in
+            let delta = v.point-palm
+            return simd_length(delta-pitch*simd_dot(delta,pitch))
+          }
+          XCTAssertTrue((0.0045...0.0055).contains(try XCTUnwrap(d.min())))
+        }
+      }
+      // The hidden wrist edge must stay centered under the terry even
+      // at full forearm rotation or with a bent wrist.
+      let fore = grip ? 0 : 2
+      let origin = points[fore+1]
+      let axis = simd_normalize(points[fore]-origin)
+      for h: Float in [0,0.013,0.030,0.046] {
+        let section = hand.vertices.filter { v in
+          v.joint == fore && v.blend == 0 && abs(simd_dot(v.point-origin,axis)-h) < 0.00001
+        }
+        XCTAssertGreaterThan(section.count,30)
+        let center = section.reduce(CourtPoint3D.zero) { $0+$1.point } / Float(section.count)
+        XCTAssertLessThan(simd_distance(center,origin+axis*h),0.00001)
+        XCTAssertTrue(section.allSatisfy { simd_distance($0.point,center)<0.031 })
+      }
       // Every fingertip must reach the same wrist through shared edges.
       // Only the wrist under the cuff may have an open boundary.
       var edges = [SIMD2<UInt32>:Int]()

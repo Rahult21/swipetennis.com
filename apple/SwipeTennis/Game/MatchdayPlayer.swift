@@ -933,7 +933,10 @@ struct MatchdayPlayer: UIViewRepresentable {
       let cup = raulMotion
         ? RaulLobbyAction(move:.autograph,time:beat.t).autographCup(release:Autograph.release)
         : 1-LobbyPose.ease(beat.t,Autograph.release-0.11,Autograph.release)
-      player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup,lobbyTime:beat.t)
+      let inkOffset = Autograph.inkPoint(beat.signature)
+      let target = RaulLobbyHands.Marker.Target(offset:inkOffset+[0,0.005*cup,0],contact:beat.contact)
+      player.draw(pose,plantedPortrait:true,ballHold:0.68*cup,palmUp:cup,lobbyTime:beat.t,
+                  writing:raulMotion ? target : nil)
       let writing = player.palm(right:!model.leftHanded,pose:pose)
       let holding = player.palm(right:model.leftHanded,pose:pose)
       let held = player.cuppedBall.map { $0 + CourtPoint3D(0,0.005*cup,0) } ?? (holding + CourtPoint3D(0,0.026,-0.019))
@@ -955,7 +958,12 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
       ball.isEnabled = incoming != nil || beat.t < Autograph.release+1.0
       for (i,segment) in ink.enumerated() { segment.isEnabled = incoming == nil && Float(i+1)/32 <= beat.signature }
-      let onBall = held + Autograph.inkPoint(beat.signature)
+      if let placement = player.markerPlacement {
+        marker.position = placement.tip
+        marker.orientation = simd_quatf(from:[0,1,0],to:placement.shaft)
+        return
+      }
+      let onBall = held + inkOffset
       let parked = writing + CourtPoint3D(model.leftHanded ? 0.055 : -0.055,-0.032,-0.015)
       // A fixed-length pen follows the fingers on the way in and out.
       // Touch the felt only once it is within reach of the barrel.

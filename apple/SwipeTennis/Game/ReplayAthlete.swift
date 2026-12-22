@@ -30,7 +30,7 @@ import UIKit
     // to the native asset's joint centres, palm and outsole measurements.
     let showcase = portrait && raulShowcase && kit.isRaulPortrait
     self.lobbyMove = showcase ? lobbyMove : nil
-    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase,lobby:self.lobbyMove != nil) : nil
+    let customRig = model == .raul ? RaulDriver(kit:kit,showcase:showcase,signing:self.lobbyMove == .autograph) : nil
     uprightPortrait = showcase && customRig != nil
     let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
     athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
@@ -60,6 +60,7 @@ import UIKit
 
   var cuppedBall: CourtPoint3D? { athlete?.cuppedBall }
   var eyeCenter: CourtPoint3D? { athlete?.eyeCenter }
+  var markerPlacement: RaulLobbyHands.Marker.Placement? { raul?.marker }
   func palm(right: Bool, pose: AthletePose) -> CourtPoint3D {
     athlete?.palms[right ? 1 : 0] ?? pose[right ? .grip : .leftHand]
   }
@@ -76,7 +77,8 @@ import UIKit
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false, winnerStep: Bool = false, plantedPortrait: Bool = false,
-            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0, lobbyTime: Float = 0) {
+            interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0, lobbyTime: Float = 0,
+            writing: RaulLobbyHands.Marker.Target? = nil) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
                   plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,winnerStep:winnerStep,
@@ -92,7 +94,7 @@ import UIKit
       racket.isEnabled = (handshake || !usesNativeRacket) && racketVisible
       raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
                  showRacket:usesNativeRacket && racketVisible && !handshake,plantedPortrait:plantedPortrait,
-                 interviewTime:interviewTime,ballHold:ballHold)
+                 interviewTime:interviewTime,ballHold:ballHold,writing:writing)
     }
     if handshake {
       racket.position = athlete?.palms[0] ?? p[.leftHand]
