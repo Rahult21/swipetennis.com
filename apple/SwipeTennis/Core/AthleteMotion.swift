@@ -3905,7 +3905,7 @@ struct AthleteMotion {
       }
       if let resolution = game.pointResolution, let walk = resolution.baselineWalk, walk.side == side {
         let walkingPath = model.leftHanded ? BaselineWalk(side:side,origin:position(walk.origin.world()).courtPosition) : walk
-        var walking = walkingPath.pose(at:resolution.elapsed,reduceMotion:reduceMotion,gesture:resolution.netGesture ?? .saluteCrowd)
+        var walking = walkingPath.pose(at:resolution.elapsed,reduceMotion:reduceMotion,gesture:resolution.netGesture ?? .saluteCrowd,model:model)
         walking.sampleTime = pose.sampleTime
         walking.hairWind = pose.hairWind
         walking.hairTipWind = pose.hairTipWind
@@ -4321,7 +4321,11 @@ struct WinnerWalk {
     let supportSide: Float = moving == 0 ? 1 : -1
     // The last foot collects at the baseline instead of taking another stride.
     let old = Float(max(0,beat-1)), next = Float(min(3,beat+1))
-    let movingStep = old+(next-old)*swing
+    let raulStep = winnerModel == .raul && !reduceMotion
+    // In the slow-motion reset, lift before translating and finish
+    // travelling before setting the sole down. The other foot stays fixed.
+    let travel = raulStep ? swing*swing*(3-2*swing) : swing
+    let movingStep = old+(next-old)*travel
     let standingStep = Float(beat)
     // Carry the pelvis evenly between contacts instead of tying its velocity
     // to the swinging ankle. Bias weight over the planted foot at midstance.
@@ -4361,18 +4365,20 @@ struct WinnerWalk {
                               (1,.rightHip,.rightKnee,.rightShoe)] {
       let isMoving = i == moving
       let foothold = isMoving ? movingStep : standingStep
+      let clearance: Float = raulStep ? (0.059+0.008*(next-old))*(1+0.44*(0.5-swing)) : 0.042
       let ankle = CourtPoint3D((i == 0 ? -0.155 : 0.155)*sign,
-                               0.060+(isMoving ? 0.042*arc*effort : 0),
+                               0.060+(isMoving ? clearance*arc*effort : 0),
                                (i == firstFoot ? 0.02 : -0.02)*sign)
       // On a diagonal reset the outside shoe leads laterally. The other
       // collects underneath the hip without crossing the planted leg.
       let lateralStart = Float(beat/2)*1.5
-      let lateralStep = lateralStart + (isMoving ? swing : Float(beat%2))*1.5
+      let lateralStep = lateralStart + (isMoving ? travel : Float(beat%2))*1.5
       let placement = CourtPoint3D(stride.x*lateralStep,0,stride.z*foothold)
       pose[shoe] = ankle+placement-(position-origin)
       let pole = CourtPoint3D(i == 0 ? -0.09*sign : 0.09*sign,0,-sign)
       pose[knee] = leg.hinge(from:pose[hip],to:pose[shoe],guide:pose[hip]+pole,fallback:pole)
-      pose.footRoll[i] = isMoving ? 0.13*sin(2 * .pi*swing)*effort : 0
+      let roll: Float = raulStep ? 0.18+0.12*(1-swing) : 0.13
+      pose.footRoll[i] = isMoving ? roll*sin(2 * .pi*swing)*effort : 0
     }
     return (pose,position)
   }

@@ -134,6 +134,12 @@ final class MatchRealismTests: XCTestCase {
       let selection = rotation.handshake(for:match,automatic:true)
       let dialogue = try XCTUnwrap(selection.dialogue)
       XCTAssertTrue(selection.speaks)
+      if previousDialogue == nil {
+        XCTAssertEqual(dialogue.winner.words,"Good match! I had to earn that one.")
+        XCTAssertEqual(dialogue.reply.words,"Congratulations. I enjoyed the hit.")
+      }
+      XCTAssertTrue(["handshake-reply-2","handshake-reply-7"].contains(dialogue.reply.name))
+      XCTAssertFalse(dialogue.winner.words.contains("Well played"))
       XCTAssertNotEqual(dialogue.winner.name,previousDialogue?.winner.name)
       XCTAssertNotEqual(dialogue.reply.name,previousDialogue?.reply.name)
       let repeated = rotation.handshake(for:match,automatic:true)
@@ -141,6 +147,35 @@ final class MatchRealismTests: XCTestCase {
       XCTAssertEqual(repeated.dialogue?.winner.name,dialogue.winner.name)
       XCTAssertEqual(repeated.dialogue?.reply.name,dialogue.reply.name)
       previousDialogue = dialogue
+    }
+  }
+
+  func testFinalScoreDrivesHandshakeCaptionVoiceAndFaceOnEitherSide() throws {
+    XCTAssertEqual(MatchHandshake.reviewWinner(match:nil,point:1,hitter:0),1)
+    XCTAssertEqual(MatchHandshake.reviewWinner(match:nil,point:nil,hitter:1),1)
+    for models: [AthleteModel] in [[.raul,.sara],[.raul,.raul]] {
+      for side in 0...1 {
+        let winner = MatchHandshake.reviewWinner(match:side,point:1-side,hitter:1-side)
+        var clip = PointReplay()
+        clip.appendHandshake(from:[Vec(x:4,y:21),Vec(x:4,y:3)],winner:winner,models:models,dialogue:.firstExchange)
+        let scene = try XCTUnwrap(clip.handshake)
+        let start = try XCTUnwrap(clip.ceremonyStart)
+        for line in MatchHandshake.Greeting.allCases {
+          let speaker = line == .thanks ? side : 1-side
+          let t = scene.arrival+scene.greetingRange(line).lowerBound+0.45
+          let frame = try XCTUnwrap(clip.frame(at:start+t))
+          let poses = [frame.near,frame.far]
+          let expected = HandshakeDialogue.firstExchange.line(for:line)
+          XCTAssertEqual(scene.greeting(at:t)?.speaker,speaker)
+          XCTAssertEqual(scene.words(for:line),expected.words)
+          XCTAssertEqual(scene.recording(for:line,player:models[1-speaker]),expected.recording(for:models[speaker]))
+          XCTAssertGreaterThan(poses[speaker].portraitSpeech,0.9)
+          XCTAssertGreaterThan(poses[speaker].jawOpen,0.05)
+          XCTAssertEqual(poses[1-speaker].portraitSpeech,0)
+          XCTAssertEqual(poses[1-speaker].jawOpen,0)
+          XCTAssertEqual(poses[1-speaker].lipRound,0)
+        }
+      }
     }
   }
 

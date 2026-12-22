@@ -501,7 +501,9 @@ extension AthleteModel {
             if !arm { part.positions = .init(RaulPortraitFit.lobbyThighSections(Array(part.positions))) }
             _ = reshape(&part) { p in
               let q = RaulPortraitFit.lobbyLimb(p,arm:arm)
-              return arm ? (p.x < 0 ? rightWrist : leftWrist).forearm(q) : q
+              guard arm else { return q }
+              let upper = RaulPortraitFit.sleeve(q,upperWeight:1,skin:true)
+              return (p.x < 0 ? rightWrist : leftWrist).forearm(upper)
             }
             part.normals = .init(RaulPortraitFit.lobbyNormals(Array(part.positions),Array(normals),
                                                             triangles:Array(triangles),arm:arm))
@@ -518,7 +520,27 @@ extension AthleteModel {
         case "Thumbs":
           // Both thumbs now share edges with the corresponding palm.
           return nil
-        case "Jersey","FlankPiping","Hem","Crew","Cuffs":
+        case "Jersey","Cuffs":
+          // The torso and sleeve share one material and overlap at the
+          // armpit. Use skin weights to leave the torso completely alone.
+          guard let skin = part.jointInfluences, part.positions.count > 0,
+                let l = joints.firstIndex(of:"upperArmL"), let r = joints.firstIndex(of:"upperArmR") else {
+            _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
+            break
+          }
+          let weights = Array(skin.influences)
+          let stride = weights.count/part.positions.count
+          let binding = label.hasPrefix("Cuffs")
+          _ = reshape(&part,indexed:{ i,p in
+            let q = RaulPortraitFit.lobbyShirt(p)
+            guard q.y > 1.24 else { return q }
+            let joint = q.x < 0 ? r : l
+            for k in (i*stride)..<(i*stride+stride) where weights[k].jointIndex == joint {
+              return RaulPortraitFit.sleeve(q,upperWeight:weights[k].weight,binding:binding)
+            }
+            return q
+          })
+        case "FlankPiping","Hem","Crew":
           _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
         case "Shorts","ShortsTrim","MFFFFFF","MC37D4E":
           // Match kits share atlas slots with the racket and shoes.
@@ -1372,17 +1394,22 @@ extension AthleteModel {
 
   private static func reshape(_ part: inout MeshResource.Part,
                               using fit: (CourtPoint3D) -> CourtPoint3D) -> Bool {
+    reshape(&part,indexed:{ _,point in fit(point) })
+  }
+
+  private static func reshape(_ part: inout MeshResource.Part,
+                              indexed fit: (Int,CourtPoint3D) -> CourtPoint3D) -> Bool {
     let positions = Array(part.positions)
-    let fitted = positions.map(fit)
+    let fitted = positions.indices.map { fit($0,positions[$0]) }
     guard positions != fitted else { return false }
     if let original = part.normals, original.count == positions.count {
       let normals = Array(original)
       var adjusted = normals
       for i in positions.indices where positions[i] != fitted[i] {
         let p = positions[i], f = fitted[i], n = normals[i]
-        let dx = fit(p+[0.001,0,0])-f
-        let dy = fit(p+[0,0.001,0])-f
-        let dz = fit(p+[0,0,0.001])-f
+        let dx = fit(i,p+[0.001,0,0])-f
+        let dy = fit(i,p+[0,0.001,0])-f
+        let dz = fit(i,p+[0,0,0.001])-f
         // Transform the imported smooth normal by the local deformation.
         let normal = n.x*simd_cross(dy,dz)+n.y*simd_cross(dz,dx)+n.z*simd_cross(dx,dy)
         if simd_length_squared(normal) > 1e-14 { adjusted[i] = simd_normalize(normal) }

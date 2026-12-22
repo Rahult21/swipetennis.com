@@ -25,7 +25,8 @@ struct ReplayReview: Identifiable {
     round = game.settings.slamRound
     models = [game.athleteModel(0), game.athleteModel(1)]
     names = [game.name(0), game.name(1)]
-    winner = game.coach.records.last?.winner ?? game.scoring.winner ?? clip.strikes.last?.hitter ?? 0
+    winner = MatchHandshake.reviewWinner(match:game.scoring.winner,point:game.coach.records.last?.winner,
+                                         hitter:clip.strikes.last?.hitter)
     let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)
     additionalSmash = recording.additionalSmash(for:winner)
     var shot = recording.winningShot(for:winner)
@@ -33,11 +34,11 @@ struct ReplayReview: Identifiable {
     let cleanWinner = automatic && hit?.hitter == winner && hit?.fault == false
     let matchVictory = automatic && game.phase == .finished && models[winner].isWoman
     broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : cleanWinner ? game.pointResolution?.celebration : nil)
-    if game.phase == .finished, let matchWinner = game.scoring.winner {
+    if game.phase == .finished, game.scoring.winner != nil {
       let greeting = Immersion.shared.handshake(for:game.coach.sessionID,automatic:automatic)
       speaksHandshake = greeting.speaks
       shot.appendHandshake(from:game.players.map(\.pos),finalFrame:recording.frames.last,venue:game.settings.matchVenue,
-                           winner:matchWinner,models:models,dialogue:greeting.dialogue)
+                           winner:winner,models:models,dialogue:greeting.dialogue ?? .firstExchange)
     } else { speaksHandshake = false }
     self.clip = shot
     surface = game.settings.surface
@@ -70,8 +71,6 @@ private struct ReplayPlayback: View {
   let close: () -> Void
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @AppStorage("sound") private var sound = true
-  @AppStorage("matchScoreVoice") private var matchVoice = true
   let review: ReplayReview
   @State private var angle = ReplayAngle.stroke
   @State private var offset: Double
@@ -140,10 +139,16 @@ private struct ReplayPlayback: View {
           }
         }
         .overlay(alignment: .bottom) {
-          if (!sound || !matchVoice), let start = clip.ceremonyStart, let handshake = clip.handshake,
+          if let start = clip.ceremonyStart, let handshake = clip.handshake,
              let greeting = handshake.greeting(at:time-start) {
             VStack(spacing: 3) {
-              Text(review.names[greeting.speaker]).font(.caption.bold()).foregroundStyle(.mint)
+              HStack(spacing:5) {
+                if greeting.speaker == review.winner {
+                  Image(systemName:"trophy.fill").accessibilityHidden(true)
+                }
+                Text(review.names[greeting.speaker])
+                Text(greeting.speaker == review.winner ? "· Winner" : "· Runner-up")
+              }.font(.caption.bold()).foregroundStyle(.mint)
               Text(handshake.words(for:greeting.line))
                 .font(.subheadline.weight(.semibold))
             }.multilineTextAlignment(.center).foregroundStyle(.white)

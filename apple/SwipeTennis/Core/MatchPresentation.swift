@@ -86,6 +86,17 @@ struct HandshakeDialogue {
   let winner: HandshakeLine
   let reply: HandshakeLine
 
+  // Keep captions and voices on the same recorded takes. Avoid openers
+  // that congratulate the opponent or ask for a rematch after a win.
+  static let openings = MatchVoiceLines.winner.filter {
+    ["handshake-winner-2","handshake-winner-4","handshake-winner-6",
+     "handshake-winner-8","handshake-winner-10"].contains($0.name)
+  }
+  static let concessions = MatchVoiceLines.reply.filter {
+    ["handshake-reply-2","handshake-reply-7"].contains($0.name)
+  }
+  static let firstExchange = Self(winner:openings[0],reply:concessions[1])
+
   func line(for role: MatchHandshake.Greeting) -> HandshakeLine { role == .thanks ? winner : reply }
 }
 
@@ -106,11 +117,16 @@ struct MatchVoiceRotation {
   mutating func handshake(for match: UUID, automatic: Bool) -> (dialogue: HandshakeDialogue?, speaks: Bool) {
     if let dialogue = dialogues[match] { return (dialogue,false) }
     guard automatic else { return (nil,false) }
-    let winner = Self.pick(MatchVoiceLines.winner.count, excluding:previousWinner)
-    let reply = Self.pick(MatchVoiceLines.reply.count, excluding:previousReply)
-    previousWinner = winner
-    previousReply = reply
-    let dialogue = HandshakeDialogue(winner:MatchVoiceLines.winner[winner],reply:MatchVoiceLines.reply[reply])
+    let dialogue: HandshakeDialogue
+    if previousWinner == nil {
+      dialogue = .firstExchange
+    } else {
+      let winner = Self.pick(HandshakeDialogue.openings.count, excluding:previousWinner)
+      let reply = Self.pick(HandshakeDialogue.concessions.count, excluding:previousReply)
+      dialogue = HandshakeDialogue(winner:HandshakeDialogue.openings[winner],reply:HandshakeDialogue.concessions[reply])
+    }
+    previousWinner = HandshakeDialogue.openings.firstIndex { $0.name == dialogue.winner.name }
+    previousReply = HandshakeDialogue.concessions.firstIndex { $0.name == dialogue.reply.name }
     dialogues[match] = dialogue
     return (dialogue,true)
   }
@@ -646,7 +662,10 @@ enum CourtWalk {
       // The captured toe advances in small bursts near the heel strike.
       // Give the sole one continuous path with level speed at mid-swing
       // and zero speed at each fixed footprint.
-      let progress = swing*swing*(3-2*swing)
+      // Pick the shoe up before accelerating across the court. Slow
+      // it down again before contact without changing either footprint.
+      let smooth = swing*swing*(3-2*swing)
+      let progress = raul ? smooth+0.38*(smooth*smooth*(3-2*smooth)-smooth) : smooth
       var foot = back+(front-back)*progress
       let arc = max(0,sin(.pi*swing))
       if turningOut {
@@ -671,8 +690,8 @@ enum CourtWalk {
         // with the heel. The last trailing foot gathers flat without a
         // second toe lift. Do not fade the first push with root speed.
         let rise = mark < 0 ? Float(StrokeAnimation.ease(Double(swing)/0.45)) : ease(0.35,0.57)
-        let push = rise*(1-Float(StrokeAnimation.ease(Double(swing-0.08)/0.61)))
-        let strike = collecting ? 0 : Float(StrokeAnimation.ease(Double(swing-0.62)/0.36))
+        let push = rise*(1-Float(StrokeAnimation.ease(Double(swing-0.04)/0.56)))
+        let strike = collecting ? 0 : Float(StrokeAnimation.ease(Double(swing-0.56)/0.42))
         let settle = from > 0 ? 1-ease(0,0.155) : 0
         pitch = style.roll*push*(0.32+0.88*step)-0.18*(strike+settle)
       } else if let style {
@@ -692,8 +711,11 @@ enum CourtWalk {
       let clearance: Float
       if raul {
         let size = min(1,simd_distance(front,back)/0.22)
-        let taper = collecting || mark < 0 ? arc : 1
-        clearance = (0.038+0.021*step+0.010*(1-swing))*size*arc*arc*taper
+        // The heel rises first, then the ankle passes the stance leg
+        // with a flexed knee. Settle gently onto the leading heel.
+        let gather: Float = collecting || mark < 0 ? 0.82 : 1
+        let liftArc = arc*arc*(1+0.68*(0.5-swing))
+        clearance = (0.054+0.031*step)*size*liftArc*gather
       } else {
         clearance = (lift+0.009*(1-swing))*arc*arc*step
       }
@@ -818,12 +840,19 @@ struct MatchHandshake {
     RallyFrame(near: pose(0, at: seconds), far: pose(1, at: seconds), ball: ball)
   }
 
+  // In a completed match the celebration and both net roles must agree
+  // even if the last recorded rally was cut off or belongs to an older point.
+  static func reviewWinner(match: Int?, point: Int?, hitter: Int?) -> Int {
+    match ?? point ?? hitter ?? 0
+  }
+
   func speaker(for line: Greeting) -> Int { line == .thanks ? firstSpeaker : 1-firstSpeaker }
 
   func words(for line: Greeting) -> String { dialogue?.line(for:line).words ?? line.words }
 
   func recording(for line: Greeting, player: AthleteModel) -> String {
-    dialogue?.line(for:line).recording(for:player) ?? line.recording(for:player)
+    let speakerModel = models?[speaker(for:line)] ?? player
+    return dialogue?.line(for:line).recording(for:speakerModel) ?? line.recording(for:speakerModel)
   }
 
   func greetingRange(_ line: Greeting) -> Range<Double> {
@@ -1011,6 +1040,7 @@ struct MatchHandshake {
       let nod = speaking ? 0 : Float(StrokeAnimation.ease((lineTime-0.36)/0.21)
         * (1-StrokeAnimation.ease((lineTime-0.57)/0.27)))
       body.jawOpen = speaking ? envelope*(0.10+0.18*abs(sin(Float(lineTime)*10.3))) : 0
+      body.portraitSpeech = speaking ? envelope : 0
       body.gaze.y -= 0.26*nod
       body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
@@ -1045,7 +1075,7 @@ struct MatchHandshake {
       let thanks = (lead ? Float(0.86) : 0.65)*recognise*(1-easeOut)
       let smile = warm+thanks+(lead ? 0.32 : 0.135)*easeOut
       body.smile = [smile,min(1,smile*0.924+0.055*hello)]
-      body.jawOpen += 0.18*exhale
+      if t < 0 { body.jawOpen += 0.18*exhale }
       let blink = Float(StrokeAnimation.ease((seconds-0.41)/0.065)*(1-StrokeAnimation.ease((seconds-0.495)/0.105)))
       body.blink = max(body.blink,blink)
       body.hairSway += [-0.078*glance+0.024*moving*sin(stride-0.37),0.038*moving*cos(stride-0.62)]
@@ -1067,7 +1097,7 @@ struct MatchHandshake {
       body.smile = [warmth+reaction,warmth*0.94+0.075*thanks+reaction]
       body.exertion = 0.35-0.21*notice
       body.recoveryBreath = 0.25+0.14*sin(phase)+0.27*exhale
-      body.jawOpen += 0.12*exhale*(1-notice)
+      if t < 0 { body.jawOpen += 0.12*exhale*(1-notice) }
       body.gaze.y -= (lead ? 0.045 : 0.15)*(1-notice)+0.05*exhale
       // Compensate for the upper body lean, then meet the other player's
       // eyes across the net, including the largest height differences.

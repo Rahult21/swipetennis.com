@@ -853,6 +853,37 @@ extension RaulPortraitFit {
     return torso+(slim(q,x:axis)-torso)*sleeve
   }
 
+  // The inside seam of the imported cuff sits up to 77 mm from the
+  // humerus. Fit the tape and the jersey around the same upper-arm axis
+  // in the bind pose. Preserve the material's small thickness at the rim.
+  static func sleeve(_ p: Point, upperWeight: Float, skin: Bool = false, binding: Bool = false) -> Point {
+    guard upperWeight > 0, p.y > 1.24 else { return p }
+    let sign: Float = p.x < 0 ? -1 : 1
+    let axis = simd_normalize(Point(sign*0.0635,-0.210,0))
+    let socket = Point(sign*0.191,1.460,0.003)
+    let height = simd_dot(p-socket,axis)
+    let blend = ramp(upperWeight,0.25,0.96)*ramp(height,0.030,0.098)
+    guard blend > 0 else { return p }
+    let radial = p-(socket+height*axis)
+    let radius = simd_length(radial)
+    guard radius > 0.001 else { return p }
+    let right = sign < 0
+    let depth = ramp(height,0.058,0.125)
+    let target: Float = (right ? 0.052 : 0.048) + 0.010*(1-depth)
+    if skin {
+      // Tuck the covered deltoid inside the sleeve. Fade out above the
+      // elbow so flexion still uses the original forearm and elbow fit.
+      let excess = max(0,radius-(target-0.004))
+      return p-radial*(excess/radius*blend*(1-ramp(height,0.137,0.183)))
+    }
+    // Square the binding to the arm instead of the world horizontal.
+    let across = simd_dot(radial,Point(-sign*axis.y,abs(axis.x),0))
+    let level = (right ? 0.012 : 0.001)+0.15*across
+    // Keep the white binding above the navy panel as both turn.
+    let outer = target + (binding ? 0.0013 : 0)
+    return p + (radial*((outer/radius-1)*0.92)-axis*level)*blend
+  }
+
   // Additional shaping is applied once to the lobby clone, after the
   // shared portrait fit. All distances below are in metres.
   static func lobbyElbow(_ p: Point) -> Point {

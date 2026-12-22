@@ -31,13 +31,14 @@ struct BaselineWalk: Codable {
     let u = progress(time)
     return Vec(x:origin.x+(target.x-origin.x)*u,y:origin.y+(target.y-origin.y)*u)
   }
-  func pose(at time: Double, reduceMotion: Bool, gesture: WinnerCelebration = .saluteCrowd) -> AthletePose {
+  func pose(at time: Double, reduceMotion: Bool, gesture: WinnerCelebration = .saluteCrowd, model: AthleteModel? = nil) -> AthletePose {
     let startYaw: Float = side == 0 ? 0 : .pi
     let distance = origin.distance(to:target), u = progress(time)
     let direction = distance > 0.01 ? Float(atan2(origin.x-target.x,origin.y-target.y)) : startYaw
     let turn = atan2(sin(direction-startYaw),cos(direction-startYaw))
     var pose = CourtWalk.pose(distance:Float(distance*u),total:Float(distance),travelYaw:direction,
-                              side:side,at:position(at:time).world()) { mark in
+                              side:side,at:position(at:time).world(),
+                              style:model == .raul ? CeremonyStyle.profile(.raul) : nil) { mark in
       startYaw+turn*Float(StrokeAnimation.ease(Double(mark)/0.64))
     }
     if gesture == .saluteCrowd {

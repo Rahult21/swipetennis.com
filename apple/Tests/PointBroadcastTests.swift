@@ -224,6 +224,37 @@ final class PointBroadcastTests: XCTestCase {
     XCTAssertEqual(classic.jawOpen,0)
   }
 
+  func testRaulWalkLiftsEachShoeAndKeepsTheSupportFootPlanted() throws {
+    for side in 0...1 {
+      var game = PracticeEngine(settings:.init(local:true))
+      game.playerModels = [.raul,.raul]
+      game.phase = .live
+      game.launch(side,aim:Vec(x:4,y:12),kind:.cross)
+      var shot = PointReplay()
+      for tick in 0..<4 {
+        var p = AthletePose.winnerReaction(at:0,celebration:.risingFist)
+        for joint in BodyJoint.allCases { p[joint] += [Float(tick),0,side == 0 ? 16 : 6] }
+        shot.record(.init(near:p,far:p,ball:[7,1,10]),game:game,hit:tick == 1)
+      }
+      let walk = try XCTUnwrap(WinnerWalk(shot:shot,winner:side,celebration:.risingFist))
+      var peak: [Float] = [0,0]
+      var previous = walk.sample(at:0)
+      for tick in 1...240 {
+        let frame = walk.sample(at:Double(tick)/120)
+        var planted = false
+        for (i,shoe) in [BodyJoint.leftShoe,.rightShoe].enumerated() {
+          let foot = frame.pose[shoe]+frame.position
+          peak[i] = max(peak[i],foot.y-0.060)
+          let travel = simd_distance(foot,previous.pose[shoe]+previous.position)
+          if abs(foot.y-0.060)<0.00001 && travel<0.0001 { planted = true }
+        }
+        XCTAssertTrue(planted)
+        previous = frame
+      }
+      for height in peak { XCTAssertTrue((0.068...0.081).contains(height),"Lifted by \(height)") }
+    }
+  }
+
   func testWalkBackPlantsEachFootAndPreservesFormThroughoutAllGestures() throws {
     for side in 0...1 {
       for gesture in WinnerCelebration.gestures {

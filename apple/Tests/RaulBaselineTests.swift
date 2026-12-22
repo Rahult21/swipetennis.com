@@ -4,6 +4,26 @@ import simd
 @testable import TennisCore
 
 final class RaulBaselineTests: XCTestCase {
+  func testSleeveFollowsBothUpperArmsAndKeepsTrimClear() {
+    for sign: Float in [-1,1] {
+      let axis = simd_normalize(CourtPoint3D(sign*0.0635,-0.210,0))
+      let center = CourtPoint3D(sign*0.191,1.46,0.003)+axis*0.122
+      let across = CourtPoint3D(-sign*axis.y,abs(axis.x),0)
+      for i in 0..<32 {
+        let a = Float(i) * .pi/16
+        let p = center + across*(0.076*cos(a)) + CourtPoint3D(0,0,0.047*sin(a))
+        func radius(_ q: CourtPoint3D) -> Float { simd_length(simd_cross(q-center,axis)) }
+        let cloth = radius(RaulPortraitFit.sleeve(p,upperWeight:1))
+        let trim = radius(RaulPortraitFit.sleeve(p,upperWeight:1,binding:true))
+        let skin = radius(RaulPortraitFit.sleeve(p,upperWeight:1,skin:true))
+        XCTAssertTrue((0.046...0.055).contains(cloth))
+        XCTAssertGreaterThan(trim,cloth+0.001)
+        XCTAssertLessThan(skin,cloth-0.002)
+        XCTAssertEqual(RaulPortraitFit.sleeve(p,upperWeight:0),p)
+      }
+    }
+  }
+
   func testFullBodyTapCameraKeepsShoesAndFloorBouncesInFrame() {
     for aspect: Float in [0.45,0.63,0.72,0.82,1.2] {
       let shot = RaulLobbyMotion.camera(aspect:aspect,move:.racketTaps)
@@ -227,8 +247,8 @@ final class RaulBaselineTests: XCTestCase {
         for steps in [approach,departure] {
           XCTAssertGreaterThan(steps.count,5)
           XCTAssertGreaterThan(steps.min() ?? 0,0.035)
-          XCTAssertGreaterThan(steps.max() ?? 0,0.055)
-          XCTAssertLessThan(steps.max() ?? 1,0.075)
+          XCTAssertGreaterThan(steps.max() ?? 0,0.080)
+          XCTAssertLessThan(steps.max() ?? 1,0.090)
         }
         XCTAssertGreaterThan(roll,0.50)
         XCTAssertLessThan(heelStrike,-0.13)
