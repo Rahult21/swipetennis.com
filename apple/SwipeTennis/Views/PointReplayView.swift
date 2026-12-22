@@ -16,9 +16,11 @@ struct ReplayReview: Identifiable {
   let broadcast: PointBroadcast
   let automatic: Bool
   let speaksHandshake: Bool
+  let official: MatchOfficial
   let stadium: CourtReplayView?
   @MainActor init(clip: PointReplay, game: PracticeEngine, side: Int = 0,
        automatic: Bool = false, stadium: CourtReplayView? = nil) {
+    official = game.matchOfficial
     self.stadium = stadium
     tourStop = game.settings.tourStop
     score = game.scoring
@@ -129,7 +131,7 @@ private struct ReplayPlayback: View {
       let highContact = isSmash && angle == .stroke && !review.automatic
       let reacting = review.automatic && elapsed < broadcast.reactionDuration
       let time = sourceTime(elapsed)
-      ReplayCourt(replay: clip, surface: review.surface, venue:review.venue, tourStop:review.tourStop, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
+      ReplayCourt(replay: clip, surface: review.surface, official:review.official, venue:review.venue, tourStop:review.tourStop, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
         playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, automatic:review.automatic, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .overlay(alignment: highContact ? .bottomTrailing : .top) {

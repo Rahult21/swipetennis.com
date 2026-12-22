@@ -247,8 +247,8 @@ final class RaulBaselineTests: XCTestCase {
         for steps in [approach,departure] {
           XCTAssertGreaterThan(steps.count,5)
           XCTAssertGreaterThan(steps.min() ?? 0,0.035)
-          XCTAssertGreaterThan(steps.max() ?? 0,0.080)
-          XCTAssertLessThan(steps.max() ?? 1,0.090)
+          XCTAssertGreaterThan(steps.max() ?? 0,0.098)
+          XCTAssertLessThan(steps.max() ?? 1,0.110)
         }
         XCTAssertGreaterThan(roll,0.50)
         XCTAssertLessThan(heelStrike,-0.13)

@@ -181,7 +181,15 @@ import UIKit
 
   func announceWelcome(for match: UUID) {
     guard let recording = matchVoices.opening(for:match) else { return }
-    announceMatchOpening(recording)
+    let official = MatchOfficial(session:match)
+    let welcome = official.welcome(recording)
+    if official.voice == .woman {
+      guard soundEnabled, scoreVoiceEnabled else { return }
+      let level = volume
+      playback.queue.async { [playback] in
+        playback.announce(welcome,volume:level,sequential:true)
+      }
+    } else { announceMatchOpening(welcome) }
   }
 
   func announceMatchOpening(_ recording: String) {
@@ -436,7 +444,7 @@ private final class CourtFeedbackPlayback: @unchecked Sendable {
 
   private let refereeLog = Logger(subsystem:"com.swipetennis.app",category:"Referee")
   func stopOpeningCalls() {
-    for (name, players) in textures where name.hasPrefix("toss-") || name.hasPrefix("match-open-") {
+    for (name, players) in textures where name.hasPrefix("toss-") || name.hasPrefix("match-open-") || name == "umpire-good-luck-both" {
       players.forEach { $0.stop() }
     }
     refereeEnd = 0

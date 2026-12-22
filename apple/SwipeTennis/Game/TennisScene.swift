@@ -685,7 +685,7 @@ import SwiftUI
   func announceToss(_ face: CoinFace?) {
     prepareTossAudio(for:engine)
     guard let toss = engine.openingToss, let cue = tossAnnouncer.call(for:toss,revealing:face) else { return }
-    Immersion.shared.announce(cue, official:.man)
+    Immersion.shared.announce(cue, official:engine.matchOfficial.voice)
   }
 
   private func prepareTossAudio(for game: PracticeEngine) {
@@ -713,12 +713,12 @@ import SwiftUI
     guard announcesScores, Immersion.shared.scoreVoiceEnabled, atLoveAll, game.phase == .serving else { return }
     guard announcedOpeningGame != games else { return }
     announcedOpeningGame = games
-    if games == 0 { Immersion.shared.announceMatchOpening("match-open-love-all") }
+    if games == 0 && game.matchOfficial.voice == .man { Immersion.shared.announceMatchOpening("match-open-love-all") }
     else { Immersion.shared.announce(.loveAll) }
   }
 
   private func soundLineCall(from phase: PracticePhase, to game: PracticeEngine) {
-    if let call = RefereeCall.lineCall(from:phase,to:game) { Immersion.shared.announce(call) }
+    if let call = RefereeCall.lineCall(from:phase,to:game) { Immersion.shared.announce(call,official:game.matchOfficial.voice) }
   }
 
   private func announcePointIfVisible(_ game: PracticeEngine) {
@@ -869,6 +869,7 @@ import SwiftUI
     dynamic.isHidden = (spectating || engine.openingToss != nil || engine.presentsNetOvation) && stadium != nil
     let courtFrame = performance.frame.map(betweenPoints)
     if let stadium, !stadium.isReviewing, let frame = courtFrame {
+      stadium.selectOfficial(engine.matchOfficial)
       if !spectating && introduction.pending(engine) {
         stadium.showFlyover(seconds:introduction.seconds,reduceMotion:reduceMotion,session:engine.coach.sessionID)
         return

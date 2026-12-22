@@ -769,7 +769,7 @@ extension CourtPresentationTests {
     XCTAssertLessThan(AthleteModel.finn.muscleProfile,AthleteModel.ilan.muscleProfile)
   }
 
-  func testExitContinuesThroughCameraPullbackAndArmsBlendIntoClasp() {
+  func testWalkReachesChairAndStopsForTheUmpireWithSmoothNetClasp() {
     for models: [AthleteModel] in [[.sara,.raul],[.nico,.tessa],[.finn,.luca],[.bea,.sylvie]] {
       for leader in 0...1 {
         let scene = MatchHandshake(afterFinalPointAt:[Vec(x:1,y:22),Vec(x:7,y:1)],
@@ -787,10 +787,12 @@ extension CourtPresentationTests {
             let p = pose(t)
             return (p[.leftHip].x+p[.rightHip].x)*0.5
           }
-          for t in stride(from:departure+0.6,through:scene.duration-0.26,by:0.12) {
+          for t in stride(from:departure+0.6,through:departure+MatchHandshake.walkToChair-0.26,by:0.12) {
             XCTAssertGreaterThan(center(t+0.12)-center(t),0.025,"Stopped at \\(t) for \\(models[side])")
           }
-          XCTAssertGreaterThan(center(scene.duration)-center(scene.duration-0.18),0.02)
+          let stop = departure+MatchHandshake.walkToChair
+          XCTAssertEqual(center(stop),10.26,accuracy:0.001)
+          XCTAssertEqual(center(scene.duration),center(stop),accuracy:0.001)
         }
       }
     }

@@ -302,7 +302,7 @@ enum MatchCeremony {
     return camera
   }
 
-  static let exitDuration = 6.65
+  static let exitDuration = MatchHandshake.walkToChair + 3.10
   static let duration = MatchHandshake.Greeting.reply.end + exitDuration
   static func distanceToNet(at seconds: Double) -> Double {
     0.54 + 1.18*(1-StrokeAnimation.ease(seconds/1.05))

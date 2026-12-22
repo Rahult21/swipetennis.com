@@ -9,6 +9,7 @@ enum ReplayAngle: String, CaseIterable {
 @MainActor struct ReplayCourt: UIViewRepresentable {
   let replay: PointReplay
   let surface: CourtSurface
+  var official: MatchOfficial? = nil
   var venue: TennisVenue? = nil
   var tourStop: ProTourStop? = nil
   var localSide = 0
@@ -68,7 +69,8 @@ enum ReplayAngle: String, CaseIterable {
   }
 
   func makeUIView(context: Context) -> Stage {
-    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance,tourStop:tourStop), ownsSurface:liveStadium == nil, replay:replay)
+    let stage = Stage(stadium: liveStadium ?? CourtReplayView(surface: surface, venue: venue, localSide: localSide,models:replay.playerModels,matchAppearance:replay.avatarAppearance,tourStop:tourStop,official:official), ownsSurface:liveStadium == nil, replay:replay)
+    if let official { stage.stadium.selectOfficial(official) }
     if let celebration {
       stage.winnerWalk = WinnerWalk(shot:replay,winner:winner,celebration:celebration)
     }
@@ -102,6 +104,8 @@ enum ReplayAngle: String, CaseIterable {
     let ceremony = replay.ceremonyStart.flatMap { seconds >= $0 ? seconds-$0 : nil }
     Immersion.shared.updateOvation(at:ceremony,playing:playing)
     let handshake = ceremony != nil
+    view.drawOfficial(ceremony.flatMap { replay.handshake?.chairGreeting(at:$0) },
+                      time:seconds,reduceMotion:reduceMotion)
     stage.fitCamera(replay)
     let strokeCamera: PlayerCamera?
     if automatic, !reduceMotion, let flight = stage.flight {
@@ -132,6 +136,21 @@ enum ReplayAngle: String, CaseIterable {
 @MainActor final class CourtReplayView: ARView {
   private let court = AnchorEntity(world: .zero)
   private let raulPortrait: Bool
+  private var selectedOfficial: MatchOfficial?
+  func selectOfficial(_ choice: MatchOfficial) {
+    guard choice != selectedOfficial, let courtside else { return }
+    selectedOfficial = choice
+    tossCoin?.removeFromParent()
+    tossCoin = nil
+    questionStart = nil
+    farewellStart = nil
+    courtside.installOfficial(choice,in:court)
+  }
+
+  func drawOfficial(_ greeting: MatchHandshake.ChairGreeting?, time: Double, reduceMotion: Bool) {
+    courtside?.present(greeting,time:time,reduceMotion:reduceMotion)
+  }
+
   private var courtside: ArenaCourtside?
   private var audience: GrandstandAudience?
   private var audienceView: GrandstandAudience.ViewCone {
@@ -185,7 +204,7 @@ enum ReplayAngle: String, CaseIterable {
   var lastTime = -1.0
 
   init(surface: CourtSurface, venue: TennisVenue? = nil, localSide: Int = 0, studio: Bool = false,
-       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, tourStop: ProTourStop? = nil, reviewTourKit: Bool = false) {
+       models: [AthleteModel]? = nil, previewKit: AthleteKit? = nil, matchAppearance: MatchAvatarAppearance? = nil, tourStop: ProTourStop? = nil, reviewTourKit: Bool = false, official: MatchOfficial? = nil) {
     let selectedVenue = venue ?? .standard(surface)
     let usesNightLighting = !studio && selectedVenue == .night
     matchVenue = selectedVenue
@@ -331,6 +350,7 @@ enum ReplayAngle: String, CaseIterable {
       }
       if tourStop?.indoor == true { installIndoorRoof() }
       courtside = ArenaCourtside(court:court)
+      selectOfficial(official ?? MatchOfficial(session:UUID()))
       baselineStands = (0...1).compactMap { court.findEntity(named: "baseline-stand-" + String($0)) }
       if let tourStop, tourStop.elite || tourStop.isFinals { dressStands(for:tourStop) }
     }
@@ -397,6 +417,7 @@ enum ReplayAngle: String, CaseIterable {
     readinessID = UUID()
     firstFrame?.cancel()
     firstFrame = nil
+    drawOfficial(nil,time:0,reduceMotion:true)
     reviewStage = nil
     superview?.setNeedsLayout()
     superview?.layoutIfNeeded()
@@ -752,15 +773,18 @@ enum ReplayAngle: String, CaseIterable {
     scenery.addChild(braces.model(color: UIColor(red: 0.24,green: 0.40,blue: 0.37,alpha: 1)))
     // Umpire chair, player benches and tunnel lettering give the stadium a human scale.
     let rails = ReplayMeshLines()
+    let seat = MatchHandshake.chair.y-0.065
     for x: Float in [10.75,11.45] {
-      for z: Float in [11.4,12.2] { rails.line([x,0,z],[x,2.45,z],radius:0.045) }
-      rails.line([x,0.1,12.9],[x,2.25,12.15],radius:0.038)
+      for z: Float in [11.4,12.2] { rails.line([x,0,z],[x,seat+0.18,z],radius:0.045) }
+      rails.line([x,0.1,12.9],[x,seat,12.15],radius:0.038)
     }
     for step in 0..<7 { let t = Float(step)/7
-      rails.line([10.75,0.2+2*t,12.86-0.75*t],[11.45,0.2+2*t,12.86-0.75*t],radius:0.033)
+      rails.line([10.75,0.2+(seat-0.2)*t,12.86-0.75*t],[11.45,0.2+(seat-0.2)*t,12.86-0.75*t],radius:0.033)
     }
     scenery.addChild(rails.model(color:.lightGray))
-    box([11.1,2.25,11.8],[0.85,0.11,1.0],wall); box([11.43,2.54,11.8],[0.11,0.64,1],wall)
+    box([11.1,seat,MatchHandshake.chair.z],[0.85,0.11,1.0],wall)
+    box([11.43,seat+0.29,MatchHandshake.chair.z],[0.11,0.64,1],wall)
+    box([10.715,seat-0.445,MatchHandshake.chair.z],[0.33,0.045,0.74],wall)
     for z: Float in [7.4,16.3] {
       box([11.8,0.48,z],[0.62,0.12,2.25],chalk)
       for dz: Float in [-0.82,0.82] { box([11.8,0.22,z+dz],[0.46,0.44,0.085],wall) }
@@ -881,9 +905,9 @@ enum ReplayAngle: String, CaseIterable {
     let elapsed = !asking && reduceMotion ? MatchCoinToss.revealDuration : tossTime
     if toss.server != nil && farewellStart == nil { farewellStart = time }
     let farewell = farewellStart.map { time-$0 }
-    let woman = matchVenue.official == .woman
+    let woman = selectedOfficial?.voice == .woman
     let lineTime = farewell ?? (asking ? time-(questionStart ?? time) : elapsed-MatchCoinToss.revealTime)
-    let duration = farewell != nil ? MatchVoiceLines.openingDuration : asking ? (woman ? 1.16 : 1.30) : 0.76
+    let duration = farewell != nil ? (selectedOfficial?.welcomeDuration ?? MatchVoiceLines.openingDuration) : asking ? (woman ? 1.16 : 1.30) : 0.76
     let speech = Float(StrokeAnimation.ease(lineTime/0.08)
       * (1-StrokeAnimation.ease((lineTime-duration+0.14)/0.14)))
     let syllable = Float(abs(sin(lineTime*13.5)*cos(lineTime*3.3)))

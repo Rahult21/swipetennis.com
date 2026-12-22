@@ -20,6 +20,28 @@ enum CourtOfficial {
   case woman, man
 }
 
+/// Two independent draws from the persisted match UUID. A new match can
+/// change the official and kit. Replays, reconnects and saves keep both.
+struct MatchOfficial: Equatable {
+  enum Person: CaseIterable { case man, woman, womanWithBraid }
+  enum Uniform: CaseIterable { case suit, blueShirt }
+  let person: Person
+  let uniform: Uniform
+  func welcome(_ recording: String) -> String { voice == .woman ? "umpire-good-luck-both" : recording }
+  var welcomeDuration: Double { voice == .woman ? 28280.0/24000 : MatchVoiceLines.openingDuration }
+  var voice: CourtOfficial { person == .man ? .man : .woman }
+
+  init(session: UUID) {
+    let bytes = session.uuid
+    person = Person.allCases[Int(bytes.0) % Person.allCases.count]
+    uniform = Uniform.allCases[Int(bytes.1) % Uniform.allCases.count]
+  }
+}
+
+extension PracticeEngine {
+  var matchOfficial: MatchOfficial { MatchOfficial(session:coach.sessionID) }
+}
+
 enum RefereeCall: String {
   case tossQuestion = "toss-question", heads = "toss-heads", tails = "toss-tails", out = "out-call"
   case networkRestart = "umpire-network-restart"
@@ -266,12 +288,6 @@ extension PracticeEngine {
 
 enum TennisVenue: String, Codable, CaseIterable {
   case harbor = "Harbor Glass", mesa = "Copper Terraces", lawn = "Linden Gardens", night = "Midnight Pier"
-  var official: CourtOfficial {
-    switch self {
-    case .harbor,.night: return .woman
-    case .mesa,.lawn: return .man
-    }
-  }
   var surface: CourtSurface {
     switch self { case .harbor, .night: return .hard; case .mesa: return .clay; case .lawn: return .grass }
   }
@@ -633,7 +649,7 @@ enum CourtWalk {
       // can put the initial support mark on either side of zero,
       // alternating between the opening swing and the planted roll.
       let offset = Float(side+i)*0.5
-      let mark = raul ? (beat.rounded(.down)-offset)*stride : clock+(lead-footPhase)*stride
+      let mark = (beat.rounded(.down)-offset)*stride
       let from = footprintDistance(mark), to = footprintDistance(mark+stride)
       let collecting = mark+stride > path+0.001 && mark < path
       // Once the opposite heel lands, the trailing shoe finishes the
@@ -665,7 +681,15 @@ enum CourtWalk {
       // Pick the shoe up before accelerating across the court. Slow
       // it down again before contact without changing either footprint.
       let smooth = swing*swing*(3-2*swing)
-      let progress = raul ? smooth+0.38*(smooth*smooth*(3-2*smooth)-smooth) : smooth
+      // Integrate a smooth velocity ramp at both ends. This keeps
+      // acceleration zero at contact without speeding up mid-stride.
+      func travel(_ u: Float) -> Float {
+        let t = min(u,1-u)
+        let v = min(1,3*t)
+        let x = 0.5*v*v*v*(1-0.5*v)+1.5*max(0,t-1/3)
+        return u < 0.5 ? x : 1-x
+      }
+      let progress = carryingLeft ? travel(swing) : smooth
       var foot = back+(front-back)*progress
       let arc = max(0,sin(.pi*swing))
       if turningOut {
@@ -714,14 +738,26 @@ enum CourtWalk {
         // The heel rises first, then the ankle passes the stance leg
         // with a flexed knee. Settle gently onto the leading heel.
         let gather: Float = collecting || mark < 0 ? 0.82 : 1
-        let liftArc = arc*arc*(1+0.68*(0.5-swing))
-        clearance = (0.054+0.031*step)*size*liftArc*gather
+        let liftArc = arc*arc*(1+0.48*(0.5-swing))
+        clearance = (0.060+0.043*step)*size*liftArc*gather
+      } else if carryingLeft {
+        let size = min(1,simd_distance(front,back)/0.28)
+        clearance = (0.045+0.042*step)*size*arc*arc*(1+0.46*(0.5-swing))
       } else {
         clearance = (lift+0.009*(1-swing))*arc*arc*step
       }
       p[ankle] = rotation.inverse.act(foot)+[0,0.060+clearance,0]
       let joint = p[ankle]+CourtPoint3D(0,0.16*max(0,sin(pitch)),0)
-      p[knee] = leg.hinge(from:p[hip],to:joint,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
+      // A hard reach limit flips the knee velocity as soon as the leg
+      // straightens. Ease into the last 4 cm without moving the sole.
+      let ray = joint-p[hip]
+      let span = simd_length(ray)
+      let limit = (leg.upper+leg.lower)*0.997
+      let range = 0.012+0.028*Float(StrokeAnimation.ease(Double(min(distance,total-distance))/0.045))
+      let overlap = max(0,range-abs(limit-span))
+      let reach = min(span,limit)-overlap*overlap/(4*range)
+      let target = carryingLeft ? p[hip]+ray*(reach/max(span,0.001)) : joint
+      p[knee] = leg.hinge(from:p[hip],to:target,guide:p[hip]+[sign*0.04,-0.3,-1],fallback:[0,0,-1])
       p[shoulder] = shoulders+chest.act([sign*0.18,0,0])
       let carry = carryingLeft ? !right : right
       func armRay(_ track: [CourtPoint3D], rest: CourtPoint3D) -> CourtPoint3D {
@@ -780,16 +816,64 @@ struct MatchHandshake {
   let firstSpeaker: Int
   private let models: [AthleteModel]?
   private let dialogue: HandshakeDialogue?
-  // Follow the pair beyond the sideline until the overhead shot ends.
-  // Previously the lead player completed the path 2.05 s before the cut.
-  private static let exitDistance: Float = 6.65
+  // Each player stops on their own side of the chair, clear of the ladder.
+  static let chair = CourtPoint3D(11.10,1.855,Float(PracticeEngine.net))
+  static let walkToChair = 5.40
   private var conversationEnd: Double { greetingRange(.reply).upperBound }
   private func departure(_ side: Int) -> Double { conversationEnd + (side == firstSpeaker ? 0 : 0.51) }
+  private func exitDistance(_ side: Int) -> Float { 10.26-Float(Self.place(side).x) }
   private func exitTravel(_ side: Int, at elapsed: Double) -> Float {
-    // The second player follows on the same path half a beat later.
-    // Use one clock for root, footsteps and tracking camera.
-    Self.exitDistance*Float(CourtWalk.travel(at:elapsed-departure(side),duration:MatchCeremony.exitDuration))
+    exitDistance(side)*Float(CourtWalk.travel(at:elapsed-departure(side),duration:Self.walkToChair))
   }
+
+  struct ChairGreeting {
+    let side: Int
+    let reach: Float
+    let hand: CourtPoint3D
+    let nod: Float
+  }
+
+  struct ChairPose {
+    let lean: simd_quatf
+    let shoulder, elbow, palm: CourtPoint3D
+    let look, pitch, smile: Float
+  }
+
+  // In the chair's local frame the official faces -Z. The arm joints
+  // share a rigid shoulder socket with the jacket as the torso leans in.
+  static func chairPose(_ greeting: ChairGreeting?, woman: Bool) -> ChairPose {
+    let amount = greeting?.reach ?? 0
+    let side: Float = greeting?.side == 0 ? 1 : -1
+    let lean = simd_quatf(angle:side*0.72*amount,axis:[0,1,0])
+      * simd_quatf(angle:-0.85*amount,axis:[1,0,0])
+    let pelvis = CourtPoint3D(0,0.07,0)
+    let shoulder = pelvis+lean.act([woman ? 0.159 : 0.172,0.408,-0.04])
+    let rest = CourtPoint3D(0.138,0.13,-0.31)
+    let toChair = simd_quatf(angle: -.pi/2,axis:[0,1,0])
+    let target = toChair.act((greeting?.hand ?? chair)-chair)
+    let palm = rest+(target-rest)*amount+CourtPoint3D(0.025,0.07,-0.105)*(4*amount*(1-amount))
+    let pole = lean.act([0.72,-0.60,0.42])
+    let elbow = LimbGeometry(upper:0.285,lower:0.31).hinge(from:shoulder,to:palm,
+      guide:shoulder+pole,fallback:pole)
+    return ChairPose(lean:lean,shoulder:shoulder,elbow:elbow,palm:palm,
+      look:side*0.16*amount,pitch:0.32*amount-0.10*(greeting?.nod ?? 0),smile:amount)
+  }
+
+  // The seated rig, player rig and broadcast all sample this single clock.
+  // Leave a pause for the umpire to release and turn to the other player.
+  func chairGreeting(at seconds: Double) -> ChairGreeting? {
+    let t = seconds-arrival-conversationEnd-Self.walkToChair
+    guard t >= -0.22 && t < 2.88 else { return nil }
+    let first = t < 1.33
+    let side = first ? firstSpeaker : 1-firstSpeaker
+    let local = first ? t : t-1.55
+    func ease(_ start: Double,_ end: Double) -> Float { Float(StrokeAnimation.ease((local-start)/(end-start))) }
+    let reach = ease(-0.22,0.40)*(1-ease(0.83,1.33))
+    let dip = ease(0.40,0.60)*(1-ease(0.60,0.83))
+    let hand = Self.chair+CourtPoint3D(-0.58,0.048-0.036*dip,side == 0 ? 0.46 : -0.40)
+    return ChairGreeting(side:side,reach:reach,hand:hand,nod:dip)
+  }
+
   private let walks: [Double]
   let arrival: Double
   var duration: Double { arrival + conversationEnd + MatchCeremony.exitDuration }
@@ -874,20 +958,42 @@ struct MatchHandshake {
     let elapsed = max(0,seconds-arrival)
     var close = MatchCeremony.camera(seconds:elapsed,aspect:aspect,reduceMotion:reduceMotion,conversationEnd:conversationEnd)
     if reduceMotion && elapsed >= departure(firstSpeaker) {
-      let focus = CourtPoint3D(4.115+Self.exitDistance/2,1,Float(PracticeEngine.net))
-      var still = PlayerCamera(eye:focus+[6.5,1.25,2.1],target:focus,verticalFOV:46)
+      let focus = CourtPoint3D(7.6,1,Float(PracticeEngine.net))
+      var still = PlayerCamera(eye:focus+[-8.2,2.6,2.75],target:focus,verticalFOV:46)
       for side in 0...1 {
         let start = Self.place(side).world()
-        for x: Float in [-0.4, Self.exitDistance+0.4] {
-          for y: Float in [0,1.95] { still = still.including(start+[x,y,0],aspect:aspect,margin:1.15) }
+        for x: Float in [-0.4, exitDistance(side)+0.95] {
+          for y: Float in [0,2.88] { still = still.including(start+[x,y,0],aspect:aspect,margin:1.15) }
         }
       }
       return still
     }
     if !reduceMotion {
+      let exit = elapsed-conversationEnd
       let middle = (exitTravel(0,at:elapsed)+exitTravel(1,at:elapsed))*0.5
-      let pan = middle*Float(1-StrokeAnimation.ease((elapsed-conversationEnd-2.05)/3.0))
-      close = PlayerCamera(eye:close.eye+[pan,0,0],target:close.target+[pan,0,0],verticalFOV:close.verticalFOV)
+      if exit >= 0.94 {
+        // Cut behind the pair and follow them to the chair. Keep both
+        // outstretched arms, the official and the foot plants in frame.
+        let settle = Float(StrokeAnimation.ease((exit-2.8)/2.7))
+        let focus = CourtPoint3D(4.115+middle+0.28,1.16+0.30*settle,Self.chair.z)
+        let radius = max(3.7,1.02/(max(aspect,0.29)*0.40))
+        // Rise and move off the net line to see over both shoulders.
+        let angle: Float = 0.18+0.35*settle
+        let offset = CourtPoint3D(-radius*cos(angle),1.02+0.47*settle,radius*sin(angle))
+        var shot = PlayerCamera(eye:focus+offset,target:focus,verticalFOV:46)
+        for side in 0...1 {
+          let foot = Self.place(side).world()+CourtPoint3D(exitTravel(side,at:elapsed),0,0)
+          shot = shot.including(foot+[0,0,side == 0 ? 0.26 : -0.26],aspect:aspect,margin:1.10)
+        }
+        return shot.including(Self.chair+[0,0.96,0],aspect:aspect,margin:1.10)
+      }
+      // See the winner's face over the listener's shoulder on either end.
+      let turn = Float(StrokeAnimation.ease((elapsed-greetingRange(.reply).lowerBound+0.47)/1.04))
+      let bias: Float = (firstSpeaker == 0 ? -1 : 1)*(1-2*turn)
+      let focus = Float(StrokeAnimation.ease((seconds-arrival+1.8)/1.65)*(1-StrokeAnimation.ease((exit+0.90)/1.44)))
+      let pan = CourtPoint3D(middle,0,0)
+      let side = (close.eye.z-close.target.z)*(bias-1)*focus
+      close = PlayerCamera(eye:close.eye+pan+[0,0,side],target:close.target+pan+[0,0,-0.10*bias*focus],verticalFOV:close.verticalFOV)
     }
     guard seconds < arrival else { return close }
     let center = CourtPoint3D(4.115,0.9,Float(PracticeEngine.net))
@@ -935,7 +1041,7 @@ struct MatchHandshake {
     let style = models.flatMap { CeremonyStyle.profile($0[side]) }
     let leaving = depart > 0
     let path = leaving ? Float.pi / -2 : facing+heading
-    let length = leaving ? Self.exitDistance : distance
+    let length = leaving ? exitDistance(side) : distance
     let travelled = leaving ? depart : distance*u
     // Land slightly split at the net. Reuse the same world-space marks when
     // turning toward the chair so the supporting shoe stays on the ground.
@@ -1034,15 +1140,15 @@ struct MatchHandshake {
       let lineTime = t-range.lowerBound
       let envelope = Float(StrokeAnimation.ease(lineTime/0.14)
         * (1-StrokeAnimation.ease((t-range.upperBound+0.20)/0.20)))
-      // The speaker mouths the caption while the other player acknowledges
-      // it. They keep their eyes on each other until both have finished.
+      // Only the player speaking leads with a small head beat. The
+      // listener holds eye contact until their own line begins.
       let speaking = greeting.speaker == side
-      let nod = speaking ? 0 : Float(StrokeAnimation.ease((lineTime-0.36)/0.21)
-        * (1-StrokeAnimation.ease((lineTime-0.57)/0.27)))
+      let nod = speaking ? Float(StrokeAnimation.ease(lineTime/0.24)
+        * (1-StrokeAnimation.ease((lineTime-0.24)/0.35))) : 0
       body.jawOpen = speaking ? envelope*(0.10+0.18*abs(sin(Float(lineTime)*10.3))) : 0
       body.portraitSpeech = speaking ? envelope : 0
-      body.gaze.y -= 0.26*nod
-      body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0.13*nod))
+      body.gaze.y += 0.20*envelope*(speaking ? 1 : 0)-0.07*nod
+      body.smile += SIMD2(repeating:(speaking ? 0.025*envelope : 0))
       body.lipRound = speaking ? envelope*0.35*max(0,sin(Float(lineTime)*8.7)) : 0
       if speaking && (isWoman || style != nil) {
         // Vary opening and rounding through the phrase, with soft closures.
@@ -1093,7 +1199,7 @@ struct MatchHandshake {
       let thanks = notice*(1-leave)
       let relaxed: Float = lead ? 0.31 : 0.075
       let warmth = relaxed+(style.warmth-relaxed)*thanks
-      let reaction = 0.06*listening*thanks
+      let reaction = lead ? 0.06*listening*thanks : 0
       body.smile = [warmth+reaction,warmth*0.94+0.075*thanks+reaction]
       body.exertion = 0.35-0.21*notice
       body.recoveryBreath = 0.25+0.14*sin(phase)+0.27*exhale
@@ -1108,6 +1214,28 @@ struct MatchHandshake {
       body.eyeTarget = body.gaze+SIMD2(sign*0.095*glance,0.065*notice*(1-hello)*(1-leave))
       body.hairSway += [-0.068*glance,0.024*exhale]
       body.hemTwist -= sign*0.068*shoulderLead
+    }
+    let atChair = Float(StrokeAnimation.ease((turnTime-Self.walkToChair+0.74)/0.74))
+    if atChair > 0 {
+      body.netStance = atChair
+      body.gaze += (SIMD2<Float>(0.085*sign,0.41)-body.gaze)*atChair
+      body.eyeTarget = body.gaze
+      if let greeting = chairGreeting(at:seconds), greeting.side == side {
+        let amount = greeting.reach
+        body.greetingReach = amount
+        body.fingerCurl.y += 0.18*amount
+        let lean = CourtPoint3D(0.064,0.018,-sign*0.048)*amount
+        for joint in [BodyJoint.head,.rightShoulder,.leftShoulder,.leftElbow,.leftHand] { body[joint] += lean }
+        let shoulder = body[.rightShoulder]
+        // Lift the elbow to the outside first, then extend the forearm.
+        let arc = 4*amount*(1-amount)
+        body[.grip] += (greeting.hand-body[.grip])*amount+CourtPoint3D(0.24,0,0.09)*arc
+        let pole = CourtPoint3D(0.42,-0.75,0.54)
+        let elbow = LimbGeometry(upper:0.31,lower:0.32).hinge(from:shoulder,to:body[.grip],
+          guide:shoulder+pole,fallback:pole)
+        body[.rightElbow] += (elbow-body[.rightElbow])*Float(StrokeAnimation.ease(Double(amount)/0.35))
+        body.gaze.y -= 0.09*greeting.nod
+      }
     }
     body.applyBreeze(at:startTime+seconds,position:root.courtPosition,side:side,venue:venue,reduceMotion:false)
     return body

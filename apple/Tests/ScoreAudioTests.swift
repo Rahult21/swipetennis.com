@@ -36,12 +36,36 @@ final class ScoreAudioTests: XCTestCase {
     }
   }
 
+  func testOfficialDrawSurvivesReplayAndBothWomenUseFemaleCalls() throws {
+    let audio = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("SwipeTennis/Audio")
+    for (index,person) in MatchOfficial.Person.allCases.enumerated() {
+      for (kit,uniform) in MatchOfficial.Uniform.allCases.enumerated() {
+        let session = UUID(uuid:(UInt8(index),UInt8(kit),0,0,0,0,0,0,0,0,0,0,0,0,0,0))
+        let choice = MatchOfficial(session:session)
+        XCTAssertEqual(choice,MatchOfficial(session:session))
+        XCTAssertEqual(choice.person,person)
+        XCTAssertEqual(choice.uniform,uniform)
+        XCTAssertEqual(choice.voice,person == .man ? .man : .woman)
+        let intro = choice.welcome("match-open-3")
+        if person == .man {
+          XCTAssertEqual(intro,"match-open-3")
+        } else {
+          XCTAssertEqual(intro,"umpire-good-luck-both")
+          let clip = try AVAudioFile(forReading:audio.appendingPathComponent(intro+".wav"))
+          XCTAssertEqual(Double(clip.length)/clip.processingFormat.sampleRate,choice.welcomeDuration,accuracy:0.001)
+          for cue: RefereeCall in [.tossQuestion,.heads,.tails,.out,.loveAll,.doubleFault,.networkRestart] {
+            XCTAssertEqual(cue.recording(for:choice.voice),cue.rawValue)
+          }
+        }
+      }
+    }
+  }
+
   func testUmpireAndHandshakeRecordingsMatchTheOnCourtSpeaker() {
     let app = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("SwipeTennis")
     let calls: [RefereeCall] = [.tossQuestion,.heads,.tails]
-    XCTAssertEqual(TennisVenue.harbor.official,.woman)
-    XCTAssertEqual(TennisVenue.lawn.official,.man)
     for cue in calls {
       let woman = cue.recording(for:.woman)
       let man = cue.recording(for:.man)

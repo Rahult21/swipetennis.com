@@ -13,7 +13,11 @@ import UIKit
   private var cheer: String?
   private var cheerSide: Int?
   private let radars: [ModelEntity]
-  private let umpireHead: Entity?
+  private var umpireHead, chairBody, upperArm, lowerArm, chairEyes, chairSmile: Entity?
+  private var seated, standing: Entity?
+  private var woman = false
+  private var reaching = false
+  private var lastTrack: TimeInterval?
   private var headYaw: Float = 0
   private var score: Score?
   private var speed: Int?
@@ -37,7 +41,6 @@ import UIKit
     tickers = (0..<5).flatMap { ad in
       (0...1).compactMap { end in court.findEntity(named: "ad-ticker-\(ad)-\(end)") as? ModelEntity }
     }
-    umpireHead = court.findEntity(named:"chair-umpire-head")
     cheerBoards = (0...1).map { court.findEntity(named: "club-cheer-\($0)") as? ModelEntity }
     sideAds = (0...1).map { court.findEntity(named: "ad-ticker-4-\($0)")?.parent }
     scores = (0...1).compactMap { court.findEntity(named:"match-score-\($0)") as? ModelEntity }
@@ -78,14 +81,78 @@ import UIKit
     }
   }
 
-  func update(_ game: PracticeEngine, reduceMotion: Bool) {
-    // From the right net post the umpire looks along the flight to each baseline.
-    let target = reduceMotion ? 0 : Float(atan2(game.ball.y-11.8,11.10-game.ball.x))
-    let yaw = min(0.92,max(-0.92,target))
-    if abs(yaw-headYaw) > 0.05 {
-      headYaw = yaw
-      umpireHead?.orientation = simd_quatf(angle:yaw,axis:[0,1,0])
+  // The cached stadium is independent of the draw. Build just one
+  // standing and seated pair for this session, outside the render loop.
+  func installOfficial(_ choice: MatchOfficial, in court: Entity) {
+    standing?.removeFromParent()
+    seated?.removeFromParent()
+    woman = choice.voice == .woman
+    let chair = Self.crew(.umpire,choice:choice)
+    chair.name = "chair-official"
+    chair.position = MatchHandshake.chair
+    chair.orientation = simd_quatf(angle:.pi/2,axis:[0,1,0])
+    court.addChild(chair)
+    seated = chair
+    chairBody = chair.findEntity(named:"chair-body")
+    upperArm = chair.findEntity(named:"chair-upper")
+    lowerArm = chair.findEntity(named:"chair-lower")
+    umpireHead = chair.findEntity(named:"chair-umpire-head")
+    chairEyes = chair.findEntity(named:"official-eyes")
+    chairSmile = chair.findEntity(named:"official-smile")
+    reaching = true
+    headYaw = 0
+    lastTrack = nil
+    present(nil,time:0,reduceMotion:true)
+    let official = Self.crew(.toss, choice:choice)
+    official.name = "toss-official"
+    official.position = [5.42,0,Float(PracticeEngine.net)+0.35]
+    official.scale = SIMD3(repeating:MatchCoinToss.officialScale)
+    official.orientation = simd_quatf(angle: .pi/2, axis: [0,1,0])
+    for side: Float in [-1,1] {
+      let shadow = CourtReplayView.shadowStamp(opacity:0.35)
+      shadow.position = [side*0.175,0.007,-0.022]
+      shadow.scale = [0.24,1,0.40]
+      official.addChild(shadow)
     }
+    official.isEnabled = false
+    court.addChild(official)
+    standing = official
+  }
+
+  func present(_ greeting: MatchHandshake.ChairGreeting?, time: Double, reduceMotion: Bool) {
+    if reaching || greeting != nil {
+      let pose = MatchHandshake.chairPose(greeting,woman:woman)
+      let pivot = CourtPoint3D(0,0.07,0)
+      chairBody?.orientation = pose.lean
+      chairBody?.position = pivot-pose.lean.act(pivot)
+      func align(_ part: Entity?, from start: CourtPoint3D, to end: CourtPoint3D, length: Float) {
+        let ray = end-start
+        part?.position = start
+        part?.orientation = simd_quatf(from:[0,-1,0],to:simd_normalize(ray))
+        part?.scale.y = simd_length(ray)/length
+      }
+      align(upperArm,from:pose.shoulder,to:pose.elbow,length:0.285)
+      align(lowerArm,from:pose.elbow,to:pose.palm,length:0.31)
+      chairSmile?.scale.y = 1+0.62*pose.smile
+      umpireHead?.orientation = simd_quatf(angle:pose.look,axis:[0,1,0])*simd_quatf(angle:pose.pitch-0.12,axis:[1,0,0])
+      reaching = greeting != nil
+      headYaw = 0
+    } else {
+      umpireHead?.orientation = simd_quatf(angle:headYaw,axis:[0,1,0])*simd_quatf(angle:-0.12,axis:[1,0,0])
+    }
+    let blink = reduceMotion ? 0 : max(0,1-abs(time.truncatingRemainder(dividingBy:3.73)-1.48)/0.092)
+    chairEyes?.scale.y = 1-0.93*Float(blink)
+  }
+
+  func update(_ game: PracticeEngine, reduceMotion: Bool) {
+    // Follow the ball without snapping between five-degree increments.
+    let now = ProcessInfo.processInfo.systemUptime
+    let dt = min(0.08,max(0,now-(lastTrack ?? now)))
+    lastTrack = now
+    let target = Float(atan2(game.ball.y-PracticeEngine.net,11.10-game.ball.x))
+    let difference = min(0.92,max(-0.92,target))-headYaw
+    headYaw = reduceMotion ? 0 : headYaw+difference*Float(1-exp(-dt*7))
+    present(nil,time:now,reduceMotion:reduceMotion)
     let s = game.scoring
     let value = Score(player:game.settings.playerName,opponent:game.settings.opponentName,round:game.settings.slamRound,games:s.games,points:s.points,
                       server:s.server,format:s.format,winner:s.winner)
@@ -241,56 +308,31 @@ import UIKit
         previous = panel
       }
     }
-    let ads: [(String,String,UIColor)] = [
-      ("RPSXO","most fun apple watch game",UIColor(red:0.17,green:0.12,blue:0.40,alpha:1)),
-      ("Play Judgement,","most addictive family card game",UIColor(red:0.35,green:0.085,blue:0.13,alpha:1)),
-      ("SwipeTennis","- revolutionizing tennis coaching",UIColor(red:0.045,green:0.23,blue:0.19,alpha:1)),
-      ("DriveHabits:","Best productivity app",UIColor(red:0.09,green:0.20,blue:0.34,alpha:1)),
-      ("SantaAgents:","Worlds most helpful personalized agents!",UIColor(red:0.39,green:0.12,blue:0.12,alpha:1))
-    ]
-    // The stationary face remains fully readable with Reduce Motion. During
-    // play the emissive strip covers its lower row and scrolls the same copy.
-    let posters = ads.map { brand, copy, tint in
-      ink(width: 960, height: 256) { ctx in
-        fill(ctx, 0, 0, 960, 256, UIColor(white: 0.055, alpha: 1))
-        fill(ctx, 0, 8, 960, 5, tint.withAlphaComponent(0.95))
-        type(brand, 92, 20, 15, 920, 127, .white, .center)
-        type(copy, 55, 20, 143, 920, 98, .white, .center)
-        diodeGrid(ctx, width: 960, height: 256)
+    let posters = ads.enumerated().map { index, ad in
+      ink(width:960,height:256) { ctx in
+        artwork(ctx,index:index,tint:ad.2)
+        type(ad.0,94,268,19,668,128,.white,.left)
+        type(ad.1,46,270,151,660,83,.white,.left)
+        diodeGrid(ctx,width:960,height:256)
       }
     }
     let strips = ads.map { _, copy, tint in scrollingStrip(copy, tint: tint) }
     func adPanel(_ parent: Entity, at point: CourtPoint3D, yaw: Float, width: Float, height: Float, ad: Int, end: Int) {
       let mount = panel(parent, at: point, yaw: yaw, width: width, height: height, material: posters[ad])
-      let w = width * 0.96, h = height * 0.40
+      let w = width * 0.71, h = height * 0.36
       var (material, pixelWidth) = strips[ad]
       material.textureCoordinateTransform.scale.x = (w / h) * 96 / pixelWidth
       let strip = ModelEntity(mesh: .generatePlane(width: w, height: h), materials: [material])
       strip.name = "ad-ticker-\(ad)-\(end)"
-      strip.position = [0, -height * 0.25, 0.079]
+      strip.position = [width * 0.125, -height * 0.25, 0.079]
       mount.addChild(strip)
     }
-    let chair = crew(.umpire, style:venue.official), judge = crew(.line), attendant = crew(.ball)
-    chair.name = "chair-official"
+    let judge = crew(.line), attendant = crew(.ball)
     func place(_ figure: Entity,_ atPoint: CourtPoint3D,_ yaw: Float,_ parent: Entity) {
       let copy = figure.clone(recursive:true)
       copy.position = atPoint; copy.orientation = simd_quatf(angle:yaw,axis:[0,1,0])
       parent.addChild(copy)
     }
-    place(chair,[11.10,2.315,11.80],.pi/2,scenery)
-    let official = crew(.toss, style:venue.official)
-    official.name = "toss-official"
-    official.position = [5.42,0,Float(PracticeEngine.net)+0.35]
-    official.scale = SIMD3(repeating:MatchCoinToss.officialScale)
-    official.orientation = simd_quatf(angle: .pi/2, axis: [0,1,0])
-    for side: Float in [-1,1] {
-      let shadow = CourtReplayView.shadowStamp(opacity:0.35)
-      shadow.position = [side*0.175,0.007,-0.022]
-      shadow.scale = [0.24,1,0.40]
-      official.addChild(shadow)
-    }
-    official.isEnabled = false
-    scenery.addChild(official)
     for end in 0...1 {
       let sign: Float = end == 0 ? 1 : -1
       let yaw: Float = end == 0 ? 0 : .pi
@@ -343,14 +385,112 @@ import UIKit
     }
   }
 
+  private static let ads: [(String,String,UIColor)] = [
+    ("RPSXO","Play on your Apple Watch",UIColor(red:0.27,green:0.14,blue:0.64,alpha:1)),
+    ("Play Judgement","Family card night",UIColor(red:0.59,green:0.075,blue:0.18,alpha:1)),
+    ("SwipeTennis","Your courtside coach",UIColor(red:0.025,green:0.37,blue:0.27,alpha:1)),
+    ("DriveHabits","Build a daily routine",UIColor(red:0.06,green:0.27,blue:0.57,alpha:1)),
+    ("SantaAgents","Your personal assistants",UIColor(red:0.61,green:0.11,blue:0.095,alpha:1))
+  ]
+
+  // Original artwork baked into the existing poster texture. Keep the
+  // illustration outside the ticker so it stays visible throughout play.
+  private static func artwork(_ c: CGContext,index: Int,tint: UIColor) {
+    let paper = UIColor(white:0.98,alpha:1)
+    let ink = UIColor(red:0.035,green:0.065,blue:0.115,alpha:1)
+    let gold = UIColor(red:1,green:0.79,blue:0.25,alpha:1)
+    let mint = UIColor(red:0.32,green:0.97,blue:0.82,alpha:1)
+    let colors = [tint.cgColor,ink.cgColor] as CFArray
+    if let g = CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),colors:colors,locations:nil) {
+      c.drawLinearGradient(g,start:.zero,end:CGPoint(x:940,y:240),options:[.drawsAfterEndLocation])
+    }
+    c.saveGState()
+    c.translateBy(x:130,y:128)
+    c.setLineCap(.round)
+    c.setLineJoin(.round)
+    func rect(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat,_ r:CGFloat,_ color:UIColor) {
+      c.setFillColor(color.cgColor)
+      c.addPath(CGPath(roundedRect:CGRect(x:x,y:y,width:w,height:h),cornerWidth:r,cornerHeight:r,transform:nil))
+      c.fillPath()
+    }
+    func line(_ points:[CGPoint],_ width:CGFloat,_ color:UIColor) {
+      c.setStrokeColor(color.cgColor)
+      c.setLineWidth(width)
+      c.addLines(between:points)
+      c.strokePath()
+    }
+    func ring(_ x:CGFloat,_ y:CGFloat,_ radius:CGFloat,_ width:CGFloat,_ color:UIColor) {
+      c.setStrokeColor(color.cgColor)
+      c.setLineWidth(width)
+      c.strokeEllipse(in:CGRect(x:x-radius,y:y-radius,width:2*radius,height:2*radius))
+    }
+    ring(0,0,140,38,paper.withAlphaComponent(0.065))
+    ring(0,0,108,2,paper.withAlphaComponent(0.29))
+    switch index {
+    case 0:
+      c.rotate(by:-0.23)
+      rect(-43,-127,86,254,26,mint)
+      rect(71,-32,15,32,7,paper)
+      rect(-77,-82,154,164,39,paper)
+      rect(-70,-75,140,150,34,ink)
+      for i in [-1,1] {
+        let x = CGFloat(i)*29
+        ring(x,x,17,9,mint)
+        for j in [-1,1] {
+          let d = CGFloat(j)*14
+          line([CGPoint(x:x-14,y:-x-d),CGPoint(x:x+14,y:-x+d)],9,gold)
+        }
+      }
+    case 1:
+      for i in [-1,0,1] {
+        c.saveGState()
+        c.translateBy(x:0,y:65)
+        c.rotate(by:CGFloat(i)*0.46)
+        rect(-57,-149,114,159,13,ink)
+        rect(-53,-145,106,151,10,i == 1 ? paper : gold)
+        let color = i == 1 ? tint : ink
+        for y: CGFloat in [-121,-69,-17] {
+          let x: CGFloat = y == -121 ? -33 : y == -17 ? 33 : 0
+          let r: CGFloat = x == 0 ? 19 : 7
+          c.setFillColor(color.cgColor)
+          c.addLines(between:[CGPoint(x:x,y:y-r*1.5),CGPoint(x:x+r,y:y),
+                              CGPoint(x:x,y:y+r*1.5),CGPoint(x:x-r,y:y)])
+          c.fillPath()
+        }
+        c.restoreGState()
+      }
+    case 2:
+      c.rotate(by:-0.56)
+      let ball = CGRect(x:-88,y:-88,width:176,height:176)
+      c.setFillColor(UIColor(red:0.82,green:0.98,blue:0.16,alpha:1).cgColor)
+      c.fillEllipse(in:ball)
+      c.addEllipse(in:ball)
+      c.clip()
+      for x:CGFloat in [-118,118] { ring(x,0,83,11,paper) }
+    case 3:
+      for i in 0..<3 {
+        let d = CGFloat(i)*24
+        rect(-88+d,-90+d,128,128,28,[tint,mint,paper][i])
+      }
+      line([CGPoint(x:-10,y:20),CGPoint(x:13,y:45),CGPoint(x:60,y:-5)],14,tint)
+    default:
+      rect(-89,-61,178,132,44,paper)
+      rect(-69,-34,138,83,29,ink)
+      for x:CGFloat in [-29,29] { rect(x-9,-12,18,35,9,mint) }
+      line([CGPoint(x:-52,y:-60),CGPoint(x:3,y:-89),CGPoint(x:63,y:-67)],24,gold)
+      rect(50,-86,36,36,18,paper)
+    }
+    c.restoreGState()
+  }
+
   private static func diodeGrid(_ ctx: CGContext, width: Int, height: Int) {
-    ctx.setFillColor(UIColor.black.withAlphaComponent(0.32).cgColor)
+    ctx.setFillColor(UIColor.black.withAlphaComponent(0.21).cgColor)
     for x in stride(from: 0, to: width, by: 4) { ctx.fill(CGRect(x: x, y: 0, width: 1, height: height)) }
     for y in stride(from: 0, to: height, by: 4) { ctx.fill(CGRect(x: 0, y: y, width: width, height: 1)) }
   }
 
   private static func scrollingStrip(_ text: String, tint: UIColor) -> (PhysicallyBasedMaterial, Float) {
-    let font = UIFont.monospacedSystemFont(ofSize: 65, weight: .semibold)
+    let font = UIFont.systemFont(ofSize: 55, weight: .semibold)
     let phrase = text as NSString
     let width = Int(ceil((phrase.size(withAttributes: [.font: font]).width + 100) / 4)) * 4
     let format = UIGraphicsImageRendererFormat()
@@ -379,19 +519,23 @@ import UIKit
 
   /// All uniforms and limbs are built once per role. The chair pose uses
   /// the seat as its origin. Standing and kneeling figures use the sole.
-  private static func crew(_ role: Role, style: CourtOfficial = .man) -> Entity {
+  private static func crew(_ role: Role, choice: MatchOfficial? = nil) -> Entity {
     let shirt = ReplayMeshLines(), skin = ReplayMeshLines(), pants = ReplayMeshLines(), trim = ReplayMeshLines()
     let tossArm = Entity(), freeArm = Entity()
     let formal = role == .umpire || role == .toss
-    let woman = formal && style == .woman
+    let woman = formal && choice?.voice == .woman
+    let braid = choice?.person == .womanWithBraid
+    let blue = choice?.uniform == .blueShirt
     let seated = role == .umpire || role == .seatedLine, kneeling = role == .ball
-    let navy = UIColor(red:0.075,green:0.125,blue:0.225,alpha:1)
-    let tone: UIColor = woman ? .init(red:0.68,green:0.47,blue:0.35,alpha:1)
+    let navy = blue ? UIColor(red:0.36,green:0.62,blue:0.82,alpha:1)
+      : UIColor(red:0.075,green:0.125,blue:0.225,alpha:1)
+    let tone: UIColor = braid ? .init(red:0.48,green:0.29,blue:0.20,alpha:1) : woman ? .init(red:0.68,green:0.47,blue:0.35,alpha:1)
       : formal ? .init(red:0.59,green:0.38,blue:0.26,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1)
     let hips: Float = seated ? 0.07 : kneeling ? 0.60 : woman ? 0.855 : 0.88
     let lean: Float = seated ? -0.04 : kneeling ? -0.25 : role == .toss ? -0.07 : -0.15
     let pelvis = CourtPoint3D(0,hips,0)
     if formal {
+      pants.oval(pelvis+[0,seated ? 0 : -0.052,0],radii:[0.178,0.089,0.112])
       shirt.contour(pelvis,rings:[(seated ? -0.025 : -0.105,woman ? 0.171 : 0.178,0.119,0),(0.055,0.168,0.120,0),
         (0.17,woman ? 0.142 : 0.154,0.112,lean*0.35),(0.34,woman ? 0.187 : 0.199,0.126,lean*0.78),
         (0.43,woman ? 0.194 : 0.212,0.116,lean),
@@ -434,7 +578,8 @@ import UIKit
       if formal {
         // Join the trouser leg at the knee with a continuous surface and a tapered hem.
         pants.sleeve([(hip,0.092),(hip+(knee-hip)*0.55,0.083),(knee,0.072),
-          (knee+(ankle-knee)*0.56,0.064),(ankle+[0,0.026,0],0.058)])
+          (knee+(ankle-knee)*0.56,0.064),(ankle+[0,-0.020,0],0.058)])
+        trim.oval(ankle+[0,-0.014,0],radii:[0.057,0.054,0.065])
         trim.oval(ankle+[0,-0.041,-0.055],radii:[0.064,0.046,0.13])
       } else {
         pants.line(hip,knee,radius:0.09); pants.oval(knee,radii:[0.084,0.088,0.085])
@@ -443,6 +588,7 @@ import UIKit
         trim.oval(ankle+[0,-0.03,-0.052],radii:[0.069,0.057,0.133])
       }
       let shoulder = pelvis+[side*(woman ? 0.159 : 0.172),0.408,lean]
+      if role == .umpire && side > 0 { continue }
       let tossing = role == .toss && side > 0
       let elbow = shoulder+[side*0.067,-0.235,tossing ? -0.15 : -0.07]
       let hand = tossing ? elbow+[-0.11,0.045,-0.215] : seated ? knee+[0,0.13,0.06] : kneeling ? elbow+[-side*0.10,-0.22,-0.14] : knee+[0,0.20,-0.03]
@@ -467,21 +613,37 @@ import UIKit
         skin.line(elbow,hand,radius:0.047); skin.oval(hand,radii:[0.042,0.061,0.047])
       }
     }
+    let figure = Entity()
     let root = Entity()
+    figure.addChild(root)
+    if role == .umpire {
+      root.name = "chair-body"
+      let upper = ReplayMeshLines()
+      upper.oval(.zero,radii:[0.069,0.066,0.069],sectors:14,rings:8)
+      upper.sleeve([(.zero,0.068),([0,-0.15,0],0.061),([0,-0.285,0],0.051)])
+      upper.oval([0,-0.285,0],radii:[0.052,0.052,0.052],sectors:12,rings:6)
+      let arm = upper.model(color:navy)
+      arm.name = "chair-upper"
+      figure.addChild(arm)
+      let lower = Entity()
+      lower.name = "chair-lower"
+      dressForearm(lower,to:[0,-0.31,0],palmUp:false,coat:navy,tone:tone)
+      figure.addChild(lower)
+    }
     if formal {
       root.addChild(tossArm)
       if role == .toss { root.addChild(freeArm) }
-      dressJacket(root,pelvis:pelvis,lean:lean)
+      dressJacket(root,pelvis:pelvis,lean:lean,blue:blue)
     }
     root.addChild(shirt.model(color:formal ? navy : kneeling ? .init(red:0.09,green:0.18,blue:0.27,alpha:1) : .init(red:0.46,green:0.70,blue:0.77,alpha:1)))
-    root.addChild(pants.model(color:formal ? .init(white:0.20,alpha:1) : .init(red:0.105,green:0.14,blue:0.19,alpha:1)))
+    figure.addChild(pants.model(color:formal ? .init(white:0.20,alpha:1) : .init(red:0.105,green:0.14,blue:0.19,alpha:1)))
     root.addChild(skin.model(color:tone))
     let head = Entity()
     head.name = role == .umpire ? "chair-umpire-head" : "crew-head"
     head.position = neck
     if woman { head.scale = [0.97,0.99,0.97] }
     head.addChild(face.model(color:tone))
-    if formal { dressOfficialHair(head,woman:woman) }
+    if formal { dressOfficialHair(head,woman:woman,braid:braid) }
     else { head.addChild(hair.model(color:board)) }
     if formal {
       let whites = ReplayMeshLines(), pupils = ReplayMeshLines(), brows = ReplayMeshLines()
@@ -533,11 +695,11 @@ import UIKit
       head.addChild(mouth)
     }
     root.addChild(head)
-    root.addChild(trim.model(color:formal ? .init(white:0.085,alpha:1) : .init(white:0.91,alpha:1)))
-    return root
+    figure.addChild(trim.model(color:formal ? .init(white:0.085,alpha:1) : .init(white:0.91,alpha:1)))
+    return figure
   }
 
-  private static func dressOfficialHair(_ head: Entity, woman: Bool) {
+  private static func dressOfficialHair(_ head: Entity, woman: Bool, braid: Bool) {
     let cap = ReplayMeshLines(), strands = ReplayMeshLines()
     let center = CourtPoint3D(0,0.194,0.010)
     let radius = CourtPoint3D(woman ? 0.100 : 0.098,woman ? 0.108 : 0.110,0.105)
@@ -569,7 +731,16 @@ import UIKit
         strands.line(lock(trace,start,lift:0.0010),lock(trace,start+0.086,lift:0.0010),radius:0.0015)
       }
     }
-    if woman {
+    if braid {
+      // Low, tapered plait with alternating locks behind the collar.
+      for i in 0..<8 {
+        let t = Float(i)/7
+        let center = CourtPoint3D(i%2 == 0 ? -0.008 : 0.008,0.18-0.22*t,0.099+0.046*sin(t*1.72))
+        let r: Float = 0.037-0.021*t
+        cap.oval(center,radii:[r,0.037,r],sectors:14,rings:8)
+        strands.line(center+[0,r*0.52,r],center+[0.012,-r*0.5,r*0.88],radius:0.002)
+      }
+    } else if woman {
       let knot = CourtPoint3D(-0.009,0.172,0.110)
       cap.oval(knot,radii:[0.047,0.048,0.043])
       for row in 0..<5 {
@@ -617,7 +788,7 @@ import UIKit
     arm.addChild(hand.model(color:tone))
   }
 
-  private static func dressJacket(_ root: Entity, pelvis: CourtPoint3D, lean: Float) {
+  private static func dressJacket(_ root: Entity, pelvis: CourtPoint3D, lean: Float, blue: Bool) {
     let shirt = ReplayMeshLines(), collarPoints = ReplayMeshLines(), lapels = ReplayMeshLines()
     let details = ReplayMeshLines(), crest = ReplayMeshLines()
     let forward = CourtPoint3D(0,0,-1)
@@ -646,9 +817,18 @@ import UIKit
                 badge+[-0.016,-0.008,0],facing:forward)
     crest.panel(badge+[-0.016,-0.008,0],badge+[0.016,-0.008,0],badge+[0.005,-0.021,0],
                 badge+[-0.005,-0.021,0],facing:forward)
-    root.addChild(shirt.model(color:.init(white:0.94,alpha:1)))
+    if blue {
+      let placket = ReplayMeshLines()
+      let top = chest(0,0.44,0.126), mid = chest(0,0.33,0.123), low = chest(0,0.18,0.094)
+      placket.line(top,mid,radius:0.006)
+      placket.line(mid,low,radius:0.006)
+      for dot in [top,mid,low] { placket.oval(dot,radii:[0.006,0.006,0.009]) }
+      root.addChild(placket.model(color:.init(red:0.76,green:0.88,blue:0.97,alpha:1)))
+    } else {
+      root.addChild(shirt.model(color:.init(white:0.94,alpha:1)))
+    }
     root.addChild(collarPoints.model(color:.init(white:0.81,alpha:1)))
-    root.addChild(lapels.model(color:.init(red:0.112,green:0.169,blue:0.278,alpha:1)))
+    if !blue { root.addChild(lapels.model(color:.init(red:0.112,green:0.169,blue:0.278,alpha:1))) }
     root.addChild(details.model(color:.init(red:0.14,green:0.19,blue:0.27,alpha:1)))
     root.addChild(crest.model(color:.init(red:0.75,green:0.65,blue:0.41,alpha:1)))
   }

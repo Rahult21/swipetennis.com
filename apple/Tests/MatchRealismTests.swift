@@ -150,6 +150,72 @@ final class MatchRealismTests: XCTestCase {
     }
   }
 
+  func testWinnerLeadsWithHeadAndCameraBeforeReply() {
+    for winner in 0...1 {
+      let scene = MatchHandshake(starts:[Vec(x:4,y:20),Vec(x:4,y:3)],ball:.zero,
+        firstSpeaker:winner,models:[.raul,.sara],dialogue:.firstExchange)
+      let time = scene.arrival+scene.greetingRange(.thanks).lowerBound
+      let start = scene.frame(at:time), beat = scene.frame(at:time+0.24)
+      let first = [start.near,start.far], second = [beat.near,beat.far]
+      XCTAssertLessThan(second[winner][.head].y-first[winner][.head].y,-0.009)
+      XCTAssertEqual(second[1-winner][.head].y,first[1-winner][.head].y,accuracy:0.001)
+      let camera = scene.camera(at:time+0.24,aspect:0.46,reduceMotion:false)
+      XCTAssertGreaterThan((camera.eye.z-camera.target.z)*(winner == 0 ? -1 : 1),0.4)
+    }
+  }
+
+  func testChairGreetingHasTwoDistinctContactsAndReachableArms() {
+    for winner in 0...1 {
+      let scene = MatchHandshake(starts:[Vec(x:4,y:20),Vec(x:4,y:3)],ball:.zero,
+        firstSpeaker:winner,models:[.raul,.sara],dialogue:.firstExchange)
+      var order: [Int] = []
+      for i in 0...420 {
+        let t = scene.duration-3.5+Double(i)/120
+        guard let g = scene.chairGreeting(at:t) else { continue }
+        let frame = scene.frame(at:t)
+        let bodies = [frame.near,frame.far]
+        for woman in [false,true] {
+          let rig = MatchHandshake.chairPose(g,woman:woman)
+          XCTAssertEqual(simd_distance(rig.shoulder,rig.elbow),0.285,accuracy:0.001)
+          XCTAssertEqual(simd_distance(rig.elbow,rig.palm),0.31,accuracy:0.001)
+          if g.reach == 1 {
+            if order.last != g.side { order.append(g.side) }
+            let world = MatchHandshake.chair+simd_quatf(angle:.pi/2,axis:[0,1,0]).act(rig.palm)
+            XCTAssertLessThan(simd_distance(world,bodies[g.side][.grip]),0.001)
+            XCTAssertLessThan(simd_distance(world,bodies[g.side][.rightShoulder]),0.59)
+            XCTAssertEqual(bodies[1-g.side].greetingReach,0)
+            for ratio: Float in [0.45,2.2] {
+              let camera = scene.camera(at:t,aspect:ratio,reduceMotion:false)
+              for point in [world,MatchHandshake.chair+[0,0.9,0],bodies[0][.head],bodies[1][.head]] {
+                XCTAssertLessThan(simd_reduce_max(abs(camera.projected(point,aspect:ratio))),1)
+              }
+            }
+          }
+        }
+      }
+      XCTAssertEqual(order,[winner,1-winner])
+      XCTAssertNil(scene.chairGreeting(at:scene.duration))
+    }
+  }
+
+  func testNoKneeSnapAtFullExtensionOnWalkToChair() {
+    let scene = MatchHandshake(starts:[Vec(x:3.975,y:21),Vec(x:4.255,y:3)],ball:.zero,
+      models:[.raul,.sara],dialogue:.firstExchange)
+    var a = scene.frame(at:0), b = scene.frame(at:1.0/120)
+    var peak: Float = 0
+    for tick in 2...Int(scene.duration*120) {
+      let c = scene.frame(at:Double(tick)/120)
+      for (x,y,z) in [(a.near,b.near,c.near),(a.far,b.far,c.far)] {
+        for knee: BodyJoint in [.leftKnee,.rightKnee] {
+          peak = max(peak,simd_length(z[knee]-2*y[knee]+x[knee]))
+        }
+      }
+      a = b
+      b = c
+    }
+    XCTAssertLessThan(peak,0.012)
+  }
+
   func testFinalScoreDrivesHandshakeCaptionVoiceAndFaceOnEitherSide() throws {
     XCTAssertEqual(MatchHandshake.reviewWinner(match:nil,point:1,hitter:0),1)
     XCTAssertEqual(MatchHandshake.reviewWinner(match:nil,point:nil,hitter:1),1)
@@ -453,8 +519,8 @@ final class MatchRealismTests: XCTestCase {
       }
       for i in 0...1 {
         XCTAssertGreaterThan(plants[i],140)
-        XCTAssertGreaterThan(lifts[i],0.095)
-        XCTAssertLessThan(lifts[i],0.116)
+        XCTAssertGreaterThan(lifts[i],0.140)
+        XCTAssertLessThan(lifts[i],0.155)
       }
       XCTAssertEqual(lifts[0],lifts[1],accuracy:0.003)
     }
@@ -506,8 +572,8 @@ final class MatchRealismTests: XCTestCase {
           previous[index] = height
         }
       }
-      XCTAssertGreaterThan(peak,0.035)
-      XCTAssertLessThan(peak,0.046)
+      XCTAssertGreaterThan(peak,0.080)
+      XCTAssertLessThan(peak,0.094)
       XCTAssertGreaterThanOrEqual(landings.min()!,4)
     } }
   }
