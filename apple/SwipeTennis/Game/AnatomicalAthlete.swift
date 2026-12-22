@@ -2357,7 +2357,10 @@ import UIKit
           // that cylinder on the shaft, with the thumb over the handle.
           let shaft = p[.strings]-p[p.racketHand]
           let axis = anchor(across)-anchor(palmJoint)
-          let towardWrist = e-wrist+SIMD3<Float>(0,0.065,0)
+          // In the lobby the elbow supplies the handle roll. A world-up
+          // bias kinks the wrist as the racket moves down beside the hip.
+          let neutral = usesMeasuredFit && lobbyAction?.move == .racketTaps
+          let towardWrist = neutral ? e-wrist : e-wrist+SIMD3<Float>(0,0.065,0)
           let held = handBasis(shaft,towardWrist:towardWrist)
             * handBasis(axis,towardWrist:offset).inverse
           return (upperRotation,proximal,held)

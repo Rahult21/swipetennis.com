@@ -511,6 +511,7 @@ struct MatchdayPlayer: UIViewRepresentable {
   let move: LobbyMove
   let reduceMotion: Bool
   var homeLobby = false
+  var heightScale: Float = 1
   var presented: (() -> Void)? = nil
 
   func makeUIView(context: Context) -> Stage {
@@ -518,7 +519,10 @@ struct MatchdayPlayer: UIViewRepresentable {
     stage.presented = presented
     return stage
   }
-  func updateUIView(_ view: Stage, context: Context) { view.animate(!reduceMotion) }
+  func updateUIView(_ view: Stage, context: Context) {
+    view.stageScale = heightScale
+    view.animate(!reduceMotion)
+  }
   static func dismantleUIView(_ view: Stage, coordinator: ()) {
     view.stopAnimating()
     view.cancelReveal()
@@ -551,19 +555,8 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var speech: Float = 0
     private let stockPortrait: Bool
     private let raulMotion: Bool
-    private var cameraWide: Float = 0
-    private lazy var lowerEdge: CAGradientLayer = {
-      let fade = CAGradientLayer()
-      fade.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
-      fade.locations = [0.955,1]
-      return fade
-    }()
-
-    private func frameRaul() {
-      guard !bounds.isEmpty else { return }
-      let view = RaulLobbyMotion.camera(aspect:Float(bounds.width/bounds.height),wide:cameraWide)
-      camera.camera.fieldOfViewInDegrees = view.verticalFOV
-      camera.look(at:view.target,from:view.eye,relativeTo:nil)
+    var stageScale: Float = 1 {
+      didSet { if stageScale != oldValue { setNeedsLayout() } }
     }
 
     private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
@@ -694,10 +687,9 @@ struct MatchdayPlayer: UIViewRepresentable {
           return player.stringContact(above:index >= 2)
         }
       }
-      if raulMotion && move == .racketTaps { moveTime = move.duration+RaulLobbyMotion.pause/2 }
       // Show the opening frame before the first scene update. Reduced
       // motion keeps the original posed still.
-      drawPose(at:0,moving:raulMotion && move != .racketTaps && !UIAccessibility.isReduceMotionEnabled)
+      drawPose(at:0,moving:raulMotion && !UIAccessibility.isReduceMotionEnabled)
       // On a cold launch the custom skin and cloth pipelines can finish
       // after the basic equipment materials. Reveal the portrait as one unit.
       layer.opacity = 0.001
@@ -739,12 +731,9 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
       #endif
       if raulMotion {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        lowerEdge.frame = bounds
-        layer.mask = lowerEdge
-        CATransaction.commit()
-        frameRaul()
+        let view = RaulLobbyMotion.camera(aspect:Float(bounds.width/bounds.height),move:move,heightScale:stageScale)
+        camera.camera.fieldOfViewInDegrees = view.verticalFOV
+        camera.look(at:view.target,from:view.eye,relativeTo:nil)
         return
       }
       let leftTap = move == .racketTaps && model.leftHanded
@@ -846,10 +835,6 @@ struct MatchdayPlayer: UIViewRepresentable {
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
         let rest = resting ? (moving ? RaulLobbyMotion.restWeight(moveTime-move.duration) : 1) : 0
-        if raulMotion && cameraWide != 1-rest {
-          cameraWide = 1-rest
-          frameRaul()
-        }
         let pose = draw(sequence, time: time, clip:t, moving: moving, rest:rest)
         ball.isEnabled = true
         ball.position = taps.ball(contacts:tapContacts,release:tapRelease,held:heldTapBall(pose,at:t))

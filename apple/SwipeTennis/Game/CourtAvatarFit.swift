@@ -392,13 +392,37 @@ extension AthleteModel {
     let names: [Int:String]
   }
 
-  /// Refine just the garment panels on the portrait clone. The
+  /// Refine garments and hands once on the lobby clone. The
   /// cached Avatar Select template and the shared equipment stay intact.
   @available(iOS 18, *)
   static func lobbyGarments(_ model: ModelEntity) -> MeshResource? {
     guard let component = model.model else { return nil }
     let extra = model.components[PortraitSlots.self]?.names
     var contents = component.mesh.contents
+    let joints = contents.skeletons.first?.joints.map { String($0.name.split(separator:"/").last ?? "") } ?? []
+    let names = model.jointNames.map { String($0.split(separator:"/").last ?? "") }
+    let transforms = model.jointTransforms
+    let bind = joints.compactMap { name -> CourtPoint3D? in
+      guard let i = names.firstIndex(of:name), transforms.indices.contains(i) else { return nil }
+      return transforms[i].translation
+    }
+    func surface(_ shape: RaulLobbyHands?, _ source: MeshResource.Part) -> MeshResource.Part {
+      guard let shape, let coords = source.textureCoordinates, let uv = Array(coords).first else { return source }
+      var mesh = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
+      mesh.skeletonID = source.skeletonID
+      mesh.positions = .init(shape.vertices.map(\.point))
+      mesh.normals = .init(shape.vertices.map(\.normal))
+      mesh.triangleIndices = .init(shape.indices)
+      mesh.textureCoordinates = .init(Array(repeating:uv,count:shape.vertices.count))
+      let stride = shape.vertices.contains { $0.blend > 0 } ? 2 : 1
+      var weights = [MeshJointInfluence]()
+      for v in shape.vertices {
+        weights.append(.init(jointIndex:v.joint,weight:1-v.blend))
+        if stride == 2 { weights.append(.init(jointIndex:v.next,weight:v.blend)) }
+      }
+      mesh.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+      return mesh
+    }
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
         let index = original.materialIndex
@@ -406,6 +430,20 @@ extension AthleteModel {
               let label = extra?[index] ?? component.materials[index].name else { return original }
         var part = original
         switch label.split(separator:"_").first {
+        case "M202433":
+          if let racket = joints.firstIndex(of:"racket"), bind.indices.contains(racket),
+             let indices = original.triangleIndices {
+            let cap = RaulLobbyHands.endCap(Array(original.positions),origin:bind[racket])
+            if !cap.isEmpty { part.triangleIndices = .init(Array(indices)+cap) }
+          }
+        case "Wristbands":
+          return surface(RaulLobbyHands.bands(joints:joints,bind:bind),original)
+        case "Fingers":
+          return surface(RaulLobbyHands.fingers(joints:joints,bind:bind),original)
+        case "Thumbs":
+          _ = reshape(&part,using:RaulLobbyHands.thumb)
+        case "Palms":
+          _ = reshape(&part,using:RaulLobbyHands.palm)
         case "Jersey","FlankPiping","Hem":
           _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
         case "Shorts","ShortsTrim":

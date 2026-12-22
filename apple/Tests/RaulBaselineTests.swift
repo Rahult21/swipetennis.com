@@ -4,42 +4,29 @@ import simd
 @testable import TennisCore
 
 final class RaulBaselineTests: XCTestCase {
-  func testLobbyCameraFramesRestAndOutsideBounce() {
-    let close = RaulLobbyMotion.camera(aspect:0.72,wide:0)
-    let taps = RaulLobbyMotion.camera(aspect:0.72,wide:1)
-    let baseline = tan(PlayerCamera.lobbyFieldOfView * Float.pi/360)
-    XCTAssertEqual(baseline/tan(close.verticalFOV * .pi/360),1.65,accuracy:0.001)
-    XCTAssertEqual(baseline/tan(taps.verticalFOV * .pi/360),1.09,accuracy:0.001)
-    XCTAssertLessThan(close.projected([0,0,0],aspect:0.72).y,-1)
-    XCTAssertLessThan(abs(close.projected([0,0.52,0],aspect:0.72).y),1)
+  func testFullBodyTapCameraKeepsShoesAndFloorBouncesInFrame() {
     for aspect: Float in [0.45,0.63,0.72,0.82,1.2] {
-      let shot = RaulLobbyMotion.camera(aspect:aspect,wide:1)
-      // The ball touches the floor in front of the player. Keep its
-      // lower edge clear of the fade, including the outside bounce.
-      for contact: CourtPoint3D in [[0.298,0,-0.481],[0.483,0,-0.553],[0.530,0,-0.537]] {
-        XCTAssertGreaterThan(shot.projected(contact,aspect:aspect).y,-0.91)
-      }
-      for point: CourtPoint3D in [[0,1.91,0],[0,0,0],[0.83,1,-0.18],[-0.40,1,-0.14]] {
+      let shot = RaulLobbyMotion.camera(aspect:aspect,move:.racketTaps)
+      for point: CourtPoint3D in [[0,1.91,0],[0,0,0],[0.83,1,-0.18],[-0.40,1,-0.14],
+                                  [0.298,0,-0.481],[0.483,0,-0.553],[0.530,0,-0.537]] {
         let xy = shot.projected(point,aspect:aspect)
         XCTAssertLessThan(max(abs(xy.x),abs(xy.y)),1,"\(aspect) \(point)")
       }
     }
   }
 
-  func testLobbyCameraSettlesBetweenTapSequences() {
-    func shot(_ t: Double) -> PlayerCamera {
-      RaulLobbyMotion.camera(aspect:0.72,wide:1-RaulLobbyMotion.restWeight(t))
-    }
-    let end = RaulLobbyMotion.pause
-    XCTAssertEqual(shot(0).target,shot(end).target)
-    XCTAssertEqual(shot(-1).verticalFOV,shot(0).verticalFOV)
-    XCTAssertEqual(shot(1).target,shot(end-1).target)
-    XCTAssertEqual(shot(end/2).target.x,0)
-    for i in 1...Int(end*60) {
-      let t = Double(i)/60
-      let a = shot(t-1.0/60), b = shot(t)
-      XCTAssertLessThan(simd_distance(a.eye,b.eye),0.013)
-      XCTAssertLessThan(abs(a.verticalFOV-b.verticalFOV),0.41)
+  func testPortraitExtendsThroughShortcutsWithoutMovingFace() {
+    let scale = RaulLobbyMotion.portraitScale
+    for move: LobbyMove in [.interview,.autograph] {
+      let base = RaulLobbyMotion.camera(aspect:0.72,move:move)
+      let tall = RaulLobbyMotion.camera(aspect:0.72/scale,move:move,heightScale:scale)
+      let face = CourtPoint3D(0,1.7,-0.08)
+      let before = 1-base.projected(face,aspect:0.72).y
+      let after = scale*(1-tall.projected(face,aspect:0.72/scale).y)
+      XCTAssertEqual(before,after,accuracy:0.012)
+      let calf = tall.projected([0.13,0.23,0],aspect:0.72/scale)
+      XCTAssertGreaterThan(calf.y,-1)
+      XCTAssertGreaterThan(scale*(1-calf.y),2)
     }
   }
 
@@ -395,6 +382,45 @@ final class RaulBaselineTests: XCTestCase {
     XCTAssertLessThan(abs(cup(7.2)-cup(7.2-1.0/60)),0.003)
   }
 
+  func testLobbyHandsUseForearmCuffsAndIndependentFingerJoints() throws {
+    // Bind landmarks from CourtRaul, in metres.
+    let joints: [(String,CourtPoint3D)] = [
+      ("forearmR",[-0.2545,1.25,0]),
+      ("handR",[-0.3168,1.03,0.036]),
+      ("forearmL",[0.2545,1.25,0]),
+      ("handL",[0.2845,1.03,0.036]),
+      ("curl00",[0.287676,0.9709,0.073978]),
+      ("curl01",[0.286084,0.940291,0.082114]),
+      ("curl02",[0.273958,0.910009,0.089956]),
+      ("curl10",[0.283477,0.9709,0.061028]),
+      ("curl11",[0.279749,0.939416,0.066053]),
+      ("curl12",[0.266333,0.904096,0.072456]),
+      ("curl20",[0.279276,0.9709,0.048078]),
+      ("curl21",[0.2738,0.940069,0.049993]),
+      ("curl22",[0.25973,0.908508,0.054956]),
+      ("curl30",[0.275076,0.9709,0.035128]),
+      ("curl31",[0.268096,0.941689,0.033933]),
+      ("curl32",[0.255162,0.919451,0.037456])
+    ]
+    let names = joints.map { $0.0 }, points = joints.map { $0.1 }
+    let cuffs = try XCTUnwrap(RaulLobbyHands.bands(joints:names,bind:points))
+    let fingers = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points))
+    XCTAssertEqual(Set(cuffs.vertices.map { names[$0.joint] }),["forearmL","forearmR"])
+    XCTAssertTrue(cuffs.vertices.allSatisfy { $0.blend == 0 && $0.joint == $0.next })
+    XCTAssertEqual(Set(fingers.vertices.map { names[$0.next] }),Set(names.dropFirst(4)).union(["handR"]))
+    XCTAssertTrue(fingers.vertices.contains { $0.joint == 3 && $0.blend > 0 && $0.blend < 1 })
+    for mesh in [cuffs,fingers] {
+      XCTAssertFalse(mesh.indices.isEmpty)
+      XCTAssertEqual(mesh.indices.count % 3,0)
+      XCTAssertTrue(mesh.indices.allSatisfy { mesh.vertices.indices.contains(Int($0)) })
+      XCTAssertTrue(mesh.vertices.allSatisfy {
+        abs(simd_length($0.normal)-1) < 0.001 && simd_length($0.point).isFinite && (0...1).contains($0.blend)
+      })
+    }
+    XCTAssertNil(RaulLobbyHands.fingers(joints:names,bind:[]))
+    XCTAssertNil(RaulLobbyHands.bands(joints:[],bind:[]))
+  }
+
   func testLobbyShouldersAndLoweredRacketLoop() {
     let pause = RaulLobbyMotion.pause
     XCTAssertEqual(RaulLobbyMotion.restWeight(0),0)
@@ -420,7 +446,11 @@ final class RaulBaselineTests: XCTestCase {
       RaulLobbyMotion.lowerRacket(&sample,by:w)
       XCTAssertEqual(sample[.rightShoe],foot)
       XCTAssertEqual(simd_distance(sample[.strings],sample[.grip]),length,accuracy:0.0001)
-      if w == 1 { XCTAssertLessThan(sample[.strings].y,sample[.grip].y) }
+      if w == 1 {
+        let shaft = simd_normalize(sample[.strings]-sample[.grip])
+        XCTAssertLessThan(shaft.y,0)
+        XCTAssertGreaterThan(shaft.z,0.6,"Hoop should trail the relaxed wrist")
+      }
     }
   }
 

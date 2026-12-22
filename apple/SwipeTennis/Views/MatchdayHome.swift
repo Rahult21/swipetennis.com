@@ -170,13 +170,18 @@ struct HomeView: View {
   }
 
   private var playerCourt: some View {
-    GeometryReader { _ in
+    GeometryReader { stage in
       if showPlayer {
         let current = appearance
+        // Extend the noninteractive layer only. Controls keep their
+        // original layout and hit targets in front of the player.
+        let extend = athlete == .raul && current.face == nil && lobbyMove != .racketTaps && !landscape
+        let scale: Float = extend ? RaulLobbyMotion.portraitScale : 1
         MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion,
-                       homeLobby: true) {
+                       homeLobby: true, heightScale: scale) {
           presentedPlayer = current
         }
+        .frame(width: stage.size.width, height: stage.size.height * CGFloat(scale))
         .id(current)
         .onDisappear { if presentedPlayer == current { presentedPlayer = nil } }
       }

@@ -206,20 +206,21 @@ enum RaulLobbyMotion {
     ease(Float(min(elapsed,pause-elapsed))/0.86)
   }
 
-  // Only the foreground camera moves. Follow the racket's eased lift so
-  // the outside bounce has room before the ball leaves the hand.
-  static func camera(aspect: Float, wide: Float) -> PlayerCamera {
-    let t = min(1,max(0,wide))
-    let width = max(0.1,aspect)
+  // Enlarge the drawing surface behind the portrait shortcuts. Compensate
+  // in the lens and target so the original headroom and scale stay fixed.
+  static let portraitScale: Float = 1.26
+
+  static func camera(aspect: Float, move: LobbyMove, heightScale: Float = 1) -> PlayerCamera {
+    let taps = move == .racketTaps
+    let width = max(0.1,aspect*heightScale)
     let distance = max(PlayerCamera.lobbyDistance,1.80/width)
     let fit = min(1,width*distance/(0.70*PlayerCamera.lobbyDistance))
-    // The first three bounces are closer to the lens than the shoes.
-    let zoom = (1.65-0.56*t)*fit
-    let target = CourtPoint3D(0.18*t,1.185-0.365*t,0)
+    let half = tan(PlayerCamera.lobbyFieldOfView * Float.pi/360)/((taps ? 1 : 1.65)*fit)
+    let drop = (heightScale-1)*half*distance
+    let target = CourtPoint3D(taps ? 0.096 : 0,(taps ? 0.92 : 1.185)-drop,0)
     let yaw: Float = 0.10
     let eye = target+CourtPoint3D(sin(yaw)*distance,0.30,-cos(yaw)*distance)
-    let half = PlayerCamera.lobbyFieldOfView * Float.pi/360
-    return PlayerCamera(eye:eye,target:target,verticalFOV:360/Float.pi*atan(tan(half)/zoom))
+    return PlayerCamera(eye:eye,target:target,verticalFOV:360/Float.pi*atan(half*heightScale))
   }
 
   static func lowerRacket(_ p: inout AthletePose, by weight: Float) {
@@ -228,7 +229,9 @@ enum RaulLobbyMotion {
     let shaft = p[.strings]-hand
     guard simd_length_squared(shaft) > 0.000001 else { return }
     p.lobbyTap?.rest = weight
-    let down = simd_normalize(CourtPoint3D(0.30,-0.91,-0.38))
+    // Let the hoop trail the hand. A shaft parallel to the hanging
+    // forearm requires a sharp bend to keep the fingers on the handle.
+    let down = simd_normalize(CourtPoint3D(0.38,-0.58,0.72))
     let rotation = simd_slerp(simd_quatf(real:1,imag:.zero),
                              simd_quatf(from:simd_normalize(shaft),to:down),weight)
     let grip = hand+(CourtPoint3D(0.30,0.98,-0.11)-hand)*weight

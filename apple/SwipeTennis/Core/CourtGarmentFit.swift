@@ -813,3 +813,178 @@ extension RaulPortraitFit {
     return p-Point((p.x+0.016)*0.082,0,p.z*0.060)*tuck
   }
 }
+
+/// Cached, bind-space surfaces for Raúl's home lobby. Dimensions in metres.
+/// Keep the original wrist, curl joints and handle attachment points.
+struct RaulLobbyHands {
+  typealias V = CourtPoint3D
+  struct Vertex {
+    let point: V
+    var normal: V
+    let joint, next: Int
+    let blend: Float
+  }
+  private(set) var vertices: [Vertex] = []
+  private(set) var indices: [UInt32] = []
+
+  // Draw one continuous skin along a series of elliptical sections.
+  // Derive normals along the surface so the pads and cuffs round over.
+  private mutating func surface(sides: Int, rows: Int, closeTip: Bool = false, make: (Int,Float,Float) -> Vertex) {
+    let base = vertices.count
+    for row in 0..<rows {
+      for i in 0..<sides {
+        let a = 2*Float.pi*Float(i)/Float(sides)
+        vertices.append(make(row,cos(a),sin(a)))
+      }
+    }
+    for row in 0..<rows {
+      for i in 0..<sides {
+        let start = base+row*sides
+        let k = start+i, j = start+(i+1)%sides
+        let across = vertices[j].point-vertices[start+(i+sides-1)%sides].point
+        let along = vertices[row == rows-1 ? k : k+sides].point-vertices[row == 0 ? k : k-sides].point
+        vertices[k].normal = simd_normalize(simd_cross(across,along))
+        if row+1 < rows {
+          indices += [k,j,k+sides,j,j+sides,k+sides].map(UInt32.init)
+        }
+      }
+    }
+    if closeTip {
+      let last = base+(rows-1)*sides
+      for i in 2..<sides { indices += [last,last+i-1,last+i].map(UInt32.init) }
+    }
+  }
+
+  // The imported butt cap is an open, nine-sided tube. The relaxed
+  // grip exposes its inside, so close just the outer ring in bind space.
+  static func endCap(_ points: [V], origin: V) -> [UInt32] {
+    let axis = simd_normalize(V(-0.245,-0.964,0.105))
+    let center = origin-axis*0.0525
+    let x = simd_normalize(simd_cross(axis,[0,0,1]))
+    let y = simd_cross(x,axis)
+    var rim = points.indices.filter { i in
+      let d = points[i]-center
+      return abs(simd_dot(d,axis)) < 0.0002 && abs(simd_length(d)-0.0157) < 0.0002
+    }
+    guard rim.count == 9 else { return [] }
+    func angle(_ i: Int) -> Float {
+      let d = points[i]-center
+      return atan2(simd_dot(d,y),simd_dot(d,x))
+    }
+    rim.sort { angle($0) < angle($1) }
+    var result = [UInt32]()
+    for i in 2..<rim.count { result += [rim[0],rim[i-1],rim[i]].map(UInt32.init) }
+    return result
+  }
+
+  static func bands(joints: [String], bind: [V]) -> Self? {
+    guard joints.count == bind.count else { return nil }
+    var mesh = Self()
+    // Rounded seams tuck inside the wrist. Each cuff belongs entirely
+    // to its forearm so pronation cannot twist or flatten the fabric.
+    let section: [(Float,Float)] = [
+      (-2,14),(-3,30),(-3,33),(-2,35),(0,36),(3,36),(5,35.5),
+      (19,36.5),(42,38),(48,39),(51,38.6),(54,39.5),(57,39),(59,37),(59,26),(58,19)
+    ]
+    for suffix in ["L","R"] {
+      guard let fore = joints.firstIndex(of:"forearm"+suffix),
+            let hand = joints.firstIndex(of:"hand"+suffix) else { return nil }
+      let axis = simd_normalize(bind[fore]-bind[hand])
+      let x = simd_normalize(simd_cross(axis,[0,0,1]))
+      let z = simd_cross(axis,x)
+      mesh.surface(sides:32,rows:section.count) { row,c,s in
+        let (height,radius) = section[row]
+        let radial = x*c+z*s
+        let point = bind[hand]+(axis*height+radial*radius)*0.001
+        return Vertex(point:point,normal:.zero,joint:fore,next:fore,blend:0)
+      }
+    }
+    return mesh
+  }
+
+  static func fingers(joints: [String], bind: [V]) -> Self? {
+    guard joints.count == bind.count, let free = joints.firstIndex(of:"handL"),
+          let grip = joints.firstIndex(of:"handR") else { return nil }
+    var mesh = Self()
+    let shaft = simd_normalize(V(-0.135,0,1))
+    let across = simd_cross(V(0,1,0),shaft)
+    let handle = V(-0.314,0.951,0.065)
+    let tips: [V] = [[0.264,0.898,0.094],[0.256,0.891,0.076],
+                     [0.250,0.897,0.057],[0.244,0.910,0.040]]
+    // Position along the finger (0, 1, 2 are the three hinges) and
+    // section radius in mm. Narrow the creases and round the fingertip.
+    let profile: [(Float,Float)] = [
+      (-0.30,6),(-0.10,9.5),(0,10.5),(0.25,10.2),(0.49,9.1),(0.75,8.3),
+      (0.90,8.6),(1,8.9),(1.12,8.5),(1.38,7.8),(1.73,7.2),(1.94,7.6),
+      (2,7.7),(2.18,7.4),(2.43,7.3),(2.64,7.1),(2.78,6.5),(2.90,5.0),(2.98,2.7),(3,0.3)
+    ]
+    for digit in 0..<4 {
+      let bones = (0..<3).compactMap { joints.firstIndex(of:"curl\(digit)\($0)") }
+      guard bones.count == 3 else { return nil }
+      let size: Float = [1,1.035,0.97,0.86][digit]
+      let spread = Float(1.5)-Float(digit)
+      for holding in [false,true] {
+        func center(_ t: Float) -> V {
+          if holding {
+            // Curl from the back of the hand around the handle, leaving
+            // the index a little higher and the small finger tucked in.
+            let angle = -0.53+t*(1.15+0.018*Float(digit))
+            let lane = spread*0.0178+(digit == 0 ? 0.0025 : 0)
+            let radial = across*cos(angle)+V(0,sin(angle),0)
+            return handle+shaft*lane-radial*(0.0155+0.008*size)
+          }
+          let k = min(2,max(0,Int(t)))
+          let a = bind[bones[k]], b = k == 2 ? tips[digit] : bind[bones[k+1]]
+          // A broader knuckle arc fades to the recorded tip positions.
+          let fan = spread*0.003*max(0,1-t/3)
+          return a+(b-a)*(t-Float(k))+V(0,0,fan)
+        }
+        mesh.surface(sides:12,rows:profile.count,closeTip:true) { row,c,s in
+          let (t,radius) = profile[row]
+          let direction = simd_normalize(center(t+0.08)-center(t-0.08))
+          let depth = simd_normalize(simd_cross(direction,shaft))
+          let width = simd_cross(depth,direction)
+          let pad: Float = t > 2.2 ? 0.85 : 1.04
+          let offset = width*c+depth*(s*pad)
+          let point = center(t)+offset*(radius*size*0.001)
+          let k = min(2,max(0,Int(t+0.5)))
+          let weight = min(1,max(0,0.5+(t-Float(k))*1.85))
+          let parent = k == 0 ? free : bones[k-1]
+          return Vertex(point:point,normal:.zero,joint:holding ? grip : parent,
+                        next:holding ? grip : bones[k],blend:holding ? 0 : weight)
+        }
+      }
+    }
+    return mesh
+  }
+
+  // Keep the imported opposition weights. Broaden the base into the
+  // palm and add a little volume to the pad beyond the thumb joint.
+  static func thumb(_ p: V) -> V {
+    let free = p.x > 0
+    let base = free ? V(0.271,1.010,0.061) : V(-0.315,0.997,0.061)
+    let tip = free ? V(0.238,0.954,0.074) : V(-0.287,0.936,0.075)
+    let root = max(0,1-simd_distance(p,base)/0.046)
+    let pad = max(0,1-simd_distance(p,tip)/0.022)
+    var q = p
+    q.z += (p.z-base.z)*root*0.44
+    q.x += (free ? 0.005 : -0.003)*root
+    q.x += (p.x-tip.x)*pad*0.20
+    q.z += (p.z-tip.z)*pad*0.21
+    return q
+  }
+
+  static func palm(_ p: V) -> V {
+    // Taper the heel, then scallop the edge between the free knuckles.
+    let lower = max(0,min(1,(0.984-p.y)/0.035))
+    var q = p
+    if p.x > 0 {
+      q.y += lower*lower*(0.009-0.002*cos((p.z-0.060)*355))
+      q.x -= (p.x-0.277)*0.16*lower
+    } else {
+      q.x -= (p.x+0.318)*0.12*lower
+      q.y += lower*0.004
+    }
+    return q
+  }
+}
