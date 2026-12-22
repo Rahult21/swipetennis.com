@@ -20,6 +20,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private static var source: Entity?
   private static var portraitSource: Entity?
   private static var lobbyMesh: MeshResource?
+  private static var nativeLobbyMesh: MeshResource?
   private static let rootMap = makeRootMap(showcase:false)
   private static let portraitRoots = makeRootMap(showcase:true)
   private static func makeRootMap(showcase: Bool) -> TextureResource? {
@@ -104,8 +105,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         skinnedFace = skinnedFace || ids.count == names.count
         for (j, i) in ids.enumerated() { bind[i] = model.jointTransforms[j].translation }
         if lobby, #available(iOS 18, *) {
-          if Self.lobbyMesh == nil { Self.lobbyMesh = CourtAvatarFit.lobbyGarments(model) }
-          if let mesh = Self.lobbyMesh, var fitted = model.model {
+          // Some RealityKit versions retain the original skeleton when a
+          // mesh is replaced. Retry with that layout so an optional elbow
+          // helper cannot discard the fitted hands, bands and garments.
+          for supported in [true,false] {
+            if supported && Self.nativeLobbyMesh != nil { continue }
+            let cached = supported ? Self.lobbyMesh : Self.nativeLobbyMesh
+            guard let mesh = cached ?? CourtAvatarFit.lobbyGarments(model,supportJoints:supported),
+                  var fitted = model.model else { continue }
             let transforms = model.jointTransforms
             let original = fitted
             fitted.mesh = mesh
@@ -118,10 +125,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               let source = id < names.count ? id : (id == names.count ? 8 : 16)
               return ids.firstIndex(of:source).map { transforms[$0] }
             }
-            if updated.count == model.jointNames.count, rest.count == ids.count+2,
-               Set(updated) == unique.union([names.count,names.count+1]) {
+            let expected = supported ? unique.union([names.count,names.count+1]) : unique
+            if updated.count == model.jointNames.count, rest.count == expected.count,
+               Set(updated) == expected {
               ids = updated
               model.jointTransforms = rest
+              if supported { Self.lobbyMesh = mesh }
+              else { Self.nativeLobbyMesh = mesh }
+              break
             } else {
               model.model = original
               model.jointTransforms = transforms
@@ -442,10 +453,10 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     let fan: [Float] = [-0.115,-0.032,0.039,0.112]
     // The lobby mesh already has a curved distal phalanx. Add just
     // enough flexion to stagger the fingertips when the hand is empty.
-    let restingBend: [Float] = lobby ? [0.038,0.063,0.105,0.15] : [0.24,0.30,0.38,0.47]
+    let restingBend: [Float] = lobby ? [0.063,0.117,0.166,0.218] : [0.24,0.30,0.38,0.47]
     let relaxedJointBend: [Float] = [0.43,0.96,0.59]
     let gripJointBend: [Float] = [0.20,1.04,1.13]
-    posed[17].rotation *= Q(angle:(lobby ? 0.10 : -0.38)*relaxed,axis:norm3([0,-1,0.24]))
+    posed[17].rotation *= Q(angle:(lobby ? -0.12 : -0.38)*relaxed,axis:norm3([0,-1,0.24]))
     let wrist = posed[17]
     // Index leads the opening. The little finger folds back first.
     // Keep the wrist and every grip target on the existing arm solution.
@@ -471,7 +482,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         let rest = gripBend+(looseBend-gripBend)*relaxed
         let bend = rest+(extensionBend[digit]*relaxedJointBend[segment]-rest)*open
         let curl = Q(angle:-bend,axis:norm3([0.35,0,1]))
-        let base = fan[digit]*relaxed*(lobby ? 0.58 : 1)
+        let base = fan[digit]*relaxed*(lobby ? 0.36 : 1)
         let turn = segment == 0 ? Q(angle:base+(spread[digit]-base)*open,axis:[1,0,0])*curl : curl
         posed[joint] = Transform(scale:.one,rotation:parent.rotation*turn,translation:pivot)
         previous = joint
@@ -484,6 +495,12 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     posed[37] = Transform(scale:.one,rotation:wrist.rotation*thumbRest*opposition,translation:thumb)
     put(24,grip,racketFrame*Self.racketBasis.inverse)
     if !showRacket { posed[24].scale = .init(repeating:0.00001) }
+    if lobby {
+      // Face controls inherit the head scale below. Preserve the height
+      // of the eyes and soles as well as all equipment contact points.
+      let r = RaulPortraitFit.lobbyRadius
+      for i in [4,5,12,13,20,21] { posed[i].scale *= V3(r,1,r) }
+    }
     if skinnedFace {
       let head = posed[5]
       for (i,control) in RaulExpression.Control.allCases.enumerated() {

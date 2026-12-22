@@ -334,16 +334,40 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
-  func testLobbyHemOverlapsShortsWithoutMovingChestOrCuffs() {
+  func testLobbyBuildRetainsLengthsAndReducesSectionArea() {
+    for side: Float in [-1,1] {
+      for arm in [false,true] {
+        let samples: [Float] = arm ? [1.10,1.25,1.35] : [0.30,0.52,0.76]
+        for y in samples {
+          let center = CourtPoint3D(side*(arm ? 0.25 : 0.14),y,0)
+          func fit(_ offset: CourtPoint3D) -> CourtPoint3D {
+            RaulPortraitFit.lobbyLimb(center+offset,arm:arm)
+          }
+          let width = simd_distance(fit([0.05,0,0]),fit([-0.05,0,0]))
+          let depth = simd_distance(fit([0,0,0.05]),fit([0,0,-0.05]))
+          XCTAssertEqual(fit(.zero).y,y)
+          XCTAssertEqual(width,depth,accuracy:0.00001)
+          XCTAssertEqual(width*depth,0.008,accuracy:0.000001)
+        }
+      }
+    }
+  }
+
+  func testLobbyHemOverlapsShortsWithoutMovingChestOrCuffHeight() {
     for side: Float in [-1,1] {
       let hem = CourtPoint3D(-0.016+side*0.190,1.030,0)
       let fitted = RaulPortraitFit.lobbyShirt(hem)
-      XCTAssertEqual(hem.y-fitted.y,0.0381,accuracy:0.0001)
-      let shorts = RaulPortraitFit.lobbyWaist([hem.x,fitted.y,0])
+      XCTAssertEqual(hem.y-fitted.y,0.0381+0.0508,accuracy:0.0001)
+      let shorts = RaulPortraitFit.lobbyTrunks([hem.x,fitted.y,0])
       XCTAssertGreaterThan(side*(fitted.x-shorts.x),0.008)
+      let center = CourtPoint3D(-0.016,1.030,side*0.124)
+      let rim = RaulPortraitFit.lobbyShirt(center)
+      XCTAssertEqual(rim.y,fitted.y,accuracy:0.0001)
+      let waist = RaulPortraitFit.lobbyTrunks([center.x,rim.y,center.z])
+      XCTAssertGreaterThan(side*(rim.z-waist.z),0.006)
       let chest = CourtPoint3D(side*0.180,1.35,0.12)
       let cuff = CourtPoint3D(side*0.180,0.76,0.06)
-      XCTAssertEqual(RaulPortraitFit.lobbyShirt(chest),chest)
+      XCTAssertEqual(RaulPortraitFit.lobbyShirt(chest).y,chest.y)
       XCTAssertEqual(RaulPortraitFit.lobbyWaist(cuff),cuff)
     }
   }
@@ -484,13 +508,32 @@ final class RaulBaselineTests: XCTestCase {
       ("curl22",[0.25973,0.908508,0.054956]),
       ("curl30",[0.275076,0.9709,0.035128]),
       ("curl31",[0.268096,0.941689,0.033933]),
-      ("curl32",[0.255162,0.919451,0.037456])
+      ("curl32",[0.255162,0.919451,0.037456]),
+      ("opposition",[0.271,1.010,0.061])
     ]
     let names = joints.map { $0.0 }, points = joints.map { $0.1 }
     let cuffs = try XCTUnwrap(RaulLobbyHands.bands(joints:names,bind:points))
     let fingers = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points))
     XCTAssertEqual(Set(cuffs.vertices.map { names[$0.joint] }),["forearmL","forearmR"])
     XCTAssertTrue(cuffs.vertices.allSatisfy { $0.blend == 0 && $0.joint == $0.next })
+    // The full rounded edge clears the wrist pivot. Every cross section
+    // must remain circular and perpendicular to its own forearm.
+    for fore in [0,2] {
+      let wrist = points[fore+1]
+      let axis = simd_normalize(points[fore]-wrist)
+      let cuff = cuffs.vertices.filter { $0.joint == fore }
+      XCTAssertEqual(cuff.count,16*32)
+      for start in stride(from:0,to:cuff.count,by:32) {
+        let height = simd_dot(cuff[start].point-wrist,axis)
+        XCTAssertTrue((0.0039...0.0601).contains(height))
+        let center = wrist+height*axis
+        let radius = simd_distance(cuff[start].point,center)
+        for v in cuff[start..<(start+32)] {
+          XCTAssertEqual(simd_dot(v.point-wrist,axis),height,accuracy:0.00001)
+          XCTAssertEqual(simd_distance(v.point,center),radius,accuracy:0.00001)
+        }
+      }
+    }
     XCTAssertEqual(Set(fingers.vertices.map { names[$0.next] }),Set(names.dropFirst(4)).union(["handR","handL"]))
     XCTAssertTrue(fingers.vertices.contains { $0.joint == 3 && $0.blend > 0 && $0.blend < 1 })
     for mesh in [cuffs,fingers] {

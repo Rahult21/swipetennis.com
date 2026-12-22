@@ -395,7 +395,7 @@ extension AthleteModel {
   /// Refine garments and hands once on the lobby clone. The
   /// cached Avatar Select template and the shared equipment stay intact.
   @available(iOS 18, *)
-  static func lobbyGarments(_ model: ModelEntity) -> MeshResource? {
+  static func lobbyGarments(_ model: ModelEntity, supportJoints: Bool) -> MeshResource? {
     guard let component = model.model else { return nil }
     let extra = model.components[PortraitSlots.self]?.names
     var contents = component.mesh.contents
@@ -411,7 +411,7 @@ extension AthleteModel {
     guard contents.skeletons.count == 1, var skeleton = contents.skeletons.first,
           bind.count == joints.count else { return nil }
     var hinges = [(upper:Int,lower:Int,support:Int)]()
-    for side in ["R","L"] {
+    for side in ["R","L"] where supportJoints {
       guard let upper = joints.firstIndex(of:"upperArm"+side),
             let lower = joints.firstIndex(of:"forearm"+side) else { return nil }
       var helper = skeleton.joints[lower]
@@ -438,7 +438,8 @@ extension AthleteModel {
     }
 
     func surface(_ shape: RaulLobbyHands?, _ source: MeshResource.Part) -> MeshResource.Part {
-      guard let shape, let coords = source.textureCoordinates, let uv = Array(coords).first else { return source }
+      guard let shape else { return source }
+      let uv = source.textureCoordinates.flatMap { Array($0).first } ?? SIMD2<Float>(0.451,0.214)
       var mesh = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
       mesh.skeletonID = source.skeletonID
       mesh.positions = .init(shape.vertices.map(\.point))
@@ -450,15 +451,19 @@ extension AthleteModel {
         // bind height for skin shading through every finger pose.
         mesh.textureCoordinates1 = .init(shape.vertices.map { [$0.point.x,$0.point.y] })
       }
-      let stride = shape.vertices.contains { $0.blend > 0 } ? 2 : 1
+      // Match the four-weight layout of the imported skinned parts.
+      // Zero-weight slots must never pull the cuff into the hand joint.
       var weights = [MeshJointInfluence]()
       for v in shape.vertices {
         weights.append(.init(jointIndex:v.joint,weight:1-v.blend))
-        if stride == 2 { weights.append(.init(jointIndex:v.next,weight:v.blend)) }
+        weights.append(.init(jointIndex:v.next,weight:v.blend))
+        weights.append(.init(jointIndex:0,weight:0))
+        weights.append(.init(jointIndex:0,weight:0))
       }
-      mesh.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+      mesh.jointInfluences = .init(influences:.init(weights),influencesPerVertex:4)
       return mesh
     }
+    let palm = RaulLobbyHands.fingers(joints:joints,bind:bind,gripping:false)
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
         let index = original.materialIndex
@@ -476,8 +481,9 @@ extension AthleteModel {
           let arm = label.hasPrefix("Arms")
           if reshape(&part,using:arm ? RaulPortraitFit.lobbyElbow : RaulPortraitFit.lobbyQuad),
              let normals = part.normals, let triangles = part.triangleIndices {
-            if arm { supportElbows(&part) }
-            else { part.positions = .init(RaulPortraitFit.lobbyThighSections(Array(part.positions))) }
+            if arm && supportJoints { supportElbows(&part) }
+            if !arm { part.positions = .init(RaulPortraitFit.lobbyThighSections(Array(part.positions))) }
+            _ = reshape(&part) { RaulPortraitFit.lobbyLimb($0,arm:arm) }
             part.normals = .init(RaulPortraitFit.lobbyNormals(Array(part.positions),Array(normals),
                                                             triangles:Array(triangles),arm:arm))
           }
@@ -485,14 +491,24 @@ extension AthleteModel {
           return surface(RaulLobbyHands.bands(joints:joints,bind:bind),original)
         case "Fingers","Palms":
           // Reuse the two original material slots, one whole hand per part.
-          let hand = RaulLobbyHands.fingers(joints:joints,bind:bind,gripping:label.hasPrefix("Fingers"))
+          let hand = label.hasPrefix("Fingers") ? RaulLobbyHands.fingers(joints:joints,bind:bind,gripping:true) : palm
           return surface(hand,original)
         case "Thumbs":
-          _ = reshape(&part,using:RaulLobbyHands.thumb)
-        case "Jersey","FlankPiping","Hem":
+          // The free thumb now shares its base with the palm. Keep only
+          // the original right thumb wrapped around the handle.
+          if palm != nil, let triangles = original.triangleIndices {
+            let points = Array(original.positions), indices = Array(triangles)
+            var grip = [UInt32]()
+            for i in stride(from:0,to:indices.count,by:3) where points[Int(indices[i])].x < 0 {
+              grip.append(contentsOf:indices[i...i+2])
+            }
+            part.triangleIndices = .init(grip)
+            _ = reshape(&part,using:RaulLobbyHands.thumb)
+          }
+        case "Jersey","FlankPiping","Hem","Crew","Cuffs":
           _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
         case "Shorts","ShortsTrim":
-          _ = reshape(&part,using:RaulPortraitFit.lobbyShorts)
+          _ = reshape(&part,using:RaulPortraitFit.lobbyTrunks)
         default: break
         }
         return part
