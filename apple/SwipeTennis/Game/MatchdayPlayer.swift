@@ -551,6 +551,20 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var speech: Float = 0
     private let stockPortrait: Bool
     private let raulMotion: Bool
+    private var cameraWide: Float = 0
+    private lazy var lowerEdge: CAGradientLayer = {
+      let fade = CAGradientLayer()
+      fade.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
+      fade.locations = [0.955,1]
+      return fade
+    }()
+
+    private func frameRaul() {
+      guard !bounds.isEmpty else { return }
+      let view = RaulLobbyMotion.camera(aspect:Float(bounds.width/bounds.height),wide:cameraWide)
+      camera.camera.fieldOfViewInDegrees = view.verticalFOV
+      camera.look(at:view.target,from:view.eye,relativeTo:nil)
+    }
 
     private func express(_ pose: inout AthletePose, time: Float, moving: Bool) {
       let portrait = LobbyPose.portraitSmile(model)
@@ -724,6 +738,15 @@ struct MatchdayPlayer: UIViewRepresentable {
         return
       }
       #endif
+      if raulMotion {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        lowerEdge.frame = bounds
+        layer.mask = lowerEdge
+        CATransaction.commit()
+        frameRaul()
+        return
+      }
       let leftTap = move == .racketTaps && model.leftHanded
       let target = CourtPoint3D(leftTap ? -0.095 : 0,0.92,0)
       let aspect = Float(bounds.width/bounds.height)
@@ -823,6 +846,10 @@ struct MatchdayPlayer: UIViewRepresentable {
           sequence.blink = LobbyPose.blink(t,at:5.12)
         }
         let rest = resting ? (moving ? RaulLobbyMotion.restWeight(moveTime-move.duration) : 1) : 0
+        if raulMotion && cameraWide != 1-rest {
+          cameraWide = 1-rest
+          frameRaul()
+        }
         let pose = draw(sequence, time: time, clip:t, moving: moving, rest:rest)
         ball.isEnabled = true
         ball.position = taps.ball(contacts:tapContacts,release:tapRelease,held:heldTapBall(pose,at:t))

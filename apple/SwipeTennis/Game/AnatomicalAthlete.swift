@@ -1335,7 +1335,7 @@ import UIKit
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
-            uprightPortrait: Bool = false, lobbyAction: RaulLobbyAction? = nil,
+            uprightPortrait: Bool = false, winnerStep: Bool = false, lobbyAction: RaulLobbyAction? = nil,
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
@@ -1355,7 +1355,10 @@ import UIKit
       && [.remy,.ellis,.finn,.luca,.tomas,.anton,.man].contains(hairStyle)
     // Keep the existing arm roll timing during normal running strokes.
     let measuredStride = usesMeasuredFit && fittedMatch && p.serviceArmWeight == 0 && p.diveWeight == 0
-    let raulWalk = usesMeasuredFit && handshake && p.walking
+    // WinnerWalk authors the fist, gaze and racket separately from the
+    // regular walk. Retarget only its lower body to the measured skeleton.
+    let step: Float = winnerStep && usesMeasuredFit ? 1 : p.walkWeight
+    let raulWalk = usesMeasuredFit && (handshake ? p.walking : step > 0)
     let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
     let rollTime = fittedMan || measuredStride ? p.sampleTime : nil
     let socketWidth: Float = closeStance ? 0.86 : 1
@@ -1381,7 +1384,7 @@ import UIKit
       let rotation = heading*simd_quatf(angle:-p.heelPitch-p.footRoll[i],axis:[1,0,0])
       let shoe = p[right ? .rightShoe : .leftShoe]
       // A walking heel leads on landing. The forefoot supports toe-off.
-      let landing = p.walking && p.footRoll[i] < 0
+      let landing = step > 0.5 && p.footRoll[i] < 0
       let pivot = landing ? walkingHeels[i] : toe
       let heelContact = landing && rotation.act(pivot).y < rotation.act(heel).y ? pivot : heel
       var ankle = shoe+toeAtPlant.act(pivot)-rotation.act(pivot)
@@ -1458,8 +1461,8 @@ import UIKit
       let socket = hip+hipAxis*((anchor(right ? .thighR : .thighL).x-hipMid.x)*socketWidth)
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
-      let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*p.walkWeight-0.017*athletic)
-      let reach = min(span,limit)+max(0,limit-span)*p.walkWeight
+      let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*step-0.017*athletic)
+      let reach = min(span,limit)+max(0,limit-span)*step
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       var drop = d.y-height
       if fittedMatch {
@@ -1476,7 +1479,7 @@ import UIKit
         let blend = t*t*(3-2*t)*(1-strideLoad*flat*flat)
         drop = projected+(drop-projected)*blend
       }
-      if p.walking && (handshake || i == 1) {
+      if step > 0.5 && (handshake || i == 1) {
         // Round the handoff between the two reach limits. A sharp max
         // makes the seat change vertical direction in a single frame
         // as the leading heel arrives. The extra flex keeps both marks.
@@ -1534,7 +1537,7 @@ import UIKit
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*((anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)*socketWidth)
         let leg = socket-ankle
-        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*p.walkWeight-0.013*athletic)
+        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*step-0.013*athletic)
         let distance = simd_length(leg)
         if pass == 0 && (strideLoad > 0 || brace > 0) {
           // Start transferring weight just before a long stride runs
@@ -2655,11 +2658,13 @@ import UIKit
         kneeGuide += (h+thigh-kneeGuide)*(low*low*(3-2*low))
       }
       if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
-      if handshake && (woman || raulWalk) && p.walking {
+      if raulWalk || (handshake && woman && p.walking) {
         // Bend along the sole while it carries weight. A second hinge
         // inherited from the taller capture snaps when that leg straightens.
         let axis = simd_normalize(hipAxis*(right ? 0.11 : -0.11)+simd_cross([0,1,0],hipAxis))
-        kneeGuide = h + axis*0.38 + forwardKnee*0.62
+        let guide = h + axis*0.38 + forwardKnee*0.62
+        if handshake { kneeGuide = guide }
+        else { kneeGuide += (guide-kneeGuide)*step }
       }
       if raulLegs {
         kneeGuide = RaulLeg.guide(hip:h,ankle:ankle,recorded:kneeGuide,

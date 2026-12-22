@@ -1211,7 +1211,7 @@ enum ReplayAngle: String, CaseIterable {
     players[1-walk.side].root.isEnabled = false
     winner.root.position = frame.position
     winner.root.orientation = simd_quatf(real:1,imag:.zero)
-    winner.draw(frame.pose)
+    winner.draw(frame.pose,winnerStep:model == .raul && walk.celebration != .matchWin)
     ball.isEnabled = false; shadow.isEnabled = false; impression.isEnabled = false
     powerTrail.forEach { $0.isEnabled = false }
     hideBaselineStand(nil)

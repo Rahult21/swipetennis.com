@@ -243,7 +243,7 @@ extension AthleteModel {
            name == "Head" || name == "Neck", let normals = part.normals {
           part.normals = .init(zip(part.positions,normals).map { p,n in
             let jaw = RaulExpression.jawNormal(at:p,normal:n)
-            return raulShowcase ? RaulPortraitFit.napeNormal(p,jaw) : jaw
+            return RaulPortraitFit.napeNormal(p,jaw)
           })
           changed = true
         }
@@ -1433,12 +1433,12 @@ extension AthleteModel {
     case "Neck":
       return { p in
         let neck = RaulExpression.neck(raulFace(raulNeckline(p)))
-        return showcase ? RaulPortraitFit.neck(neck) : neck
+        return RaulPortraitFit.neck(neck)
       }
     case "Head":
       return { p in
         let head = RaulExpression.face(raulFace(p))
-        return showcase ? RaulPortraitFit.napeSurface(head,skull:true) : head
+        return RaulPortraitFit.napeSurface(head,skull:true)
       }
     case "Ears", "EarInset", "Helix": return { RaulExpression.ear(RaulExpression.profile(raulFace($0))) }
     case "MFFFFFF", "MC37D4E":

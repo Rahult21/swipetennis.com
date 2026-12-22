@@ -75,11 +75,11 @@ import UIKit
     return racket.position + racket.orientation.act([0,strings,0]) + normal * (sign * 0.034)
   }
 
-  func draw(_ p: AthletePose, handshake: Bool = false, plantedPortrait: Bool = false,
+  func draw(_ p: AthletePose, handshake: Bool = false, winnerStep: Bool = false, plantedPortrait: Bool = false,
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0, lobbyTime: Float = 0) {
     let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
-                  plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,
+                  plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,winnerStep:winnerStep,
                   lobbyAction:lobbyMove.map { RaulLobbyAction(move:$0,time:lobbyTime) },
                   interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
     showingHandshake = handshake

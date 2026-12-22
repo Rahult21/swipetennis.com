@@ -4,6 +4,45 @@ import simd
 @testable import TennisCore
 
 final class RaulBaselineTests: XCTestCase {
+  func testLobbyCameraFramesRestAndOutsideBounce() {
+    let close = RaulLobbyMotion.camera(aspect:0.72,wide:0)
+    let taps = RaulLobbyMotion.camera(aspect:0.72,wide:1)
+    let baseline = tan(PlayerCamera.lobbyFieldOfView * Float.pi/360)
+    XCTAssertEqual(baseline/tan(close.verticalFOV * .pi/360),1.65,accuracy:0.001)
+    XCTAssertEqual(baseline/tan(taps.verticalFOV * .pi/360),1.09,accuracy:0.001)
+    XCTAssertLessThan(close.projected([0,0,0],aspect:0.72).y,-1)
+    XCTAssertLessThan(abs(close.projected([0,0.52,0],aspect:0.72).y),1)
+    for aspect: Float in [0.45,0.63,0.72,0.82,1.2] {
+      let shot = RaulLobbyMotion.camera(aspect:aspect,wide:1)
+      // The ball touches the floor in front of the player. Keep its
+      // lower edge clear of the fade, including the outside bounce.
+      for contact: CourtPoint3D in [[0.298,0,-0.481],[0.483,0,-0.553],[0.530,0,-0.537]] {
+        XCTAssertGreaterThan(shot.projected(contact,aspect:aspect).y,-0.91)
+      }
+      for point: CourtPoint3D in [[0,1.91,0],[0,0,0],[0.83,1,-0.18],[-0.40,1,-0.14]] {
+        let xy = shot.projected(point,aspect:aspect)
+        XCTAssertLessThan(max(abs(xy.x),abs(xy.y)),1,"\(aspect) \(point)")
+      }
+    }
+  }
+
+  func testLobbyCameraSettlesBetweenTapSequences() {
+    func shot(_ t: Double) -> PlayerCamera {
+      RaulLobbyMotion.camera(aspect:0.72,wide:1-RaulLobbyMotion.restWeight(t))
+    }
+    let end = RaulLobbyMotion.pause
+    XCTAssertEqual(shot(0).target,shot(end).target)
+    XCTAssertEqual(shot(-1).verticalFOV,shot(0).verticalFOV)
+    XCTAssertEqual(shot(1).target,shot(end-1).target)
+    XCTAssertEqual(shot(end/2).target.x,0)
+    for i in 1...Int(end*60) {
+      let t = Double(i)/60
+      let a = shot(t-1.0/60), b = shot(t)
+      XCTAssertLessThan(simd_distance(a.eye,b.eye),0.013)
+      XCTAssertLessThan(abs(a.verticalFOV-b.verticalFOV),0.41)
+    }
+  }
+
   func testUnmodifiedSelectionAndRepeatableContact() throws {
     let original = AthleteModel.selected
     for stroke in RaulBaseline.strokes {

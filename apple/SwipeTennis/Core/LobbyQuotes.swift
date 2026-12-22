@@ -206,6 +206,22 @@ enum RaulLobbyMotion {
     ease(Float(min(elapsed,pause-elapsed))/0.86)
   }
 
+  // Only the foreground camera moves. Follow the racket's eased lift so
+  // the outside bounce has room before the ball leaves the hand.
+  static func camera(aspect: Float, wide: Float) -> PlayerCamera {
+    let t = min(1,max(0,wide))
+    let width = max(0.1,aspect)
+    let distance = max(PlayerCamera.lobbyDistance,1.80/width)
+    let fit = min(1,width*distance/(0.70*PlayerCamera.lobbyDistance))
+    // The first three bounces are closer to the lens than the shoes.
+    let zoom = (1.65-0.56*t)*fit
+    let target = CourtPoint3D(0.18*t,1.185-0.365*t,0)
+    let yaw: Float = 0.10
+    let eye = target+CourtPoint3D(sin(yaw)*distance,0.30,-cos(yaw)*distance)
+    let half = PlayerCamera.lobbyFieldOfView * Float.pi/360
+    return PlayerCamera(eye:eye,target:target,verticalFOV:360/Float.pi*atan(tan(half)/zoom))
+  }
+
   static func lowerRacket(_ p: inout AthletePose, by weight: Float) {
     guard weight > 0 else { return }
     let hand = p[.grip]
