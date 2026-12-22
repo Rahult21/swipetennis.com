@@ -236,6 +236,22 @@ void raulLimbs(realitykit::surface_parameters parameters) {
     const float2 st = parameters.geometry().uv0();
     const float2 uv = float2(st.x,1.f-st.y);
     const float4 control = parameters.uniforms().custom_parameter();
+    // The hands use the same honey base through the webbing and thumb.
+    // The height channel follows the original knuckles as the fingers curl.
+    if (control.x > 2.5f) {
+        const float y = control.w > .5f && control.x < 3.5f ? parameters.geometry().uv1().y : .99f;
+        const half knuckle = half(1.f-smoothstep(.002f,.020f,abs(y-.964f)));
+        const half pad = half(1.f-smoothstep(.918f,.952f,y));
+        const half wrist = half(smoothstep(.975f,1.033f,y));
+        half3 tone = mix(half3(.61h,.277h,.155h),half3(.58h,.269h,.145h),wrist);
+        tone *= 1.h + knuckle*half3(.021h,-.063h,-.046h) + pad*half3(.062h,.015h,.051h);
+        auto hand = parameters.surface();
+        hand.set_base_color(tone*half3(parameters.material_constants().base_color_tint()));
+        hand.set_roughness(.69h-.046h*knuckle);
+        hand.set_specular(.18h);
+        hand.set_metallic(0.h);
+        return;
+    }
     const bool arm = control.x > 0.f;
     const auto map = parameters.textures().base_color();
     half3 source = map.sample(atlas,uv).rgb;
@@ -260,6 +276,15 @@ void raulLimbs(realitykit::surface_parameters parameters) {
         const half coverage = control.x > 1.5f
             ? half(1.f-smoothstep(.080f,.169f,abs(region.x-1.f))) : .94h*elbow;
         source = mix(source,half3(.59h,.274h,.142h)+detail,coverage);
+    }
+    // Broad transitions only. Keep local muscle definition in the normals.
+    if (control.x == 2.f || control.x == -3.f) {
+        const float distance = abs(region.x)-1.f;
+        const half joint = half(1.f-smoothstep(.015f,.114f,abs(distance)));
+        const half distal = half(smoothstep(.018f,.163f,distance));
+        const half cuff = half(smoothstep(arm ? .065f : .159f,arm ? .142f : .246f,-distance));
+        source *= half3(.99h,1.01h,1.075h) + joint*half3(.03h,-.042h,-.027h)
+                + distal*half3(.021h,.040h,.048h) - cuff*half3(.067h,.084h,.075h);
     }
     // The lobby (-3) models both quadriceps heads in the surface.
     // Retain the existing atlas treatment on Avatar Select (-2).
@@ -315,6 +340,8 @@ void raulPortrait(realitykit::surface_parameters parameters) {
     const float2 eye = pixel - (pixel.x < 768 ? float2(663,320) : float2(880,323));
     // Decode RaulExpression.material. Even multiples of two carry the
     // gesture values, leaving [0,1] for each independent corner and blink.
+    const bool homeSkin = expression.x >= 1024.f;
+    expression.x -= homeSkin ? 1024.f : 0.f;
     const bool rooted = expression.x >= 512.0f;
     expression.x -= rooted ? 512.0f : 0.0f;
     const bool skinned = expression.x >= 256.0f;
@@ -502,6 +529,12 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         pigment *= half3(0.955h,1.0h,1.064h);
         light = 1.h - .16h*half(shade)
               - .115h*half(smoothstep(898.f,930.f,pixel.y));
+    }
+    if (homeSkin) {
+        const half throat = half(smoothstep(800.f,879.f,pixel.y)*(1.f-smoothstep(970.f,1022.f,pixel.y)));
+        pigment *= 1.h + cheekFill*half3(.041h,-.013h,.010h)
+                       + foreheadSkin*half3(.019h,.022h,.014h)
+                       + throat*half3(.029h,.006h,.021h);
     }
     half moisture = 0.0h;
     if (pixel.y < 1022.0f) {
@@ -1069,7 +1102,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         // waistband, lower leg and central fly smooth.
         const float crease = v + .085f*cos(u*25.1327f);
         const float fold = sin(42.0f*crease) + .38f*sin(65.0f*crease+.53f);
-        const float pull = smoothstep(.32f,.60f,v)*(1.0f-smoothstep(.66f,.87f,v));
+        const float pull = smoothstep(.32f,.60f,v)*(1.0f-smoothstep(.66f,.87f,v))*(lobbyShorts ? .38f : 1.f);
         color *= half(1.0f + .048f*fold*(1.0f-smoothstep(.04f,.15f,side))*pull);
         slope.y += .096f*pull*cos(42.0f*crease)*(1.0f-smoothstep(.035f,.155f,side));
         // Twin topstitching at the short leg and a low-contrast fly.
@@ -1077,7 +1110,21 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float flyLength = smoothstep(.49f,.57f,v)*(1.0f-smoothstep(.84f,.89f,v));
         color *= half(1.0f-.12f*flyLength*apparelLine(fly,.0032f));
         if (lobbyShorts) {
+            // The two wrinkles follow the fitted leg panels. Reduce the
+            // regular kit pattern and fade the high points into the fabric.
             const float lip = original.y-.765f;
+            const float x = panelX-.107f;
+            const float upper = original.y-.894f-3.4f*x*x+.10f*x-.025f*original.x;
+            const float lower = original.y-.853f-.19f*x+.032f*original.x;
+            const float field = smoothstep(.013f,.051f,panelX)*(1.f-smoothstep(.103f,.202f,panelX));
+            const float turn = smoothstep(.042f,.096f,panelX)*(1.f-smoothstep(.124f,.191f,panelX));
+            const float foldA = field*(1.f-smoothstep(.001f,.021f,abs(upper)));
+            const float foldB = turn*(1.f-smoothstep(.001f,.016f,abs(lower)));
+            const float crest = field*(1.f-smoothstep(.003f,.029f,abs(upper-.016f)));
+            const float wash = (field+turn)*.5f*(1.f-smoothstep(.032f,.155f,abs(original.y-.868f)));
+            color *= 1.h + half(wash)*half3(.065h,.025h,-.006h)
+                        + half(.048f*crest-.058f*foldA-.039f*foldB);
+            slope.y += .056f*(foldA+.71f*foldB);
             const float pocketLine = panelX-.160f-.29f*(original.y-.91f);
             const float ends = smoothstep(.836f,.874f,original.y)*(1.f-smoothstep(.957f,.991f,original.y));
             const float welt = apparelLine(pocketLine,.0018f)*ends;

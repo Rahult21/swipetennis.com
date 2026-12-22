@@ -94,7 +94,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
     root = asset
     func visit(_ entity: Entity) {
       if let model = entity as? ModelEntity, !model.jointNames.isEmpty {
-        let ids = model.jointNames.compactMap {
+        var ids = model.jointNames.compactMap {
           names.firstIndex(of: String($0.split(separator: "/").last ?? ""))
         }
         let unique = Set(ids)
@@ -107,9 +107,25 @@ private func basis(_ x: V3, _ y: V3) -> Q {
           if Self.lobbyMesh == nil { Self.lobbyMesh = CourtAvatarFit.lobbyGarments(model) }
           if let mesh = Self.lobbyMesh, var fitted = model.model {
             let transforms = model.jointTransforms
+            let original = fitted
             fitted.mesh = mesh
             model.model = fitted
-            model.jointTransforms = transforms
+            let extended = names+["elbowR","elbowL"]
+            let updated = model.jointNames.compactMap {
+              extended.firstIndex(of:String($0.split(separator:"/").last ?? ""))
+            }
+            let rest = updated.compactMap { id -> Transform? in
+              let source = id < names.count ? id : (id == names.count ? 8 : 16)
+              return ids.firstIndex(of:source).map { transforms[$0] }
+            }
+            if updated.count == model.jointNames.count, rest.count == ids.count+2,
+               Set(updated) == unique.union([names.count,names.count+1]) {
+              ids = updated
+              model.jointTransforms = rest
+            } else {
+              model.model = original
+              model.jointTransforms = transforms
+            }
           }
         }
         if var component = model.model {
@@ -149,12 +165,14 @@ private func basis(_ x: V3, _ y: V3) -> Q {
               base.baseColor.tint = kit.skinTone.pigment
             }
             component.materials[slot] = base
-            if part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
+            let digits = lobby && (part == "Fingers" || part == "Palms" || part == "Thumbs")
+            if digits || part == "Arms" || part == "Legs", let shaders = Self.portraitShaders,
                base.baseColor.texture != nil,
                var limb = try? CustomMaterial(from:base,surfaceShader:shaders.limbs) {
               let arm: Float = lobby ? 2 : 1
               let leg: Float = lobby ? -3 : (showcase ? -2 : -1)
-              limb.custom.value = [part == "Arms" ? arm : leg,kit.model.limbHair,0,0]
+              let surface: Float = digits ? (part == "Thumbs" ? 4 : 3) : (part == "Arms" ? arm : leg)
+              limb.custom.value = [surface,kit.model.limbHair,0,0]
               if #available(iOS 27, *) { limb.custom.value.w = 1 }
               skin.append((model,slot))
               component.materials[slot] = limb
@@ -163,7 +181,8 @@ private func basis(_ x: V3, _ y: V3) -> Q {
             let head = part == "Head"
             if base.baseColor.texture != nil, let shaders = Self.portraitShaders,
                var face = try? CustomMaterial(from:base,surfaceShader:shaders.standard) {
-              face.custom.value = .zero
+              let skinDetail = ["Head","Neck","Ears","EarInset","Helix"].contains(part)
+              face.custom.value = [lobby && skinDetail ? 1024 : 0,0,0,0]
               if head, fittedHair, let map = showcase ? Self.portraitRoots : Self.rootMap {
                 face.custom.texture = .init(map)
                 rootedHair = true
@@ -312,6 +331,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         guard var component = node.model,
               var face = component.materials[slot] as? CustomMaterial else { continue }
         face.custom.value = next
+        if lobby { face.custom.value.x += 1024 }
         component.materials[slot] = face
         node.model = component
       }
@@ -320,7 +340,7 @@ private func basis(_ x: V3, _ y: V3) -> Q {
 
     let origin = solver.solvedJoint(.pelvis).point
     root.position = origin
-    var posed = [Transform](repeating:Transform(),count:names.count)
+    var posed = [Transform](repeating:Transform(),count:names.count+(lobby ? 2 : 0))
     func put(_ i: Int, _ point: V3, _ rotation: Q) {
       posed[i] = Transform(scale:.one,rotation:rotation,translation:point-origin)
     }
@@ -470,6 +490,15 @@ private func basis(_ x: V3, _ y: V3) -> Q {
         var joint = head
         joint.translation += head.rotation.act(features.offset(control)*head.scale)
         posed[Self.bodyNames.count+i] = joint
+      }
+    }
+    if lobby {
+      // Keep the pivot fixed at the solved elbow. Rotating the central
+      // section halfway avoids collapsing its diameter during deep flexion.
+      for (offset,i) in [8,16].enumerated() {
+        var hinge = posed[i]
+        hinge.rotation = simd_slerp(posed[i-1].rotation,posed[i].rotation,0.5)
+        posed[names.count+offset] = hinge
       }
     }
     for (model, ids) in zip(nodes,indices) { model.jointTransforms = ids.map { posed[$0] } }

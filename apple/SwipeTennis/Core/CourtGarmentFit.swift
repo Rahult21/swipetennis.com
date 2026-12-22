@@ -824,9 +824,9 @@ extension RaulPortraitFit {
     // behind the hinge and a little more width across the epicondyles.
     let hinge = exp(-pow((h-0.001)/0.028,2))
     let belly = exp(-pow((h+0.067)/0.054,2))
-    let upper = ramp(h,0.018,0.108)
-    let width = 0.036+0.003*hinge+0.007*belly+0.013*upper
-    let depth = 0.037+0.006*belly+0.011*upper
+    let upper = ramp(h,0.010,0.088)
+    let width = 0.040+0.003*hinge+0.006*belly+0.013*upper
+    let depth = 0.040+0.006*belly+0.013*upper
     let back = ramp(-n.z,0.25,0.95)
     let tip = 0.006*back*hinge
     let inside = 0.003*ramp(n.z,0.30,0.94)*hinge
@@ -851,12 +851,48 @@ extension RaulPortraitFit {
     return points.indices.map { i in
       let y = points[i].y
       let w = arm ? ramp(y,1.098,1.16)*(1-ramp(y,1.327,1.37))
-                  : ramp(y,0.522,0.551)*(1-ramp(y,0.68,0.74))
+                  : ramp(y,0.522,0.551)*(1-ramp(y,0.75,0.807))
       guard w > 0, simd_length_squared(area[i]) > 1e-16 else { return normals[i] }
       let n = simd_normalize(area[i])
       let outward = simd_dot(n,normals[i]) < 0 ? -n : n
       return simd_normalize(normals[i]+(outward-normals[i])*w)
     }
+  }
+
+  // Support the inside and outside of the hinge with one rotating section.
+  // Ordinary linear blends shrink by cos(bend / 2) across the pivot.
+  static func elbowSupport(_ y: Float) -> Float {
+    1-ramp(abs(y-1.25),0.009,0.080)
+  }
+
+  // CourtRaul has level sections at uneven intervals. Recover each section
+  // from height, independent of vertex order or duplicated texture seams.
+  // Measure width about the sloping femur, retaining the front/back relief.
+  static func lobbyThighSections(_ points: [Point]) -> [Point] {
+    var result = points
+    for side: Float in [-1,1] {
+      let selected = points.indices.filter {
+        (0.542...0.811).contains(points[$0].y) && (points[$0].x+0.012)*side > 0
+      }.sorted { points[$0].y < points[$1].y }
+      var rest = selected[...]
+      while let first = rest.first {
+        let ring = rest.prefix { points[$0].y-points[first].y < 0.004 }
+        rest = rest.dropFirst(ring.count)
+        let xs = ring.map { points[$0].x }
+        guard let lo = xs.min(), let hi = xs.max(), hi-lo > 0.080 else { continue }
+        let y = ring.reduce(Float.zero) { $0+points[$1].y }/Float(ring.count)
+        let h = y-0.52
+        let axis: Float = side < 0 ? -0.139+0.074*h : 0.152-0.192*h
+        let radius: Float = 0.072+0.14*(y-0.60)-0.00028*pow(max(0,(y-0.60)*25),2)
+        let weight = ramp(y,0.542,0.609)*(1-ramp(y,0.773,0.811))
+        for i in ring {
+          let x = points[i].x
+          let target = axis+radius*((x-lo)*2/(hi-lo)-1)
+          result[i].x += weight*(target-x)
+        }
+      }
+    }
+    return result
   }
 
   static func lobbyQuad(_ p: Point) -> Point {
@@ -893,11 +929,18 @@ extension RaulPortraitFit {
     let lip = 0.0016*edge
     let front = ramp(p.z,0.041,0.093)
     let rise = ramp(p.y,0.782,0.902)*(1-ramp(p.y,0.949,1.033))
-    let gather = p.y-0.877-1.36*(x-0.082)*(x-0.082)+0.027*p.x
-    let fold = gather*exp(-pow(gather/0.023,2))*0.32
-    let pull = fold*ramp(x,0.009,0.068)*(1-ramp(x,0.139,0.222))
+    // Arch the upper compression fold down from the fly, with a
+    // shorter, shallower return running up toward the outside pocket.
+    let dx = x-0.107
+    let gather = p.y-0.880-3.4*dx*dx+0.10*dx+0.025*p.x
+    let lower = p.y-0.839-0.19*dx-0.032*p.x
+    let fold = gather*exp(-pow(gather/0.022,2))*0.215
+    let turn = lower*exp(-pow(lower/0.016,2))*0.152
+    let upperMask = ramp(x,0.013,0.051)*(1-ramp(x,0.103,0.202))
+    let lowerMask = ramp(x,0.042,0.096)*(1-ramp(x,0.124,0.191))
+    let pull = fold*upperMask+turn*lowerMask
     let bridge = 0.007*rise*(1-ramp(x,0,0.047))
-    return q+Point(side*outside*(lip-0.003*leg),y,front*(pull+bridge)+p.z*lip*8)
+    return q+Point(side*outside*(lip+0.003*leg),y,front*(pull+bridge+0.003*leg)+p.z*lip*8)
   }
 
   static func lobbyWaist(_ p: Point) -> Point {
@@ -997,7 +1040,7 @@ struct RaulLobbyHands {
     return mesh
   }
 
-  static func fingers(joints: [String], bind: [V]) -> Self? {
+  static func fingers(joints: [String], bind: [V], gripping: Bool? = nil) -> Self? {
     guard joints.count == bind.count, let free = joints.firstIndex(of:"handL"),
           let grip = joints.firstIndex(of:"handR") else { return nil }
     var mesh = Self()
@@ -1009,16 +1052,17 @@ struct RaulLobbyHands {
     // Position along the finger (0, 1, 2 are the three hinges) and
     // section radius in mm. Narrow the creases and round the fingertip.
     let profile: [(Float,Float)] = [
-      (-0.30,6),(-0.10,9.5),(0,10.5),(0.25,10.2),(0.49,9.1),(0.75,8.3),
+      (0.34,7.5),(0.49,8.1),(0.75,8.2),
       (0.90,8.6),(1,8.9),(1.12,8.5),(1.38,7.8),(1.73,7.2),(1.94,7.6),
       (2,7.7),(2.18,7.4),(2.43,7.3),(2.64,7.1),(2.78,6.5),(2.90,5.0),(2.98,2.7),(3,0.3)
     ]
+    var roots = [[Int](),[Int]()]
     for digit in 0..<4 {
       let bones = (0..<3).compactMap { joints.firstIndex(of:"curl\(digit)\($0)") }
       guard bones.count == 3 else { return nil }
       let size: Float = [1,1.035,0.97,0.86][digit]
       let spread = Float(1.5)-Float(digit)
-      for holding in [false,true] {
+      for holding in [false,true] where gripping == nil || gripping == holding {
         func center(_ t: Float) -> V {
           if holding {
             // Curl from the back of the hand around the handle, leaving
@@ -1037,16 +1081,12 @@ struct RaulLobbyHands {
           let u = t-Float(k)
           let tangent = (b-prev)*(1-u)-(next-a)*u
           let arc = (b-a)*(u*u*(3-2*u))+tangent*(0.5*u*(1-u))
-          let fan = spread*0.003*max(0,1-t/3)
-          let center = a+arc+V(0,0,fan)
-          // Seat the proximal ring inside the metacarpals. The skin
-          // emerges gradually below the knuckles, even with a flat hand.
-          let root = min(1,max(0,(0.49-t)/0.79))
-          let heel = V(0.276,center.y,0.052)
-          return center+(heel-center)*(0.58*root*root)
+          return a+arc+V(0,0,spread*0.004*max(0,1-t/3))
         }
+        roots[holding ? 1 : 0].append(mesh.vertices.count)
         mesh.surface(sides:12,rows:profile.count,closeTip:true) { row,c,s in
-          let (t,radius) = profile[row]
+          let (position,radius) = profile[row]
+          let t: Float = holding && row == 0 ? 0.14 : position
           let direction = simd_normalize(center(t+0.08)-center(t-0.08))
           let depth = simd_normalize(simd_cross(direction,shaft))
           let width = simd_cross(depth,direction)
@@ -1061,7 +1101,89 @@ struct RaulLobbyHands {
         }
       }
     }
+    for hand in 0...1 where !roots[hand].isEmpty {
+      guard let fore = joints.firstIndex(of:hand == 0 ? "forearmL" : "forearmR") else { return nil }
+      let wrist = hand == 0 ? free : grip
+      mesh.joinPalm(roots[hand],wrist:wrist,fore:fore,origin:bind[wrist],holding:hand == 1)
+    }
+    // Share normals as well as positions and joint weights across each web.
+    var area = [V](repeating:.zero,count:mesh.vertices.count)
+    for i in stride(from:0,to:mesh.indices.count,by:3) {
+      let a = Int(mesh.indices[i]), b = Int(mesh.indices[i+1]), c = Int(mesh.indices[i+2])
+      let p = mesh.vertices[a].point
+      let n = simd_cross(mesh.vertices[b].point-p,mesh.vertices[c].point-p)
+      area[a] += n
+      area[b] += n
+      area[c] += n
+    }
+    for i in area.indices where simd_length_squared(area[i]) > 1e-20 {
+      mesh.vertices[i].normal = simd_normalize(area[i])
+    }
     return mesh
+  }
+
+  private mutating func joinPalm(_ roots: [Int], wrist: Int, fore: Int, origin: V, holding: Bool) {
+    // Bridge the two facing edges of each pair of twelve-sided knuckles.
+    // Walk the remaining boundary once, from index to pinky and back.
+    for i in 0..<3 {
+      for j in 0..<2 {
+        let a = roots[i]+5+j, b = roots[i+1]+1-j
+        let next = roots[i+1]+(12-j)%12
+        indices += [a,b,a+1,b,next,a+1].map(UInt32.init)
+      }
+    }
+    var rim = [roots[0]]
+    for r in roots { rim += (1...5).map { r+$0 } }
+    rim.append(roots[3]+6)
+    for r in roots.reversed() { rim += (7...11).map { r+$0 } }
+
+    // Height, thickness radius and breadth radius in mm. The palm rolls
+    // onto the handle on the grip side and opens into a shallow cup on the left.
+    let rows: [(Float,Float,Float)] = [
+      (976,17,37),(985,19,38),(997,21,37),(1009,23,34),
+      (1021,23,30),(1030,24,28),(1042,24,27)
+    ]
+    var last = rim
+    for (row,section) in rows.enumerated() {
+      let (height,depth,width) = section
+      let heel = min(1,Float(row)/5)
+      let center = holding ? V(-0.330,0,0.065) : V(0.282,0,0.055)
+      let mid = center+(origin-center)*heel
+      var ring = [V]()
+      for i in rim.indices {
+        let angle = 2*Float.pi*Float(i)/Float(rim.count)
+        let c = cos(angle), s = sin(angle)
+        let z = width*0.001*c*(1.35-0.35*c*c)
+        let x = -depth*0.001*s*(1.35-0.35*s*s)
+        let tilt: Float = holding ? -0.135 : 0.25
+        ring.append(V(mid.x+x+tilt*z*(1-heel),height*0.001,mid.z+z))
+      }
+      let fractions: [Float] = row == 0 ? [0.28,0.62,1] : [1]
+      for u in fractions {
+        let start = vertices.count
+        for i in rim.indices {
+          let root = vertices[rim[i]]
+          // Round the knuckle into the back of the hand. Fade the
+          // finger grooves before the section reaches the palm.
+          var point = ring[i]
+          if u < 1 {
+            let pad = root.point-vertices[rim[i]+12].point
+            let run = ring[i]-root.point
+            let tangent = pad*min(2,simd_length(run)/max(0.001,simd_length(pad)))
+            point = root.point+run*(u*u*(2-u))+tangent*(u*(1-u)*(1-u))
+          }
+          if row == 0 && u < 1 {
+            vertices.append(Vertex(point:point,normal:.zero,joint:root.joint,next:root.next,blend:root.blend*(1-u)))
+          } else {
+            let influence = min(1,max(0,(height-1018)/24))
+            vertices.append(Vertex(point:point,normal:.zero,joint:fore,next:wrist,blend:1-influence))
+          }
+          let j = (i+1)%rim.count
+          indices += [start+i,start+j,last[i],start+j,last[j],last[i]].map(UInt32.init)
+        }
+        last = Array(start..<vertices.count)
+      }
+    }
   }
 
   // Keep the imported opposition weights. Broaden the base into the
@@ -1074,24 +1196,10 @@ struct RaulLobbyHands {
     let pad = max(0,1-simd_distance(p,tip)/0.022)
     var q = p
     q.z += (p.z-base.z)*root*0.44
-    q.x += (free ? 0.010 : -0.003)*root
+    q.x += (free ? 0.014 : -0.009)*root
     if free { q.z -= 0.005*root }
     q.x += (p.x-tip.x)*pad*0.20
     q.z += (p.z-tip.z)*pad*0.21
-    return q
-  }
-
-  static func palm(_ p: V) -> V {
-    // Taper the heel, then scallop the edge between the free knuckles.
-    let lower = max(0,min(1,(0.984-p.y)/0.035))
-    var q = p
-    if p.x > 0 {
-      q.y += lower*lower*(0.009-0.002*cos((p.z-0.060)*355))
-      q.x -= (p.x-0.277)*0.16*lower
-    } else {
-      q.x -= (p.x+0.318)*0.12*lower
-      q.y += lower*0.004
-    }
     return q
   }
 }

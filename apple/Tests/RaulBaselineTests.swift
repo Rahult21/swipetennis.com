@@ -426,6 +426,46 @@ final class RaulBaselineTests: XCTestCase {
     XCTAssertLessThan(abs(cup(7.2)-cup(7.2-1.0/60)),0.003)
   }
 
+  func testLobbyThighsMaintainMatchingWidthToBothHems() {
+    var last: Float = 0
+    for y: Float in [0.61,0.64,0.665,0.693,0.722,0.75,0.77] {
+      let ring: [CourtPoint3D] = [
+        [-0.21,y,0], [0.19,y,0], [-0.133,y,0.094], [0.042,y,0], [-0.034,y,0]
+      ]
+      let fitted = RaulPortraitFit.lobbyThighSections(ring)
+      let width = fitted[4].x-fitted[0].x
+      XCTAssertEqual(width,fitted[1].x-fitted[3].x,accuracy:0.0001)
+      XCTAssertGreaterThan(width,last)
+      XCTAssertLessThan(width,0.185)
+      XCTAssertEqual(fitted.map(\.z),ring.map(\.z))
+      XCTAssertEqual(fitted.map(\.y),ring.map(\.y))
+      last = width
+    }
+    let outside: [CourtPoint3D] = [[-0.15,0.52,0],[0.13,0.84,0]]
+    XCTAssertEqual(RaulPortraitFit.lobbyThighSections(outside),outside)
+  }
+
+  func testLobbyElbowHoldsCenterAndReleasesBeforeCuffAndSleeve() {
+    let pivot: Float = 1.25
+    XCTAssertEqual(RaulPortraitFit.elbowSupport(pivot),1)
+    var last: Float = 1
+    for millimeters in 1...90 {
+      let offset = Float(millimeters)*0.001
+      let weight = RaulPortraitFit.elbowSupport(pivot-offset)
+      XCTAssertEqual(weight,RaulPortraitFit.elbowSupport(pivot+offset),accuracy:0.00001)
+      XCTAssertTrue((0...last).contains(weight))
+      XCTAssertLessThan(last-weight,0.023)
+      last = weight
+    }
+    XCTAssertEqual(last,0)
+    for side: Float in [-1,1] {
+      let point = CourtPoint3D(0.2545*side,pivot,0)
+      let a = RaulPortraitFit.lobbyElbow(point+[0.036,0,0])
+      let b = RaulPortraitFit.lobbyElbow(point-[0.036,0,0])
+      XCTAssertGreaterThan(a.x-b.x,0.08)
+    }
+  }
+
   func testLobbyHandsUseForearmCuffsAndIndependentFingerJoints() throws {
     // Bind landmarks from CourtRaul, in metres.
     let joints: [(String,CourtPoint3D)] = [
@@ -451,7 +491,7 @@ final class RaulBaselineTests: XCTestCase {
     let fingers = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points))
     XCTAssertEqual(Set(cuffs.vertices.map { names[$0.joint] }),["forearmL","forearmR"])
     XCTAssertTrue(cuffs.vertices.allSatisfy { $0.blend == 0 && $0.joint == $0.next })
-    XCTAssertEqual(Set(fingers.vertices.map { names[$0.next] }),Set(names.dropFirst(4)).union(["handR"]))
+    XCTAssertEqual(Set(fingers.vertices.map { names[$0.next] }),Set(names.dropFirst(4)).union(["handR","handL"]))
     XCTAssertTrue(fingers.vertices.contains { $0.joint == 3 && $0.blend > 0 && $0.blend < 1 })
     for mesh in [cuffs,fingers] {
       XCTAssertFalse(mesh.indices.isEmpty)
@@ -460,6 +500,34 @@ final class RaulBaselineTests: XCTestCase {
       XCTAssertTrue(mesh.vertices.allSatisfy {
         abs(simd_length($0.normal)-1) < 0.001 && simd_length($0.point).isFinite && (0...1).contains($0.blend)
       })
+    }
+    for grip in [false,true] {
+      let hand = try XCTUnwrap(RaulLobbyHands.fingers(joints:names,bind:points,gripping:grip))
+      // Every fingertip must reach the same wrist through shared edges.
+      // Only the wrist under the cuff may have an open boundary.
+      var edges = [SIMD2<UInt32>:Int]()
+      var adjacent = [[Int]](repeating:[],count:hand.vertices.count)
+      for t in stride(from:0,to:hand.indices.count,by:3) {
+        let a = hand.vertices[Int(hand.indices[t])].point
+        let b = hand.vertices[Int(hand.indices[t+1])].point
+        let c = hand.vertices[Int(hand.indices[t+2])].point
+        XCTAssertGreaterThan(simd_length(simd_cross(b-a,c-a)),1e-10)
+        for j in 0..<3 {
+          let x = hand.indices[t+j], y = hand.indices[t+(j+1)%3]
+          edges[[min(x,y),max(x,y)],default:0] += 1
+          adjacent[Int(x)].append(Int(y))
+        }
+      }
+      var seen = Set<Int>(), pending = [0]
+      while let i = pending.popLast() {
+        if seen.insert(i).inserted { pending += adjacent[i] }
+      }
+      XCTAssertEqual(seen.count,hand.vertices.count)
+      for (edge,count) in edges where count != 2 {
+        XCTAssertEqual(count,1)
+        XCTAssertGreaterThan(hand.vertices[Int(edge.x)].point.y,1.03)
+        XCTAssertGreaterThan(hand.vertices[Int(edge.y)].point.y,1.03)
+      }
     }
     XCTAssertNil(RaulLobbyHands.fingers(joints:names,bind:[]))
     XCTAssertNil(RaulLobbyHands.bands(joints:[],bind:[]))

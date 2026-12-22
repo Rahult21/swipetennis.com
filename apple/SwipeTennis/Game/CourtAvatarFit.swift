@@ -406,6 +406,37 @@ extension AthleteModel {
       guard let i = names.firstIndex(of:name), transforms.indices.contains(i) else { return nil }
       return transforms[i].translation
     }
+    // Append siblings so all imported joint indices, face controls and
+    // inverse bind matrices remain valid. Only the cached lobby mesh uses them.
+    guard contents.skeletons.count == 1, var skeleton = contents.skeletons.first,
+          bind.count == joints.count else { return nil }
+    var hinges = [(upper:Int,lower:Int,support:Int)]()
+    for side in ["R","L"] {
+      guard let upper = joints.firstIndex(of:"upperArm"+side),
+            let lower = joints.firstIndex(of:"forearm"+side) else { return nil }
+      var helper = skeleton.joints[lower]
+      helper.name = String(helper.name.dropLast("forearmR".count))+"elbow"+side
+      hinges.append((upper,lower,skeleton.joints.count))
+      skeleton.joints.append(helper)
+    }
+    contents.skeletons = .init([skeleton])
+    func supportElbows(_ part: inout MeshResource.Part) {
+      guard let skin = part.jointInfluences, part.positions.count > 0 else { return }
+      var weights = Array(skin.influences)
+      let stride = weights.count/part.positions.count
+      guard stride >= 2 else { return }
+      for (i,p) in part.positions.enumerated() {
+        let w = RaulPortraitFit.elbowSupport(p.y)
+        guard w > 0 else { continue }
+        let hinge = hinges[p.x < 0 ? 0 : 1]
+        let bone = p.y > 1.25 ? hinge.upper : hinge.lower
+        weights[i*stride] = .init(jointIndex:hinge.support,weight:w)
+        weights[i*stride+1] = .init(jointIndex:bone,weight:1-w)
+        for j in 2..<stride { weights[i*stride+j] = .init(jointIndex:bone,weight:0) }
+      }
+      part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:stride)
+    }
+
     func surface(_ shape: RaulLobbyHands?, _ source: MeshResource.Part) -> MeshResource.Part {
       guard let shape, let coords = source.textureCoordinates, let uv = Array(coords).first else { return source }
       var mesh = MeshResource.Part(id:source.id,materialIndex:source.materialIndex)
@@ -414,6 +445,11 @@ extension AthleteModel {
       mesh.normals = .init(shape.vertices.map(\.normal))
       mesh.triangleIndices = .init(shape.indices)
       mesh.textureCoordinates = .init(Array(repeating:uv,count:shape.vertices.count))
+      if #available(iOS 27, *) {
+        // Preserve UV0 as the fallback atlas sample. UV1 carries the
+        // bind height for skin shading through every finger pose.
+        mesh.textureCoordinates1 = .init(shape.vertices.map { [$0.point.x,$0.point.y] })
+      }
       let stride = shape.vertices.contains { $0.blend > 0 } ? 2 : 1
       var weights = [MeshJointInfluence]()
       for v in shape.vertices {
@@ -440,17 +476,19 @@ extension AthleteModel {
           let arm = label.hasPrefix("Arms")
           if reshape(&part,using:arm ? RaulPortraitFit.lobbyElbow : RaulPortraitFit.lobbyQuad),
              let normals = part.normals, let triangles = part.triangleIndices {
+            if arm { supportElbows(&part) }
+            else { part.positions = .init(RaulPortraitFit.lobbyThighSections(Array(part.positions))) }
             part.normals = .init(RaulPortraitFit.lobbyNormals(Array(part.positions),Array(normals),
                                                             triangles:Array(triangles),arm:arm))
           }
         case "Wristbands":
           return surface(RaulLobbyHands.bands(joints:joints,bind:bind),original)
-        case "Fingers":
-          return surface(RaulLobbyHands.fingers(joints:joints,bind:bind),original)
+        case "Fingers","Palms":
+          // Reuse the two original material slots, one whole hand per part.
+          let hand = RaulLobbyHands.fingers(joints:joints,bind:bind,gripping:label.hasPrefix("Fingers"))
+          return surface(hand,original)
         case "Thumbs":
           _ = reshape(&part,using:RaulLobbyHands.thumb)
-        case "Palms":
-          _ = reshape(&part,using:RaulLobbyHands.palm)
         case "Jersey","FlankPiping","Hem":
           _ = reshape(&part,using:RaulPortraitFit.lobbyShirt)
         case "Shorts","ShortsTrim":
