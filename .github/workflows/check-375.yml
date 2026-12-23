@@ -1,18 +1,39 @@
-name: Capture match highlights
+name: Verify SwipeTennis 375
 on:
   push:
     branches: [qa/ios-375-highlights]
 permissions:
   contents: read
 jobs:
-  capture:
-    runs-on: macos-latest
+  check:
+    runs-on: xcode-27
     timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apple
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - name: Check build environment
+        run: |
+          xcodebuild -version
+          xcrun metal -v || xcodebuild -downloadComponent MetalToolchain
+      - run: swift test --jobs 3
+      - if: success() || failure()
+        run: xcodebuild -quiet -project SwipeTennis.xcodeproj -scheme SwipeTennis -configuration Debug -destination 'generic/platform=iOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check build environment
+        run: |
+          xcodebuild -version
+          xcrun metal -v || xcodebuild -downloadComponent MetalToolchain
+      - uses: actions/checkout@v6
         with:
           ref: ec04ed4cb245cd68c86e2bef59df9ad1ecbc9a57
           path: baseline
@@ -54,7 +75,7 @@ jobs:
             xcrun simctl terminate "$id" com.swipetennis.app
           done
           swift .github/frames/compare.swift
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: SwipeTennis-375-Highlights
           path: comparison
