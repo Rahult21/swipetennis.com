@@ -35,7 +35,7 @@ import UIKit
   private let bindRotation: [simd_quatf]
   private var transforms: [Transform]
   private let index: [Joint:Int]
-  private struct Finger {
+  struct Finger {
     let index, side, digit, segment: Int
     let axis: SIMD3<Float>
     let bend: Float
@@ -51,6 +51,7 @@ import UIKit
   private var wristRoll = [LimbRoll(),LimbRoll()]
   private var thighRoll = [LimbRoll(),LimbRoll()]
   private let fingers: [Finger]
+  private(set) var officialArms: OfficialArms?
   private let ballOffset: SIMD3<Float>
   private(set) var cuppedBall = SIMD3<Float>.zero
   private let leftPalmNormal: SIMD3<Float>
@@ -144,7 +145,7 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, official: Bool = false) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, officialCoat: UIColor? = nil) {
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
@@ -364,7 +365,7 @@ import UIKit
     var probes: [ClothProbe] = []
     // Keep personal materials on this instance only, outside the shared roster cache.
     let personalSkin = kit.customFace.flatMap(Self.customTexture)
-    guard !official || copy.model != nil else { return nil }
+    guard officialCoat == nil || copy.model != nil else { return nil }
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
@@ -409,7 +410,7 @@ import UIKit
         if #available(iOS 18.0, *), let label = material.name { name = label }
         else if i < parts.count { name = parts[i] }
         else { return material }
-        if official { labels.append(name) }
+        if officialCoat != nil { labels.append(name) }
         if name == "Shoe" { shoeIndex = i }
         // Sara's UV atlas is embedded with the mesh, including her clothing.
         if kit.model == .sara {
@@ -586,8 +587,12 @@ import UIKit
           }
         }
       }
-      if official {
+      if let coat = officialCoat {
         let names = copy.jointNames
+        if #available(iOS 18.0, *), let skin = labels.firstIndex(of:"Skin"), labels.count == component.materials.count {
+          officialArms = OfficialArms(source:component,slot:skin,names:names,rest:transforms,
+            joints:keys,digits:fingerRig,color:coat,woman:kit.model.isWoman)
+        }
         guard labels.count == component.materials.count,
               OfficialPortrait.trim(&component,labels:labels,neck:bindPoints[keys[.neck]!],
                                     head:bindPoints[keys[.head]!],woman:kit.model.isWoman) else { return nil }
@@ -2246,7 +2251,8 @@ import UIKit
         let need = max(0,gap)+0.015*approach*approach
         clearPalm += ahead*(need*overlap*overlap*(3-2*overlap)*p.supportGrip)
       }
-      var palm = clearPalm+(targetPalm-clearPalm)*(hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
+      let fixedContact = handshake && right ? p.greetingReach : (hitting ? max(p.airborneReach,p.contactWeight) : p.supportGrip)
+      var palm = clearPalm+(targetPalm-clearPalm)*fixedContact
       if fittedRacketArm && hairStyle.needsDriveClearance && !usesMeasuredFit && p.diveWeight == 0 {
         // Correct before wrist IK. The support hand inherits the same
         // translation through gripCorrection on a two-handed finish.
@@ -2284,6 +2290,14 @@ import UIKit
         func orientHand(elbow: SIMD3<Float>) -> simd_quatf {
           let alongArm = simd_normalize(palm-elbow)
           let open = simd_quatf(from:natural.act(restHand),to:alongArm)*natural
+          if handshake && right && p.greetingReach > 0 {
+            // Rotate the index side up before contact. Keep the thumb
+            // above the partner's palm and the racket in the other hand.
+            let line = anchor(across)-anchor(palmJoint)
+            let upright = handBasis(alongArm,towardWrist:[0,1,0])*handBasis(restHand,towardWrist:line).inverse
+            let turn = Float(StrokeAnimation.ease(Double(p.greetingReach)/0.85))
+            return simd_slerp(open,upright,turn)
+          }
           if !hitting, p.floorBrace > 0 {
             // Spread the supporting hand on the court. Knuckle order reverses
             // between the two hands, so both palm pads face the turf.
@@ -2892,8 +2906,145 @@ extension AnatomicalAthlete {
   }
 }
 
-/// Only the official's face is skinned. Keep the fitted, textured player
-/// mesh above the collar and leave the suit and contact targets in chair space.
+/// One pair of full player hands, shared by toss and chair. The original
+/// digit weights, skin atlas and joint chains stay on the player's skeleton.
+/// The official's jacket has its own sleeve cut on that same skeleton.
+@MainActor final class OfficialArms {
+  typealias V = CourtPoint3D
+  typealias Joint = AnatomicalAthlete.Joint
+  let entity = ModelEntity()
+  private let bind: [Transform]
+  private let index: [Joint:Int]
+  private let fingers: [AnatomicalAthlete.Finger]
+  private let bases: [simd_quatf]
+  private var previous: [OfficialFit.Arm] = []
+
+  @available(iOS 18.0, *)
+  init?(source: ModelComponent, slot: Int, names: [String], rest: [Transform], joints: [Joint:Int],
+        digits: [AnatomicalAthlete.Finger], color: UIColor, woman: Bool) {
+    bind = rest
+    index = joints
+    fingers = digits
+    let points = rest.map(\.translation)
+    var handAxes = [simd_quatf]()
+    for side in 0...1 {
+      let knuckles = digits.filter { $0.side == side && $0.segment == 1 && $0.digit > 1 }
+        .sorted { $0.digit < $1.digit }.map { points[$0.index] }
+      guard knuckles.count == 4 else { return nil }
+      handAxes.append(OfficialFit.basis(knuckles.reduce(.zero,+),knuckles[0]-knuckles[3]).inverse)
+    }
+    bases = handAxes
+    var contents = source.mesh.contents
+    let skeletons = contents.skeletons
+    var complete = false
+    let models = contents.models.compactMap { model -> MeshResource.Model? in
+      guard !complete, var skin = model.parts.first(where:{ $0.materialIndex == slot }),
+            let rig = skeletons.first(where:{ $0.id == skin.skeletonID }) ?? (skeletons.count == 1 ? skeletons.first : nil),
+            let triangles = skin.triangleIndices, let weights = skin.jointInfluences else { return nil }
+      let ids = rig.joints.map { String($0.name.split(separator:"/").last ?? "") }
+      // Imported influence indices refer to the mesh skeleton. RealityKit
+      // may expose its animation channels in a different order.
+      var bonesByName = [Joint:Int]()
+      for (slot,name) in ids.enumerated() {
+        if let key = Joint(rawValue:name) { bonesByName[key] = slot }
+      }
+      guard bonesByName.count == Joint.allCases.count else { return nil }
+      var values = Array(weights.influences)
+      let width = values.count / max(1,skin.positions.count)
+      var keep = [Bool](repeating:false,count:skin.positions.count)
+      var seen = [false,false]
+      for (i,p) in skin.positions.enumerated() where abs(p.x) > 0.30 {
+        let right = p.x > 0
+        let wrist = joints[right ? .handR : .handL]!
+        let elbow = joints[right ? .forearmR : .forearmL]!
+        let axis = simd_normalize(points[wrist]-points[elbow])
+        guard simd_dot(p-points[wrist],axis) > -0.048 else { continue }
+        keep[i] = true
+        seen[right ? 1 : 0] = true
+        // End the cut inside the cuff. The original bare forearm and
+        // twist bones are now occupied by cloth, so carry this lip with the wrist.
+        for k in (i*width)..<((i+1)*width) where !ids[values[k].jointIndex].hasPrefix("digit") {
+          values[k] = .init(jointIndex:bonesByName[right ? .handR : .handL]!,weight:values[k].weight)
+        }
+      }
+      let original = Array(triangles)
+      var faces = [UInt32]()
+      for i in stride(from:0,to:original.count,by:3) {
+        let a = original[i], b = original[i+1], c = original[i+2]
+        if keep[Int(a)] && keep[Int(b)] && keep[Int(c)] { faces += [a,b,c] }
+      }
+      guard seen.allSatisfy({ $0 }), !faces.isEmpty else { return nil }
+      skin.triangleIndices = .init(faces)
+      skin.jointInfluences = .init(influences:.init(values),influencesPerVertex:width)
+      skin.materialIndex = 0
+      var parts = [skin]
+      for cuff in [false,true] {
+        var cloth = MeshResource.Part(id:skin.id+(cuff ? "-cuffs" : "-jacket"),materialIndex:cuff ? 2 : 1)
+        cloth.skeletonID = skin.skeletonID
+        var positions = [V](), normals = [V](), indices = [UInt32]()
+        var influences = [MeshJointInfluence]()
+        for right in [false,true] {
+          let bones: [Joint] = right ? [.upperArmR,.elbowCapInnerR,.elbowCapR,.elbowCapOuterR,.forearmR]
+                                     : [.upperArmL,.elbowCapInnerL,.elbowCapL,.elbowCapOuterL,.forearmL]
+          let cut = OfficialFit.sleeve(woman:woman,cuff:cuff)
+          let start = UInt32(positions.count)
+          for v in cut.vertices {
+            let joint = joints[bones[v.bone]]!
+            positions.append(points[joint]+v.offset)
+            normals.append(v.normal)
+            influences.append(.init(jointIndex:bonesByName[bones[v.bone]]!,weight:1))
+          }
+          indices += cut.triangles.map { $0+start }
+        }
+        cloth.positions = .init(positions)
+        cloth.normals = .init(normals)
+        cloth.triangleIndices = .init(indices)
+        cloth.jointInfluences = .init(influences:.init(influences),influencesPerVertex:1)
+        parts.append(cloth)
+      }
+      complete = true
+      return MeshResource.Model(id:model.id,parts:parts)
+    }
+    guard complete, let model = models.first else { return nil }
+    contents.models = .init(models)
+    contents.instances = .init(contents.instances.filter { $0.model == model.id })
+    guard let mesh = try? MeshResource.generate(from:contents) else { return nil }
+    entity.model = ModelComponent(mesh:mesh,materials:[source.materials[slot],
+      SimpleMaterial(color:color,roughness:0.75,isMetallic:false),
+      SimpleMaterial(color:.init(white:0.92,alpha:1),roughness:0.82,isMetallic:false)])
+    guard entity.jointNames == names else { return nil }
+    entity.name = "official-arms"
+  }
+
+  func apply(left: OfficialFit.Arm, right: OfficialFit.Arm, to figure: Entity) {
+    if entity.parent !== figure { figure.addChild(entity) }
+    let arms = [left,right]
+    guard previous != arms else { return }
+    previous = arms
+    var pose = bind
+    for (i,a) in arms.enumerated() {
+      let bones: [Joint] = i == 1 ? [.upperArmR,.elbowCapInnerR,.elbowCapR,.elbowCapOuterR,.forearmR,.handR]
+                                  : [.upperArmL,.elbowCapInnerL,.elbowCapL,.elbowCapOuterL,.forearmL,.handL]
+      let frames = a.frames
+      for (k,bone) in bones.enumerated() {
+        let slot = index[bone]!
+        pose[slot].translation = k == 5 ? a.wrist : k == 0 ? a.shoulder : a.elbow
+        pose[slot].rotation = k == 5 ? OfficialFit.basis(a.forward,a.thumb)*bases[i] : frames[k]*bind[slot].rotation
+      }
+    }
+    for digit in fingers {
+      let arm = arms[digit.side]
+      var turn = simd_quatf(angle:digit.bend*arm.curl,axis:digit.axis)
+      if digit.digit == 1 {
+        turn = simd_slerp(turn,digit.fist,arm.curl*0.42+arm.snap*0.39)
+      }
+      pose[digit.index].rotation = turn*bind[digit.index].rotation
+    }
+    entity.jointTransforms = pose
+  }
+}
+
+/// The portrait can turn independently of the official's arm skeleton.
 @MainActor final class OfficialPortrait {
   typealias Joint = AnatomicalAthlete.Joint
   let entity: ModelEntity
@@ -2902,10 +3053,12 @@ extension AnatomicalAthlete {
   private let woman: Bool
   private var last = SIMD4<Float>(repeating:-1)
 
-  init?(_ model: AthleteModel) {
+  let arms: OfficialArms?
+  init?(_ model: AthleteModel, coat: UIColor) {
     let kit = AthleteKit(preferredSkort:false,skinTone:AvatarWardrobe.tour(model).skinTone,
                          model:model,shirt:.crew,color:.navy,prop:.plain)
-    guard let fitted = AnatomicalAthlete(kit:kit,side:0,official:true) else { return nil }
+    guard let fitted = AnatomicalAthlete(kit:kit,side:0,officialCoat:coat) else { return nil }
+    arms = fitted.officialArms
     let face = fitted.entity
     var slots = [Joint:Int]()
     for (i,path) in face.jointNames.enumerated() {

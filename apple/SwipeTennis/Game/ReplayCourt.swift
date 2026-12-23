@@ -786,9 +786,11 @@ enum ReplayAngle: String, CaseIterable {
       rails.line([10.75,0.2+(seat-0.2)*t,12.86-0.75*t],[11.45,0.2+(seat-0.2)*t,12.86-0.75*t],radius:0.033)
     }
     scenery.addChild(rails.model(color:.lightGray))
-    box([11.1,seat,MatchHandshake.chair.z],[0.85,0.11,1.0],wall)
+    // Stop behind the knee crease. Keep the heel and toe on the same step.
+    box([11.15,seat,MatchHandshake.chair.z],[0.75,0.11,1.0],wall)
     box([11.43,seat+0.29,MatchHandshake.chair.z],[0.11,0.64,1],wall)
-    box([10.715,seat-0.445,MatchHandshake.chair.z],[0.33,0.045,0.74],wall)
+    let step = MatchHandshake.chair.y+OfficialFit.footrest
+    box([10.63,step-0.0225,MatchHandshake.chair.z],[0.41,0.045,0.74],wall)
     for z: Float in [7.4,16.3] {
       box([11.8,0.48,z],[0.62,0.12,2.25],chalk)
       for dz: Float in [-0.82,0.82] { box([11.8,0.22,z+dz],[0.46,0.44,0.085],wall) }
@@ -935,6 +937,9 @@ enum ReplayAngle: String, CaseIterable {
     coinThumb?.orientation = simd_quatf(angle:Float(-0.95*snap),axis:[1,0,0])
     welcomingArm?.orientation = simd_quatf(angle:reduceMotion ? 0 : Float(gesture)*0.50,axis:[0.8,0,-0.6])
 
+    if let coinForearm, let welcomingArm {
+      courtside?.tossHands(coin:coinForearm.orientation,welcome:welcomingArm.orientation,snap:Float(snap))
+    }
     let down = reveal*(farewell == nil ? 1 : 0)
     let smile = max(reveal*(1-speech),Float(gesture))
     officialMouth?.scale = [1-0.18*speech,0.12+speech*(0.32+0.80*syllable),1]

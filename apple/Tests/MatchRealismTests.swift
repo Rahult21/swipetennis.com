@@ -3,6 +3,73 @@ import simd
 @testable import TennisCore
 
 final class MatchRealismTests: XCTestCase {
+  func testOfficialSupportsAndContactThroughoutBothGreetings() {
+    for woman in [false,true] {
+      for right in [true,false] {
+        let leg = OfficialFit.leg(right:right,seated:true,woman:woman)
+        XCTAssertEqual(leg.sole.y,OfficialFit.footrest,accuracy:0.00001)
+        XCTAssertLessThan(leg.knee.z,-0.40)
+        XCTAssertEqual(OfficialFit.leg(right:right,seated:false,woman:woman).sole.y,0,accuracy:0.00001)
+        let a = OfficialFit.tossArm(right:right,woman:woman,rotation:simd_quatf(angle:0.64,axis:[1,0,0]),snap:1)
+        XCTAssertEqual(simd_distance(a.shoulder,a.elbow),0.285,accuracy:0.0001)
+        XCTAssertEqual(simd_distance(a.wrist,a.elbow),0.224,accuracy:0.0001)
+      }
+      let scene = MatchHandshake(starts:[Vec(x:4,y:19),Vec(x:4,y:4)],ball:.zero)
+      var prior = MatchHandshake.chairPose(nil,woman:woman)
+      var worst: Float = 0, speed: Float = 0, bend: Float = 1
+      var contacts = Set<Int>()
+      for tick in 0...840 {
+        let t = scene.duration-3.5+Double(tick)/240
+        let g = scene.chairGreeting(at:t)
+        let pose = MatchHandshake.chairPose(g,woman:woman)
+        for (a,b) in [(pose.right,prior.right),(pose.left,prior.left)] {
+          worst = max(worst,abs(simd_distance(a.elbow,a.palm)-0.31))
+          speed = max(speed,simd_distance(a.elbow,b.elbow))
+          bend = min(bend,simd_dot(simd_normalize(a.elbow-a.shoulder),a.forward))
+          XCTAssertGreaterThan(simd_length(simd_cross(a.forward,a.thumb)),0.12)
+        }
+        XCTAssertLessThan(simd_distance(pose.left.palm,[-0.132,0.185,-0.305]),0.05)
+        if let g, g.clasp == 1 {
+          contacts.insert(g.side)
+          XCTAssertEqual(g.reach,1)
+          XCTAssertEqual(pose.right.curl,0.59,accuracy:0.001)
+          let p = scene.frame(at:t)
+          let player = g.side == 0 ? p.near : p.far
+          XCTAssertEqual(player.fingerCurl.y,pose.right.curl,accuracy:0.001)
+          let official = simd_quatf(angle: .pi/2,axis:[0,1,0]).act(pose.right.forward)
+          let partner = simd_normalize(player[.grip]-player[.rightElbow])
+          XCTAssertLessThan(simd_dot(official,partner),-0.75)
+        }
+        prior = pose
+      }
+      XCTAssertEqual(contacts,[0,1])
+      XCTAssertLessThan(worst,0.0001)
+      XCTAssertLessThan(speed,0.014)
+      XCTAssertGreaterThan(bend,-0.86)
+    }
+  }
+
+  func testUniformKeepsItsElbowVolumeAndWristCoverage() {
+    for woman in [false,true] {
+      let cloth = OfficialFit.sleeve(woman:woman,cuff:false)
+      let cuff = OfficialFit.sleeve(woman:woman,cuff:true)
+      XCTAssertEqual(Set(cloth.vertices.map(\.bone)),Set(0...4))
+      XCTAssertTrue(cuff.vertices.allSatisfy { $0.bone == 4 })
+      for mesh in [cloth,cuff] {
+        XCTAssertTrue(mesh.triangles.allSatisfy { Int($0) < mesh.vertices.count })
+        XCTAssertTrue(mesh.vertices.allSatisfy { abs(simd_length($0.normal)-1) < 0.0001 })
+      }
+      let elbow = cloth.vertices.filter { $0.bone == 2 }
+      XCTAssertTrue(elbow.allSatisfy { simd_length($0.offset) > 0.049 })
+      let pose = MatchHandshake.chairPose(nil,woman:woman)
+      for arm in [pose.right,pose.left] {
+        let hem = cuff.vertices.map { -$0.offset.y }.max()!
+        XCTAssertEqual(simd_distance(arm.wrist,arm.elbow)-hem,0.010,accuracy:0.001)
+        XCTAssertEqual(simd_distance(arm.frames[4].act([0,-1,0]),arm.forward),0,accuracy:0.0001)
+      }
+    }
+  }
+
   func testUmpireCoinFollowsGravityAndSettlesWithTheResultUp() {
     let release = CourtPoint3D(4.9,1.29,12.02)
     let hand = CourtPoint3D(4.8,1.22,12.00)

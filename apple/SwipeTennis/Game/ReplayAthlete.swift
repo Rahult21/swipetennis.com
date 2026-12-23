@@ -514,6 +514,22 @@ import UIKit
       }
     }
   }
+  // A level outsole and separate toe box and instep, with the heel
+  // and ball of the foot resting on the same surface.
+  func dressShoe(_ leg: OfficialFit.Leg) {
+    let start = vertices.count
+    contour(.zero,rings:[(0,0.053,0.127,-0.052),(0.006,0.059,0.133,-0.052),
+      (0.019,0.059,0.133,-0.052),(0.022,0.056,0.129,-0.052),
+      (0.039,0.056,0.125,-0.052),(0.051,0.055,0.114,-0.045),
+      (0.069,0.053,0.087,-0.023),(0.087,0.052,0.068,-0.005),
+      (0.104,0.049,0.057,0),(0.112,0.047,0.055,0)],sectors:24)
+    let turn = simd_quatf(angle:leg.yaw,axis:[0,1,0])
+    for i in start..<vertices.count {
+      vertices[i] = leg.sole+turn.act(vertices[i])
+      normals[i] = turn.act(normals[i])
+    }
+  }
+
   func descriptor() -> MeshDescriptor {
     var descriptor = MeshDescriptor()
     descriptor.positions = MeshBuffers.Positions(vertices)

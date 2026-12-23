@@ -89,9 +89,11 @@ import UIKit
     standing?.removeFromParent()
     seated?.removeFromParent()
     woman = choice.voice == .woman
-    portrait = OfficialPortrait(model)
+    portrait = OfficialPortrait(model,coat:Self.coat(blue:choice.uniform == .blueShirt))
     let complexion = portrait == nil ? nil : AvatarWardrobe.tour(model).skinTone.tint
-    let chair = Self.crew(.umpire,choice:choice,complexion:complexion)
+    standing = nil
+    let tailored = portrait?.arms != nil
+    let chair = Self.crew(.umpire,choice:choice,complexion:complexion,tailored:tailored)
     chair.name = "chair-official"
     chair.position = MatchHandshake.chair
     chair.orientation = simd_quatf(angle:.pi/2,axis:[0,1,0])
@@ -107,7 +109,7 @@ import UIKit
     headYaw = 0
     lastTrack = nil
     present(nil,time:0,reduceMotion:true)
-    let official = Self.crew(.toss,choice:choice,complexion:complexion)
+    let official = Self.crew(.toss,choice:choice,complexion:complexion,tailored:tailored)
     tossHead = official.findEntity(named:"crew-head")
     official.name = "toss-official"
     official.position = [5.42,0,Float(PracticeEngine.net)+0.35]
@@ -124,6 +126,13 @@ import UIKit
     standing = official
   }
 
+  func tossHands(coin: simd_quatf, welcome: simd_quatf, snap: Float) {
+    guard let arms = portrait?.arms, let standing else { return }
+    arms.apply(left:OfficialFit.tossArm(right:false,woman:woman,rotation:welcome,snap:0),
+               right:OfficialFit.tossArm(right:true,woman:woman,rotation:coin,snap:snap),to:standing)
+    reaching = true
+  }
+
   func tossExpression(blink:Float, speech:Float, smile:Float, look:Float) {
     guard let portrait, let tossHead else { return }
     if portrait.entity.parent !== tossHead { tossHead.addChild(portrait.entity) }
@@ -133,6 +142,9 @@ import UIKit
   func present(_ greeting: MatchHandshake.ChairGreeting?, time: Double, reduceMotion: Bool) {
     if reaching || greeting != nil {
       let pose = MatchHandshake.chairPose(greeting,woman:woman)
+      if let seated, standing?.isEnabled != true {
+        portrait?.arms?.apply(left:pose.left,right:pose.right,to:seated)
+      }
       let pivot = CourtPoint3D(0,0.07,0)
       chairBody?.orientation = pose.lean
       chairBody?.position = pivot-pose.lean.act(pivot)
@@ -146,7 +158,7 @@ import UIKit
       align(lowerArm,from:pose.elbow,to:pose.palm,length:0.31)
       chairSmile?.scale.y = 1+0.62*pose.smile
       umpireHead?.orientation = simd_quatf(angle:pose.look,axis:[0,1,0])*simd_quatf(angle:pose.pitch-0.12,axis:[1,0,0])
-      reaching = greeting != nil
+      reaching = greeting != nil || standing?.isEnabled == true
       headYaw = 0
     } else {
       umpireHead?.orientation = simd_quatf(angle:headYaw,axis:[0,1,0])*simd_quatf(angle:-0.12,axis:[1,0,0])
@@ -533,9 +545,14 @@ import UIKit
 
   private enum Role { case umpire, toss, line, seatedLine, ball }
 
+  private static func coat(blue: Bool) -> UIColor {
+    blue ? UIColor(red:0.36,green:0.62,blue:0.82,alpha:1)
+         : UIColor(red:0.075,green:0.125,blue:0.225,alpha:1)
+  }
+
   /// All uniforms and limbs are built once per role. The chair pose uses
   /// the seat as its origin. Standing and kneeling figures use the sole.
-  private static func crew(_ role: Role, choice: MatchOfficial? = nil, complexion: UIColor? = nil) -> Entity {
+  private static func crew(_ role: Role, choice: MatchOfficial? = nil, complexion: UIColor? = nil, tailored: Bool = false) -> Entity {
     let shirt = ReplayMeshLines(), skin = ReplayMeshLines(), pants = ReplayMeshLines(), trim = ReplayMeshLines()
     let tossArm = Entity(), freeArm = Entity()
     let formal = role == .umpire || role == .toss
@@ -543,16 +560,16 @@ import UIKit
     let braid = choice?.person == .womanWithBraid
     let blue = choice?.uniform == .blueShirt
     let seated = role == .umpire || role == .seatedLine, kneeling = role == .ball
-    let navy = blue ? UIColor(red:0.36,green:0.62,blue:0.82,alpha:1)
-      : UIColor(red:0.075,green:0.125,blue:0.225,alpha:1)
+    let navy = coat(blue:blue)
     let tone: UIColor = complexion ?? (braid ? .init(red:0.48,green:0.29,blue:0.20,alpha:1) : woman ? .init(red:0.68,green:0.47,blue:0.35,alpha:1)
       : formal ? .init(red:0.59,green:0.38,blue:0.26,alpha:1) : .init(red:0.73,green:0.50,blue:0.35,alpha:1))
     let hips: Float = seated ? 0.07 : kneeling ? 0.60 : woman ? 0.855 : 0.88
     let lean: Float = seated ? -0.04 : kneeling ? -0.25 : role == .toss ? -0.07 : -0.15
     let pelvis = CourtPoint3D(0,hips,0)
     if formal {
-      pants.oval(pelvis+[0,seated ? 0 : -0.052,0],radii:[0.178,0.089,0.112])
-      shirt.contour(pelvis,rings:[(seated ? -0.025 : blue ? -0.043 : -0.105,woman ? 0.179 : 0.187,0.121,0),
+      pants.contour(pelvis,rings:[(-0.080,0.110,0.076,0),(-0.061,0.155,0.109,0),
+        (-0.026,0.161,0.111,0),(0.026,0.156,0.104,0),(0.064,0.146,0.092,0)],sectors:24)
+      shirt.contour(pelvis,rings:[(seated ? -0.025 : blue ? -0.043 : -0.105,woman ? 0.194 : 0.206,0.137,0),
         (0.023,0.171,0.125,0),(0.052,0.168,0.118,lean*0.09),(0.064,0.169,0.122,lean*0.12),
         (0.17,woman ? 0.146 : 0.159,0.112,lean*0.35),(0.25,woman ? 0.163 : 0.18,0.116,lean*0.55),
         (0.34,woman ? 0.18 : 0.199,0.125,lean*0.78),(0.404,woman ? 0.194 : 0.212,0.118,lean*0.92),
@@ -597,11 +614,9 @@ import UIKit
         hip+[side*0.07,-0.40,-0.09]
       let ankle = seated ? knee+[0,-0.395,0.025] : CourtPoint3D(side*0.175,0.09,kneeling ? (side < 0 ? 0.50 : -0.27) : 0.03)
       if formal {
-        // Join the trouser leg at the knee with a continuous surface and a tapered hem.
-        pants.sleeve([(hip,0.092),(hip+(knee-hip)*0.55,0.083),(knee,0.072),
-          (knee+(ankle-knee)*0.56,0.064),(ankle+[0,-0.020,0],0.058)])
-        trim.oval(ankle+[0,-0.014,0],radii:[0.057,0.054,0.065])
-        trim.oval(ankle+[0,-0.041,-0.055],radii:[0.064,0.046,0.13])
+        let leg = OfficialFit.leg(right:side > 0,seated:seated,woman:woman)
+        pants.sleeve(leg.trousers(woman:woman))
+        trim.dressShoe(leg)
       } else {
         pants.line(hip,knee,radius:0.09); pants.oval(knee,radii:[0.084,0.088,0.085])
         let lower = kneeling ? skin : pants
@@ -609,6 +624,24 @@ import UIKit
         trim.oval(ankle+[0,-0.03,-0.052],radii:[0.069,0.057,0.133])
       }
       let shoulder = pelvis+[side*(woman ? 0.159 : 0.172),0.408,lean]
+      if tailored {
+        // Keep the coin's flight and catch attached to the animated palm.
+        // The visible arm and thumb are on the player skin.
+        if role == .toss {
+          let right = side > 0
+          let pose = OfficialFit.tossArm(right:right,woman:woman,rotation:simd_quatf(angle:0,axis:[1,0,0]),snap:0)
+          let arm = right ? tossArm : freeArm
+          arm.name = right ? "coin-forearm" : "welcome-forearm"
+          arm.position = pose.elbow
+          if right {
+            let coin = Entity()
+            coin.name = "coin-palm"
+            coin.position = pose.palm-pose.elbow+[0,0.021,0]
+            arm.addChild(coin)
+          }
+        }
+        continue
+      }
       if role == .umpire && side > 0 { continue }
       let tossing = role == .toss && side > 0
       let elbow = shoulder+[side*0.067,-0.235,tossing ? -0.15 : -0.07]
@@ -641,6 +674,8 @@ import UIKit
     figure.addChild(root)
     if role == .umpire {
       root.name = "chair-body"
+    }
+    if role == .umpire && !tailored {
       let upper = ReplayMeshLines()
       upper.oval(.zero,radii:[0.069,0.066,0.069],sectors:14,rings:8)
       upper.sleeve([(.zero,0.068),([0,-0.15,0],0.061),([0,-0.285,0],0.051)])
@@ -858,7 +893,11 @@ import UIKit
       collarPoints.panel(tip,outer,chest(sign*0.088,0.481,0.047),chest(sign*0.060,0.435,0.097),facing:forward)
       lapels.panel(collar,notch,chest(sign*0.079,0.401,0.129),bottom,facing:forward)
       lapels.panel(notch,chest(sign*0.117,0.407,0.116),chest(sign*0.101,0.378,0.124),bottom,facing:forward)
-      details.line(chest(sign*0.079,0.098,0.083),chest(sign*0.135,0.105,0.063),radius:0.005)
+      if !blue {
+        let inset = lean*0.22
+        details.line(pelvis+[sign*0.072,0.098,inset-0.105],
+                     pelvis+[sign*0.13,0.105,inset-0.067],radius:0.0035)
+      }
     }
     for height: Float in [0.12,0.21] {
       details.oval(chest(0.006,height,0.109),radii:[0.008,0.008,0.004])
@@ -870,10 +909,12 @@ import UIKit
                 badge+[-0.005,-0.021,0],facing:forward)
     if blue {
       let placket = ReplayMeshLines()
-      let top = chest(0,0.477,0.103), mid = chest(0,0.36,0.121), low = chest(0,0.18,0.091)
-      placket.line(top,mid,radius:0.006)
-      placket.line(mid,low,radius:0.006)
-      for dot in [top,mid,low] { placket.oval(dot,radii:[0.006,0.006,0.009]) }
+      let seam = [chest(0,0.477,0.091),
+                  pelvis+[0,0.404,lean*0.92-0.119],pelvis+[0,0.34,lean*0.78-0.126],
+                  pelvis+[0,0.25,lean*0.55-0.117],pelvis+[0,0.17,lean*0.35-0.113],
+                  pelvis+[0,0.064,lean*0.12-0.123],pelvis+[0,0.023,-0.126]]
+      for (a,b) in zip(seam,seam.dropFirst()) { placket.line(a,b,radius:0.004) }
+      for dot in seam.dropFirst().dropLast() { placket.oval(dot,radii:[0.005,0.005,0.006]) }
       root.addChild(placket.model(color:.init(red:0.76,green:0.88,blue:0.97,alpha:1)))
     } else {
       root.addChild(shirt.model(color:.init(white:0.94,alpha:1)))
@@ -881,7 +922,7 @@ import UIKit
     let facing = blue ? UIColor(red:0.42,green:0.68,blue:0.86,alpha:1) : .init(white:0.90,alpha:1)
     root.addChild(collarPoints.model(color:facing))
     if !blue { root.addChild(lapels.model(color:.init(red:0.112,green:0.169,blue:0.278,alpha:1))) }
-    root.addChild(details.model(color:.init(red:0.14,green:0.19,blue:0.27,alpha:1)))
+    if !blue { root.addChild(details.model(color:.init(red:0.14,green:0.19,blue:0.27,alpha:1))) }
     root.addChild(crest.model(color:.init(red:0.75,green:0.65,blue:0.41,alpha:1)))
   }
 }

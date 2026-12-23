@@ -88,6 +88,133 @@ enum OfficialFit {
   }
 }
 
+
+extension OfficialFit {
+  typealias V = CourtPoint3D
+  // Both poses share the same garment lengths. A grip is measured to
+  // the contact pad, not to the cuff or to the tips of the fingers.
+  struct Arm: Equatable {
+    var shoulder, elbow, palm: V
+    var thumb: V
+    var curl: Float
+    var snap: Float = 0
+    var forward: V { simd_normalize(palm-elbow) }
+    var wrist: V { palm-forward*0.086 }
+    var frames: [simd_quatf] {
+      let upper = simd_normalize(elbow-shoulder)
+      let start = simd_quatf(from:V(0,-1,0),to:upper)
+      let end = simd_quatf(from:upper,to:forward)*start
+      return [start,simd_slerp(start,end,0.24),simd_slerp(start,end,0.5),
+              simd_slerp(start,end,0.76),end]
+    }
+  }
+
+
+  static func basis(_ forward: V, _ thumb: V) -> simd_quatf {
+    let y = simd_normalize(forward)
+    let z = simd_normalize(simd_cross(thumb,y))
+    return simd_quatf(simd_float3x3(columns:(simd_cross(y,z),y,z)))
+  }
+
+  struct Cloth {
+    struct Vertex {
+      let bone: Int
+      let offset, normal: V
+    }
+    var vertices = [Vertex]()
+    var triangles = [UInt32]()
+  }
+
+  // Ring offsets use the local axes of the humerus, three elbow guides
+  // and the radius. Carry the seam through the bend without twisting it.
+  static func sleeve(woman: Bool, cuff: Bool) -> Cloth {
+    let rows: [(bone:Int,along:Float,radius:Float)] = cuff
+      ? [(4,0.188,0.039),(4,0.193,0.041),(4,0.211,0.040),(4,0.214,0.039),(4,0.214,0.028)]
+      : [(0,-0.060,0.004),(0,-0.055,0.035),(0,-0.042,0.056),(0,-0.020,0.070),
+         (0,0.012,0.077),(0,0.055,0.075),(0,0.100,0.069),(0,0.160,0.063),
+         (0,0.184,0.058),(0,0.199,0.061),(0,0.212,0.056),
+         (1,-0.039,0.055),(2,0,0.054),(3,0.039,0.053),(4,0.072,0.052),
+         (4,0.083,0.055),(4,0.102,0.052),(4,0.147,0.046),(4,0.174,0.043),
+         (4,0.188,0.045),(4,0.194,0.044),(4,0.195,0.038)]
+    var result = Cloth()
+    let count = 20
+    for (j,row) in rows.enumerated() {
+      let lo = rows[max(j-1,0)], hi = rows[min(j+1,rows.count-1)]
+      let slope = hi.bone == lo.bone ? (hi.radius-lo.radius)/max(0.001,hi.along-lo.along) : 0
+      for k in 0..<count {
+        let t = Float(k)*2 * .pi/Float(count)
+        let radial = V(cos(t),0,sin(t))
+        let r = row.radius*(woman ? 0.916 : 1)
+        result.vertices.append(.init(bone:row.bone,offset:radial*r-[0,row.along,0],
+                                      normal:simd_normalize(radial+[0,slope,0])))
+        guard j > 0 else { continue }
+        let a = UInt32(j*count+k), b = UInt32(j*count+(k+1)%count), n = UInt32(count)
+        result.triangles += [a-n,b-n,a,b-n,b,a]
+      }
+    }
+    return result
+  }
+
+  static func tossArm(right: Bool, woman: Bool, rotation: simd_quatf, snap: Float) -> Arm {
+    let side: Float = right ? 1 : -1
+    let shoulder = V(side*(woman ? 0.159 : 0.172),woman ? 1.263 : 1.288,-0.07)
+    let upper = simd_normalize(V(side*0.067,-0.235,right ? -0.15 : -0.07))
+    let elbow = shoulder+upper*0.285
+    let lower = simd_normalize(right ? V(-0.11,0.045,-0.215) : V(-0.025,-0.24,-0.12))
+    let palm = elbow+rotation.act(lower*0.31)
+    // Rotate the thumb with the forearm so the coin rests on the open palm.
+    let thumb = right ? simd_normalize(simd_cross(lower,V(0,1,0))) : V(0,0,-1)
+    return Arm(shoulder:shoulder,elbow:elbow,palm:palm,thumb:rotation.act(thumb),
+               curl:right ? 0.055 : 0.29,snap:right ? snap : 0)
+  }
+
+  static func supportedArm(lean: simd_quatf, woman: Bool, reach: Float) -> Arm {
+    let shoulder = V(0,0.07,0)+lean.act([woman ? -0.159 : -0.172,0.408,-0.04])
+    let home = V(-0.132,0.185,-0.305)
+    // Slide just a little as the other shoulder comes forward. The hand
+    // bears weight on the outer thigh rather than swinging with the chest.
+    let far = max(0,-lean.imag.y*5.8)
+    let palm = home+V(-0.018+0.053*far,0.002,-0.024)*reach
+    let pole = V(-0.60,-0.35,0.85)+V(-0.42,-0.20,-0.55)*far
+    let elbow = LimbGeometry(upper:0.285,lower:0.31).hinge(from:shoulder,to:palm,
+      guide:shoulder+pole,fallback:pole)
+    return Arm(shoulder:shoulder,elbow:elbow,palm:palm,thumb:[0.92,0.28,0],curl:0.20)
+  }
+
+  // The chair and shoe maker use the same top plane. Leave room ahead
+  // of the seat for the back of the calf and stagger the feet slightly.
+  static let footrest: Float = -0.4875
+  struct Leg {
+    let hip, knee, ankle: V
+    let yaw: Float
+    func trousers(woman: Bool) -> [(center:V,radius:Float)] {
+      let upper = knee-hip, lower = ankle-knee
+      let cut: Float = woman ? 0.945 : 1
+      // Round the bend with a curved patella section. Crease the cloth
+      // just above the knee, then widen over the calf and break at the shoe.
+      let rows: [(V,Float)] = [
+        (hip,0.091),(hip+upper*0.18,0.094),(hip+upper*0.43,0.088),
+        (hip+upper*0.65,0.076),(hip+upper*0.71,0.078),(hip+upper*0.78,0.071),
+        (knee-upper*0.125,0.070),(knee-upper*0.040+lower*0.040,0.072),
+        (knee+lower*0.13,0.066),(knee+lower*0.20,0.064),(knee+lower*0.34,0.069),
+        (knee+lower*0.53,0.066),(knee+lower*0.78,0.055),(knee+lower*0.86,0.053),
+        (knee+lower*0.91,0.058),(knee+lower*0.95,0.054),(ankle-[0,0.022,0],0.057)]
+      return rows.map { ($0.0,$0.1*cut) }
+    }
+    var sole: V { ankle-[0,0.084,0] }
+  }
+  static func leg(right: Bool, seated: Bool, woman: Bool) -> Leg {
+    let sign: Float = right ? 1 : -1
+    let hips: Float = seated ? 0.07 : woman ? 0.855 : 0.88
+    let hip = V(sign*(woman ? 0.093 : 0.099),hips,0)
+    let knee = seated ? V(sign*(woman ? 0.119 : 0.14),0.076,-0.426+sign*0.006)
+                      : V(sign*0.133,(hips+0.084)*0.5,-0.043)
+    let ankle = seated ? V(sign*0.14,footrest+0.084,-0.411+sign*0.024)
+                       : V(sign*0.161,0.084,sign*0.026)
+    return Leg(hip:hip,knee:knee,ankle:ankle,yaw:-sign*(seated ? 0.09 : 0.135))
+  }
+}
+
 extension PracticeEngine {
   var matchOfficial: MatchOfficial { MatchOfficial(session:coach.sessionID) }
 }
@@ -880,13 +1007,14 @@ struct MatchHandshake {
     let side: Int
     let reach: Float
     let hand: CourtPoint3D
-    let nod: Float
+    let nod, clasp: Float
   }
 
   struct ChairPose {
     let lean: simd_quatf
     let shoulder, elbow, palm: CourtPoint3D
     let look, pitch, smile: Float
+    let right, left: OfficialFit.Arm
   }
 
   // In the chair's local frame the official faces -Z. The arm joints
@@ -894,19 +1022,25 @@ struct MatchHandshake {
   static func chairPose(_ greeting: ChairGreeting?, woman: Bool) -> ChairPose {
     let amount = greeting?.reach ?? 0
     let side: Float = greeting?.side == 0 ? 1 : -1
-    let lean = simd_quatf(angle:side*0.72*amount,axis:[0,1,0])
-      * simd_quatf(angle:-0.85*amount,axis:[1,0,0])
+    let lean = simd_quatf(angle:(side > 0 ? 0.74 : -0.22)*amount,axis:[0,1,0])
+      * simd_quatf(angle:(side > 0 ? -0.74 : -0.64)*amount,axis:[1,0,0])
     let pelvis = CourtPoint3D(0,0.07,0)
     let shoulder = pelvis+lean.act([woman ? 0.159 : 0.172,0.408,-0.04])
-    let rest = CourtPoint3D(0.138,0.13,-0.31)
+    let rest = CourtPoint3D(0.138,0.185,-0.30)
     let toChair = simd_quatf(angle: -.pi/2,axis:[0,1,0])
     let target = toChair.act((greeting?.hand ?? chair)-chair)
     let palm = rest+(target-rest)*amount+CourtPoint3D(0.025,0.07,-0.105)*(4*amount*(1-amount))
-    let pole = lean.act([0.72,-0.60,0.42])
+    // Keep the elbow outside the jacket as the hand crosses the body.
+    let pole = lean.act([0.80,-0.36,0.42])
     let elbow = LimbGeometry(upper:0.285,lower:0.31).hinge(from:shoulder,to:palm,
       guide:shoulder+pole,fallback:pole)
+    let turn = Float(StrokeAnimation.ease(Double(amount)/0.84))
+    let thumb = CourtPoint3D(-0.93,0.30,0)*(1-turn)+CourtPoint3D(0,1,0)*turn
+    let curl: Float = 0.22-0.12*turn+0.49*(greeting?.clasp ?? 0)
+    let right = OfficialFit.Arm(shoulder:shoulder,elbow:elbow,palm:palm,thumb:thumb,curl:curl)
+    let left = OfficialFit.supportedArm(lean:lean,woman:woman,reach:amount)
     return ChairPose(lean:lean,shoulder:shoulder,elbow:elbow,palm:palm,
-      look:side*0.16*amount,pitch:0.32*amount-0.10*(greeting?.nod ?? 0),smile:amount)
+      look:(side > 0 ? 0.16 : -0.34)*amount,pitch:0.32*amount-0.10*(greeting?.nod ?? 0),smile:amount,right:right,left:left)
   }
 
   // The seated rig, player rig and broadcast all sample this single clock.
@@ -919,9 +1053,11 @@ struct MatchHandshake {
     let local = first ? t : t-1.55
     func ease(_ start: Double,_ end: Double) -> Float { Float(StrokeAnimation.ease((local-start)/(end-start))) }
     let reach = ease(-0.22,0.40)*(1-ease(0.83,1.33))
-    let dip = ease(0.40,0.60)*(1-ease(0.60,0.83))
-    let hand = Self.chair+CourtPoint3D(-0.58,0.048-0.036*dip,side == 0 ? 0.46 : -0.40)
-    return ChairGreeting(side:side,reach:reach,hand:hand,nod:dip)
+    // Open on approach, close on contact, then release before withdrawal.
+    let clasp = ease(0.37,0.50)*(1-ease(0.75,0.86))
+    let dip = ease(0.46,0.615)*(1-ease(0.615,0.80))
+    let hand = Self.chair+CourtPoint3D(-0.58-0.012*dip,0.048-0.032*dip,side == 0 ? 0.46 : -0.40)
+    return ChairGreeting(side:side,reach:reach,hand:hand,nod:dip,clasp:clasp)
   }
 
   private let walks: [Double]
@@ -1128,7 +1264,7 @@ struct MatchHandshake {
     let pushOff = StrokeAnimation.ease((t-departure(side))/0.28)
     body.netStance = Float(settle*(1-pushOff))
     let dip = Float(StrokeAnimation.ease((t-0.32)/0.23)*(1-StrokeAnimation.ease((t-0.55)/0.35)))
-    let meet = CourtPoint3D(4.115,1.19-0.035*dip,Float(PracticeEngine.net))
+    let meet = CourtPoint3D(4.115+0.012*dip,1.19-0.035*dip,Float(PracticeEngine.net))
     if reach > 0 {
       let lean = CourtPoint3D(0,0,-sign*0.055)*reach
       for joint in [BodyJoint.head,.leftShoulder,.rightShoulder,.leftElbow,.leftHand,.rightElbow,.grip] {
@@ -1273,14 +1409,18 @@ struct MatchHandshake {
       if let greeting = chairGreeting(at:seconds), greeting.side == side {
         let amount = greeting.reach
         body.greetingReach = amount
-        body.fingerCurl.y += 0.18*amount
+        body.fingerCurl.y += (0.10-body.fingerCurl.y)*amount+0.49*greeting.clasp
         let lean = CourtPoint3D(0.064,0.018,-sign*0.048)*amount
+          + CourtPoint3D(0.009,-0.008,0)*greeting.nod
         for joint in [BodyJoint.head,.rightShoulder,.leftShoulder,.leftElbow,.leftHand] { body[joint] += lean }
         let shoulder = body[.rightShoulder]
         // Lift the elbow to the outside first, then extend the forearm.
         let arc = 4*amount*(1-amount)
         body[.grip] += (greeting.hand-body[.grip])*amount+CourtPoint3D(0.24,0,0.09)*arc
-        let pole = CourtPoint3D(0.42,-0.75,0.54)
+        // Turn the elbow around the outside as the player raises a
+        // vertical palm. Keep the forearm pointing toward the chair.
+        let roll = Float(StrokeAnimation.ease((Double(amount)-0.22)/0.78))
+        let pole = CourtPoint3D(0.42,-0.75,0.54)+CourtPoint3D(side == 0 ? -0.69 : -1.18,0.49,side == 0 ? 0.27 : 0.085)*roll
         let elbow = LimbGeometry(upper:0.31,lower:0.32).hinge(from:shoulder,to:body[.grip],
           guide:shoulder+pole,fallback:pole)
         body[.rightElbow] += (elbow-body[.rightElbow])*Float(StrokeAnimation.ease(Double(amount)/0.35))
