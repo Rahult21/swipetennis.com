@@ -604,12 +604,24 @@ enum AthleteModel: String, CaseIterable, Codable {
     }
   }
   var leftHanded: Bool { [.mara,.nico,.tessa,.finn,.remy,.ellis].contains(self) }
-  // Display order only. Keep allCases stable for opponent and draw selection.
+  // Only restrict new local choices. Draws, remote players, saved matches and
+  // replays still use the full, stable set of model identifiers.
   static func selectionOrder(women: Bool) -> [Self] {
-    let first: [Self] = women
-      ? [.sara,.tessa,.bea,.lina,.mara,.zuri,.sylvie]
-      : [.nico,.raul,.man,.finn,.luca,.remy,.midnightBlue]
-    return first + allCases.filter { $0.isWoman == women && !first.contains($0) }
+    women ? [.sara,.mara,.tessa,.bea] : [.raul,.nico,.remy,.luca]
+  }
+
+  var isSelectable: Bool { Self.selectionOrder(women:isWoman).contains(self) }
+
+  var playableSelection: Self {
+    isSelectable ? self : (isWoman ? .sara : .raul)
+  }
+
+  static let defaultSelection: Self = .sara
+  static func playerSelection(_ rawValue: String?) -> Self {
+    rawValue.flatMap(Self.init(rawValue:))?.playableSelection ?? defaultSelection
+  }
+  static var selected: Self {
+    playerSelection(UserDefaults.standard.string(forKey:"athleteModel"))
   }
 
   static func roster(localSide: Int, selected: AthleteModel) -> [AthleteModel] {
@@ -621,10 +633,6 @@ enum AthleteModel: String, CaseIterable, Codable {
     let opponentIndex = index < 3 || index >= opponents.count ? 0 : index
     let other = opponents[opponentIndex]
     return localSide == 0 ? [selected,other] : [other,selected]
-  }
-  static let defaultSelection: Self = .iconPlayer
-  static var selected: Self {
-    Self(rawValue: UserDefaults.standard.string(forKey: "athleteModel") ?? "") ?? defaultSelection
   }
   // Ready height is a playing habit independent of body shape.
   var readyDrop: Float {

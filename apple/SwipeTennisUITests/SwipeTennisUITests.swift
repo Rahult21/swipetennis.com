@@ -541,21 +541,21 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(visible(), element.debugDescription)
   }
 
-  func testIconPlayerLayersMoveInFacePreview() throws {
+  func testMaraMovesInFacePreview() throws {
     let app = XCUIApplication()
-    app.launchArguments = ["-athleteModel", "Icon player", "-kitProp", "None"]
+    app.launchArguments = ["-athleteModel", "Mara", "-kitProp", "None"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
     let avatar = app.buttons["playerOutfits"]
     waitForHitTarget(avatar)
     avatar.tap()
     let preview = app.descendants(matching: .any)["kitPreview"].firstMatch
-    let front = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Front view", "Ria"), object: preview)
+    let front = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Front view", "Mara"), object: preview)
     XCTAssertEqual(XCTWaiter.wait(for: [front], timeout: 20), .completed)
     let face = app.buttons["Face"]
     if !face.isHittable { app.swipeUp() }
     face.tap()
-    let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Face view", "Ria"), object: preview)
+    let rendered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@ AND label BEGINSWITH %@", "Face view", "Mara"), object: preview)
     XCTAssertEqual(XCTWaiter.wait(for: [rendered], timeout: 20), .completed)
     func hairPixels() throws -> [UInt8] {
       let frame = try XCTUnwrap(preview.screenshot().image.cgImage)
@@ -577,13 +577,14 @@ final class SwipeTennisUITests: XCTestCase {
       let next = try hairPixels()
       differences = max(differences, zip(first,next).filter { abs(Int($0.0)-Int($0.1)) > 7 }.count)
     }
-    XCTAssertGreaterThan(differences, 6, "Expected wind to move the rendered hair in Avatar Face.")
+    XCTAssertGreaterThan(differences, 6, "Expected wind to move the rendered portrait in Avatar Face.")
     let portrait = XCTAttachment(screenshot: preview.screenshot())
-    portrait.name = "Ria face and black layers"
+    portrait.name = "Mara face in motion"
     portrait.lifetime = .keepAlways
     add(portrait)
   }
 
+  #if ENABLE_PLAYER_CREATOR
   // Seed Photos with two copies of the bundled TourRaul portrait on a fresh simulator.
   // Opt in explicitly to keep this test out of personal photo libraries.
   func testCreatePlayerPhotoRoundTrip() throws {
@@ -747,7 +748,9 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
-  func testProfileMediaAndFaceScanControls() {
+  #endif
+
+  func testProfileMediaAndAvatarControls() {
     let app = XCUIApplication()
     app.launchArguments = ["-athleteModel","Icon player"]
     XCUIDevice.shared.orientation = .portrait
@@ -766,7 +769,9 @@ final class SwipeTennisUITests: XCTestCase {
     app.navigationBars["Settings"].buttons.element(boundBy: 0).tap()
 
     app.buttons["playerOutfits"].tap()
+    XCTAssertTrue(app.scrollViews["womenRoster"].waitForExistence(timeout: 8))
     let fitter = app.descendants(matching: .any)["customAvatarEditor"].firstMatch
+    #if ENABLE_PLAYER_CREATOR
     for _ in 0..<4 where !fitter.isHittable { app.swipeUp() }
     waitForHitTarget(fitter)
     fitter.tap()
@@ -778,6 +783,11 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["faceCaptureUnavailable"].waitForExistence(timeout:5))
     #else
     XCTAssertTrue(app.buttons["startFaceScan"].waitForExistence(timeout:5))
+    #endif
+    #else
+    XCTAssertFalse(fitter.exists)
+    XCTAssertFalse(app.buttons["Create My Player"].exists)
+    XCTAssertTrue(app.scrollViews["menRoster"].exists)
     #endif
   }
 
@@ -1244,20 +1254,20 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertFalse(app.buttons["replayPracticePoint"].exists)
   }
 
-  func testIconPlayerCanBeSelectedAndTakenIntoStrokeStudio() {
+  func testMaraCanBeSelectedAndTakenIntoStrokeStudio() {
     let app = XCUIApplication()
     app.launchArguments = ["-watchedQuickStartV1","YES"]
     launchReady(app)
     app.buttons["playerOutfits"].tap()
-    let player = app.buttons["Icon player"]
+    let player = app.buttons["Mara"]
     XCTAssertTrue(player.waitForExistence(timeout:10))
-    XCTAssertEqual(player.label,"Ria")
+    XCTAssertEqual(player.label,"Mara")
     player.tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
-    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@ AND label BEGINSWITH %@","Front view","Ria"),object:preview)
+    let ready = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@ AND label BEGINSWITH %@","Front view","Mara"),object:preview)
     XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:25),.completed)
     let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    photo.name = "Ria in locker room"
+    photo.name = "Mara in locker room"
     photo.lifetime = .keepAlways
     add(photo)
     app.navigationBars.buttons.element(boundBy:0).tap()
@@ -1274,17 +1284,9 @@ final class SwipeTennisUITests: XCTestCase {
   func testTourApparelDefaultFit() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    for (model, name, bottom) in [
-      ("Finn","Finn","shorts"), ("Remy","Remy","shorts"), ("Man","Theo","shorts"),
-      ("Icon player","Ria","skort"), ("Woman","Asha","skort"), ("Lina","Lina","skort"),
-      ("Tessa","Tessa","shorts"), ("Sara","Sara","skort"), ("Etta","Etta","skort"),
-      ("Ellis","Ellis","shorts"), ("Nico","Nico","shorts"), ("Sylvie","Sylvie","skort"),
-      ("Mara","Mara","skort"), ("Zuri","Zuri","skort"), ("Bea","Bea","skort"),
-      ("Faye","Faye","skort"), ("Ilan","Ilan","shorts"), ("Emil","Emil","shorts"),
-      ("Anton","Anton","shorts"), ("Luca","Luca","shorts"), ("Tomas","Tomas","shorts"),
-      ("MidnightBlue","Paes","shorts"), ("Raul","Raul","shorts")
-    ] {
-      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
+    for name in playableWomen + playableMen {
+      let bottom = ["Mara","Sara","Bea"].contains(name) ? "skort" : "shorts"
+      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",name,"-sound","NO"]
       launchReady(app)
       let wardrobe = app.buttons["playerOutfits"]
       waitForHitTarget(wardrobe)
@@ -1311,11 +1313,8 @@ final class SwipeTennisUITests: XCTestCase {
   func testTourApparelThroughWarmupAndTurns() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    for (model,name) in [("Finn","Finn"),("Man","Theo"),("Anton","Anton"),("Luca","Luca"),
-                         ("Ellis","Ellis"),("Remy","Remy"),("Tomas","Tomas"),("Icon player","Ria"),
-                         ("Ilan","Ilan"),("Nico","Nico"),("Emil","Emil"),("MidnightBlue","Paes"),("Raul","Raul"),
-                         ("Sylvie","Sylvie"),("Tessa","Tessa"),("Sara","Sara")] {
-      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",model,"-sound","NO"]
+    for name in playableWomen + playableMen {
+      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",name,"-sound","NO"]
       launchReady(app)
       let wardrobe = app.buttons["playerOutfits"]
       waitForHitTarget(wardrobe)
@@ -1338,31 +1337,35 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
-  func testPaesInTheMensLocker() {
+  private let playableWomen = ["Sara","Mara","Tessa","Bea"]
+  private let playableMen = ["Raul","Nico","Remy","Luca"]
+
+  func testLegacyBotSelectionsOpenThePlayableRoster() {
     XCUIDevice.shared.orientation = .portrait
-    let app = XCUIApplication()
-    app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","MidnightBlue"]
-    launchReady(app)
-    app.buttons["playerOutfits"].tap()
-    let player = app.buttons["MidnightBlue"]
-    XCTAssertTrue(player.waitForExistence(timeout:8))
-    XCTAssertEqual(player.label, "Paes")
-    XCTAssertTrue(player.isSelected)
-    let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
-    let rendered = XCTNSPredicateExpectation(
-      predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@","Paes","Front view"),object:preview)
-    XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:30),.completed)
-    let screenshot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    screenshot.name = "Paes in the locker"
-    screenshot.lifetime = .keepAlways
-    add(screenshot)
-    app.buttons["Face"].tap()
-    let face = XCTNSPredicateExpectation(predicate:NSPredicate(format:"value == %@","Face view"),object:preview)
-    XCTAssertEqual(XCTWaiter.wait(for:[face],timeout:30),.completed)
-    let portrait = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
-    portrait.name = "Paes close-up"
-    portrait.lifetime = .keepAlways
-    add(portrait)
+    for (old, replacement) in [("MidnightBlue","Raul"),("Icon player","Sara")] {
+      let app = XCUIApplication()
+      app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel",old]
+      launchReady(app)
+      app.buttons["playerOutfits"].tap()
+      let women = app.scrollViews["womenRoster"]
+      let men = app.scrollViews["menRoster"]
+      XCTAssertTrue(women.waitForExistence(timeout:10))
+      XCTAssertTrue(men.waitForExistence(timeout:10))
+      XCTAssertEqual(women.buttons.count,4)
+      XCTAssertEqual(men.buttons.count,4)
+      for name in playableWomen { XCTAssertTrue(women.buttons[name].exists,name) }
+      for name in playableMen { XCTAssertTrue(men.buttons[name].exists,name) }
+      for bot in ["Woman","Icon player","Etta","Zuri","Lina","Sylvie","Faye",
+                  "Man","Ilan","Emil","Anton","Finn","Tomas","Ellis","MidnightBlue"] {
+        XCTAssertFalse(women.buttons[bot].exists || men.buttons[bot].exists,bot)
+      }
+      XCTAssertTrue(app.buttons[replacement].isSelected)
+      let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
+      let rendered = XCTNSPredicateExpectation(
+        predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@",replacement,"Front view"),object:preview)
+      XCTAssertEqual(XCTWaiter.wait(for:[rendered],timeout:30),.completed)
+      app.terminate()
+    }
   }
 
   func testSportsCastLockerPortraits() { captureRoster(faces:false) }
@@ -1377,10 +1380,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["playerOutfits"].tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     if faces { app.buttons["Face"].tap() }
-    let groups = [
-      ("womenRoster", ["Woman","Mara","Icon player","Etta","Zuri","Lina","Bea","Sylvie","Tessa","Faye","Sara"]),
-      ("menRoster", ["Man","Ilan","Nico","Emil","Anton","Luca","Finn","Remy","Tomas","Ellis","MidnightBlue","Raul"])
-    ]
+    let groups = [("womenRoster",playableWomen),("menRoster",playableMen)]
     for (row, names) in groups {
       let roster = app.scrollViews[row]
       XCTAssertTrue(roster.waitForExistence(timeout:10))
@@ -1400,7 +1400,7 @@ final class SwipeTennisUITests: XCTestCase {
         }
         choice.tap()
         XCTAssertTrue(choice.isSelected, name)
-        let label = ["Man":"Theo","Woman":"Asha","MidnightBlue":"Paes"][name] ?? name
+        let label = name
         let ready = XCTNSPredicateExpectation(
           predicate:NSPredicate(format:"label BEGINSWITH %@ AND value == %@", label, faces ? "Face view" : "Front view"),object:preview)
         XCTAssertEqual(XCTWaiter.wait(for:[ready],timeout:20),.completed,label)
@@ -1438,7 +1438,7 @@ final class SwipeTennisUITests: XCTestCase {
     waitForHitTarget(avatars)
     avatars.tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
-    for (group,first,second) in [("womenRoster","Sara","Tessa"),("menRoster","Nico","Raul")] {
+    for (group,first,second) in [("womenRoster","Sara","Mara"),("menRoster","Raul","Nico")] {
       let row = app.scrollViews[group]
       XCTAssertTrue(row.waitForExistence(timeout:10))
       XCTAssertLessThan(row.buttons[first].frame.midX,row.buttons[second].frame.midX)
@@ -1512,11 +1512,11 @@ final class SwipeTennisUITests: XCTestCase {
     add(run)
   }
 
-  func testCourtAfterSelectingTomasAndRaul() {
+  func testCourtAfterSelectingRemyAndRaul() {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "interview"
     launchReady(app)
-    for name in ["Tomas","Raul"] {
+    for name in ["Remy","Raul"] {
       let avatars = app.buttons["playerOutfits"]
       waitForHitTarget(avatars)
       avatars.tap()
@@ -1597,8 +1597,8 @@ final class SwipeTennisUITests: XCTestCase {
     launchReady(app)
     app.buttons["playerOutfits"].tap()
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
-    for (key,name) in [("Woman","Asha"),("Mara","Mara"),("Icon player","Ria"),("Man","Theo"),("Ilan","Ilan"),("Nico","Nico")] {
-      let button = app.buttons[key]
+    for name in ["Sara","Mara","Raul","Nico"] {
+      let button = app.buttons[name]
       XCTAssertTrue(button.waitForExistence(timeout:8))
       button.tap()
       XCTAssertTrue(button.isSelected)
@@ -1637,7 +1637,7 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertFalse(app.descendants(matching:.any)["avatarBackground"].exists)
     XCTAssertFalse(app.staticTexts["Background"].exists)
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
-    for (row,avatar) in [("womenRoster","Faye"),("menRoster","Ellis")] {
+    for (row,avatar) in [("womenRoster","Bea"),("menRoster","Luca")] {
       let choices = app.scrollViews[row]
       XCTAssertTrue(choices.waitForExistence(timeout:8))
       let button = choices.buttons[avatar]
@@ -1653,7 +1653,7 @@ final class SwipeTennisUITests: XCTestCase {
     waitForHitTarget(avatar)
     avatar.tap()
     let roster = app.scrollViews["menRoster"]
-    let selected = roster.buttons["Ellis"]
+    let selected = roster.buttons["Luca"]
     for _ in 0..<5 where !selected.isHittable { roster.swipeLeft() }
     waitForHitTarget(selected)
     XCTAssertTrue(selected.isSelected)
@@ -1666,8 +1666,8 @@ final class SwipeTennisUITests: XCTestCase {
     let locker = app.buttons["playerOutfits"]
     XCTAssertTrue(locker.waitForExistence(timeout: 10))
     locker.tap()
-    let woman = app.buttons["Woman"]
-    let man = app.buttons["Man"]
+    let woman = app.buttons["Mara"]
+    let man = app.buttons["Nico"]
     XCTAssertTrue(woman.waitForExistence(timeout: 8))
     man.tap()
     woman.tap()
@@ -1715,7 +1715,7 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     launchReady(app)
     app.buttons["playerOutfits"].tap()
-    let woman = app.buttons["Woman"], man = app.buttons["Man"]
+    let woman = app.buttons["Mara"], man = app.buttons["Nico"]
     let preview = app.descendants(matching:.any)["kitPreview"].firstMatch
     let bottoms = app.buttons["kitBottoms"]
     func select(_ avatar: XCUIElement, name: String, bottom: String? = nil) {
@@ -1727,13 +1727,13 @@ final class SwipeTennisUITests: XCTestCase {
       }, object: nil)
       XCTAssertEqual(XCTWaiter.wait(for: [label], timeout: 12), .completed)
     }
-    select(woman, name: "Asha")
+    select(woman, name: "Mara")
     for choice in ["Skort","Shorts"] {
       scrollToLockerRow(bottoms, in: app)
       bottoms.tap()
       app.buttons[choice].tap()
-      select(man, name: "Theo", bottom: "shorts")
-      select(woman, name: "Asha", bottom: choice.lowercased())
+      select(man, name: "Nico", bottom: "shorts")
+      select(woman, name: "Mara", bottom: choice.lowercased())
     }
   }
 
@@ -1820,7 +1820,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments = ["-watchedQuickStartV1","YES","-kitBottomColor","White","-kitShirt","Polo"]
     launchReady(app)
     app.buttons["playerOutfits"].tap()
-    for name in ["Raul","Man","Nico","MidnightBlue"] {
+    for name in playableMen {
       let player = app.scrollViews["menRoster"].buttons[name]
       XCTAssertTrue(player.waitForExistence(timeout:10))
       player.tap()
@@ -1872,9 +1872,12 @@ final class SwipeTennisUITests: XCTestCase {
       let saved = app.buttons[slot]
       scrollToLockerRow(saved,in:app,towardTop:true)
       XCTAssertEqual(saved.label,name)
-      let first = roster.buttons[row == "womenRoster" ? "Sara" : "Nico"]
-      XCTAssertLessThan(saved.frame.midX,first.frame.midX)
+      let first = roster.buttons[row == "womenRoster" ? "Sara" : "Raul"]
+      XCTAssertFalse(roster.buttons[slot].exists)
+      XCTAssertEqual(roster.buttons.count,4)
+      scrollToLockerRow(first,in:app,towardTop:true)
       first.tap()
+      scrollToLockerRow(saved,in:app)
       XCTAssertFalse(saved.isSelected)
       saved.tap()
       XCTAssertTrue(saved.isSelected)
@@ -1895,7 +1898,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testStudioCanRepeatServeAndFreezeTheLanding() throws {
     let app = XCUIApplication()
-    app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","Man","-kitColor","Chalk",
+    app.launchArguments = ["-watchedQuickStartV1","YES","-athleteModel","Luca","-kitColor","Chalk",
                            "-kitShirt","Polo","-kitBottomColor","White","-kitProp","None","-kitSkin","Honey","-kitSkort","NO"]
     XCUIDevice.shared.orientation = .portrait
     launchReady(app)
@@ -1986,7 +1989,7 @@ final class SwipeTennisUITests: XCTestCase {
       let photo = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
       photo.name = name; photo.lifetime = .keepAlways; add(photo)
     }
-    for model in ["Man","Woman"] {
+    for model in ["Raul","Sara"] {
       let athlete = app.buttons[model]
       if !athlete.isHittable { app.swipeUp() }
       athlete.tap()
@@ -2314,7 +2317,8 @@ final class SwipeTennisUITests: XCTestCase {
   func testAntonsWritingWristStaysVisibleOnCourt() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    app.launchArguments = ["-athleteModel","Anton","-kitBottomColor","White"]
+    app.launchArguments = ["-kitBottomColor","White"]
+    app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MODEL"] = "Anton"
     app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
 
     let samples = [
@@ -2361,7 +2365,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testLobbyTourTailoring() {
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
-    for player in ["Tessa","Man","Ellis","Finn","Luca","Remy","Tomas"] {
+    for player in playableWomen + playableMen {
       app.launchArguments = ["-athleteModel",player,"-sound","NO"]
       app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
       for (phase,time) in [("Signing","1.6"),("Standing","6.1")] {
@@ -2383,7 +2387,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testLobbyLidContactAndSmile() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .portrait
-    for player in ["Finn","Tessa","Ellis","Remy","Sara","Raul"] {
+    for player in playableWomen + playableMen {
       app.launchArguments = ["-athleteModel",player,"-sound","NO"]
       app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = "autograph"
       app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_TIME"] = "6.1"
@@ -2406,7 +2410,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testLobbyVoiceAndRecovery() {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .portrait
-    for (player,move) in [("Finn","autograph"),("Ellis","racketTaps"),("Remy","interview"),
+    for (player,move) in [("Luca","autograph"),("Nico","racketTaps"),("Remy","interview"),
                           ("Tessa","autograph"),("Raul","racketTaps"),("Sara","interview")] {
       app.launchArguments = ["-athleteModel",player,"-sound","YES","-courtVolume","0.3","-lobbyMusic","NO"]
       app.launchEnvironment["SWIPETENNIS_TEST_LOBBY_MOVE"] = move
@@ -2511,7 +2515,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testSlamTrophyCeremonies() {
     let app = XCUIApplication()
-    for (player,event) in [("Raul","Melbourne Major"),("Sara","London Major"),("Mara","Paris Major"),("Ilan","New York Major")] {
+    for (player,event) in [("Raul","Melbourne Major"),("Sara","London Major"),("Mara","Paris Major"),("Nico","New York Major")] {
       app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
       app.launchEnvironment["SWIPETENNIS_TEST_TITLE"] = event
       app.launchArguments = ["-athleteModel",player]
@@ -2597,7 +2601,7 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     XCUIDevice.shared.orientation = .portrait
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "empty"
-    app.launchArguments += ["-athleteModel", "Man"]
+    app.launchArguments += ["-athleteModel", "Luca"]
     launchReady(app)
     let clubs = app.buttons["yourClubs"]
     let avatar = app.buttons["playerOutfits"]

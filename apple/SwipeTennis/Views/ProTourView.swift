@@ -302,7 +302,7 @@ private struct ProTourView: View {
           }.padding(.vertical,6).listRowBackground(GrandSlam.french.backdrop)
         }
         Button("Set up another season") {
-          player = tour.player
+          player = tour.player.playableSelection
           difficulty = tour.difficulty
           format = tour.format == .pilot ? .express : tour.format
           restarting = true

@@ -712,11 +712,30 @@ extension CourtPresentationTests {
 }
 
 extension CourtPresentationTests {
-  func testAvatarPickerOrderKeepsAllTourPlayers() {
-    XCTAssertEqual(AthleteModel.selectionOrder(women:true),
-      [.sara,.tessa,.bea,.lina,.mara,.zuri,.sylvie,.woman,.iconPlayer,.etta,.faye])
-    XCTAssertEqual(AthleteModel.selectionOrder(women:false),
-      [.nico,.raul,.man,.finn,.luca,.remy,.midnightBlue,.ilan,.emil,.anton,.tomas,.ellis])
+  func testEightPlayableAvatarsKeepAllTournamentIdentities() throws {
+    let women = AthleteModel.selectionOrder(women:true)
+    let men = AthleteModel.selectionOrder(women:false)
+    XCTAssertEqual(women,[.sara,.mara,.tessa,.bea])
+    XCTAssertEqual(men,[.raul,.nico,.remy,.luca])
+    let selectable = Set(women + men)
+    let bots = Set(AthleteModel.allCases).subtracting(selectable)
+    XCTAssertEqual(bots.count,15)
+    // A 15-round draw exhausts each division's bag before repeating anyone.
+    for player in selectable {
+      let journey = SlamJourney(player:player,event:.australian,length:.medium)
+      let rivals = Set(journey.rounds.map(\.opponent))
+      XCTAssertTrue(bots.filter { $0.isWoman == player.isWoman }.isSubset(of:rivals))
+      XCTAssertFalse(rivals.contains(player))
+    }
+    XCTAssertEqual(AthleteModel.playerSelection(nil),.sara)
+    XCTAssertEqual(AthleteModel.playerSelection("unknown"),.sara)
+    for model in AthleteModel.allCases {
+      let local = AthleteModel.playerSelection(model.rawValue)
+      XCTAssertEqual(model.isSelectable,selectable.contains(model))
+      XCTAssertEqual(local,bots.contains(model) ? (model.isWoman ? .sara : .raul) : model)
+      let data = try JSONEncoder().encode(model)
+      XCTAssertEqual(try JSONDecoder().decode(AthleteModel.self,from:data),model)
+    }
   }
 
   func testFrontWarmupKeepsTheRacketAttachedAndReturnsToReady() {

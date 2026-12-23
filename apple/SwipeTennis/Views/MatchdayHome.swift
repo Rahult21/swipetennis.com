@@ -13,7 +13,7 @@ struct HomeView: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("athleteModel") private var selection = AthleteModel.defaultSelection.rawValue
-  private var athlete: AthleteModel { AthleteModel(rawValue: selection) ?? AthleteModel.defaultSelection }
+  private var athlete: AthleteModel { AthleteModel.playerSelection(selection) }
   private var landscape: Bool { heightClass == .compact }
   @AppStorage("lobbyMusic") private var music = true
   @AppStorage("sound") private var sound = true
@@ -169,6 +169,15 @@ struct HomeView: View {
     let face: UUID?
   }
 
+  // Keep bot portrait fixtures available without making them local selections.
+  private var lobbyModel: AthleteModel {
+    #if targetEnvironment(simulator)
+    if let raw = ProcessInfo.processInfo.environment["SWIPETENNIS_TEST_LOBBY_MODEL"],
+       let fixture = AthleteModel(rawValue:raw) { return fixture }
+    #endif
+    return athlete
+  }
+
   private var playerCourt: some View {
     GeometryReader { stage in
       if showPlayer {
@@ -177,7 +186,7 @@ struct HomeView: View {
         // original layout and hit targets in front of the player.
         let extend = athlete == .raul && current.face == nil && lobbyMove != .racketTaps && !landscape
         let scale: Float = extend ? RaulLobbyMotion.portraitScale : 1
-        MatchdayPlayer(model: athlete, move: lobbyMove, reduceMotion: reduceMotion,
+        MatchdayPlayer(model: lobbyModel, move: lobbyMove, reduceMotion: reduceMotion,
                        homeLobby: true, heightScale: scale) {
           presentedPlayer = current
         }

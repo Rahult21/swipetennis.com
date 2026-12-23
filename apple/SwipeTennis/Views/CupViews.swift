@@ -31,7 +31,7 @@ struct STRQualificationSection: View {
         ForEach(CupLevel.allCases) { level in
           let remaining = progress.remaining(for: level)
           let opponents = AvatarBotProfile.suggestedOpponents(for: level,
-            excluding: AthleteModel(rawValue: selected) ?? .defaultSelection)
+            excluding: AthleteModel.playerSelection(selected))
           Button {
             play(level)
           } label: {

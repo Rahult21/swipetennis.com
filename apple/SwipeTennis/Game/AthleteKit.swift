@@ -139,7 +139,7 @@ struct LockerRoom: View {
   @State private var visible = false
   @State private var showingStudio = false
   @State private var botProfiles: [AvatarBotProfile] = []
-  private var base: AthleteModel { AthleteModel(rawValue:model) ?? AthleteModel.defaultSelection }
+  private var base: AthleteModel { AthleteModel.playerSelection(model) }
   private var locker: AvatarLockerState { AvatarLockerState(data:lockerData) }
   private var personal: CustomFaceAsset? {
     guard let face = media.face, face.enabled, face.model == base else { return nil }
@@ -190,7 +190,9 @@ struct LockerRoom: View {
       return
     }
     var state = locker
-    let alternate = state.slot(women:base.isWoman)?.name ?? account.profile?.displayName ?? "Custom \(base.displayName)"
+    let saved = state.slot(women:base.isWoman)
+    let savedName = saved?.model.isSelectable == true ? saved?.name : nil
+    let alternate = savedName ?? account.profile?.displayName ?? "Custom \(base.displayName)"
     state.save(SavedAvatar(model:base,name:name ?? alternate,wardrobe:look))
     lockerData = state.data
   }
@@ -224,6 +226,7 @@ struct LockerRoom: View {
     let selection = appearance + [angle.rawValue]
     CourtMenu(.form) {
       Section("Your player") {
+        #if ENABLE_PLAYER_CREATOR
         CourtMenuLink("Create My Player") {
           CustomAvatarView { fitted in
             selectBase(fitted,usePlayer:true)
@@ -231,8 +234,9 @@ struct LockerRoom: View {
             orbit = 0
           }
         }.accessibilityIdentifier("customAvatarEditor")
+        #endif
 
-        if let face = media.face {
+        if let face = media.face, face.model.isSelectable {
           Button {
             selectBase(face.model,usePlayer:true)
             angle = .face
@@ -251,40 +255,36 @@ struct LockerRoom: View {
         ForEach([true,false],id:\.self) { women in
           VStack(alignment:.leading,spacing:6) {
             Text(women ? "Women" : "Men").font(.subheadline)
-            ScrollViewReader { row in
-              ScrollView(.horizontal) {
-                HStack {
-                  if let saved = locker.slot(women:women) {
-                    HStack(spacing:4) {
-                      Button(saved.name) { selectCustom(saved) }
-                        .accessibilityIdentifier(women ? "savedWomanAvatar" : "savedManAvatar")
-                        .buttonStyle(.bordered)
-                        .tint(currentCustom == saved ? .accentColor : .secondary)
-                        .accessibilityAddTraits(currentCustom == saved ? .isSelected : [])
-                      Button { deletingAvatar = saved } label: {
-                        Image(systemName:"minus.circle")
-                          .font(.caption)
-                          .frame(width:28,height:34)
-                      }
-                      .buttonStyle(.plain)
-                      .foregroundStyle(.secondary)
-                      .accessibilityLabel("Delete \(saved.name)")
-                      .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
-                    }.id(women ? "savedWoman" : "savedMan")
-                  }
-                  ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { athlete in
-                    Button(athlete.displayName) { selectBase(athlete) }
-                      .id(athlete.rawValue)
-                      .accessibilityIdentifier(athlete.rawValue)
-                      .buttonStyle(.bordered).tint(personal == nil && currentCustom == nil && model == athlete.rawValue ? .accentColor : .secondary)
-                      .accessibilityAddTraits(personal == nil && currentCustom == nil && model == athlete.rawValue ? .isSelected : [])
-                  }
+            ScrollView(.horizontal) {
+              HStack {
+                ForEach(AthleteModel.selectionOrder(women:women),id:\.self) { athlete in
+                  Button(athlete.displayName) { selectBase(athlete) }
+                    .accessibilityIdentifier(athlete.rawValue)
+                    .buttonStyle(.bordered).tint(personal == nil && currentCustom == nil && base == athlete ? .accentColor : .secondary)
+                    .accessibilityAddTraits(personal == nil && currentCustom == nil && base == athlete ? .isSelected : [])
                 }
               }
-              .accessibilityIdentifier(women ? "womenRoster" : "menRoster")
-              .onChange(of:locker.slot(women:women)) { _, saved in
-                if saved != nil { row.scrollTo(women ? "savedWoman" : "savedMan",anchor:.leading) }
+            }
+            .accessibilityIdentifier(women ? "womenRoster" : "menRoster")
+          }
+        }
+        ForEach([true,false],id:\.self) { women in
+          if let saved = locker.slot(women:women), saved.model.isSelectable {
+            HStack(spacing:4) {
+              Button(saved.name) { selectCustom(saved) }
+                .accessibilityIdentifier(women ? "savedWomanAvatar" : "savedManAvatar")
+                .buttonStyle(.bordered)
+                .tint(currentCustom == saved ? .accentColor : .secondary)
+                .accessibilityAddTraits(currentCustom == saved ? .isSelected : [])
+              Button { deletingAvatar = saved } label: {
+                Image(systemName:"minus.circle")
+                  .font(.caption)
+                  .frame(width:28,height:34)
               }
+              .buttonStyle(.plain)
+              .foregroundStyle(.secondary)
+              .accessibilityLabel("Delete \(saved.name)")
+              .accessibilityIdentifier(women ? "deleteWomanAvatar" : "deleteManAvatar")
             }
           }
         }
@@ -336,10 +336,12 @@ struct LockerRoom: View {
           namingAvatar = true
         }.accessibilityIdentifier("nameSavedAvatar")
         if let face = media.face {
-          Toggle("Use custom face",isOn:Binding(get:{ personal != nil },set:{ enabled in
-            if enabled { selectBase(face.model,usePlayer:true) }
-            else { _ = enablePersonal(false) }
-          })).accessibilityIdentifier("useCustomFace")
+          if face.model.isSelectable {
+            Toggle("Use custom face",isOn:Binding(get:{ personal != nil },set:{ enabled in
+              if enabled { selectBase(face.model,usePlayer:true) }
+              else { _ = enablePersonal(false) }
+            })).accessibilityIdentifier("useCustomFace")
+          }
           Button("Remove custom face", role: .destructive) { removingFace = true }
         }
         if let mediaError { Text(mediaError).foregroundStyle(.red) }
