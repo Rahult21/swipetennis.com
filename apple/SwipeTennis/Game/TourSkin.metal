@@ -551,6 +551,25 @@ void raulPortrait(realitykit::surface_parameters parameters) {
         pigment = mix(pigment,half3(0.045h,0.022h,0.014h),0.36h*darkHair);
         pigment += half(brow) * half3(0.020h,0.012h,0.008h);
     }
+    // The atlas unwraps the head once and mirrors the neck. Both sides
+    // of the seam borrow the same midtone from below the jaw, before
+    // applying the player's tint and the procedural hairline.
+    if (homeSkin && pixel.y > 510.f && pixel.y < 882.f) {
+        const bool head = rooted || skinned;
+        const float cheek = min(pixel.x, size.x-pixel.x);
+        const float jaw = smoothstep(510.f,588.f,pixel.y)
+                        * (1.f-smoothstep(367.f,466.f,cheek));
+        const float neck = smoothstep(786.f,804.f,pixel.y)
+                         * (1.f-smoothstep(835.f,882.f,pixel.y))
+                         * (1.f-smoothstep(439.f,613.f,pixel.x));
+        const half join = half(head ? jaw : neck);
+        if (join > 0.h) {
+            const auto atlas = parameters.textures().base_color();
+            const half3 base = atlas.sample(linearAtlas,float2(365.f,875.f)/size,level(3.f)).rgb;
+            pigment = mix(pigment,base*half3(.96h,.96h,1.h),.94h*join);
+            light = mix(light,1.h,join);
+        }
+    }
     // At the cap intersection fade into short irregular roots. Address
     // the original head UVs, independent of the animated brow and eyes.
     half roots = 0.0h;
@@ -1237,11 +1256,13 @@ void tourApparel(realitykit::surface_parameters parameters) {
             slope += float2(sign(original.x)*.13f,-.19f)*pull*cos(t);
             color *= half(1.f + .115f*pull*sin(t));
             if (portraitPolo) {
-                // Tailor the contact shadow to the shorter leaves and
-                // keep both tonal buttons below the open V.
-                const float shade = smoothstep(1.47f,1.506f,y)*(1.f-smoothstep(.06f,.096f,x));
+                // Follow the curved lower edge of each leaf, leaving
+                // the open V and the button placket clear.
+                const float lip = 1.505f-.014f*smoothstep(.035f,.085f,x);
+                const float shade = smoothstep(lip-.015f,lip+.006f,y)
+                    * smoothstep(.012f,.03f,x)*(1.f-smoothstep(.083f,.109f,x));
                 const float edge = (1.f-smoothstep(.011f,.015f,x))*smoothstep(1.416f,1.420f,y);
-                color *= half(1.f-front*(.26f*shade+.24f*edge));
+                color *= half(1.f-front*(.38f*shade+.24f*edge));
                 const float dy = min(abs(y-1.466f),abs(y-1.435f));
                 const float button = 1.f-smoothstep(.003f,.006f,length(float2(x,dy)));
                 color = mix(color,accent,half(.18f*button*front*detail));
@@ -1257,10 +1278,22 @@ void tourApparel(realitykit::surface_parameters parameters) {
             color *= half(1.f-.2f*apparelLine(y-.127f,.002f));
         } else if (piece == 4 && pique) {
             if (womens) facing = max(apparelLine(y-.84f,.032f),apparelLine(y-.91f,.019f));
-            const float collarTone = portraitPolo ? .93f : .72f+.24f*sin(2.85f*original.y);
-            color *= half(collarTone+.035f*cos(740.f*original.x)*detail);
-            stitch = apparelLine(original.y-.936f,.009f);
-            slope.y += .22f*smoothstep(.88f,1.f,original.y);
+            if (portraitPolo) {
+                // The roll uses metric UVs, the imported neck tape uses
+                // atlas UVs. Keep the tape in shadow under the knit.
+                facing = 0.f;
+                if (y > 1.4f) {
+                    color += .5h*color*(1.h-color);
+                    color *= half(1.f+.035f*cos(740.f*original.x)*detail);
+                } else {
+                    color *= .83h;
+                }
+            } else {
+                const float collarTone = .72f+.24f*sin(2.85f*original.y);
+                color *= half(collarTone+.035f*cos(740.f*original.x)*detail);
+                stitch = apparelLine(original.y-.936f,.009f);
+                slope.y += .22f*smoothstep(.88f,1.f,original.y);
+            }
         } else if (piece == 5) {
             if (original.y < 0.f) {
                 // Crew necks and tanks retain their existing hem color.

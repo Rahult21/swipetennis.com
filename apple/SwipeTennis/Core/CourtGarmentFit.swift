@@ -602,7 +602,7 @@ enum RaulPortraitFit {
   static let headDrop: Float = 0.012
   static let shoulderSpread: Float = -0.001
 
-  static func neck(_ p: Point) -> Point {
+  static func neck(_ p: Point, blendSides: Bool = true) -> Point {
     let band = ramp(p.y,1.502,1.562)
     let join = ramp(p.y,1.554,1.635)
     let nape = ramp(-p.z,-0.012,0.043)
@@ -611,7 +611,7 @@ enum RaulPortraitFit {
     let tuck = ramp(p.y,1.606,1.655)
     let side = band*(0.094+0.067*join-0.19*tuck)
     let back = nape*band*(0.006+0.013*join-0.024*tuck)
-    return napeSurface(p+[p.x*side,0,-back],skull:false)
+    return napeSurface(p+[p.x*side,0,-back],skull:false,blendSides:blendSides)
   }
 
   // The two meshes meet behind the ear. Match depth and tangent over
@@ -621,20 +621,55 @@ enum RaulPortraitFit {
     return back*ramp(p.y,1.586,1.615)*(1-ramp(p.y,1.653,1.676))
   }
 
-  static func napeSurface(_ p: Point, skull: Bool) -> Point {
-    let w = napeWeight(p)
-    guard w > 0 else { return p }
+  // Around the ear the surface turns from the back of the skull to
+  // the side of the jaw. Fit the lateral radius there, not the depth.
+  // Both shells are carried by the head joint throughout this strip.
+  private static func jawJoin(_ p: Point) -> (weight: Float, height: Float, radius: Float, normal: Point)? {
+    let x = abs(p.x)
+    guard x > 0.032, x < 0.074, p.z > -0.030, p.z < 0.055,
+          p.y > 1.587, p.y < 1.666 else { return nil }
+    let t = min(1,max(0,p.z/0.046))
+    let rise = p.y-1.641+0.022*t*t*(3-2*t)
+    let band = ramp(rise,-0.030,-0.006)*(1-ramp(rise,0.006,0.024))
+    let side = ramp(x,0.032,0.045)*(1-ramp(x,0.066,0.074))
+    let w = side*band*ramp(p.z,-0.030,-0.010)*(1-ramp(p.z,0.027,0.055))
+    guard w > 0 else { return nil }
+    let z = p.z-0.016
+    let radius = 0.057-9*z*z+rise*(0.24+10*rise)
+    // Derivatives of the same curve keep lighting continuous on both
+    // sides even where the imported vertex rows don't line up.
+    let dy = 0.24+20*rise
+    let dz = -18*z+dy*(0.022/0.046)*6*t*(1-t)
+    let n = simd_normalize(Point(copysign(1,p.x),-dy,-dz))
+    return (w,rise,radius,n)
+  }
+
+  static func napeSurface(_ p: Point, skull: Bool, blendSides: Bool = true) -> Point {
+    guard p.y > 1.586, p.y < 1.676 else { return p }
+    let side = blendSides ? jawJoin(p) : nil
+    // Hand off from depth to width in bind space, so changing the
+    // depth of one shell cannot shift the other's side contour.
+    let w = napeWeight(p)*(1-(side?.weight ?? 0))
     let y = p.y-1.627
     let contour = -0.034-10*y*y+8.2*p.x*p.x
     let inset = skull ? 0.007*(1-ramp(p.y,1.619,1.637)) : 0.010*ramp(p.y,1.634,1.653)
-    return p+[0,0,w*(contour+inset-p.z)]
+    var q = p+Point(0,0,w*(contour+inset-p.z))
+    if let join = side {
+      // Tuck the hidden ends in opposite directions. A narrow crossover
+      // avoids coincident faces while the two visible surfaces meet.
+      let bias = join.height*(skull ? 0.06 : -0.06)
+      q.x += join.weight*(copysign(join.radius+bias,q.x)-q.x)
+    }
+    return q
   }
 
-  static func napeNormal(_ p: Point, _ normal: Point) -> Point {
+  static func napeNormal(_ p: Point, _ normal: Point, blendSides: Bool = true) -> Point {
+    guard p.y > 1.586, p.y < 1.676 else { return normal }
     let w = napeWeight(p)
-    guard w > 0 else { return normal }
     let tangent = simd_normalize(Point(16.4*p.x,-20*(p.y-1.627),-1))
-    return simd_normalize(normal+(tangent-normal)*w)
+    let back = w > 0 ? simd_normalize(normal+(tangent-normal)*w) : normal
+    guard blendSides, let join = jawJoin(p) else { return back }
+    return simd_normalize(back+(join.normal-back)*join.weight)
   }
 
   static func thigh(_ p: Point) -> Point {
@@ -725,12 +760,12 @@ extension RaulPortraitFit {
     let notch = max(0,1-abs(p.x)/0.043)
     let front = ramp(p.z,0.040,0.065)
     let dip = notch*front*ramp(p.y,1.430,1.512)
-    let depth = 0.006+0.010*ramp(p.y,1.486,1.514)
+    let depth = 0.006+0.016*ramp(p.y,1.482,1.510)
     return p+[0,-0.022*dip,depth*dip]
   }
 
-  /// Compact polo in the chest's bind space. Keep the inside turn
-  /// just above the neckline and lay the tips flat along the jersey.
+  /// A raised neckband rolls out into two pointed leaves. All three
+  /// curves run from the open placket to the centre of the nape.
   struct Collar {
     var points = [Point]()
     var normals = [Point]()
@@ -738,15 +773,21 @@ extension RaulPortraitFit {
     var indices = [UInt32]()
 
     init() {
+      let seam: [Point] = [
+        [0.016,1.494,0.095], [0.041,1.510,0.077], [0.073,1.525,0.040],
+        [0.091,1.537,0.005], [0.075,1.534,-0.046], [0.041,1.533,-0.070], [0,1.533,-0.079]
+      ]
       let fold: [Point] = [
-        [0.020,1.510,0.097], [0.042,1.529,0.077], [0.065,1.544,0.048],
-        [0.075,1.552,0.006], [0.062,1.552,-0.045], [0.035,1.552,-0.063], [0,1.552,-0.069]
+        [0.018,1.515,0.099], [0.043,1.538,0.071], [0.067,1.563,0.041],
+        [0.078,1.577,0.006], [0.065,1.581,-0.043], [0.035,1.582,-0.062], [0,1.582,-0.068]
       ]
       let edge: [Point] = [
-        [0.053,1.484,0.107], [0.078,1.508,0.102], [0.094,1.526,0.077],
-        [0.100,1.537,0.005], [0.083,1.535,-0.063], [0.047,1.535,-0.081], [0,1.535,-0.086]
+        [0.086,1.498,0.107], [0.096,1.518,0.093], [0.105,1.533,0.066],
+        [0.110,1.536,0.005], [0.093,1.535,-0.069], [0.050,1.530,-0.092], [0,1.528,-0.097]
       ]
       let steps = 4
+      let stand = 2
+      let width = stand+steps+1
       for sign: Float in [-1,1] {
         for row in 0...(fold.count-1)*steps {
           let i = min(row/steps,fold.count-2)
@@ -757,20 +798,27 @@ extension RaulPortraitFit {
             let n = (path[min(i+2,path.count-1)]-a)*0.5
             return a+(b-a)*(t*t*(3-2*t))+(m*(1-t)-n*t)*(t*(1-t))
           }
-          let inside = along(fold), outside = along(edge)
-          for col in 0...steps {
-            let v = Float(col)/Float(steps)
-            var p = inside+(outside-inside)*v
-            // Bow the leaf out above the chest, then turn the edge
-            // underneath so the collar has thickness in profile.
-            p.y += 0.008*v*(1-v)
-            p.z += 0.007*v*(1-v)*ramp(p.z,0.055,0.085)
+          let base = along(seam), inside = along(fold), outside = along(edge)
+          let radial = simd_normalize(Point(inside.x,0,inside.z))
+          for col in -stand...steps {
+            var p: Point
+            if col < 0 {
+              // Turn in towards the neck just below the crest.
+              let t = Float(col+stand)/Float(stand)
+              p = base+(inside-base)*t-radial*(0.016*t*(1-t))
+            } else {
+              let v = Float(col)/Float(steps)
+              let roll = v*(1-v)
+              p = inside+(outside-inside)*v
+              p += radial*(0.018*roll)
+              p.y += 0.018*roll
+            }
             p.x *= sign
             points.append(p)
             normals.append(.zero)
             uv.append([-p.x,p.y])
-            guard row > 0, col > 0 else { continue }
-            let d = points.count-1, a = d-steps-2
+            guard row > 0, col > -stand else { continue }
+            let d = points.count-1, a = d-width-1
             for (b,c) in [(a+1,d),(d,d-1)] {
               let u = sign > 0 ? b : c, w = sign > 0 ? c : b
               let normal = simd_cross(points[u]-points[a],points[w]-points[a])
@@ -784,9 +832,15 @@ extension RaulPortraitFit {
       }
       normals = normals.map { simd_normalize($0) }
       let half = points.count/2
+      // Average the mirrored normals where the leaves meet at the back.
+      for k in (half-width)..<half {
+        let n = simd_normalize(normals[k]+normals[k+half])
+        normals[k] = n
+        normals[k+half] = n
+      }
       for start in [0,half] {
         var previous = 0
-        for k in stride(from:start+steps,to:start+half,by:steps+1) {
+        for k in stride(from:start+width-1,to:start+half,by:width) {
           let p = points[k]
           let inset = simd_normalize(Point(p.x*0.25,0.036,p.z))
           let next = points.count

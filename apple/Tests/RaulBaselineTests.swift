@@ -314,11 +314,51 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
-  func testCompactPoloFitsAbovePlacketAndKeepsFrontOpeningSymmetric() {
+  func testBothSidesOfJawShareContourAndTangent() {
+    for sign: Float in [-1,1] {
+      for z: Float in [-0.008,0,0.012,0.024] {
+        let t = max(0,z/0.046)
+        let y = 1.641-0.022*t*t*(3-2*t)
+        let h = RaulPortraitFit.napeSurface([sign*0.050,y,z],skull:true)
+        let n = RaulPortraitFit.napeSurface([sign*0.055,y,z],skull:false)
+        XCTAssertLessThan(simd_distance(h,n),0.0001)
+        let a = RaulPortraitFit.napeNormal(h,[sign*0.6,-0.8,0])
+        let b = RaulPortraitFit.napeNormal(n,[sign*0.8,0.6,0])
+        XCTAssertGreaterThan(simd_dot(a,b),0.999)
+        XCTAssertGreaterThan(a.x*sign,0.7)
+        let mirror = CourtPoint3D(-1,1,1)
+        XCTAssertEqual(h*mirror,RaulPortraitFit.napeSurface([-sign*0.050,y,z],skull:true))
+      }
+    }
+    for p: CourtPoint3D in [[0,1.605,0.07],[0.061,1.57,0],[0.06,1.68,0.005]] {
+      XCTAssertEqual(RaulPortraitFit.napeSurface(p,skull:false),p)
+    }
+  }
+
+  func testPoloStandRollsAboveShouldersAndJoinsAtNape() throws {
     let cut = RaulPortraitFit.Collar()
-    let reach = simd_distance(cut.points[0],cut.points[4])
-    XCTAssertTrue((0.040...0.048).contains(reach))
-    XCTAssertTrue(cut.points.allSatisfy { $0.y > 1.475 && abs($0.x) < 0.102 })
+    let nape = cut.points.indices.filter { cut.points[$0].x == 0 && cut.points[$0].z < 0 }
+    let crest = try XCTUnwrap(nape.max { cut.points[$0].y < cut.points[$1].y })
+    let edge = try XCTUnwrap(nape.min { cut.points[$0].z < cut.points[$1].z })
+    let rise = cut.points[crest].y-cut.points[edge].y
+    XCTAssertTrue((0.045...0.058).contains(rise))
+    XCTAssertTrue((0.022...0.036).contains(cut.points[crest].z-cut.points[edge].z))
+    XCTAssertTrue(nape.allSatisfy { abs(cut.normals[$0].x) < 0.0001 })
+    for i in stride(from:0,to:cut.indices.count,by:3) {
+      let a = cut.points[Int(cut.indices[i])]
+      let b = cut.points[Int(cut.indices[i+1])]
+      let c = cut.points[Int(cut.indices[i+2])]
+      XCTAssertGreaterThan(simd_length(simd_cross(b-a,c-a)),1e-8)
+    }
+  }
+
+  func testPoloFitsAbovePlacketAndKeepsFrontOpeningSymmetric() throws {
+    let cut = RaulPortraitFit.Collar()
+    // Short vertical drop, with points spread outwards over the chest.
+    let tip = try XCTUnwrap(cut.points.filter { $0.z > 0.1 && $0.y < 1.505 }.max { $0.x < $1.x })
+    XCTAssertTrue((0.078...0.092).contains(tip.x))
+    XCTAssertTrue((1.490...1.505).contains(tip.y))
+    XCTAssertTrue(cut.points.allSatisfy { $0.y > 1.475 && abs($0.x) < 0.112 })
 
     let fit = RaulPortraitFit.poloOpening
     let rim = CourtPoint3D(0,1.519,0.070)
