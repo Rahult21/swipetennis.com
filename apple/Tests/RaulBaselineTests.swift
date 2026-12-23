@@ -314,6 +314,36 @@ final class RaulBaselineTests: XCTestCase {
     }
   }
 
+  func testCompactPoloFitsAbovePlacketAndKeepsFrontOpeningSymmetric() {
+    let cut = RaulPortraitFit.Collar()
+    let reach = simd_distance(cut.points[0],cut.points[4])
+    XCTAssertTrue((0.040...0.048).contains(reach))
+    XCTAssertTrue(cut.points.allSatisfy { $0.y > 1.475 && abs($0.x) < 0.102 })
+
+    let fit = RaulPortraitFit.poloOpening
+    let rim = CourtPoint3D(0,1.519,0.070)
+    XCTAssertEqual(fit(rim).y,1.497,accuracy:0.0001)
+    XCTAssertGreaterThan(fit(rim).z,rim.z)
+    let mirror = CourtPoint3D(-1,1,1)
+    var previous = fit(rim).y
+    for i in 1...43 {
+      let p = rim+CourtPoint3D(Float(i)*0.001,0,0)
+      XCTAssertEqual(fit(p)*mirror,fit(p*mirror))
+      XCTAssertGreaterThanOrEqual(fit(p).y,previous)
+      previous = fit(p).y
+    }
+    // The front panel must not fold back on itself under the V.
+    previous = 1.429
+    for i in 0...90 {
+      let p = CourtPoint3D(0,1.430+Float(i)*0.001,0.090)
+      XCTAssertGreaterThan(fit(p).y,previous)
+      previous = fit(p).y
+    }
+    for p: CourtPoint3D in [[0,1.55,-0.07],[0.05,1.52,0.08],[0,1.40,0.10]] {
+      XCTAssertEqual(fit(p),p)
+    }
+  }
+
   func testPortraitNapeAndCollar() {
     let nape = CourtPoint3D(0.032,1.596,-0.040)
     let fitted = RaulPortraitFit.neck(nape)

@@ -717,8 +717,20 @@ enum RaulPortraitFit {
 }
 
 extension RaulPortraitFit {
-  /// Two mirrored leaves folded over the original neckline. Both edges
-  /// follow the chest, leaving the head free to turn inside the collar.
+  /// Shape the front of the original jersey and its binding together.
+  /// The neck insert is already underneath. Follow the slope of the
+  /// sternum as the centre drops to keep the cloth above that insert.
+  static func poloOpening(_ p: Point) -> Point {
+    guard abs(p.x) < 0.043, p.y > 1.43, p.z > 0.040 else { return p }
+    let notch = max(0,1-abs(p.x)/0.043)
+    let front = ramp(p.z,0.040,0.065)
+    let dip = notch*front*ramp(p.y,1.430,1.512)
+    let depth = 0.006+0.010*ramp(p.y,1.486,1.514)
+    return p+[0,-0.022*dip,depth*dip]
+  }
+
+  /// Compact polo in the chest's bind space. Keep the inside turn
+  /// just above the neckline and lay the tips flat along the jersey.
   struct Collar {
     var points = [Point]()
     var normals = [Point]()
@@ -727,12 +739,12 @@ extension RaulPortraitFit {
 
     init() {
       let fold: [Point] = [
-        [0.014,1.521,0.088], [0.042,1.545,0.075], [0.066,1.556,0.048],
-        [0.078,1.561,0.006], [0.063,1.562,-0.046], [0.035,1.562,-0.066], [0,1.562,-0.071]
+        [0.020,1.510,0.097], [0.042,1.529,0.077], [0.065,1.544,0.048],
+        [0.075,1.552,0.006], [0.062,1.552,-0.045], [0.035,1.552,-0.063], [0,1.552,-0.069]
       ]
       let edge: [Point] = [
-        [0.073,1.456,0.113], [0.101,1.497,0.103], [0.114,1.525,0.082],
-        [0.112,1.536,0.005], [0.093,1.533,-0.069], [0.053,1.530,-0.089], [0,1.53,-0.091]
+        [0.053,1.484,0.107], [0.078,1.508,0.102], [0.094,1.526,0.077],
+        [0.100,1.537,0.005], [0.083,1.535,-0.063], [0.047,1.535,-0.081], [0,1.535,-0.086]
       ]
       let steps = 4
       for sign: Float in [-1,1] {
@@ -751,8 +763,8 @@ extension RaulPortraitFit {
             var p = inside+(outside-inside)*v
             // Bow the leaf out above the chest, then turn the edge
             // underneath so the collar has thickness in profile.
-            p.y += 0.016*v*(1-v)
-            p.z += 0.011*v*(1-v)*ramp(p.z,0.055,0.085)
+            p.y += 0.008*v*(1-v)
+            p.z += 0.007*v*(1-v)*ramp(p.z,0.055,0.085)
             p.x *= sign
             points.append(p)
             normals.append(.zero)
@@ -779,7 +791,7 @@ extension RaulPortraitFit {
           let inset = simd_normalize(Point(p.x*0.25,0.036,p.z))
           let next = points.count
           let normal = simd_normalize(p-points[k-steps])
-          for q in [p,p-inset*0.010] {
+          for q in [p,p-inset*0.006] {
             points.append(q)
             normals.append(normal)
             uv.append([-q.x,q.y])

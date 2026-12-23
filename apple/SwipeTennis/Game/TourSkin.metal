@@ -1001,7 +1001,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
     const bool womens = (layout & 32768) != 0;
     const bool tailored = mens || womens;
     const bool seamless = (layout & 8192) != 0;
-    // Only Raúl's studio polo combines the seamless yoke and piqué.
+    // Only Raúl's stock polo combines the seamless yoke and piqué.
     const bool portraitPolo = seamless && pique && mens;
     const bool lobbyShorts = piece == 7 && seamless && (layout & 4096) != 0;
     const auto textures = parameters.textures();
@@ -1236,15 +1236,20 @@ void tourApparel(realitykit::surface_parameters parameters) {
             const float t = 114.f*d+1.4f*sin(33.f*x);
             slope += float2(sign(original.x)*.13f,-.19f)*pull*cos(t);
             color *= half(1.f + .115f*pull*sin(t));
-            const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
-            const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
-            if (pique) color *= half(1.f-front*(.42f*shade+.24f*edge));
             if (portraitPolo) {
-                // Two tonal buttons and the stitched edges of the placket.
-                const float dy = min(abs(y-1.474f),abs(y-1.435f));
+                // Tailor the contact shadow to the shorter leaves and
+                // keep both tonal buttons below the open V.
+                const float shade = smoothstep(1.47f,1.506f,y)*(1.f-smoothstep(.06f,.096f,x));
+                const float edge = (1.f-smoothstep(.011f,.015f,x))*smoothstep(1.416f,1.420f,y);
+                color *= half(1.f-front*(.26f*shade+.24f*edge));
+                const float dy = min(abs(y-1.466f),abs(y-1.435f));
                 const float button = 1.f-smoothstep(.003f,.006f,length(float2(x,dy)));
-                color = mix(color,accent,half(.56f*button*front*detail));
-                stitch = max(stitch,front*edge*apparelLine(x-.015f,.0013f));
+                color = mix(color,accent,half(.18f*button*front*detail));
+                stitch = max(stitch,front*edge*apparelLine(x-.011f,.0013f));
+            } else if (pique) {
+                const float shade = smoothstep(1.44f,1.485f,y)*(1.f-smoothstep(.06f,.113f,x));
+                const float edge = (1.f-smoothstep(.013f,.022f,x))*smoothstep(1.406f,1.413f,y);
+                color *= half(1.f-front*(.42f*shade+.24f*edge));
             }
         } else if (mens && piece == 1 && !seamless) {
             if (pique) facing = max(facing,smoothstep(.126f,.129f,y));

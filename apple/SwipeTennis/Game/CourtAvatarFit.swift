@@ -1531,6 +1531,7 @@ extension AthleteModel {
     switch material.split(separator:"_").first {
     case "Jersey", "Crew", "Hem", "FlankPiping", "Cuffs":
       let trim = material.hasPrefix("Hem")
+      let neckline = material.hasPrefix("Jersey") || material.hasPrefix("Crew")
       let joined = material.hasPrefix("Jersey") || material.hasPrefix("Cuffs")
       return { p in
         let sleeve: Float = joined ? smoothRamp(abs(p.x),0.199,0.241) : 0
@@ -1550,7 +1551,9 @@ extension AthleteModel {
           q.z *= 1.024
         }
         let panel = joined ? CourtGarmentFit.raulRightArm(q,sleeve:true) : q
-        return showcase ? RaulPortraitFit.top(panel) : panel
+        guard showcase else { return panel }
+        let top = RaulPortraitFit.top(panel)
+        return neckline ? RaulPortraitFit.poloOpening(top) : top
       }
     case "Shorts", "ShortsTrim":
       // Use the existing shorts pivots and retain the separate side tapes.
