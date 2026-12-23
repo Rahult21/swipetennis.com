@@ -7,7 +7,7 @@ permissions:
 jobs:
   diagrams:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,7 +29,7 @@ jobs:
             FRAME_PATH="$PWD/comparison/$n.json" swift test --package-path "$src" --jobs 3 --filter HighlightDiagramTests
             test -s "comparison/$n.json"
           done
-          node .github/frames/draw.js
+          node --input-type=commonjs < .github/frames/draw.js
       - uses: actions/upload-artifact@v6
         with:
           name: SwipeTennis-375-Motion
