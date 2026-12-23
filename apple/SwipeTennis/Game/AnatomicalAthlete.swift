@@ -144,7 +144,7 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, official: Bool = false) {
     self.side = side
     wearsSkort = kit.skort
     hairStyle = kit.model
@@ -364,6 +364,7 @@ import UIKit
     var probes: [ClothProbe] = []
     // Keep personal materials on this instance only, outside the shared roster cache.
     let personalSkin = kit.customFace.flatMap(Self.customTexture)
+    guard !official || copy.model != nil else { return nil }
     if var component = copy.model {
       // iOS 17 exposes the original mesh child names but not Material.name.
       let parts = copy.children.map(\.name).filter { $0 != "Rig" }
@@ -402,11 +403,13 @@ import UIKit
         hairlineMap = (roots as? PhysicallyBasedMaterial)?.baseColor.texture
       }
       var shoeIndex: Int?
+      var labels = [String]()
       component.materials = component.materials.enumerated().map { i, material in
         let name: String
         if #available(iOS 18.0, *), let label = material.name { name = label }
         else if i < parts.count { name = parts[i] }
         else { return material }
+        if official { labels.append(name) }
         if name == "Shoe" { shoeIndex = i }
         // Sara's UV atlas is embedded with the mesh, including her clothing.
         if kit.model == .sara {
@@ -583,7 +586,15 @@ import UIKit
           }
         }
       }
-      copy.model = component
+      if official {
+        let names = copy.jointNames
+        guard labels.count == component.materials.count,
+              OfficialPortrait.trim(&component,labels:labels,neck:bindPoints[keys[.neck]!],
+                                    head:bindPoints[keys[.head]!],woman:kit.model.isWoman) else { return nil }
+        copy.model = component
+        guard copy.jointNames == names else { return nil }
+        copy.jointTransforms = transforms
+      } else { copy.model = component }
     }
     clothProbes = probes
     skirtSamples = kit.skort ? Self.samplesByModel[kit.model] ?? [] : []
@@ -2878,5 +2889,117 @@ extension AnatomicalAthlete {
     let i = index[joint]!
     return (transforms[i].translation*modelScale + entity.position,
             transforms[i].rotation*bindRotation[i].inverse)
+  }
+}
+
+/// Only the official's face is skinned. Keep the fitted, textured player
+/// mesh above the collar and leave the suit and contact targets in chair space.
+@MainActor final class OfficialPortrait {
+  typealias Joint = AnatomicalAthlete.Joint
+  let entity: ModelEntity
+  private let indices: [Joint:Int]
+  private let bind: [Transform]
+  private let woman: Bool
+  private var last = SIMD4<Float>(repeating:-1)
+
+  init?(_ model: AthleteModel) {
+    let kit = AthleteKit(preferredSkort:false,skinTone:AvatarWardrobe.tour(model).skinTone,
+                         model:model,shirt:.crew,color:.navy,prop:.plain)
+    guard let fitted = AnatomicalAthlete(kit:kit,side:0,official:true) else { return nil }
+    let face = fitted.entity
+    var slots = [Joint:Int]()
+    for (i,path) in face.jointNames.enumerated() {
+      if let name = path.split(separator:"/").last, let joint = Joint(rawValue:String(name)) { slots[joint] = i }
+    }
+    guard let neck = slots[.neck], slots.count == Joint.allCases.count else { return nil }
+    indices = slots
+    bind = face.jointTransforms
+    woman = model.isWoman
+    entity = face
+    // Uniform head size within each chair build, independent of player height.
+    face.scale = SIMD3(repeating:model.isWoman ? 0.965 : 1)
+    face.position = -bind[neck].translation*face.scale
+  }
+
+  // Called once on the private copy, never on a cached player or match kit.
+  static func trim(_ component: inout ModelComponent, labels: [String], neck: CourtPoint3D,
+                   head: CourtPoint3D, woman: Bool) -> Bool {
+    let facial: Set<String> = ["Skin","CrewSkin","HairRoots","Eyes","Lashes","Brows","Teeth"]
+    let hair: Set<String> = ["GroomBase","GroomStrands","LooseFringe","LooseLayers","LockBody",
+                             "HairlineFibres","SweepFibres","PonyCore","PonyElastic","Braids"]
+    var contents = component.mesh.contents
+    var slots = [Int]()
+    var found = Set<String>()
+    let models = contents.models.compactMap { model -> MeshResource.Model? in
+      var parts = [MeshResource.Part]()
+      for var part in model.parts {
+        let slot = part.materialIndex
+        guard labels.indices.contains(slot) else { continue }
+        let name = labels[slot]
+        if hair.contains(name) {
+          part.positions = .init(part.positions.map { OfficialFit.groom($0,head:head,woman:woman) })
+        } else if name == "Skin" || name == "CrewSkin" {
+          guard let triangles = part.triangleIndices else { continue }
+          let source = Array(triangles)
+          let keep = part.positions.map { OfficialFit.aboveCollar($0,neck:neck) }
+          var face = [UInt32]()
+          for i in stride(from:0,to:source.count,by:3) {
+            let a = source[i], b = source[i+1], c = source[i+2]
+            if keep[Int(a)] && keep[Int(b)] && keep[Int(c)] { face += [a,b,c] }
+          }
+          guard !face.isEmpty else { continue }
+          part.triangleIndices = .init(face)
+          part.positions = .init(part.positions.map { OfficialFit.neckline($0,neck:neck) })
+        } else if !facial.contains(name) { continue }
+        found.insert(name)
+        if let i = slots.firstIndex(of:slot) { part.materialIndex = i }
+        else { part.materialIndex = slots.count; slots.append(slot) }
+        parts.append(part)
+      }
+      return parts.isEmpty ? nil : MeshResource.Model(id:model.id,parts:parts)
+    }
+    guard found.contains("Eyes"), found.contains("GroomBase"),
+          found.contains(woman ? "CrewSkin" : "Skin") else { return false }
+    contents.models = .init(models)
+    let ids = Set(models.map(\.id))
+    contents.instances = .init(contents.instances.filter { ids.contains($0.model) })
+    guard let mesh = try? MeshResource.generate(from:contents) else { return false }
+    component.mesh = mesh
+    component.materials = slots.map { component.materials[$0] }
+    return true
+  }
+
+  // Both camera setups use this same mesh. Update only the small facial
+  // joint palette on a blink, line or greeting. Head tracking is on the parent.
+  func express(blink:Float, speech:Float, smile:Float, look:Float) {
+    let state = SIMD4(blink,speech,smile,look)
+    guard last != state else { return }
+    last = state
+    var pose = bind
+    func move(_ joint:Joint, _ offset:CourtPoint3D = .zero, pitch:Float = 0) {
+      guard let i = indices[joint] else { return }
+      pose[i].translation += offset
+      pose[i].rotation = simd_quatf(angle:pitch,axis:[1,0,0])*bind[i].rotation
+    }
+    move(.jaw,pitch:0.035-0.21*speech)
+    move(.upperLip,[0,-0.0013+0.0017*speech,0])
+    for right in [false,true] {
+      let sign: Float = right ? 1 : -1
+      let lift = smile*(right ? 0.92 : 1)
+      move(right ? .eyeR : .eyeL,pitch:look*0.14)
+      move(right ? .browR : .browL,[0,0.003*look+0.0018*speech,0])
+      move(right ? .cheekR : .cheekL,[sign*0.001*lift,0.0025*lift,0])
+      move(right ? .lipCornerR : .lipCornerL,[sign*0.003*lift,0.004*lift-0.001*speech,0])
+      for upper in [true,false] {
+        let lid: Joint = upper ? (right ? .lidTopR : .lidTopL) : (right ? .lidBottomR : .lidBottomL)
+        let rest: Float = (woman ? 0.19 : 0.155)+0.045*lift-0.05*look
+        let closure = rest+(1-rest)*blink+(woman ? 0.15 : 0)*blink*blink
+        let angle = (upper ? -0.46 : 0.10)*closure
+        let pivot = CourtPoint3D(0,woman ? -0.015 : -0.020,0)
+        let rotation = simd_quatf(angle:angle,axis:[1,0,0])
+        move(lid,(pivot-rotation.act(pivot))*blink,pitch:angle)
+      }
+    }
+    entity.jointTransforms = pose
   }
 }

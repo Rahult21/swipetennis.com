@@ -62,6 +62,51 @@ final class ScoreAudioTests: XCTestCase {
     }
   }
 
+  func testChairUsesAnOffCourtRigOfTheSameVoiceForEveryMatchup() {
+    var rigs = Set<AthleteModel>()
+    for person: UInt8 in 0...2 {
+      let choice = MatchOfficial(session:UUID(uuid:(person,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)))
+      for a in AthleteModel.allCases {
+        for b in AthleteModel.allCases {
+          let model = choice.portrait(excluding:a,b)
+          XCTAssertNotEqual(model,a)
+          XCTAssertNotEqual(model,b)
+          XCTAssertEqual(model.isWoman,choice.voice == .woman)
+          XCTAssertEqual(model,choice.portrait(excluding:b,a))
+          rigs.insert(model)
+        }
+      }
+    }
+    XCTAssertEqual(rigs.count,9)
+    let assets = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("SwipeTennis/Players")
+    for model in rigs {
+      XCTAssertTrue(FileManager.default.fileExists(atPath:assets.appendingPathComponent(model.meshName+".usdz").path))
+    }
+  }
+
+  func testOfficialGroomAddsCrownVolumeWithoutMovingTheHairlineOrCollar() {
+    let head = CourtPoint3D(0,1.645,-0.05)
+    for woman in [false,true] {
+      let root = head+CourtPoint3D(0.065,0.054,-0.06)
+      XCTAssertEqual(OfficialFit.groom(root,head:head,woman:woman),root)
+      let crown = head+CourtPoint3D(0.04,0.191,0.012)
+      let styled = OfficialFit.groom(crown,head:head,woman:woman)
+      XCTAssertGreaterThan(styled.x,crown.x)
+      XCTAssertGreaterThan(styled.y-crown.y,0.020)
+      XCTAssertLessThan(styled.y-crown.y,0.031)
+    }
+    let neck = CourtPoint3D(0,1.53,0)
+    let jaw = neck+CourtPoint3D(0.03,0.014,-0.12)
+    XCTAssertEqual(OfficialFit.neckline(jaw,neck:neck),jaw)
+    let seam = OfficialFit.neckline(neck+[0.115,-0.013,0],neck:neck)
+    XCTAssertLessThan(seam.x,0.053)
+    XCTAssertLessThan(seam.y,neck.y-0.035)
+    XCTAssertTrue(OfficialFit.aboveCollar(head,neck:neck))
+    XCTAssertFalse(OfficialFit.aboveCollar([0.175,1.51,0],neck:neck))
+    XCTAssertFalse(OfficialFit.aboveCollar([0,1.28,0],neck:neck))
+  }
+
   func testUmpireAndHandshakeRecordingsMatchTheOnCourtSpeaker() {
     let app = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("SwipeTennis")

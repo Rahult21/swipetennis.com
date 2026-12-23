@@ -31,10 +31,60 @@ struct MatchOfficial: Equatable {
   var welcomeDuration: Double { voice == .woman ? 28280.0/24000 : MatchVoiceLines.openingDuration }
   var voice: CourtOfficial { person == .man ? .man : .woman }
 
+  // Every tour model is selectable. Keep the draw stable, but never seat
+  // either competitor in the chair. The three pools also work in mirrors.
+  func portrait(excluding near: AthleteModel, _ far: AthleteModel) -> AthleteModel {
+    let pool: (AthleteModel,AthleteModel,AthleteModel)
+    switch person {
+    case .man: pool = (.ilan,.emil,.tomas)
+    case .woman: pool = (.etta,.faye,.sylvie)
+    case .womanWithBraid: pool = (.zuri,.mara,.tessa)
+    }
+    if pool.0 != near && pool.0 != far { return pool.0 }
+    return pool.1 != near && pool.1 != far ? pool.1 : pool.2
+  }
+
   init(session: UUID) {
     let bytes = session.uuid
     person = Person.allCases[Int(bytes.0) % Person.allCases.count]
     uniform = Uniform.allCases[Int(bytes.1) % Uniform.allCases.count]
+  }
+}
+
+/// Tour meshes share a 1.80 m neutral bind. Keep the neck inside the
+/// collar and expand the groom away from the roots, including loose locks.
+enum OfficialFit {
+  static func aboveCollar(_ p: CourtPoint3D, neck: CourtPoint3D) -> Bool {
+    abs(p.x) < 0.132 && p.y > neck.y-0.025
+  }
+
+  static func neckline(_ p: CourtPoint3D, neck: CourtPoint3D) -> CourtPoint3D {
+    // The tour shirt normally hides the flare into the trapezius. Turn
+    // those last two courses under the smaller dress collar. Keep the jaw.
+    let d = p-neck
+    guard d.y < 0.030, d.z > -0.108 else { return p }
+    let tuck = Float(StrokeAnimation.ease(Double((0.030-d.y)/0.034)))
+    let extent = simd_length(SIMD2(d.x,d.z))
+    let inset = min(1,0.052/max(0.001,extent))
+    let scale = 1+(inset-1)*tuck
+    return neck+[d.x*scale,d.y-0.027*tuck,d.z*scale]
+  }
+
+  static func groom(_ p: CourtPoint3D, head: CourtPoint3D, woman: Bool) -> CourtPoint3D {
+    let offset = p-head
+    // Leave the forehead and temples attached. Add volume at the crown
+    // and behind the ears, carrying ties and strands with the foundation.
+    let back = Float(StrokeAnimation.ease(Double((offset.z-0.015)/0.085)))
+    let height = Float(StrokeAnimation.ease(Double((offset.y-0.065)/0.112)))
+    let root = Float(StrokeAnimation.ease(Double((offset.y+0.10)/0.16)))
+    // Taper the outer corners and follow the part instead of lifting
+    // the whole cap as a flat shelf.
+    let crest = min(1,abs(offset.x+(woman ? -0.013 : 0.019))/0.105)
+    let volume = max(height*(1-0.50*crest),back*root)
+    let fullness: Float = woman ? 0.145 : 0.125
+    return p+CourtPoint3D(offset.x*fullness*volume,
+      height*((woman ? 0.023 : 0.027)-0.017*crest*crest)+back*root*0.005,
+      offset.z*0.095*volume)
   }
 }
 

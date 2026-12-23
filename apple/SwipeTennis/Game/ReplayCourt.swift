@@ -137,14 +137,18 @@ enum ReplayAngle: String, CaseIterable {
   private let court = AnchorEntity(world: .zero)
   private let raulPortrait: Bool
   private var selectedOfficial: MatchOfficial?
+  private var portraitModel: AthleteModel?
   func selectOfficial(_ choice: MatchOfficial) {
-    guard choice != selectedOfficial, let courtside else { return }
+    guard let courtside, players.count == 2 else { return }
+    let model = choice.portrait(excluding:players[0].model,players[1].model)
+    guard choice != selectedOfficial || model != portraitModel else { return }
+    portraitModel = model
     selectedOfficial = choice
     tossCoin?.removeFromParent()
     tossCoin = nil
     questionStart = nil
     farewellStart = nil
-    courtside.installOfficial(choice,in:court)
+    courtside.installOfficial(choice,model:model,in:court)
   }
 
   func drawOfficial(_ greeting: MatchHandshake.ChairGreeting?, time: Double, reduceMotion: Bool) {
@@ -873,6 +877,7 @@ enum ReplayAngle: String, CaseIterable {
         tossCoin?.isEnabled = false
         standingOfficial?.isEnabled = false
         seatedOfficial?.isEnabled = true
+        courtside?.present(nil,time:time,reduceMotion:reduceMotion)
         questionStart = nil
         farewellStart = nil
         officialHead?.orientation = simd_quatf(angle:0,axis:[1,0,0])
@@ -944,6 +949,8 @@ enum ReplayAngle: String, CaseIterable {
     let blink = reduceMotion ? 0 : Float(StrokeAnimation.ease((blinkTime-2.8)/0.07)
       * (1-StrokeAnimation.ease((blinkTime-2.88)/0.1)))
     officialEyes?.scale.y = 1-0.88*blink-0.13*down*(1-blink)
+    courtside?.tossExpression(blink:blink,speech:speech*(0.24+0.73*syllable),
+                              smile:smile,look:airborne-0.82*down)
 
     func palm(at seconds: Double) -> CourtPoint3D {
       guard let official = standingOfficial, let arm = coinForearm, let palm = coinPalm else {
