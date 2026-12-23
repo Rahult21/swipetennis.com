@@ -3,7 +3,7 @@ import SwiftUI
 struct ReplayReview: Identifiable {
   let id = UUID()
   let clip: PointReplay
-  let additionalSmash: PointReplay?
+  let highlightOvation: Bool
   let surface: CourtSurface
   let side: Int
   let venue: TennisVenue?
@@ -30,12 +30,12 @@ struct ReplayReview: Identifiable {
     winner = MatchHandshake.reviewWinner(match:game.scoring.winner,point:game.coach.records.last?.winner,
                                          hitter:clip.strikes.last?.hitter)
     let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)
-    additionalSmash = recording.additionalSmash(for:winner)
     var shot = recording.winningShot(for:winner)
     let hit = recording.strikes.last
     let cleanWinner = automatic && hit?.hitter == winner && hit?.fault == false
     let matchVictory = automatic && game.phase == .finished && models[winner].isWoman
-    broadcast = PointBroadcast(shot, celebration: matchVictory ? .matchWin : cleanWinner ? game.pointResolution?.celebration : nil)
+    highlightOvation = cleanWinner && game.pointResolution?.highlightOvation == true
+    broadcast = PointBroadcast(shot, celebration: cleanWinner ? .risingFist : matchVictory ? .matchWin : nil)
     if game.phase == .finished, game.scoring.winner != nil {
       let greeting = Immersion.shared.handshake(for:game.coach.sessionID,automatic:automatic)
       speaksHandshake = greeting.speaks
@@ -53,16 +53,10 @@ struct ReplayReview: Identifiable {
 struct PointReplayView: View {
   let review: ReplayReview
   let close: () -> Void
-  @State private var finishedSmash = false
 
   var body: some View {
-    if review.automatic, let smash = review.additionalSmash, !finishedSmash {
-      ReplayPlayback(review:review, clip:smash, broadcast:PointBroadcast(smash, celebration:nil),
-        isSmash:true, close:{ finishedSmash = true })
-    } else {
-      ReplayPlayback(review:review, clip:review.clip, broadcast:review.broadcast,
-        isSmash:review.clip.strikes.last?.jumpingSmash == true, close:close)
-    }
+    ReplayPlayback(review:review, clip:review.clip, broadcast:review.broadcast,
+      isSmash:review.clip.strikes.last?.jumpingSmash == true, close:close)
   }
 }
 
@@ -95,7 +89,7 @@ private struct ReplayPlayback: View {
   }
   private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
   private var shotDuration: Double { clip.canPlay ? broadcast.duration : 0 }
-  private var length: Double { review.automatic ? shotDuration + (clip.handshake?.duration ?? 0) : clip.duration }
+  private var length: Double { review.automatic ? shotDuration + (clip.handshake.map { $0.highlight.upperBound - $0.highlight.lowerBound } ?? 0) : clip.duration }
   private var cursor: Double {
     let elapsed = offset + (anchor.map { max(0, clock - $0) * (review.automatic ? 1 : quarterSpeed ? 0.25 : PointReplay.speed) } ?? 0)
     if looping, let window = clip.contactWindow { return PointReplay.loopTime(elapsed,in:window) }
@@ -121,7 +115,7 @@ private struct ReplayPlayback: View {
 
   private func sourceTime(_ elapsed: Double) -> Double {
     guard review.automatic else { return elapsed }
-    if elapsed >= shotDuration { return (clip.ceremonyStart ?? broadcast.end) + elapsed - shotDuration }
+    if elapsed >= shotDuration { return (clip.ceremonyStart ?? broadcast.end) + (clip.handshake?.highlight.lowerBound ?? 0) + elapsed - shotDuration }
     return broadcast.sourceTime(at:elapsed)
   }
 
@@ -132,7 +126,8 @@ private struct ReplayPlayback: View {
       let reacting = review.automatic && elapsed < broadcast.reactionDuration
       let time = sourceTime(elapsed)
       ReplayCourt(replay: clip, surface: review.surface, official:review.official, venue:review.venue, tourStop:review.tourStop, localSide:review.side, angle: review.side == 1 && (angle == .you || angle == .opponent) ? (angle == .you ? .opponent : .you) : angle, seconds: time,
-        playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, automatic:review.automatic, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner, liveStadium:review.stadium)
+        playing: anchor != nil, playbackID: playbackID, playbackStart:sourceTime(offset), reduceMotion: reduceMotion, automatic:review.automatic, reactionTime:reacting ? elapsed : nil, celebration:broadcast.celebration, winner:review.winner,
+        highlightTime:review.highlightOvation && elapsed < shotDuration ? elapsed : nil, liveStadium:review.stadium)
         .accessibilityLabel(reacting ? (review.winner == review.side ? "You celebrate on court" : "Opponent celebrates on court") : "\(angle.rawValue) camera")
         .overlay(alignment: highContact ? .bottomTrailing : .top) {
           if !review.automatic {
@@ -304,8 +299,9 @@ private struct ReplayPlayback: View {
       guard review.speaksHandshake, let handshake = clip.handshake, anchor != nil else { return }
       for line in MatchHandshake.Greeting.allCases {
         let range = handshake.greetingRange(line)
-        let start = shotDuration + handshake.arrival + range.lowerBound
-        if cursor >= shotDuration + handshake.arrival + range.upperBound { continue }
+        let arrival = shotDuration + handshake.arrival - handshake.highlight.lowerBound
+        let start = arrival + range.lowerBound
+        if cursor >= arrival + range.upperBound { continue }
         do { try await Task.sleep(for: .seconds(max(0, start - cursor))) } catch { return }
         guard !Task.isCancelled, phase == .active, anchor != nil else { return }
         let speaker = handshake.speaker(for:line)

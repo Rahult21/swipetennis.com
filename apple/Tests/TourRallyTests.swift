@@ -145,8 +145,8 @@ final class TourRallyTests: XCTestCase {
       let restored = try JSONDecoder().decode(PracticeEngine.self,from:JSONEncoder().encode(game))
       XCTAssertEqual(restored.pointResolution?.longRally == true,returns>8)
       if returns>8 {
-        XCTAssertGreaterThanOrEqual(restored.pointResolution!.duration,3.2)
-        XCTAssertNotNil(restored.arenaOvationTime)
+        XCTAssertEqual(restored.pointResolution?.highlightOvation,true)
+        XCTAssertNil(restored.arenaOvationTime)
       }
     }
   }
@@ -183,7 +183,8 @@ final class TourRallyTests: XCTestCase {
       XCTAssertEqual(game.phase,.point)
       XCTAssertEqual(game.pointResolution?.longRally == true,exchanges > 8)
       if exchanges > 8 {
-        XCTAssertEqual(game.pointResolution?.duration,PointResolution.rallyApplauseDuration)
+        XCTAssertEqual(game.pointResolution?.highlightOvation,true)
+        XCTAssertLessThan(game.pointResolution!.duration,0.2)
       }
     }
   }

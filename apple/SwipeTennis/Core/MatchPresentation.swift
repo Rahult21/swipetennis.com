@@ -672,17 +672,19 @@ extension PointReplay {
 /// time to reach their first bounce without cutting across a racket contact.
 struct PointBroadcast {
   let celebration: WinnerCelebration?
-  var reactionDuration: Double { celebration == nil ? 0 : 2 }
-  static let shotDuration = 3.0
+  static let gestureDuration = 1.0
+  var reactionDuration: Double { celebration == nil ? 0 : Self.gestureDuration }
+  static let shotDuration = 2.0
   var duration: Double { reactionDuration + Self.shotDuration }
   let start, contactEnd, end: Double
   init(_ shot: PointReplay, celebration: WinnerCelebration?) {
-    self.celebration = celebration == .saluteCrowd ? nil : celebration
+    self.celebration = celebration
     let contact = shot.strikes.last?.time ?? 0
-    start = max(0,contact-(shot.strikes.last?.preparation ?? 0.55))
-    let landing = shot.lastShotBounceTime.map { $0+0.13 } ?? 0
-    end = min(shot.duration,max(start+Self.shotDuration*PointReplay.speed,landing))
-    contactEnd = min(end,contact+0.36)
+    start = max(0,contact-0.14)
+    // Exclude any appended ceremony. Leave a few frames to read the bounce.
+    let lastFrame = Double(max(0,shot.frames.count-1))*PointReplay.tick
+    end = min(lastFrame,shot.lastShotBounceTime.map { $0+0.10 } ?? lastFrame)
+    contactEnd = min(end,contact+0.10)
   }
   func sourceTime(at elapsed: Double) -> Double {
     let u = clamp((elapsed-reactionDuration)/Self.shotDuration,0,1)
@@ -1005,6 +1007,10 @@ struct MatchHandshake {
   static let chair = CourtPoint3D(11.10,1.855,Float(PracticeEngine.net))
   static let walkToChair = 5.40
   private var conversationEnd: Double { greetingRange(.reply).upperBound }
+  // Keep the last gathering step and both greetings on the original clock.
+  var highlight: Range<Double> {
+    max(0,arrival-0.52)..<(arrival+conversationEnd)
+  }
   private func departure(_ side: Int) -> Double { conversationEnd + (side == firstSpeaker ? 0 : 0.51) }
   private func exitDistance(_ side: Int) -> Float { 10.26-Float(Self.place(side).x) }
   private func exitTravel(_ side: Int, at elapsed: Double) -> Float {

@@ -23,6 +23,7 @@ enum ReplayAngle: String, CaseIterable {
   var reactionTime: Double?
   var celebration: WinnerCelebration?
   var winner = 0
+  var highlightTime: Double? = nil
   var liveStadium: CourtReplayView?
 
   final class Stage: UIView {
@@ -91,7 +92,8 @@ enum ReplayAngle: String, CaseIterable {
     guard view.reviewStage === stage else { return }
     if let walk = stage.winnerWalk {
       if let time = reactionTime {
-        view.drawWinner(walk,at:time,reduceMotion:reduceMotion)
+        Immersion.shared.updateOvation(at:highlightTime,playing:playing,longRally:highlightTime != nil)
+        view.drawWinner(walk,at:time,reduceMotion:reduceMotion,ovation:highlightTime)
         return
       }
       view.finishWinnerWalk()
@@ -102,21 +104,25 @@ enum ReplayAngle: String, CaseIterable {
       strike.power.map { _ in seconds - strike.time }
     }
     let ceremony = replay.ceremonyStart.flatMap { seconds >= $0 ? seconds-$0 : nil }
-    Immersion.shared.updateOvation(at:ceremony,playing:playing)
+    Immersion.shared.updateOvation(at:highlightTime ?? ceremony,playing:playing,longRally:highlightTime != nil)
     let handshake = ceremony != nil
     view.drawOfficial(ceremony.flatMap { replay.handshake?.chairGreeting(at:$0) },
                       time:seconds,reduceMotion:reduceMotion)
     stage.fitCamera(replay)
     let strokeCamera: PlayerCamera?
-    if automatic, !reduceMotion, let flight = stage.flight {
-      strokeCamera = flight.camera(at:seconds,stroke:stage.strokeCamera)
+    let stroke = automatic ? stage.strokeCamera?.wideHighlight : stage.strokeCamera
+    if automatic && reduceMotion {
+      strokeCamera = nil
+    } else if automatic, let flight = stage.flight {
+      strokeCamera = flight.camera(at:seconds,stroke:stroke)
     } else {
-      strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stage.strokeCamera : nil
+      strokeCamera = seconds <= (stage.stroke?.cutToCourt ?? -1) ? stroke : nil
     }
+    let aspect = Float(view.bounds.width/max(1,view.bounds.height))
     view.draw(frame, angle: angle, reduceMotion: reduceMotion, powerBeat: beat, handshake:handshake,
       strokeCamera: strokeCamera, time: seconds, ceremony:ceremony,
-      handshakeCamera: ceremony.flatMap { replay.handshake?.camera(at:$0,
-        aspect:Float(view.bounds.width/max(1,view.bounds.height)),reduceMotion:reduceMotion) })
+      handshakeCamera: ceremony.flatMap { automatic ? PlayerCamera.netExchange(aspect:aspect)
+        : replay.handshake?.camera(at:$0,aspect:aspect,reduceMotion:reduceMotion) }, ovation:highlightTime)
     for (index, dot) in view.powerTrail.enumerated() {
       let lag = Double(index + 1) * PointReplay.tick * 1.5
       dot.isEnabled = !reduceMotion && (beat ?? -1) >= lag && (beat ?? 2) <= 0.48
@@ -1237,35 +1243,25 @@ enum ReplayAngle: String, CaseIterable {
     audience?.face(camera:eye,view:audienceView)
   }
 
-  func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool) {
+  func drawWinner(_ walk: WinnerWalk, at time: Double, reduceMotion: Bool, ovation: Double?) {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     courtside?.moveFlags(at:time, venue:matchVenue, reduceMotion:reduceMotion)
     let model = players[walk.side].model
-    var frame = walk.sample(at:time,reduceMotion:reduceMotion,expressive:model.isWoman,leftHanded:model.leftHanded)
-    frame.pose.applyBreeze(at:time,position:frame.position.courtPosition,side:walk.side,venue:matchVenue,reduceMotion:reduceMotion)
+    var pose = walk.highlightPose(at:time,reduceMotion:reduceMotion,leftHanded:model.leftHanded)
+    pose.applyBreeze(at:time,position:walk.origin.courtPosition,side:walk.side,venue:matchVenue,reduceMotion:reduceMotion)
     let winner = players[walk.side]
     players[1-walk.side].root.isEnabled = false
-    winner.root.position = frame.position
+    winner.root.position = walk.origin
     winner.root.orientation = simd_quatf(real:1,imag:.zero)
-    winner.draw(frame.pose,winnerStep:model == .raul && walk.celebration != .matchWin)
+    winner.draw(pose)
     ball.isEnabled = false; shadow.isEnabled = false; impression.isEnabled = false
     powerTrail.forEach { $0.isEnabled = false }
     hideBaselineStand(nil)
 
-    // Keep the camera on the net side throughout the backward steps.
-    let sign: Float = walk.side == 0 ? 1 : -1
-    let azimuth: Float = model.leftHanded ? -0.58 : 0.58
-    let target = walk.origin + CourtPoint3D(0,reduceMotion ? 1.0 : 1.13,0)
-    let aspect = Float(bounds.width/max(1,bounds.height))
-    let distance = max(reduceMotion ? 5.0 : 3.65, 1.98/max(0.42,aspect))
-    let eye = target+CourtPoint3D(-sin(azimuth)*sign*distance,0.32,-cos(azimuth)*sign*distance)
-    let shot = PlayerCamera(eye:eye,target:target,verticalFOV:36)
-    var pose = frame.pose
-    for joint in BodyJoint.allCases { pose[joint] += frame.position }
-    let fitted = reduceMotion ? shot : walk.victoryCamera(aspect:aspect) ?? shot.including(pose,aspect:aspect)
+    let fitted = walk.highlightCamera(aspect:Float(bounds.width/max(1,bounds.height)),leftHanded:model.leftHanded)
     camera.camera.fieldOfViewInDegrees = fitted.verticalFOV
     camera.look(at:fitted.target,from:fitted.eye,relativeTo:nil)
-    audience?.face(camera:fitted.eye,view:audienceView)
+    audience?.face(camera:fitted.eye,view:audienceView,ovation:ovation,reduceMotion:reduceMotion,longRally:ovation != nil)
   }
 
   func finishWinnerWalk() {
@@ -1276,7 +1272,7 @@ enum ReplayAngle: String, CaseIterable {
     }
   }
 
-  func draw(_ frame: RallyFrame, angle: ReplayAngle, reduceMotion: Bool, powerBeat: Double?, handshake: Bool = false, strokeCamera: PlayerCamera? = nil, time: Double = 0, live: Bool = false, ceremony: Double? = nil, handshakeCamera: PlayerCamera? = nil) {
+  func draw(_ frame: RallyFrame, angle: ReplayAngle, reduceMotion: Bool, powerBeat: Double?, handshake: Bool = false, strokeCamera: PlayerCamera? = nil, time: Double = 0, live: Bool = false, ceremony: Double? = nil, handshakeCamera: PlayerCamera? = nil, ovation: Double? = nil) {
     courtside?.scrollAds(time: time, reduceMotion: reduceMotion)
     courtside?.moveFlags(at:frame.near.sampleTime ?? time, venue:matchVenue, reduceMotion:reduceMotion)
     for (side, body) in [frame.near,frame.far].enumerated() {
@@ -1366,7 +1362,7 @@ enum ReplayAngle: String, CaseIterable {
       camera.look(at:shot.target,from:shot.eye,relativeTo:nil)
       audience?.face(camera:shot.eye,view:audienceView,ovation:ceremony,reduceMotion:reduceMotion,netGreeting:true)
     } else {
-      audience?.face(camera:replayCamera.eye,view:audienceView,reduceMotion:reduceMotion,ball:handshake ? nil : frame.ball,
+      audience?.face(camera:replayCamera.eye,view:audienceView,ovation:ovation,reduceMotion:reduceMotion,longRally:ovation != nil,ball:handshake ? nil : frame.ball,
                      clock:frame.near.sampleTime ?? time)
     }
     // At the far baseline the physical ball would occupy less than one pixel on smaller phones.

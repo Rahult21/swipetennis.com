@@ -51,10 +51,14 @@ final class PointBroadcastTests: XCTestCase {
       for aspect: Float in [0.46,2.17] {
         let cameras = try XCTUnwrap(ReplayFlightCameras(clip,aspect:aspect))
         XCTAssertNil(cameras.camera(at:0.55,stroke:nil))
+        let plan = PointBroadcast(clip,celebration:.risingFist)
+        XCTAssertEqual(plan.end,174*PointReplay.tick+0.10,accuracy:0.00001)
+        XCTAssertEqual(plan.start,66*PointReplay.tick-0.14,accuracy:0.00001)
         XCTAssertGreaterThan(cameras.finish,cameras.cut)
         XCTAssertNotEqual(cameras.flight.eye,cameras.landing.eye)
         for t in stride(from:cameras.cut,through:1.5,by:PointReplay.tick) {
           let lens = try XCTUnwrap(cameras.camera(at:t,stroke:nil))
+          XCTAssertGreaterThanOrEqual(simd_distance(lens.eye,lens.target),6.0959)
           let screen = lens.projected(try XCTUnwrap(clip.ball(at:t)),aspect:aspect)
           XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),0.8)
         }
@@ -165,25 +169,53 @@ final class PointBroadcastTests: XCTestCase {
     XCTAssertEqual(fault.strikes.count,1)
     XCTAssertTrue(try XCTUnwrap(fault.strikes.first).fault)
   }
-  func testTwoSecondReactionAndThreeSecondPlayerHighlightUseWallTime() throws {
+  func testOneSecondGestureAndTwoSecondHighlightUseWallTime() throws {
     let shot = rally([(90,0,false)]).winningShot(for:0)
     let plan = PointBroadcast(shot,celebration:.risingFist)
-    XCTAssertEqual(plan.reactionDuration,2)
+    XCTAssertEqual(plan.reactionDuration,1)
     let plain = PointBroadcast(shot,celebration:nil)
-    XCTAssertEqual(plain.duration,3)
-    XCTAssertEqual(plain.sourceTime(at:0.3),plan.sourceTime(at:2.3),accuracy:0.000001)
-    XCTAssertEqual(PointBroadcast.shotDuration,3)
-    XCTAssertEqual(plan.sourceTime(at:0),plan.sourceTime(at:2))
-    XCTAssertEqual(plan.sourceTime(at:2.3)-plan.sourceTime(at:2.1),0.1,accuracy:0.000001)
-    XCTAssertEqual(plan.sourceTime(at:5),plan.end,accuracy:0.000001)
+    XCTAssertEqual(plain.duration,2)
+    XCTAssertEqual(plan.duration,3)
+    XCTAssertEqual(plain.sourceTime(at:0.3),plan.sourceTime(at:1.3),accuracy:0.000001)
+    XCTAssertEqual(plan.sourceTime(at:0),plan.sourceTime(at:1))
+    XCTAssertEqual(plan.sourceTime(at:1.3)-plan.sourceTime(at:1.1),0.1,accuracy:0.000001)
+    XCTAssertEqual(plan.sourceTime(at:3),plan.end,accuracy:0.000001)
     var previous = plan.start
-    for frame in 0...300 {
+    for frame in 0...180 {
       let t = plan.sourceTime(at:Double(frame)/60)
       XCTAssertGreaterThanOrEqual(t,previous)
       XCTAssertLessThanOrEqual(t,shot.duration)
       previous = t
     }
   }
+  func testWideHighlightKeepsFeetAndTorsoStillAndRaisesOnlyFreeHand() throws {
+    for side in 0...1 {
+      let clip = rally([(90,side,false)])
+      let winner = try XCTUnwrap(WinnerWalk(shot:clip,winner:side,celebration:.risingFist))
+      for left in [false,true] {
+        let camera = winner.highlightCamera(aspect:0.46,leftHanded:left)
+        XCTAssertGreaterThanOrEqual(simd_distance(camera.eye,camera.target),6.0959)
+        let hand: BodyJoint = left ? .grip : .leftHand
+        let base = winner.highlightPose(at:0,reduceMotion:false,leftHanded:left)
+        for tick in 1...60 {
+          let p = winner.highlightPose(at:Double(tick)/60,reduceMotion:false,leftHanded:left)
+          for j: BodyJoint in [.leftShoe,.rightShoe,.leftHip,.rightHip,.leftShoulder,.rightShoulder,.head,.strings] {
+            XCTAssertEqual(p[j],base[j])
+          }
+          if tick >= 30 { XCTAssertGreaterThan(p[hand].y,p[.head].y) }
+          XCTAssertLessThan(abs(camera.projected(winner.origin+p[hand],aspect:0.46).x),0.95)
+        }
+      }
+      var shot = clip
+      shot.appendHandshake(from:[Vec(x:3,y:23),Vec(x:6,y:0)],winner:side)
+      let h = try XCTUnwrap(shot.handshake)
+      XCTAssertEqual(h.arrival-h.highlight.lowerBound,0.52,accuracy:0.0001)
+      XCTAssertEqual(h.greeting(at:h.highlight.upperBound-0.001)?.speaker,1-side)
+      XCTAssertEqual(h.highlight.upperBound,h.arrival+h.greetingRange(.reply).upperBound)
+      XCTAssertLessThan(h.highlight.upperBound,h.duration)
+    }
+  }
+
   func testOnlyAnUnreturnedLegalWinnerCanSelectAPointCelebration() throws {
     for side in 0...1 {
       var game = PracticeEngine(settings:.init(local:true))

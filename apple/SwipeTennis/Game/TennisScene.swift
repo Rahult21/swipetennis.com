@@ -599,7 +599,7 @@ import SwiftUI
     swipeCoach.update(guide:hint.flatMap { visualAids.shows($0.kind) ? $0 : nil }, delta:dt)
     if !racketContact && engine.bounceSerial != oldBounce { Immersion.shared.hit(bounce: true, x: engine.ball.x, in:view) }
     if !isReplica { soundLineCall(from:oldPhase,to:engine) }
-    if !isReplica, oldPhase == .live, (engine.phase == .point || engine.phase == .finished), engine.demo == nil, !engine.presentsNetOvation, engine.pointResolution?.longRally != true {
+    if !isReplica, oldPhase == .live, (engine.phase == .point || engine.phase == .finished), engine.demo == nil, !engine.presentsNetOvation, engine.pointResolution?.longRally != true, engine.pointResolution?.highlightOvation != true {
       Immersion.shared.applaudPoint()
     }
     if oldPhase.isPlaying && !engine.phase.isPlaying {
@@ -790,7 +790,7 @@ import SwiftUI
     soundLineCall(from:old.phase,to:value)
     announceOpening(value)
     if old.coach.sessionID == value.coach.sessionID { announcePointIfVisible(value) }
-    if old.phase.isPlaying, (value.phase == .point || value.phase == .finished), value.demo == nil, !value.presentsNetOvation, value.pointResolution?.longRally != true {
+    if old.phase.isPlaying, (value.phase == .point || value.phase == .finished), value.demo == nil, !value.presentsNetOvation, value.pointResolution?.longRally != true, value.pointResolution?.highlightOvation != true {
       Immersion.shared.applaudPoint()
     }
     if old.contactSerial != value.contactSerial || !value.phase.isPlaying && !value.isResolvingPoint { trails.removeAll() }

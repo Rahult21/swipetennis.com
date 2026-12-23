@@ -85,7 +85,8 @@ final class PointReplayTests: XCTestCase {
           let flight = try XCTUnwrap(game.flight)
           let insideOut = runaround && crosses && racketSide && !volley && !tap
           XCTAssertEqual(flight.insideOutForehand == true, insideOut)
-          XCTAssertEqual(flight.racketContactGain, insideOut ? 1.2 : 1)
+          XCTAssertNil(flight.timedInsideOut)
+          XCTAssertEqual(flight.racketContactGain, 1)
           XCTAssertEqual(motion.replay.strikes.last?.gain, flight.racketContactGain)
           let reloaded = try JSONDecoder().decode(BallFlight.self, from: JSONEncoder().encode(flight))
           XCTAssertEqual(reloaded.racketContactGain, flight.racketContactGain)
@@ -94,7 +95,7 @@ final class PointReplayTests: XCTestCase {
     }
   }
 
-  func testRecoveredCrosscourtBallOffersRunaroundAndAddsTwentyPercentPace() throws {
+  func testOnlyEarlyCleanInsideOutAddsTwentyPercentPaceAndSound() throws {
     var game = PracticeEngine(settings: .init(local:true, surface:.hard, allCourtTraining:false))
     game.playerModels = [.raul,.raul]
     game.phase = .live
@@ -120,12 +121,34 @@ final class PointReplayTests: XCTestCase {
     game.flight?.elapsed = incoming.time(at:impact)
     game.ball = incoming.worldBall(at:impact).courtPosition
     game.choose(0,.cross)
+    var rushed = game
+    rushed.players[0].settled = 0.17
+    rushed.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
+    var late = game
+    late.returnBall(0,volley:false,timing:.slightlyLate,random:{ 0.99 })
+    XCTAssertNil(late.flight?.timedInsideOut)
+    var motion = CourtPerformance(game:game)
     var withoutRecovery = game
     withoutRecovery.flight?.receiverResetAtWhite = nil
     game.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
     withoutRecovery.returnBall(0,volley:false,timing:.clean,random:{ 0.99 })
     let boosted = try XCTUnwrap(game.flight)
-    let normal = try XCTUnwrap(withoutRecovery.flight)
+    let normal = try XCTUnwrap(rushed.flight)
+    XCTAssertTrue(motion.update(game:game,dt:tick))
+    XCTAssertEqual(motion.replay.strikes.last?.gain,1.2)
+    XCTAssertEqual(withoutRecovery.flight?.timedInsideOut,true)
+    XCTAssertNil(normal.timedInsideOut)
+    XCTAssertEqual(normal.insideOutForehand,true)
+    XCTAssertEqual(normal.racketContactGain,1)
+    XCTAssertEqual(boosted.timedInsideOut,true)
+    let saved = try JSONDecoder().decode(BallFlight.self,from:JSONEncoder().encode(boosted))
+    XCTAssertEqual(saved.racketContactGain,1.2)
+    game.end(0,reason:"Winner",tip:"",random:{0.9})
+    XCTAssertEqual(game.pointResolution?.highlightOvation,true)
+    XCTAssertTrue(game.qualifiesForReplay(viewer:0))
+    XCTAssertTrue(game.qualifiesForReplay(viewer:1))
+    withoutRecovery.end(1,reason:"Lost",tip:"",random:{0.9})
+    XCTAssertNil(withoutRecovery.pointResolution?.highlightOvation)
     XCTAssertNil(boosted.fault)
     XCTAssertEqual(boosted.rallyDriveStance,.forehand)
     XCTAssertEqual(boosted.insideOutForehand,true)
@@ -156,7 +179,7 @@ final class PointReplayTests: XCTestCase {
     let insideIn = recording(swipeX: -76)
     let across = try XCTUnwrap(insideOut.strikes.first(where: { $0.hitter == 0 }))
     let line = try XCTUnwrap(insideIn.strikes.first(where: { $0.hitter == 0 }))
-    XCTAssertEqual(across.gain, 1.2)
+    XCTAssertEqual(across.gain, 1)
     XCTAssertEqual(line.gain, 1)
     let hit = try XCTUnwrap(insideOut.frame(at: across.time))
     XCTAssertLessThan(simd_distance(hit.near[.strings], hit.ball), 0.002)

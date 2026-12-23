@@ -4223,6 +4223,40 @@ struct WinnerWalk {
     firstFoot = stride.x*sign <= 0 ? 0 : 1
   }
 
+  func highlightCamera(aspect: Float, leftHanded: Bool) -> PlayerCamera {
+    let target = origin + CourtPoint3D(0,1.02,0)
+    let lateral: Float = leftHanded ? 0.42 : -0.42
+    let direction = simd_normalize(CourtPoint3D(lateral*sign,0.085,-sign))
+    let distance = max(PlayerCamera.highlightDistance,1.10/(max(0.28,aspect)*tan(Float.pi/9)))
+    return PlayerCamera(eye:target+direction*distance,target:target,verticalFOV:40)
+  }
+
+  // Keep the base, chest and racket still. Rotate the two arm segments
+  // independently so the free hand rises without stretching the elbow.
+  func highlightPose(at seconds: Double, reduceMotion: Bool, leftHanded: Bool) -> AthletePose {
+    var p = AthletePose.winnerReaction(at:0,celebration:.risingFist)
+    let u = reduceMotion ? Float(1) : Float(StrokeAnimation.ease(seconds/0.42))
+    func lift(_ segment: CourtPoint3D, toward target: CourtPoint3D) -> CourtPoint3D {
+      let rotation = simd_quatf(from:simd_normalize(segment),to:simd_normalize(target))
+      return simd_slerp(simd_quatf(real:1,imag:.zero),rotation,u).act(segment)
+    }
+    let arm = p[.leftElbow]-p[.leftShoulder], forearm = p[.leftHand]-p[.leftElbow]
+    p[.leftElbow] = p[.leftShoulder]+lift(arm,toward:[-0.16,0.055,-0.18])
+    p[.leftHand] = p[.leftElbow]+lift(forearm,toward:[0.04,0.23,-0.03])
+    p.fingerCurl.x = 0.4+0.6*u
+    p.reactionFist = u
+    p.smile = SIMD2(repeating:0.7*u)
+    if !reduceMotion {
+      let t = Float(seconds)
+      p.jawOpen = 0.68*ramp(t,0.1,0.26)*(1-ramp(t,0.28,0.43))
+        + 0.84*ramp(t,0.43,0.57)*(1-ramp(t,0.68,0.91))
+      p.lipRound = p.jawOpen*ramp(t,0.36,0.48)
+    }
+    if leftHanded { p = p.reflectedForLeftHand(across:0) }
+    for joint in BodyJoint.allCases { p[joint] *= [sign,1,sign] }
+    return p
+  }
+
   /// Hold the lens through the whole gesture. Framing the current
   /// racket tip makes the camera rush in and out twice in two seconds.
   func victoryCamera(aspect: Float) -> PlayerCamera? {

@@ -14,6 +14,22 @@ struct PlayerCamera {
   let eye, target: CourtPoint3D
   let verticalFOV: Float
 
+  static let highlightDistance: Float = 20 * 0.3048
+  // Preserve a wider fit for a tall lob or narrow phone.
+  var wideHighlight: Self {
+    let offset = eye-target
+    let length = simd_length(offset)
+    guard length > 0, length < Self.highlightDistance else { return self }
+    return Self(eye:target+offset*(Self.highlightDistance/length),target:target,verticalFOV:verticalFOV)
+  }
+
+  static func netExchange(aspect: Float) -> Self {
+    let focus = CourtPoint3D(4.115,1.08,Float(PracticeEngine.net))
+    let direction = simd_normalize(CourtPoint3D(-1,0.12,0.26))
+    let distance = max(highlightDistance,1.56/(max(0.28,aspect)*tan(Float.pi/8)))
+    return Self(eye:focus+direction*distance,target:focus,verticalFOV:45)
+  }
+
   static func frame(side: Int, player: Vec, trackedX: Float, receiver: Vec?, recovery: Vec?, ball: CourtPoint3D,
                     aspect: Float, intro: Float, reduceMotion: Bool, style: MatchViewpoint, serving: Bool = false) -> Self {
     let sign: Float = side == 0 ? 1 : -1
@@ -352,7 +368,7 @@ struct ReplayFlightCameras {
     let bounce = min(clip.lastShotBounceTime ?? end,end)
     let start = hit.time + min(0.085,(bounce-hit.time)*0.22)
     guard bounce-start > 0.10, let target = clip.ball(at:bounce) else { return nil }
-    let split = min(bounce-0.12,plan.sourceTime(at:2.20))
+    let split = min(bounce-0.12,plan.sourceTime(at:PointBroadcast.shotDuration*0.69))
     // Skip a fleeting middle view on short putaways.
     let last = split-start >= 0.26 ? split : start
     cut = start
@@ -360,7 +376,7 @@ struct ReplayFlightCameras {
     let sign: Float = hit.hitter == 0 ? 1 : -1
     let side: Float = target.x > Float(PracticeEngine.width/2) ? -1 : 1
     func fit(_ focus: CourtPoint3D, offset: CourtPoint3D, from: Double, to: Double) -> PlayerCamera {
-      var lens = PlayerCamera(eye:focus+offset,target:focus,verticalFOV:43)
+      var lens = PlayerCamera(eye:focus+offset,target:focus,verticalFOV:43).wideHighlight
       let first = max(0,Int(floor(from/PointReplay.tick)))
       let final = min(clip.frames.count-1,Int(ceil(to/PointReplay.tick)))
       for i in first...final {

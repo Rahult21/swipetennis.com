@@ -3089,6 +3089,9 @@ extension AnatomicalAthlete {
         let slot = part.materialIndex
         guard labels.indices.contains(slot) else { continue }
         let name = labels[slot]
+        // The optional front lock crosses the bridge on the male tour
+        // head. Omit it on the official copy for the toss and chair.
+        if !woman && name == "LooseFringe" { continue }
         if hair.contains(name) {
           part.positions = .init(part.positions.map { OfficialFit.groom($0,head:head,woman:woman) })
         } else if name == "Skin" || name == "CrewSkin" {

@@ -13,8 +13,8 @@ enum WinnerCelebration: String, Codable {
   static let netOvationDuration = 3.0
 
   static func select(winner: Int, flight: BallFlight?, previous: Self? = nil, random: () -> Double) -> Self? {
-    if (flight?.netExchange?.attacks ?? 0) >= 2 { return .saluteCrowd }
     guard let flight, flight.hitter == winner, flight.fault == nil else { return nil }
+    if (flight.netExchange?.attacks ?? 0) >= 2 { return .saluteCrowd }
     return draw(from:gestures,avoiding:previous,random:random)
   }
 }
@@ -77,6 +77,7 @@ struct PointResolution: Codable {
   var baselineWalk: BaselineWalk?
   var wasMatchPoint: Bool?
   var longRally: Bool?
+  var highlightOvation: Bool?
   var doubleFault: Bool?
 
   init(impact: FaultImpact?, reaction: PointReaction? = nil, celebration: WinnerCelebration? = nil) {
@@ -85,6 +86,7 @@ struct PointResolution: Codable {
     self.reaction = reaction
   }
   var duration: Double {
+    if highlightOvation == true { return 0.15 }
     let ordinary = celebration == .saluteCrowd ? WinnerCelebration.netOvationDuration : (reaction?.duration ?? Self.resultDelay)
     return max(ordinary,longRally == true ? Self.rallyApplauseDuration : 0, doubleFault == true ? 1.32 : 0)
   }
@@ -134,17 +136,17 @@ extension PracticeEngine {
   // The scored point already has a random UUID shared by both Cup peers.
   // Use one stable draw per point so render ticks and reconnects cannot reroll it.
   var arenaOvationTime: Double? {
-    guard isResolvingPoint, phase == .point || phase == .finished, let time = pointResolution?.elapsed else { return nil }
+    guard pointResolution?.highlightOvation != true, isResolvingPoint, phase == .point || phase == .finished, let time = pointResolution?.elapsed else { return nil }
     if pointResolution?.longRally == true { return time < PointResolution.rallyApplauseDuration ? time : nil }
     if pointResolution?.celebration == .saluteCrowd { return time < WinnerCelebration.netOvationDuration ? time : nil }
     guard let point = coach.records.last, point.id.uuid.0 < 85, time < 1.45 else { return nil }
     return time
   }
 
-  var presentsNetOvation: Bool { pointResolution?.celebration == .saluteCrowd }
+  var presentsNetOvation: Bool { pointResolution?.celebration == .saluteCrowd && pointResolution?.highlightOvation != true }
   func qualifiesForReplay(viewer: Int) -> Bool {
     guard phase == .point || phase == .finished else { return false }
-    if phase == .finished || pointResolution?.wasMatchPoint == true { return true }
+    if phase == .finished || pointResolution?.wasMatchPoint == true || pointResolution?.highlightOvation == true { return true }
     if (flight?.rallyReturns ?? max(0, rally - 1)) > 6 { return true }
     guard let flight, !flight.serve, flight.fault == nil, flight.hitter == viewer,
           coach.records.last?.winner == viewer else { return false }
@@ -204,7 +206,7 @@ extension PracticeEngine {
 
   mutating func stepPointResolution(_ dt: Double) {
     guard var resolution = pointResolution, resolution.isWaiting else { return }
-    if resolution.celebration == .saluteCrowd, resolution.baselineWalk == nil,
+    if presentsNetOvation, resolution.baselineWalk == nil,
        resolution.impact?.isNet != false || secondOutBounce != nil, let winner = coach.records.last?.winner {
       resolution.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos)
     }

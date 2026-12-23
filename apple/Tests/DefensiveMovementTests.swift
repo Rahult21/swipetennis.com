@@ -343,9 +343,9 @@ final class DefensiveMovementTests: XCTestCase {
           for _ in 0..<900 where game.phase == .live { game.step(1/120,interactiveRally:true,random:{roll}) }
           XCTAssertEqual(game.coach.records.last?.winner,0)
           XCTAssertEqual(game.pointResolution?.celebration,.saluteCrowd)
-          game.pointResolution?.elapsed = 2.9
-          XCTAssertNotNil(game.arenaOvationTime)
-          for _ in 0..<13 { game.step(1/120) }
+          XCTAssertEqual(game.pointResolution?.highlightOvation,true)
+          XCTAssertNil(game.pointResolution?.baselineWalk)
+          for _ in 0..<20 { game.step(1/120) }
           XCTAssertTrue(game.showsPointResult)
           XCTAssertNil(game.arenaOvationTime)
         }

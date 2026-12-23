@@ -345,6 +345,8 @@ struct BallFlight: Codable {
   var stroke: TennisStrokeStyle = .groundstroke
   var tappedShot: Bool?
   var insideOutForehand: Bool?
+  // Keep the animation stance separate from the earned pace and sound.
+  var timedInsideOut: Bool?
   var rallyDriveStance: StrokeStance?
   var driveSetup: DriveSetup?
   // Remember the first read so crossing the eight-foot line on a chase
@@ -352,7 +354,7 @@ struct BallFlight: Codable {
   var takeAfterBounce: Bool?
   var steppedIntoDrive: Bool?
   var receiverResetAtWhite: Bool?
-  var racketContactGain: Double { (power?.contactGain ?? 1) * (insideOutForehand == true ? 1.2 : 1) }
+  var racketContactGain: Double { (power?.contactGain ?? 1) * (timedInsideOut == true ? 1.2 : 1) }
   var racketImpactIntensity: Double {
     if stroke == .overhead || power == .overhead || power == .rally { return 0.60 }
     if tappedShot == true || stroke == .volley || kind == .slice || kind == .drop || stroke == .slice || stroke == .drop {
@@ -1154,6 +1156,11 @@ struct PracticeEngine: Codable {
     if flight?.serve == true, flight?.serveNumber == 2, flight?.fault != nil { pointResolution?.doubleFault = true }
     pointResolution?.longRally = (flight?.rallyReturns ?? max(0,rally-1)) > 8 ? true : nil
     pointResolution?.wasMatchPoint = scoring.isMatchPoint
+    if let flight, flight.hitter == winner, flight.fault == nil,
+       flight.timedInsideOut == true || pointResolution?.celebration == .saluteCrowd || pointResolution?.longRally == true {
+      // Play the applause over the highlight without an extra live celebration.
+      pointResolution?.highlightOvation = true
+    }
     if presentsNetOvation, pointResolution?.impact?.isNet != false { pointResolution?.baselineWalk = BaselineWalk(side:winner,origin:players[winner].pos) }
     finishFaultFootwork()
     if flight?.hitter == winner && (flight?.stroke == .volley || flight?.stroke == .overhead) {
@@ -1597,7 +1604,9 @@ struct PracticeEngine: Codable {
       let stylePace = specialty.map { 9 * ($0.baseStyle.pace - 1) - ($0 == .pusher ? 2 : 0) } ?? 0
       let calibratedPace = bot && !smash ? pace + 20 * (settings.botPaceScale - 1) : pace
       let speed = lateBlock ? 30 : calibratedPace + stylePace + (smash ? 0 : 5 * (settings.surface.pace - 1))
-      let earnedInsideOut = flight?.insideOutForehand == true && f.receiverResetAtWhite == true && f.kind == .cross
+      let earnedInsideOut = flight?.insideOutForehand == true && settled && timing == .clean
+        && !bot && !lateBlock && queuedPower == nil && flight?.fault == nil
+      if earnedInsideOut { flight?.timedInsideOut = true }
       let insideOutBoost = earnedInsideOut ? 1.2 : 1
       let scale = (queuedPower == nil && !smash ? settings.rallySpeedScale(for: side) : 1) * insideOutBoost
       if lateBlock, var reply = flight {
@@ -1611,6 +1620,7 @@ struct PracticeEngine: Codable {
           - (quality == .stretched ? 0.08 : 0) - 0.06*firm
         if drive.shapeDrive(overNetAt:height,speed:speed,scale:scale) {
           drive.insideOutForehand = nil
+          drive.timedInsideOut = nil
           feedback = Coaching(title:"Caught the net tape.", reason:drive.explanation,
             tip:"Aim crosscourt for more net clearance, or take the line with cleaner contact.")
         }
