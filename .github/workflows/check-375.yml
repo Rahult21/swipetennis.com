@@ -1,0 +1,21 @@
+name: Check SwipeTennis 375
+on:
+  push:
+    branches: [qa/ios-375-highlights]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apple
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: swift test --jobs 3
+      - if: success() || failure()
+        run: xcodebuild -quiet -project SwipeTennis.xcodeproj -scheme SwipeTennis -configuration Debug -destination 'generic/platform=iOS' -jobs 3 CODE_SIGNING_ALLOWED=NO build
