@@ -367,9 +367,9 @@ import UIKit
       let stand = ends[end]
       let base: Float = end == 0 ? 0 : 23.77
       func pos(_ dx: Float,_ y: Float,_ dz: Float) -> CourtPoint3D { [4.115+sign*dx,y,base+sign*dz] }
-      panel(stand,at:pos(0,1.42,-9.68),yaw:yaw,width:9.65,height:2.64,material:.init(color:board),name:"match-score-\(end)")
+      panel(stand,at:pos(0,1.42,-CourtRunoff.rearBoard),yaw:yaw,width:9.65,height:2.64,material:.init(color:board),name:"match-score-\(end)")
       for (ad,offset) in [(0,Float(-9.94)),(1,Float(9.94))] {
-        adPanel(stand,at:pos(offset,1.14,-9.68),yaw:yaw,width:9.42,height:2.09,ad:ad,end:end)
+        adPanel(stand,at:pos(offset,1.14,-CourtRunoff.rearBoard),yaw:yaw,width:9.42,height:2.09,ad:ad,end:end)
       }
       for (ad,offset) in [(2,Float(-8.3)),(3,Float(8.3))] {
         adPanel(stand,at:pos(offset,0.74,-0.70),yaw:yaw-offset*0.045,width:4.7,height:1.39,ad:ad,end:end)

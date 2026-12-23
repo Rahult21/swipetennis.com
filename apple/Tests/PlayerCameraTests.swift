@@ -3,6 +3,108 @@ import simd
 @testable import TennisCore
 
 final class PlayerCameraTests: XCTestCase {
+  func testIncomingServesStayVisibleThroughTheBounce() throws {
+    for seed in [0.25,0.5,0.85] {
+      var game = PracticeEngine(settings:.init(surface:.hard,allCourtTraining:false))
+      game.scoring = PracticeScore(format:.tennis,firstServer:1)
+      game.start(random:{seed})
+      var motion = CourtPerformance(game:game)
+      var sawBounce = false
+      for _ in 0..<900 {
+        game.step(PointReplay.tick,random:{seed})
+        guard game.receivingServe(0), !game.isResolvingPoint else { break }
+        motion.update(game:game,dt:PointReplay.tick)
+        let pose = try XCTUnwrap(motion.frame)
+        if game.phase == .live && pose.ball.z > 18.4 { sawBounce = true }
+        for aspect: Float in [0.46,2.17] {
+          let lens = PlayerCamera.serveReturn(side:0,player:game.players[0].pos,mark:game.contactGuide(0),
+            ball:pose.ball,aspect:aspect,style:.baseline,reduceMotion:false)
+          for point in [pose.ball,pose.near[.leftShoe],pose.near[.rightShoe],pose.near[.head]] {
+            let screen = lens.projected(point,aspect:aspect)
+            XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),1)
+          }
+          XCTAssertEqual(lens.eye.z,Float(PracticeEngine.length)+6.632,accuracy:0.001)
+        }
+      }
+      XCTAssertTrue(sawBounce)
+    }
+  }
+
+  func testReceiveViewStartsBeforeTossAndEndsOnReturnHit() {
+    var game = PracticeEngine(settings:.init(local:true))
+    game.start()
+    let server = game.scoring.server, receiver = 1-server
+    XCTAssertTrue(game.receivingServe(receiver))
+    XCTAssertFalse(game.receivingServe(server))
+    game.phase = .serveFault
+    XCTAssertTrue(game.receivingServe(receiver))
+    game.phase = .live
+    game.servePreparation = nil
+    game.launch(server,aim:Vec(x:3,y:6.2),kind:.cross,serve:true,serveNumber:2)
+    XCTAssertTrue(game.receivingServe(receiver))
+    XCTAssertFalse(game.receivingServe(server))
+    game.launch(receiver,aim:Vec(x:6,y:22),kind:.cross)
+    XCTAssertFalse(game.receivingServe(receiver))
+    XCTAssertFalse(game.receivingServe(server))
+  }
+
+  func testReturnRailKeepsTheCourtInFrontAndBothEndsPlayable() {
+    for side in 0...1 {
+      let sign: Float = side == 0 ? 1 : -1
+      let end = side == 0 ? Float(PracticeEngine.length) : 0
+      for aspect: Float in [0.43,0.46,0.75,1,1.33,2.18] {
+        for style in MatchViewpoint.allCases {
+          for right in [true,false] {
+            let x = right ? 6.1 : 2.13
+            let player = Vec(x:x,y:Double(end+sign*0.83))
+            let toss = CourtPoint3D(right ? 3.43 : 4.8,3.65,end-sign*24.6)
+            for number in [1,2] {
+              for lane in [4.4,6.1,9.38] {
+                let mark = Vec(x:right ? lane : 8.23-lane,y:ServeGeometry.returnDepth(server:1-side,number:number))
+                let lens = PlayerCamera.serveReturn(side:side,player:player,mark:mark,ball:toss,
+                                                   aspect:aspect,style:style,reduceMotion:false)
+                let setback = (lens.eye.z-end)*sign
+                XCTAssertEqual(CourtRunoff.rearBoard-setback,3.048,accuracy:0.001)
+                let pitch = atan2(lens.eye.y-lens.target.y,abs(lens.eye.z-lens.target.z))
+                let lowerRay = pitch+lens.verticalFOV * .pi/360
+                let floor = setback-lens.eye.y/tan(lowerRay)
+                XCTAssertLessThan(floor,CourtRunoff.rearBoard)
+                for p in [toss,player.world(),player.world(height:2.2),mark.world(),mark.world(height:1.4)] {
+                  let screen = lens.projected(p,aspect:aspect)
+                  XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),0.99,"\(side) \(style) \(aspect) \(lane) \(p)")
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testReturnTrackingCannotRetreatThroughBoardsAndReducedMotionStaysStill() {
+    for motion in [true,false] {
+      var first: PlayerCamera?
+      for x in [-1.1,4.1,9.33] {
+        let player = Vec(x:x,y:24.6), mark = Vec(x:x,y:23.77)
+        let lens = PlayerCamera.serveReturn(side:0,player:player,mark:mark,ball:mark.world(height:1.2),
+                                           aspect:0.46,style:.baseline,reduceMotion:motion)
+        let ball = Vec(x:8.23-x,y:23.77).world(height:1.2)
+        let fit = lens.fittingIncomingServe(ball,mark:mark,aspect:0.46)
+        XCTAssertEqual(lens.eye,fit.eye)
+        let pitch = atan2(fit.eye.y-fit.target.y,fit.eye.z-fit.target.z)
+        let floor = fit.eye.z-fit.eye.y/tan(pitch+fit.verticalFOV * .pi/360)
+        XCTAssertLessThan(floor,Float(PracticeEngine.length)+CourtRunoff.rearBoard)
+        XCTAssertLessThan(abs(fit.projected(ball,aspect:0.46).x),1)
+        if motion, let first {
+          XCTAssertEqual(first.eye,lens.eye)
+          XCTAssertEqual(first.target,lens.target)
+          XCTAssertEqual(first.verticalFOV,lens.verticalFOV)
+        }
+        first = lens
+      }
+    }
+  }
+
   func testServiceCameraStaysHighAndFitsEitherBlueTarget() {
     for side in 0...1 {
       let sign: Float = side == 0 ? 1 : -1

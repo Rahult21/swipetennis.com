@@ -885,7 +885,8 @@ import SwiftUI
         contact:engine.contactGuide(perspectiveSide),recovery:engine.outgoingMovementGuide(perspectiveSide)?.to,
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
         longRally:engine.pointResolution?.longRally == true, trackingBall:engine.phase == .live,
-        salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil, serving:engine.phase == .serving)
+        salutingWinner:engine.isResolvingPoint && !preparingNextPoint ? engine.pointResolution?.baselineWalk : nil, serving:engine.phase == .serving,
+        receiving:!spectating && !preparingNextPoint && engine.demo == nil && engine.receivingServe(perspectiveSide))
       stadium.draw(frame,angle:.neutral,reduceMotion:reduceMotion,powerBeat:nil,time:animationTime,live:true)
     } else { positionPlayers() }
     actors.forEach { $0.isHidden = stadium != nil }

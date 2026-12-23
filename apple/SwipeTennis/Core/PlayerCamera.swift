@@ -8,6 +8,16 @@ enum MatchViewpoint: String, CaseIterable {
   var zoomLevel: Float { self == .courtside ? 2 : self == .close ? 1 : 0 }
 }
 
+extension PracticeEngine {
+  func receivingServe(_ side: Int) -> Bool {
+    switch phase {
+    case .serving, .serveFault: return scoring.server != side
+    case .live: return flight?.serve == true && flight?.hitter != side
+    default: return false
+    }
+  }
+}
+
 /// A perspective camera fitted to playable positions. The close end may crop
 /// unused run-off, but the athlete, ball and next playable ring stay inside.
 struct PlayerCamera {
@@ -28,6 +38,71 @@ struct PlayerCamera {
     let direction = simd_normalize(CourtPoint3D(-1,0.12,0.26))
     let distance = max(highlightDistance,1.56/(max(0.28,aspect)*tan(Float.pi/8)))
     return Self(eye:focus+direction*distance,target:focus,verticalFOV:45)
+  }
+
+  /// Stay ten feet in front of the rear boards for the whole incoming serve.
+  /// Pan between the receiver and the visible mark. A wide return needs more
+  /// angular coverage, never a dolly backwards through the baseline seats.
+  static func serveReturn(side: Int, player: Vec, mark: Vec?, ball: CourtPoint3D,
+                          aspect: Float, style: MatchViewpoint, reduceMotion: Bool) -> Self {
+    let sign: Float = side == 0 ? 1 : -1
+    let end = side == 0 ? Float(PracticeEngine.length) : 0
+    let own = player.world(), guide = mark?.world() ?? own
+    let fixed = reduceMotion || style == .wide
+    let landscape = min(1,max(0,(aspect-0.75)/0.55))
+    let centre = Float(PracticeEngine.width/2)
+    let lane = own.x + (guide.x-own.x)*0.4
+    let x = fixed ? centre : lane + (centre-lane)*(0.12+0.68*landscape)
+    let height: Float = fixed ? 13 - 5*landscape : 5.0 + 1.3*landscape - 0.55*style.zoomLevel
+    let rail = CourtRunoff.rearBoard - 10*0.3048
+    // Only a player deliberately retreating deep into the runoff can move
+    // the rail. Leave clearance for their heels and the end wall.
+    let depth = fixed ? rail : min(CourtRunoff.rearBoard-0.2,max(rail,(own.z-end)*sign+4.8))
+    let eye = CourtPoint3D(x,height,end+sign*depth)
+    let near = fixed ? Float(-2.8) : (end-own.z)*sign-0.55
+    let far = Float(PracticeEngine.length)+0.9
+    let pitch = (atan2(height,depth+near)+atan2(height-3.65,depth+far))/2
+    let aim = CourtPoint3D(0,-sin(pitch),-sign*cos(pitch))
+    var tangent = tan((46-3*style.zoomLevel) * Float.pi/360)
+    // A horizontal span shares one camera depth. Fit its two ends together.
+    func fit(_ point: CourtPoint3D, radius: Float = 0) {
+      let dz = (eye.z-point.z)*sign, dy = height-point.y
+      let distance = max(0.001,dy*(-aim.y)+dz*abs(aim.z))
+      let up = dz*(-aim.y)-dy*abs(aim.z)
+      let span = max((abs(point.x-x)+radius)/aspect,abs(up))
+      tangent = max(tangent,1.08*span/distance)
+    }
+    if fixed {
+      // One stationary composition, including both wide return lanes.
+      fit([x,2.35,end+sign*2.8],radius:6)
+      fit([x,0,end+sign*2.8])
+    } else {
+      fit(own+[0,0,sign*0.55],radius:1.12)
+      fit(own+[0,2.2,0],radius:1.12)
+      fit(guide+[0,0,sign*0.45],radius:0.75)
+      fit([centre,3.65,end-sign*far],radius:2)
+      fit(ball)
+    }
+    return Self(eye:eye,target:eye+aim*12,verticalFOV:Self.returnFOV(tangent,height:height,depth:depth,pitch:pitch))
+  }
+
+  /// Solve the lower screen edge against the rear boundary, allowing for
+  /// the tracking lag when a wide serve becomes visible on a narrow phone.
+  private static func returnFOV(_ tangent: Float, height: Float, depth: Float, pitch: Float) -> Float {
+    let limit = atan2(height,depth-CourtRunoff.rearBoard+0.25)-pitch
+    return min(atan(tangent),limit,1.32)*360 / .pi
+  }
+
+  func fittingIncomingServe(_ ball: CourtPoint3D, mark: Vec?, aspect: Float) -> Self {
+    func extent(_ point: CourtPoint3D) -> Float {
+      let p = projected(point,aspect:aspect)
+      return max(abs(p.x),abs(p.y))*1.08
+    }
+    let scale = max(1,extent(ball),mark.map { extent($0.world()) } ?? 0)
+    let pitch = atan2(eye.y-target.y,abs(eye.z-target.z))
+    let depth = abs(eye.z-Float(PracticeEngine.net))-Float(PracticeEngine.net)
+    let fov = Self.returnFOV(tan(verticalFOV * .pi/360)*scale,height:eye.y,depth:depth,pitch:pitch)
+    return Self(eye:eye,target:target,verticalFOV:fov)
   }
 
   static func frame(side: Int, player: Vec, trackedX: Float, receiver: Vec?, recovery: Vec?, ball: CourtPoint3D,

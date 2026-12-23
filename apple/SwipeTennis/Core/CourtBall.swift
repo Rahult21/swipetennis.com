@@ -55,6 +55,7 @@ enum CourtNet {
 /// Inside faces of the padded court perimeter in the 3D stadium (metres).
 /// A dead ball can carry deep into the run-off and lose speed against a pad.
 enum CourtRunoff {
+  static let rearBoard: Float = 9.68
   static let side: ClosedRange<Double> = -10.84...19.07
   static let depth: ClosedRange<Double> = -9.82...33.59
 
