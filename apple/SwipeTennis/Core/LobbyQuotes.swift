@@ -210,15 +210,23 @@ enum RaulLobbyMotion {
   // in the lens and target so the original headroom and scale stay fixed.
   static let portraitScale: Float = 1.26
 
-  static func camera(aspect: Float, move: LobbyMove, heightScale: Float = 1) -> PlayerCamera {
+  static func stageScale(move: LobbyMove, landscape: Bool) -> Float {
+    !landscape && move != .racketTaps ? portraitScale : 1
+  }
+
+  // One home-stage lens across the roster. Only the tap lane mirrors
+  // with the off-side bounce. Player height and stance stay anatomical.
+  static func camera(aspect: Float, move: LobbyMove, heightScale: Float = 1,
+                     leftHanded: Bool = false) -> PlayerCamera {
     let taps = move == .racketTaps
+    let side: Float = taps && leftHanded ? -1 : 1
     let width = max(0.1,aspect*heightScale)
     let distance = max(PlayerCamera.lobbyDistance,1.80/width)
     let fit = min(1,width*distance/(0.70*PlayerCamera.lobbyDistance))
     let half = tan(PlayerCamera.lobbyFieldOfView * Float.pi/360)/((taps ? 1 : 1.65)*fit)
     let drop = (heightScale-1)*half*distance
-    let target = CourtPoint3D(taps ? 0.096 : 0,(taps ? 0.92 : 1.185)-drop,0)
-    let yaw: Float = 0.10
+    let target = CourtPoint3D(taps ? side*0.096 : 0,(taps ? 0.92 : 1.185)-drop,0)
+    let yaw: Float = side*0.10
     let eye = target+CourtPoint3D(sin(yaw)*distance,0.30,-cos(yaw)*distance)
     return PlayerCamera(eye:eye,target:target,verticalFOV:360/Float.pi*atan(half*heightScale))
   }

@@ -132,7 +132,7 @@ import UIKit
     return cache
   }()
 
-  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, officialCoat: UIColor? = nil) {
+  init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, lobbyMove: LobbyMove? = nil, officialCoat: UIColor? = nil) {
     self.side = side
     wearsSkort = kit.skort
     let profile = kit.model.avatar
@@ -228,7 +228,10 @@ import UIKit
     // The thumb comes back across the index, from the other side of the grip.
     let center = points[keys[.palmL]!] - points[keys[.handL]!]
     let shaft = simd_normalize(points[keys[.gripAxisL]!] - points[keys[.palmL]!])
-    let thumbTargets: [SIMD3<Float>] = [[0.019,0.036,0.015],[0.028,0.010,-0.009],[0.016,-0.021,-0.003]]
+    // A pen and the interview microphone have their own narrower grasp.
+    let saraRacket = profile.model == .sara && (lobbyMove == nil || lobbyMove == .racketTaps)
+    let thumbTargets: [SIMD3<Float>] = saraRacket ? SaraAthleticFit.thumbGrip
+      : [[0.019,0.036,0.015],[0.028,0.010,-0.009],[0.016,-0.021,-0.003]]
     var grips: [Int:simd_quatf] = [:]
     for digit in 1...5 {
       var parent = simd_quatf(real:1,imag:.zero)
@@ -243,9 +246,11 @@ import UIKit
           let z = simd_dot(at,shaft)
           let radial = at-z*shaft
           let from = max(0.001,simd_length(radial))
-          let radius: Float = [0.028,0.025,0.024][segment-1]
           let slide = simd_dot(bone,shaft)*0.62
           let chordSquared = length*length - slide*slide
+          let radius: Float = saraRacket
+            ? SaraAthleticFit.gripRadius(from:from,chordSquared:chordSquared,digit:digit,segment:segment)
+            : [0.028,0.025,0.024][segment-1]
           let cosine = (from*from+radius*radius-chordSquared)/(2*from*radius)
           let bend = simd_quatf(angle:-acos(max(-1,min(1,cosine))),axis:shaft)
           target = bend.act(radial)*(radius/from) + (z+slide)*shaft
@@ -289,7 +294,9 @@ import UIKit
       let right = digits[2] == "R"
       let line = rest[keys[right ? .gripAxisR : .gripAxisL]!]-rest[keys[right ? .palmR : .palmL]!]
       let angles: [Float] = [0.71,1.08,0.77]
-      let bend = angles[segment-1]*(finger == 1 ? 0.46 : 0.95+Float(finger-2)*0.035)
+      let cascade: Float = profile.model == .sara ? [0.39,0.77,0.90,1.01,1.10][finger-1]
+        : (finger == 1 ? 0.46 : 0.95+Float(finger-2)*0.035)
+      let bend = angles[segment-1]*cascade
       let leftFist = fistRotations[finger*10+segment]!
       // The fitted right phalanges mirror the left across the sagittal plane.
       func reflected(_ rotation: simd_quatf) -> simd_quatf {
@@ -398,7 +405,7 @@ import UIKit
           if Self.accessorySurfaces.contains(name) { return Self.material(name,kit:kit) }
           if name == "Wristband" {
             var band = Self.material(name,kit:kit)
-            if !kit.accessories.terryWristbands { Self.hide(&band) }
+            if kit.wristband == .none && !kit.accessories.terryWristbands { Self.hide(&band) }
             return band
           }
           guard var pbr = material as? PhysicallyBasedMaterial else { return material }

@@ -29,7 +29,7 @@ private struct Autograph {
     return [x,y,-sqrt(0.0337*0.0337-x*x-y*y)]
   }
 
-  func pose(leftHanded: Bool, model: AthleteModel? = nil, raulMotion: Bool = false) -> AthletePose {
+  func pose(leftHanded: Bool, model: AthleteModel? = nil, homePosition: Bool = false) -> AthletePose {
     var pose = AthletePose()
     let load = ramp(3.35,4.08)*(1-ramp(4.08,4.59))
     let toss = ramp(4.08,4.67)*(1-ramp(4.90,5.84))
@@ -87,7 +87,7 @@ private struct Autograph {
     pose.gaze = [0.08*sin(t*2 * .pi/7.2),-0.34*lift+0.09*toss]
     pose.blink = ramp(3.07,3.14)*(1-ramp(3.14,3.24))
     if let model {
-      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t, raulMotion:raulMotion)
+      LobbyPose.stageStance(&pose, model:model, transfer:0.025*toss-0.049*load, move:.autograph, time:t, homePosition:homePosition)
       // Eyes arrive on the marker and ball just before the head follows.
       let watchMarker = ramp(0.12,0.65)*(1-ramp(2.90,3.46))
       let watchToss = ramp(4.15,4.57)*(1-ramp(5.08,5.70))
@@ -223,7 +223,7 @@ private enum LobbyPose {
   }
 
   static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0,
-                          move: LobbyMove, time t: Float, raulMotion: Bool = false) {
+                          move: LobbyMove, time t: Float, homePosition: Bool = false) {
     let closeStance = model.isWoman
     let raul = model == .raul
     let sara = model == .sara
@@ -297,13 +297,13 @@ private enum LobbyPose {
       pose[.rightHip].y += 0.20*shift
       pose[.leftHip].y -= 0.20*shift
     }
-    if raulMotion { RaulLobbyMotion.settle(&pose,move:move,time:t) }
+    if homePosition { RaulLobbyMotion.settle(&pose,move:move,time:t) }
     if speaking { interviewGesture(&pose,sara:sara,time:t) }
-    if raulMotion { RaulLobbyMotion.align(&pose,move:move) }
+    if homePosition { RaulLobbyMotion.align(&pose,move:move) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width: Float = Float(model.heightCM) * (closeStance ? 0.115/173 : 0.146/188)
-    let stagger: Float = raul ? 0.025 : 0
+    let stagger: Float = (homePosition || raul) ? 0.025 : 0
     for (hip,knee,shoe,sign) in [(BodyJoint.leftHip,BodyJoint.leftKnee,BodyJoint.leftShoe,Float(-1)),
                                 (.rightHip,.rightKnee,.rightShoe,Float(1))] {
       pose[shoe].x = sign*width
@@ -547,6 +547,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     private var rounding: Float = 0
     private var speech: Float = 0
     private let stockPortrait: Bool
+    private let homeLobby: Bool
     private let raulMotion: Bool
     var stageScale: Float = 1 {
       didSet { if stageScale != oldValue { setNeedsLayout() } }
@@ -616,12 +617,13 @@ struct MatchdayPlayer: UIViewRepresentable {
       #endif
       let kit = reviewKit ?? AthleteKit.current(side:0,localSide:0,modelOverride:model)
       stockPortrait = kit.customFace == nil
+      self.homeLobby = homeLobby
       raulMotion = homeLobby && kit.isStockRaul
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
       player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true,
-                             raulShowcase:raulMotion,lobbyMove:move)
+                             raulShowcase:raulMotion,homeLobby:homeLobby,lobbyMove:move)
       super.init(frame:.zero,cameraMode:.nonAR,automaticallyConfigureSession:false)
       isUserInteractionEnabled = false
       isOpaque = false
@@ -667,7 +669,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       }
       anchor.addChild(microphone)
       lightLobbyPlayer(anchor,kit:kit)
-      camera.camera.fieldOfViewInDegrees = model.isWoman ? 32.2 : PlayerCamera.lobbyFieldOfView
+      camera.camera.fieldOfViewInDegrees = !homeLobby && model.isWoman ? 32.2 : PlayerCamera.lobbyFieldOfView
       if #available(iOS 18, *) { camera.camera.fieldOfViewOrientation = .vertical }
       if move == .racketTaps {
         // Sample the exact release even when a frame skips over it or a
@@ -723,8 +725,9 @@ struct MatchdayPlayer: UIViewRepresentable {
         return
       }
       #endif
-      if raulMotion {
-        let view = RaulLobbyMotion.camera(aspect:Float(bounds.width/bounds.height),move:move,heightScale:stageScale)
+      if homeLobby {
+        let view = RaulLobbyMotion.camera(aspect:Float(bounds.width/bounds.height),move:move,
+                                          heightScale:stageScale,leftHanded:model.leftHanded)
         camera.camera.fieldOfViewInDegrees = view.verticalFOV
         camera.look(at:view.target,from:view.eye,relativeTo:nil)
         return
@@ -893,7 +896,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         pose[.strings] = grip+open.act(pose[.strings]-grip)
         pose[.racketEdge] = grip+open.act(pose[.racketEdge]-grip)
       }
-      LobbyPose.stageStance(&pose,model:model,move:move,time:clip,raulMotion:raulMotion)
+      LobbyPose.stageStance(&pose,model:model,move:move,time:clip,homePosition:homeLobby)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
@@ -920,7 +923,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       microphone.isEnabled = false
       player.setRacketVisible(false)
       let beat = Autograph(time: time)
-      var pose = beat.pose(leftHanded:model.leftHanded,model:model,raulMotion:raulMotion)
+      var pose = beat.pose(leftHanded:model.leftHanded,model:model,homePosition:homeLobby)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
       if model == .sara && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)

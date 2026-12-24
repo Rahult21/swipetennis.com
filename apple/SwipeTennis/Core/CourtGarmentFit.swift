@@ -589,6 +589,182 @@ struct CourtLowerLeg {
   }
 }
 
+/// CourtSara's measurements are in bind metres, before height scaling.
+/// Fit the visible dress panels and the skin to the same landmarks.
+enum SaraAthleticFit {
+  typealias Point = CourtPoint3D
+
+  private static func ramp(_ x: Float, _ lo: Float, _ hi: Float) -> Float {
+    let t = min(1,max(0,(x-lo)/(hi-lo)))
+    return t*t*(3-2*t)
+  }
+
+  private static func bell(_ x: Float, _ center: Float, _ width: Float) -> Float {
+    let u = (x-center)/width
+    let f = max(0,1-u*u)
+    return f*f
+  }
+
+  static func upperBody(_ p: Point) -> Point {
+    guard p.y > 1.014, p.y < 1.515 else { return p }
+    let x = abs(p.x)
+    let side: Float = p.x < 0 ? -1 : 1
+    if x < 0.20 {
+      // Leave the tucked seam, collar and underarm stitching in place.
+      let panel = 1-ramp(x,0.138,0.20)
+      let waist = bell(p.y,1.135,0.119)
+      let back = bell(p.y,1.316,0.148)
+      let lateral = p.x*panel*(0.033*back-0.048*waist)
+      let depth = (p.z+0.025)*panel*(0.029*back-0.034*waist)
+      return shoulder(p+[lateral,0,depth],side:side)
+    }
+    if x < 0.385 { return shoulder(p,side:side) }
+    return p
+  }
+
+  private static func shoulder(_ p: Point, side: Float) -> Point {
+    let x = abs(p.x)
+    guard x > 0.113, p.y > 1.181 else { return p }
+    let socket = Point(0.1657*side,1.4306,-0.0227)
+    let axis = simd_normalize(Point(0.1869*side,-0.2105,-0.0052))
+    let along = simd_dot(p-socket,axis)
+    let radial = p-socket-axis*max(0,along)
+    let arm = ramp(x,0.132,0.195)*(1-ramp(simd_length(radial),0.068,0.105))
+    let cap = bell(along,0.047,0.116)
+    let muscle = bell(along,0.169,0.094)
+    let taper = bell(along,0.249,0.045)
+    let round = 0.054*cap+0.082*muscle-0.024*taper
+    let front = bell(p.z,-0.061,0.045)
+    return p+(radial*round+Point(0,0,-0.0022*front*muscle))*arm
+  }
+
+  static func leg(_ p: Point) -> Point {
+    guard p.y > 0.167, p.y < 0.758, abs(p.x) < 0.28 else { return p }
+    let side: Float = p.x < 0 ? -1 : 1
+    let h = p.y-0.5067
+    let axisX = 0.1502-0.076*h
+    let axisZ = -0.0538+(h > 0 ? 0.084*h : -0.048*h)
+    let x = abs(p.x)-axisX, z = p.z-axisZ
+    // The lateral quad peaks higher than the teardrop on the inside.
+    // Both taper to zero under the liner. Retain the moving knee cap.
+    let outer = ramp(x,-0.038,0.043)
+    let quad = bell(h,0.112+0.032*outer,0.106)
+    let inner = (1-outer)*bell(h,0.066,0.056)
+    let knee = bell(h,0,0.048)
+    let calf = bell(h,-0.128-0.024*outer,0.112)
+    let ankle = bell(h,-0.267,0.072)
+    let width = 0.105*quad+0.048*inner-0.033*knee+0.044*calf-0.037*ankle
+    let depth = -0.005*quad*bell(z,-0.062,0.070)+0.0035*calf*bell(z,0.060,0.070)
+    return p+[side*x*width,0,depth]
+  }
+
+  // CourtSara has two loose skin strips above each old fabric cuff.
+  // Discard only islands fully inside those bounds. Keep every vertex
+  // connected to the continuous arm, even when indices are reordered.
+  static func wristIslands(points: [Point], triangles: [UInt32]) -> Set<UInt32> {
+    var candidates = Set<UInt32>()
+    for (i,p) in points.enumerated() where (0.395...0.469).contains(abs(p.x))
+      && (1.09...1.13).contains(p.y) && (-0.14 ... -0.085).contains(p.z) {
+      candidates.insert(UInt32(i))
+    }
+    guard !candidates.isEmpty else { return [] }
+    var neighbors = [UInt32:[UInt32]]()
+    for i in stride(from:0,to:triangles.count,by:3) {
+      let a = triangles[i], b = triangles[i+1], c = triangles[i+2]
+      if candidates.contains(a) { neighbors[a,default:[]] += [b,c] }
+      if candidates.contains(b) { neighbors[b,default:[]] += [a,c] }
+      if candidates.contains(c) { neighbors[c,default:[]] += [a,b] }
+    }
+    var keep = neighbors.keys.filter { v in neighbors[v]!.contains { !candidates.contains($0) } }
+    while let v = keep.popLast() {
+      if candidates.remove(v) != nil { keep += neighbors[v] ?? [] }
+    }
+    return candidates
+  }
+
+  struct Forearm {
+    let wrist, axis: Point
+    init(elbow: Point, wrist: Point) {
+      self.wrist = wrist
+      axis = simd_normalize(elbow-wrist)
+    }
+
+    func fitted(_ p: Point) -> Point {
+      let along = simd_dot(p-wrist,axis)
+      guard along > -0.029, along < 0.235 else { return p }
+      let radial = p-wrist-axis*along
+      // Restore the hollow under the old stitched-in cuffs and bring
+      // the wrist into a gentle taper before the extensor muscle.
+      let wristPad = bell(along,0.028,0.057)
+      let muscle = bell(along,0.149,0.086)
+      let blend = 1-ramp(simd_length(radial),0.042,0.063)
+      return p+radial*((0.046*wristPad+0.065*muscle)*blend)
+    }
+
+    // One rigid, slightly tapered ring on the forearm twist joint.
+    // The outer rows roll back onto the skin at both ends of the band.
+    func cuff(_ p: Point) -> Point {
+      let axial = simd_dot(p-wrist,axis)
+      let t = min(1,max(0,(axial-0.044)/0.041))
+      let outward = p-wrist-axis*axial
+      guard simd_length_squared(outward) > 0.000001 else { return p }
+      let lip = bell(t,0,0.28)+bell(t,1,0.28)
+      let radius = 0.0292+0.0032*t-0.014*lip
+      return wrist+axis*(0.032+0.044*ramp(t,0.14,0.86))+simd_normalize(outward)*radius
+    }
+  }
+
+  /// Segment positions are accumulated from the local digit hierarchy.
+  /// Taper pads about their own bones without shifting a joint or fingertip.
+  struct Digit {
+    let base, bone: Point
+    let number, segment: Int
+
+    func offset(_ p: Point) -> Point {
+      let t = min(1,max(0,simd_dot(p-base,bone)/max(0.000001,simd_length_squared(bone))))
+      let radial = p-base-bone*t
+      let tip = segment == 3 ? ramp(t,0.12,1) : 0
+      let joint = bell(t,0,0.46)
+      let pad: Float = number == 1 ? 0.030 : 0.014
+      let amount = (pad+0.039*joint-0.115*tip)*(1-ramp(simd_length(radial),0.012,0.021))
+      return radial*amount
+    }
+  }
+
+  static func digits(joints: [String], translations: [Point]) -> [Int:Digit] {
+    guard joints.count == translations.count else { return [:] }
+    var result = [Int:Digit]()
+    for side in ["L","R"] {
+      guard let wrist = joints.firstIndex(of:"hand"+side) else { continue }
+      for number in 1...5 {
+        let chain = (1...3).compactMap { joints.firstIndex(of:"digit\(number)\($0)"+side) }
+        guard chain.count == 3 else { continue }
+        var base = translations[wrist]
+        for (k,index) in chain.enumerated() {
+          base += translations[index]
+          result[index] = Digit(base:base,bone:translations[chain[min(2,k+1)]],number:number,segment:k+1)
+        }
+      }
+    }
+    return result
+  }
+
+  // Finger centres must clear the handle along the entire bone, including
+  // the middle of the chord. Keep the measured lengths and axial spacing.
+  static func gripRadius(from: Float, chordSquared: Float, digit: Int, segment: Int) -> Float {
+    // In CourtSara the digit anchors run along the back of each finger.
+    // Include the distance from that line to the centre of the pad.
+    let inset: Float = [0.006,0.007,0.0075,0.0055][digit-2]
+    let pad: Float = inset+[0.007,0.0065,0.0055][segment-1]-(digit == 5 ? 0.0009 : 0)
+    let clearance = 0.0175+pad
+    let tangent = sqrt(max(0,from*from-clearance*clearance))
+    let reach = max(0,sqrt(max(0,chordSquared))-tangent)
+    return max(segment == 1 ? 0.028+inset : clearance,sqrt(clearance*clearance+reach*reach))
+  }
+
+  static let thumbGrip: [Point] = [[0.019,0.036,0.015],[0.0366,0.013,-0.006],[0.0296,-0.019,-0.001]]
+}
+
 /// Raúl's close-up cut, in metres on the +Z-facing import. Fit the mesh
 /// once, leaving match geometry and the shared skeleton untouched.
 enum RaulPortraitFit {

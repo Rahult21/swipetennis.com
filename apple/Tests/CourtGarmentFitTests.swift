@@ -3,6 +3,106 @@ import simd
 @testable import TennisCore
 
 final class CourtGarmentFitTests: XCTestCase {
+  func testHomeLobbyUsesRaulFramingForAllEightPlayers() {
+    let players = AthleteModel.selectionOrder(women:true)+AthleteModel.selectionOrder(women:false)
+    XCTAssertEqual(players.count,8)
+    for player in players {
+      for move in LobbyMove.allCases {
+        for width: Float in [0.45,0.72,1.25] {
+          let scale = RaulLobbyMotion.stageScale(move:move,landscape:width > 1)
+          XCTAssertEqual(scale,move == .racketTaps || width > 1 ? 1 : 1.26)
+          let aspect = width/scale
+          let baseline = RaulLobbyMotion.camera(aspect:aspect,move:move,heightScale:scale)
+          let view = RaulLobbyMotion.camera(aspect:aspect,move:move,heightScale:scale,leftHanded:player.leftHanded)
+          let side: Float = player.leftHanded && move == .racketTaps ? -1 : 1
+          for p: CourtPoint3D in [[0,1.91,0],[0,1.7,-0.08],[0.15,0,0],[0.53,0,-0.537],[0.83,1,-0.18]] {
+            let expected = baseline.projected(p,aspect:aspect)
+            let actual = view.projected([p.x*side,p.y,p.z],aspect:aspect)
+            XCTAssertEqual(actual.x*side,expected.x,accuracy:0.00001)
+            XCTAssertEqual(actual.y,expected.y,accuracy:0.00001)
+            if move == .racketTaps { XCTAssertLessThan(max(abs(actual.x),abs(actual.y)),1) }
+          }
+        }
+      }
+    }
+  }
+
+  func testSaraAthleticSilhouetteIsBilateralAndPreservesSeams() {
+    let leg = SaraAthleticFit.leg
+    let top = SaraAthleticFit.upperBody
+    for p: CourtPoint3D in [[0.21,0.65,-0.05],[0.216,0.507,-0.06],[0.20,0.37,0.011],
+                            [0.134,1.14,-0.04],[0.24,1.39,-0.057],[0.28,1.30,-0.066]] {
+      let q = leg(top(p))
+      XCTAssertEqual(leg(top([-p.x,p.y,p.z])),[-q.x,q.y,q.z])
+      XCTAssertGreaterThan(simd_distance(p,q),0.001)
+      XCTAssertLessThan(simd_distance(p,q),0.009)
+    }
+    XCTAssertLessThan(top([0.134,1.14,0]).x,0.134)
+    XCTAssertGreaterThan(leg([0.21,0.65,-0.05]).x,0.215)
+    XCTAssertLessThan(leg([0.216,0.507,-0.06]).x,0.216)
+    XCTAssertGreaterThan(leg([0.20,0.37,0.011]).z,0.013)
+    for p: CourtPoint3D in [[0.09,1.72,0],[0.09,1.53,-0.04],[0.15,1.01,0],[0.17,0.76,0],[0.18,0.14,0]] {
+      XCTAssertEqual(leg(top(p)),p)
+    }
+  }
+
+  func testSaraWristCleanupPreservesConnectedForearm() {
+    let points: [CourtPoint3D] = [[0.43,1.11,-0.12],[0.42,1.1,-0.11],[0.416,1.11,-0.128],
+                                 [0.46,1.12,-0.11],[0.45,1.11,-0.125],[0.43,1.13,-0.11],
+                                 [0.38,1.18,-0.07]]
+    let triangles: [UInt32] = [0,1,2,3,4,5,5,4,6]
+    XCTAssertEqual(SaraAthleticFit.wristIslands(points:points,triangles:triangles),[0,1,2])
+  }
+
+  func testSaraCuffRollsInAtBothEdgesAndRetainsWidthDuringTwist() {
+    let wrist = CourtPoint3D(0.4834,1.0724,-0.1887)
+    let arm = SaraAthleticFit.Forearm(elbow:[0.3526,1.2201,-0.0279],wrist:wrist)
+    let radial = simd_normalize(simd_cross(arm.axis,[0,0,1]))
+    for angle: Float in [-1.1,0,1.2] {
+      let rotation = simd_quatf(angle:angle,axis:arm.axis)
+      var previous: Float = 0
+      for i in 0...4 {
+        let p = wrist+arm.axis*(0.044+Float(i)*0.01025)+radial*0.024
+        let delta = rotation.act(arm.cuff(p)-wrist)
+        let distance = simd_dot(delta,arm.axis)
+        let radius = simd_length(delta-arm.axis*distance)
+        XCTAssertGreaterThan(distance,previous)
+        previous = distance
+        if i == 0 || i == 4 { XCTAssertLessThan(radius,0.019) }
+        else { XCTAssertTrue((0.028...0.033).contains(radius)) }
+      }
+      XCTAssertEqual(previous,0.076,accuracy:0.00001)
+    }
+    XCTAssertEqual(arm.fitted(wrist),wrist)
+  }
+
+  func testSaraFingerOffsetsFollowLocalBonesWithoutMovingJoints() {
+    let names = ["handL","digit21L","digit22L","digit23L","digit11R"]
+    let p: [CourtPoint3D] = [[-0.5,1,-0.2],[0,0,-0.06],[0,0,-0.035],[0,0,-0.02],.zero]
+    let digits = SaraAthleticFit.digits(joints:names,translations:p)
+    XCTAssertEqual(digits.count,3)
+    guard let tip = digits[3] else { return XCTFail("Missing index fingertip") }
+    XCTAssertEqual(tip.base,p[0]+p[1]+p[2]+p[3])
+    XCTAssertEqual(tip.offset(tip.base),.zero)
+    XCTAssertGreaterThan(tip.offset(tip.base+[0.007,0,0]).x,0)
+    XCTAssertLessThan(tip.offset(tip.base+tip.bone+[0.007,0,0]).x,0)
+    XCTAssertTrue(SaraAthleticFit.digits(joints:names,translations:[]).isEmpty)
+  }
+
+  func testSaraFingerBonesClearTheGripBetweenKnuckles() {
+    for digit in 2...5 {
+      var start: Float = 0.039
+      for (index,chord) in [Float(0.034),0.024,0.022].enumerated() {
+        let end = SaraAthleticFit.gripRadius(from:start,chordSquared:chord*chord,digit:digit,segment:index+1)
+        let along = (start*start+chord*chord-end*end)/(2*chord)
+        let minimum = sqrt(max(0,start*start-along*along))
+        XCTAssertGreaterThan(minimum,0.027)
+        XCTAssertLessThan(end,0.036)
+        start = end
+      }
+    }
+  }
+
   func testSaraLobbyDressHasRoomAcrossChestAndInsideSleeves() {
     let fit = CourtGarmentFit.saraLobbyDrape
     for p: CourtPoint3D in [[0,1.35,-0.14],[0.12,1.314,-0.117],[0.195,1.37,-0.067]] {

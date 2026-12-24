@@ -77,6 +77,13 @@ import simd
       guard let knee = bind("shin"+side), let ankle = bind("foot"+side) else { return nil }
       return CourtLowerLeg(knee:knee,ankle:ankle,forward:athlete.avatar.forward)
     }
+    let saraArms: [SaraAthleticFit.Forearm] = athlete == .sara ? ["L","R"].compactMap { side in
+      guard let wrist = bind("hand"+side), let elbow = bind("forearm"+side) else { return nil }
+      return SaraAthleticFit.Forearm(elbow:elbow,wrist:wrist)
+    } : []
+    let saraDigits = athlete == .sara ? SaraAthleticFit.digits(
+      joints:model.jointNames.map { String($0.split(separator:"/").last ?? "") },
+      translations:model.jointTransforms.map(\.translation)) : [:]
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = !athlete.avatar.mensTourFit ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
@@ -99,12 +106,30 @@ import simd
     var changed = false
     // Raúl's dedicated fit already includes his facial landmarks.
     let portrait = tourPortrait && !personal && athlete != .raul ? TourPortrait(athlete) : nil
+    let twist = ["twistL","twistR"].compactMap { joints.firstIndex(of:$0) }
+    // Sara has both an accessory band and older cuff triangles in her
+    // fabric atlas. Replace the latter only when both arm anchors exist.
+    let nativeBands = saraArms.count == 2 && twist.count == 2 && contents.models.contains { mesh in
+      mesh.parts.contains { part in
+        let slot = part.materialIndex
+        return component.materials.indices.contains(slot) && component.materials[slot].name == "Wristband"
+          && part.skeletonID != nil && part.positions.count > 0
+      }
+    }
     var socketSkin = [SocketTriangle]()
     contents.models = .init(contents.models.map { mesh in
       let parts = mesh.parts.map { original in
         let slot = original.materialIndex
         guard component.materials.indices.contains(slot),
               let material = component.materials[slot].name else { return original }
+        if nativeBands, material == "Wristband" {
+          var band = original
+          _ = reshape(&band,using:{ saraArms[$0.x < 0 ? 0 : 1].cuff($0) })
+          let weights = band.positions.map { MeshJointInfluence(jointIndex:twist[$0.x < 0 ? 0 : 1],weight:1) }
+          band.jointInfluences = .init(influences:.init(weights),influencesPerVertex:1)
+          changed = true
+          return band
+        }
         if athlete == .raul, material.split(separator:"_").first == "Palms" {
           var palm = original
           if closeRaulPalm(&palm) { changed = true }
@@ -204,6 +229,34 @@ import simd
           return CourtGarmentFit.mensBiceps(p,fitted:shoulder,shortSleeve:material == "CrewSkin",
                                             socket:socket,elbow:elbow,cut:cut)
         }) { changed = true }
+        if athlete == .sara, material == "Skin" || material == "SaraSkin" {
+          if let triangles = part.triangleIndices {
+            let indices = Array(triangles)
+            let loose = SaraAthleticFit.wristIslands(points:Array(original.positions),triangles:indices)
+            if !loose.isEmpty {
+              // All three corners of an island face belong to the same island.
+              part.triangleIndices = .init(indices.filter { !loose.contains($0) })
+              changed = true
+            }
+          }
+          let weights = part.jointInfluences.map { Array($0.influences) } ?? []
+          let stride = weights.count/max(1,part.positions.count)
+          if reshape(&part,indexed:{ i,p in
+            if p.y < 0.76 { return SaraAthleticFit.leg(p) }
+            if abs(p.x) < 0.385 { return SaraAthleticFit.upperBody(p) }
+            guard saraArms.count == 2 else { return p }
+            var q = saraArms[p.x < 0 ? 0 : 1].fitted(p)
+            if abs(p.x) > 0.42 && p.y < 1.09 {
+              for slot in (i*stride)..<((i+1)*stride) where weights[slot].weight > 0 {
+                let influence = weights[slot]
+                if let digit = saraDigits[influence.jointIndex] {
+                  q += digit.offset(p)*influence.weight
+                }
+              }
+            }
+            return q
+          }) { changed = true }
+        }
         // Soften the shading across the mouth corners without changing
         // expression weights or extending the cheek into the lips.
         if !personal, material == "TankSkin" || material == "CrewSkin",
@@ -303,6 +356,23 @@ import simd
           })
         }
         let dress = athlete == .sara && ["Fabric","SaraFabric","Piping","SaraPiping"].contains(material)
+        if dress {
+          if nativeBands, let triangles = part.triangleIndices {
+            let points = Array(part.positions), indices = Array(triangles)
+            var retained = [UInt32]()
+            retained.reserveCapacity(indices.count)
+            for j in stride(from:0,to:indices.count,by:3) {
+              let face = indices[j...j+2]
+              let cuff = face.allSatisfy { index in
+                let point = points[Int(index)]
+                return abs(point.x)>0.39 && (1.04...1.18).contains(point.y)
+              }
+              if !cuff { retained.append(contentsOf:face) }
+            }
+            if retained.count != indices.count { part.triangleIndices = .init(retained); changed = true }
+          }
+          if reshape(&part,using:SaraAthleticFit.upperBody) { changed = true }
+        }
         if speakingSara, dress, material.hasSuffix("Fabric") {
           drapeSaraSleeves(&part,joints:joints)
         }

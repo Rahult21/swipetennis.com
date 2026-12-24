@@ -24,7 +24,7 @@ import UIKit
 
   init(side: Int, sphere: MeshResource, shadow: ModelEntity, localSide: Int = 0, poseSide: Int? = nil,
        kitOverride: AthleteKit? = nil, footShadow: ModelEntity? = nil, nightCourt: Bool = false,
-       portrait: Bool = false, projectShadow: Bool = false, raulShowcase: Bool = false, lobbyMove: LobbyMove? = nil) {
+       portrait: Bool = false, projectShadow: Bool = false, raulShowcase: Bool = false, homeLobby: Bool = false, lobbyMove: LobbyMove? = nil) {
     let kit = kitOverride ?? AthleteKit.current(side:side,localSide:localSide)
     model = kit.model
     // Raul's custom mesh consumes the same solver as the tour roster, fitted
@@ -35,7 +35,7 @@ import UIKit
     self.lobbyMove = showcase ? lobbyMove : nil
     let profile = model.avatar
     let customRig = profile.skeleton == .raul ? RaulDriver(kit:kit,signing:self.lobbyMove == .autograph) : nil
-    uprightPortrait = showcase && customRig != nil
+    uprightPortrait = (portrait && homeLobby) || (showcase && customRig != nil)
     let solverKit = profile.solver == model ? kit : AthleteKit.tour(profile.solver)
     // A failed custom import must not silently turn Raúl into Ilan.
     if profile.skeleton == .raul && customRig == nil {
@@ -43,7 +43,7 @@ import UIKit
     } else {
       athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,
                                  fittedAnchors:customRig?.courtAnchors ?? [:],
-                                 nightCourt:nightCourt,lobby:portrait)
+                                 nightCourt:nightCourt,lobby:portrait,lobbyMove:lobbyMove)
     }
     raul = athlete == nil ? nil : customRig
     equipment = athlete == nil ? .shared : profile.racket(kit.racket)

@@ -184,8 +184,7 @@ struct HomeView: View {
         let current = appearance
         // Extend the noninteractive layer only. Controls keep their
         // original layout and hit targets in front of the player.
-        let extend = athlete == .raul && current.face == nil && lobbyMove != .racketTaps && !landscape
-        let scale: Float = extend ? RaulLobbyMotion.portraitScale : 1
+        let scale = RaulLobbyMotion.stageScale(move:lobbyMove,landscape:landscape)
         MatchdayPlayer(model: lobbyModel, move: lobbyMove, reduceMotion: reduceMotion,
                        homeLobby: true, heightScale: scale) {
           presentedPlayer = current
