@@ -728,10 +728,10 @@ void saraLips(realitykit::surface_parameters p) {
     const half crease = half((1-smoothstep(0.3f,2.2f,fwidth(phase)))*powr(0.5f+0.5f*cos(phase),6.0f));
     auto surface = p.surface();
     const float span = min(1.0f,abs(uv.x-0.375f)/0.115f);
-    const float peakDistance = (span-0.255f)/0.165f;
+    const float peakDistance = (span-0.245f)/0.20f;
     const float peak = exp(-peakDistance*peakDistance);
-    const float notch = 1.0f-smoothstep(0.0f,0.19f,span);
-    const float top = 0.083f+0.009f*peak-0.006f*notch;
+    const float notch = 1.0f-smoothstep(0.0f,0.21f,span);
+    const float top = 0.085f+0.008f*peak-0.004f*notch;
     const float depth = max(0.006f,(uv.y>0.118f ? top : 0.101f)*(1.0f-powr(span,1.55f)));
     const half edge = half(smoothstep(0.52f,1.01f,abs(uv.y-0.118f)/depth));
     const half3 skin = saraMouthSkin(p.textures().base_color(),atlas,0.25f+(uv.x-0.375f)*0.56f,
@@ -828,9 +828,9 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const float lateral = saturate(face.x / 0.070f);
         const float mid = 0.658f + 0.002f*lateral*lateral;
         const float span = max(0.002f,1.0f-lateral*lateral);
-        const float upper = 0.025f + 0.006f*exp(-((lateral-0.25f)*(lateral-0.25f))/0.032f)
-                          - 0.0025f*(1.f-smoothstep(0.f,0.18f,lateral));
-        const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.038f);
+        const float upper = 0.021f + 0.004f*exp(-((lateral-0.245f)*(lateral-0.245f))/0.040f)
+                          - 0.0015f*(1.f-smoothstep(0.f,0.21f,lateral));
+        const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.032f);
         const half coverage = half(1.0f-smoothstep(0.36f,1.26f,abs(vertical)/span))
                             * half(1.0f-smoothstep(0.87f,1.0f,lateral));
         const half3 roseSkin = perioral*half3(1.015h,0.69h,0.84h);
@@ -847,9 +847,14 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const float tile = 1.f-smoothstep(0.0002f,0.002f,distance(st,float2(.375f)));
     const half hand = (scalp || st.y > .5f) ? 0.h : half(parameters.uniforms().custom_parameter().w > .5f
                     ? saturate(regions.x-1.f) : tile);
+    // UVs on the two wrist strips occupy different parts of the atlas.
+    // Continue the shared palm pigment through the joint and release it
+    // gradually under the cuff. A fixed mip also avoids a dark UV seam.
+    const half3 palm = pigment.sample(atlas,float2(.375f,.625f),level(2.f)).rgb;
+    color = mix(color,palm,hand);
     const half arm = scalp ? 0.0h : max(hand,half(saturate(regions.x)));
     const half leg = half(saturate(-regions.x));
-    const half joint = half(saturate(regions.y)) * max(arm,leg);
+    const half joint = half(saturate(regions.y)) * max(arm,leg) * (1.h-hand);
     const half3 flush = warmth*half3(0.042h,-0.038h,-0.022h)
                       + joint*half3(0.043h,-0.080h,-0.074h);
     const half3 shade = arm*half3(0.016h,-0.006h,-0.017h)

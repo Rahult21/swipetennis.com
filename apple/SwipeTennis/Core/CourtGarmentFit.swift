@@ -609,15 +609,17 @@ enum SaraAthleticFit {
   // pattern flare in opposite directions. Ease those rows toward one
   // continuous section from the waistband to the lower ribs.
   private static func panel(_ p: Point) -> Float {
-    ramp(p.y,1.016,1.068)*(1-ramp(p.y,1.215,1.303))*(1-ramp(abs(p.x),0.161,0.189))
+    ramp(p.y,1.012,1.058)*(1-ramp(p.y,1.215,1.303))*(1-ramp(abs(p.x),0.161,0.189))
   }
 
   private static func section(_ y: Float) -> (width: Float, depth: Float, center: Float) {
-    let hip = 1-ramp(y,1.013,1.116)
-    let ribs = ramp(y,1.117,1.322)
-    let chest = ramp(y,1.146,1.319)
-    return (0.139+0.004*hip+0.015*ribs,0.096+0.003*hip+0.017*chest,
-            -0.014-0.005*hip-0.018*chest)
+    // The obliques slope out to the ribs above the natural waist. Keep
+    // the abdomen slightly forward as the back curves into the waistband.
+    let hip = 1-ramp(y,1.009,1.137)
+    let ribs = ramp(y,1.122,1.296)
+    let chest = ramp(y,1.154,1.324)
+    return (0.143+0.003*hip+0.014*ribs,0.099+0.002*hip+0.015*chest,
+            -0.016-0.004*hip-0.016*chest)
   }
 
   static func upperBody(_ p: Point) -> Point {
@@ -630,11 +632,12 @@ enum SaraAthleticFit {
       let r = simd_length(SIMD2(p.x/width,z/depth))
       // The inner tuck must stay inside the skirt. Keep a little ease at
       // the side seams without pressing a horizontal ridge into the front.
-      if r > 0.52 {
+      if r > 0.50 {
         let side = ramp(abs(p.x),0.064,0.138)
-        let release = bell(p.y,1.096,0.065)*side
-        let ease = 0.008*release*sin(46*(p.y-1.08)+abs(p.x)*14)
-        let blend = 0.91*amount*ramp(r,0.52,0.76)
+        // A single shallow diagonal pull near either seam leaves the
+        // front panel smooth, including on the narrower imported rows.
+        let ease = 0.006*side*bell(p.y,1.058+0.24*(0.14-abs(p.x)),0.036)
+        let blend = 0.966*amount*ramp(r,0.50,0.72)
         q += Point(p.x,0,z)*(((1+ease)/r-1)*blend)
       }
     }
@@ -644,6 +647,17 @@ enum SaraAthleticFit {
   // Imported fold normals can survive even after the cloth has been
   // flattened. Follow the local section and its slope across the waist.
   static func shirtNormal(at p: Point, original: Point) -> Point {
+    // Overlapping waist rows are double-sided. Use the outward normal
+    // of the same belt for both layers so the tucked edge casts no stripe.
+    if (0.982...1.049).contains(p.y), abs(p.x) < 0.17 {
+      let radial = Point(p.x,0,2*(p.z+0.021))
+      if simd_length_squared(radial) > 0.013 {
+        let outward = simd_normalize(simd_normalize(radial)+Point(0,0.16,0))
+        let amount = ramp(p.y,0.982,0.998)*(1-ramp(p.y,1.029,1.049))
+        let base = simd_dot(original,outward) < 0 ? -original : original
+        return simd_normalize(base+(outward-base)*amount)
+      }
+    }
     let amount = panel(p)
     guard amount > 0 else { return original }
     let (w,d,c) = section(p.y)
@@ -655,7 +669,7 @@ enum SaraAthleticFit {
     let slope = u/w*dx+v/d*dz
     let outward = simd_normalize(Point(u/w,-slope,v/d))
     guard simd_dot(original,outward) > 0.20 else { return original }
-    return simd_normalize(original+(outward-original)*(amount*0.84))
+    return simd_normalize(original+(outward-original)*(amount*0.93))
   }
 
   private static func shoulder(_ p: Point, side: Float) -> Point {
@@ -725,6 +739,12 @@ enum SaraAthleticFit {
       axis = simd_normalize(elbow-wrist)
     }
 
+    // Classify across the forearm, not the model's horizontal axis.
+    // Even the adducted thumb and little finger get the full palm tint.
+    func handCoverage(at p: Point) -> Float {
+      1-ramp(simd_dot(p-wrist,axis),0.018,0.085)
+    }
+
     func fitted(_ p: Point) -> Point {
       let along = simd_dot(p-wrist,axis)
       guard along > -0.054, along < 0.235 else { return p }
@@ -735,10 +755,20 @@ enum SaraAthleticFit {
       // axis more than the broad one, fading into the heel of the palm.
       let edge = 1-ramp(radius,0.038,0.057)
       let wristWeight = ramp(along,-0.054,-0.009)*(1-ramp(along,0.043,0.103))
-      let target = 0.0248+0.0025*ramp(along,0.012,0.082)
-      let pad = (0.0021+0.63*max(0,target-radius))*wristWeight*edge
+      let target = 0.026+0.0024*ramp(along,0.012,0.082)
+      let pad = (0.0029+0.65*max(0,target-radius))*wristWeight*edge
+      // Broaden the heel into the palm, fading out before the knuckles.
+      // No longitudinal scale, so the grip and fingertips stay registered.
+      let heel = 0.034*bell(along,-0.026,0.028)*edge
       let muscle = 0.065*bell(along,0.149,0.086)*(1-ramp(radius,0.042,0.063))
-      return p+radial*(muscle+pad/radius)
+      return p+radial*(muscle+heel+pad/radius)
+    }
+
+    // The twist bone is halfway up the forearm but also carries the
+    // wrist and cuff. Let it follow more of the palm roll so blending
+    // the two rotations does not flatten the racket wrist.
+    static func rollFraction(_ fraction: Float) -> Float {
+      fraction+0.88*fraction*(1-fraction)
     }
 
     // Keep the short wrist section and cuff on the same roll axis.
@@ -756,7 +786,7 @@ enum SaraAthleticFit {
       let outward = p-wrist-axis*axial
       guard simd_length_squared(outward) > 0.000001 else { return p }
       let lip = bell(t,0,0.28)+bell(t,1,0.28)
-      let radius = 0.0305+0.0027*t-0.0148*lip
+      let radius = 0.0317+0.0025*t-0.0157*lip
       return wrist+axis*(0.032+0.044*ramp(t,0.14,0.86))+simd_normalize(outward)*radius
     }
   }

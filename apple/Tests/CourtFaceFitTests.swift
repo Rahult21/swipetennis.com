@@ -132,6 +132,28 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
+  func testSaraMouthCorrectionLeavesHandsAndForearmsLitOnBothSides() {
+    for side: Float in [-1,1] {
+      let n = simd_normalize(CourtPoint3D(side*0.41,0.09,0.91))
+      for p: CourtPoint3D in [[side*0.544,0.971,-0.252],[side*0.480,1.061,-0.259],
+                               [side*0.453,1.112,-0.139],[0,1.58,-0.132]] {
+        XCTAssertEqual(SaraFaceFit.mouthNormal(at:p,normal:n),n)
+        XCTAssertEqual(SaraFaceFit.mouthNormal(at:p,normal:-n),-n)
+      }
+      let lip = CourtPoint3D(0,1.608,-0.137)
+      XCTAssertEqual(SaraFaceFit.mouthNormal(at:lip,normal:n),SaraFaceFit.mouthNormal(at:lip,normal:-n))
+    }
+  }
+
+  func testSaraLipMarginsReturnToTheFaceInProfile() {
+    // Centre column samples from the outer edges of the animated patch.
+    for p: CourtPoint3D in [[0,1.61028,-0.13711],[0,1.59911,-0.13459]] {
+      let edge = SaraFaceFit.lipSurface(p)
+      let skin = SaraFaceFit.fitted([0,edge.y,edge.y > 1.6057 ? -0.13646 : -0.13270])
+      XCTAssertEqual(edge.z,skin.z,accuracy:0.00085)
+    }
+  }
+
   func testSaraChinIsRoundedAndClearsTheLowerLip() {
     let base = SaraFaceFit.fitted([0,1.5653,-0.1116])
     let pad = SaraFaceFit.fitted([0,1.582,-0.1363])

@@ -2599,7 +2599,8 @@ import UIKit
       // Beyond anatomical pronation the wrist supplies no reliable roll
       // sign. Ease to neutral through that seam during a frame-by-frame seek.
       let roll = atan2(sin(signedRoll),max(0.18,cos(signedRoll)))
-      let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*t,axis:axis)*foreFrame
+      let fraction = profile.model == .sara ? SaraAthleticFit.Forearm.rollFraction(t) : t
+      let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*fraction,axis:axis)*foreFrame
       let wristFrame = wristRoll[index].follow(sleeve,from:e,to:wristPoint,time:rollTime,speed:19)
       set(twist,at:e+(wristPoint-e)*t,rotation:wristFrame)
       set(hand,at:wristPoint,rotation:handRotation)

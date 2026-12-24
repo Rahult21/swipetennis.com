@@ -175,15 +175,18 @@ enum SaraFaceFit {
     guard p.y < 1.604, p.y > 1.553, p.z < -0.075 else { return p }
     let x = abs(p.x)
     let front = falloff(max(0,p.z+0.121),at:0,radius:0.046)
-    let centre = falloff(x,at:0,radius:0.048)
+    let centre = falloff(max(0,x-0.004),at:0,radius:0.049)
     let underside = falloff(p.y,at:1.565,radius:0.026)
     let pad = falloff(p.y,at:1.581,radius:0.017)
     let fold = falloff(p.y,at:1.594,radius:0.009)
     let jaw = falloff(x,at:0.041,radius:0.026)*falloff(p.y,at:1.589,radius:0.028)
     let side: Float = p.x < 0 ? -1 : 1
-    let inset = side*0.0027*jaw
-    let drop = centre*(0.0041*underside+0.0011*pad)
-    let retreat = 0.00185*pad*centre+0.0007*jaw-0.00055*fold*centre
+    // Broaden the bottom arc slightly so it meets the jaw without
+    // ending in a point at the centre of the lowest ring.
+    let round = falloff(x,at:0.018,radius:0.018)*underside
+    let inset = side*(0.0022*jaw-0.00065*round)
+    let drop = centre*(0.0032*underside+0.0009*pad)
+    let retreat = 0.00165*pad*centre+0.00055*jaw-0.00105*fold*centre
     return p+CourtPoint3D(-inset,-drop,retreat)*front
   }
 
@@ -197,11 +200,15 @@ enum SaraFaceFit {
     let h = p.y-1.6057
     let upper = h > 0
     let t = min(1,abs(h)/(upper ? 0.0056 : 0.0066))
-    let peak = falloff(x,at:0.0055,radius:0.006)
-    let centre = falloff(x,at:0,radius:0.0048)
+    let peak = falloff(x,at:0.005,radius:0.0075)
+    let centre = falloff(x,at:0,radius:0.0052)
     let roll = t*(1-t)*4
-    let lift: Float = upper ? 0.68+0.18*peak-0.09*centre : 0.84+0.26*lateral
-    let depth: Float = upper ? 0.00065*t+0.00085*roll+0.00030*peak*t : 0.0008*t+0.0011*roll
+    // The scan already has a convex lip. Turn the outer rows back
+    // into the face instead of projecting their edges beyond the skin.
+    let lift: Float = upper ? 0.47+0.13*peak-0.055*centre : 0.63+0.20*lateral
+    let rim = t*t*(3-2*t)
+    let depth: Float = upper ? (0.00018+0.00020*peak)*roll-0.00072*rim
+                             : 0.00022*roll-0.00225*rim
     return fitted(p)+CourtPoint3D(0,h*lift*body,-depth*body)
   }
 
@@ -230,6 +237,16 @@ enum SaraFaceFit {
     return chin(p)+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
   }
 
+  // The skin mesh also contains the arms and hands. Invert a reversed
+  // normal only inside the mouth patch, never on a palm facing away.
+  static func mouthNormal(at p: CourtPoint3D, normal: CourtPoint3D) -> CourtPoint3D {
+    guard p.z < -0.114, abs(p.x) < 0.033, abs(p.y-1.608) < 0.021 else { return normal }
+    let weight = 0.75*falloff(p.x,at:0,radius:0.033)*falloff(p.y,at:1.608,radius:0.021)
+    let forward = simd_normalize(CourtPoint3D(17*p.x,-0.12,-1))
+    let n = normal.z > 0 ? -normal : normal
+    return simd_normalize(n+(forward-n)*weight)
+  }
+
   static func normal(at p: CourtPoint3D, normal n: CourtPoint3D) -> CourtPoint3D {
     guard p.y > 1.506, p.y < 1.78 else { return n }
     // CourtSara's central vertex column has the opposite winding from
@@ -256,8 +273,9 @@ enum SaraFaceFit {
       let band = falloff(p.y,at:1.58,radius:0.024)
       let front = falloff(max(0,p.z+0.12),at:0,radius:0.029)
       let width = falloff(max(0,x-0.021),at:0,radius:0.040)
-      let weight = band*front*width*0.56
-      let slope = max(-1.55,min(0.24,(p.y-1.580)*66))
+      let weight = band*front*width*0.70
+      let slope = max(-1.65,min(0.25,(p.y-1.580)*64))
+        - 0.36*falloff(p.y,at:1.599,radius:0.007)
       let target = simd_normalize(CourtPoint3D(21*p.x,slope,-1))
       if simd_dot(n,target) > 0 { return simd_normalize(n+(target-n)*weight) }
     }

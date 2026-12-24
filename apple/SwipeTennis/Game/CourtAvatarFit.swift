@@ -194,7 +194,8 @@ import simd
             }
             // Keep the entire hand on the arm palette, including the low
             // fingertips. Reserve values above 1 for a soft palm fill.
-            let hand = smoothRamp(abs(p.x),0.414,0.477)
+            let hand: Float = saraArms.count == 2 && abs(p.x) > 0.385
+              ? saraArms[p.x < 0 ? 0 : 1].handCoverage(at:p) : 0
             let arm = max(hand,min(1,max(0,(abs(p.x)-0.15)/0.092))*min(1,max(0,(p.y-0.90)/0.10)))
             let leg = min(1,max(0,(0.95-p.y)/0.12))
             let elbow = falloff(abs(p.x),at:0.353,radius:0.094)*falloff(p.y,at:1.22,radius:0.11)
@@ -1185,12 +1186,8 @@ import simd
         }
         continue
       }
-      if !lips, p.z < -0.114 {
-        // Blend the lip bed and philtrum across the split centre vertices.
-        let mouth = falloff(abs(p.x),at:0,radius:0.033)*falloff(p.y,at:1.608,radius:0.021)
-        let forward = simd_normalize(CourtPoint3D(17*p.x,-0.12,-1))
-        let n = normals[i].z > 0 ? -normals[i] : normals[i]
-        normals[i] = simd_normalize(n*(1-0.75*mouth)+forward*(0.75*mouth))
+      if !lips {
+        normals[i] = SaraFaceFit.mouthNormal(at:p,normal:normals[i])
       }
       if let row = muzzleRows[uv.y], p.z < -0.125, abs(uv.x-0.25) < 0.042 {
         let x = abs(p.x)
@@ -1209,13 +1206,14 @@ import simd
         // Match the adjacent muzzle normal as we approach the outer margin.
         let x = min(1,abs(uv.x-0.375)/0.115)
         // Match the fade in saraLips so a dark rim cannot outline the bow.
-        let distance = (x-0.255)/0.165
-        let top = 0.083+0.009*exp(-distance*distance)-0.006*(1-smoothRamp(x,0,0.19))
+        let distance = (x-0.245)/0.20
+        let top = 0.085+0.008*exp(-distance*distance)-0.004*(1-smoothRamp(x,0,0.21))
         let height = max(0.006,(uv.y > 0.118 ? top : 0.101)*(1-pow(x,1.55)))
         let edge = smoothRamp(abs(uv.y-0.118)/height,0.30,0.94)
-        let face = simd_normalize(CourtPoint3D(p.x*18,-0.08,-1))
+        let roll = min(1,max(-1,(uv.y-0.151)/0.032))
+        let face = simd_normalize(CourtPoint3D(p.x*18,-0.05+0.12*roll,-1))
         let outward = normals[i].z > 0 ? -normals[i] : normals[i]
-        normals[i] = simd_normalize(outward*(0.85-0.78*edge)+face*(0.15+0.78*edge))
+        normals[i] = simd_normalize(outward*(0.70-0.64*edge)+face*(0.30+0.64*edge))
       }
       guard lips || (p.y >= 1.565 && p.y < 1.621 && p.z < -0.108) else { continue }
       let u = (lips ? Float(0.375) : Float(0.25))-uv.x
@@ -2215,16 +2213,13 @@ import simd
       let seam = falloff(p.x,at:0.170,radius:0.036) * falloff(p.y,at:1.360,radius:0.047)
       return p+CourtPoint3D(0.025*side,-0.020*seam,0)*falloff(p.z,at:-0.031,radius:0.068)
     }
-    let waist = falloff(p.y,at:1.145,radius:0.129)
-    let cloth = falloff(p.z,at:-0.087,radius:0.114)
-    let fold = sin((p.y+0.14*p.x)*67)+0.44*sin((p.y-0.21*p.x)*97)
-    return p+[0,0,-fold*cloth*waist*0.0012]
+    return p
   }
 
   private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float, lobby: Bool) -> CourtPoint3D {
     if p.y < 1.0 { return straightSkort(p,hipHeight:hipHeight,athlete:.sara) }
     // The court seam correction pulls the right side down and out.
-    // In portraits use a symmetric drape and keep the waist gathers.
+    // In portraits use a symmetric drape. The waist is fitted in upperBody.
     if lobby && p.y >= 1.275 { return CourtGarmentFit.saraLobbyDrape(snugTop(p)) }
     let fold = saraFabric(p)-p
     let ease = 0.028*falloff(p.y,at:0.995,radius:0.085)
@@ -2234,9 +2229,10 @@ import simd
     let band = falloff(max(p.y,1.028),at:1.028,radius:0.044)
     let radial = SIMD2<Float>(p.x/0.142,(p.z+0.020)/0.106)
     let inner = min(1,max(0,(1.00-simd_length(radial))/0.10))
-    let edge = min(1,max(0,(p.y-1.012)/0.006))
-    let tuck = band*inner*inner*(3-2*inner)*edge*edge*(3-2*edge)
-    let tucked = top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
+    // Keep the tucked layer inside the outer belt. The old 21 mm drop
+    // over a 6 mm interval folded the front rows back through the skirt.
+    let tuck = band*inner*inner*(3-2*inner)*smoothRamp(p.y,1.002,1.032)
+    let tucked = top + SIMD3<Float>(-p.x*0.018,-0.008,-(p.z+0.020)*0.018)*tuck
     let dress = CourtGarmentFit.dressWaist(tucked,hip:hipHeight)
     return lobby ? CourtGarmentFit.saraLobbyDrape(dress) : dress
   }

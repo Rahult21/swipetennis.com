@@ -35,9 +35,13 @@ final class CourtGarmentFitTests: XCTestCase {
       let q = leg(top(p))
       XCTAssertEqual(leg(top([-p.x,p.y,p.z])),[-q.x,q.y,q.z])
       XCTAssertGreaterThan(simd_distance(p,q),0.001)
-      XCTAssertLessThan(simd_distance(p,q),0.009)
+      if p.y == 1.14 {
+        XCTAssertEqual(q.x,0.143,accuracy:0.0005)
+      } else {
+        XCTAssertLessThan(simd_distance(p,q),0.009)
+      }
     }
-    XCTAssertGreaterThan(top([0.134,1.14,0]).x,0.136)
+    XCTAssertGreaterThan(top([0.134,1.14,0]).x,0.141)
     XCTAssertGreaterThan(leg([0.21,0.65,-0.05]).x,0.215)
     XCTAssertLessThan(leg([0.216,0.507,-0.06]).x,0.216)
     XCTAssertGreaterThan(leg([0.20,0.37,0.011]).z,0.013)
@@ -51,11 +55,11 @@ final class CourtGarmentFitTests: XCTestCase {
     // Half-widths sampled at the side seam of CourtSara's dress.
     let rows: [(Float,Float)] = [(1.085,0.138),(1.11,0.134),(1.135,0.132),
                                   (1.16,0.129),(1.185,0.137),(1.21,0.134)]
-    var previous: Float = 0.14
+    var previous: Float = 0.144
     for (y,x) in rows {
       let q = fit([x,y,-0.014])
       XCTAssertEqual(fit([-x,y,-0.014]),[-q.x,y,q.z])
-      XCTAssertTrue((0.136...0.148).contains(q.x))
+      XCTAssertTrue((0.142...0.150).contains(q.x))
       XCTAssertLessThan(abs(q.x-previous),0.004)
       previous = q.x
       let n = SaraAthleticFit.shirtNormal(at:q,original:simd_normalize([1,0.45,0]))
@@ -74,7 +78,7 @@ final class CourtGarmentFitTests: XCTestCase {
       let normal = simd_normalize(simd_cross(arm.axis,[0,0,1]))
       let inside = arm.fitted(w+normal*0.017)
       let outside = arm.fitted(w-normal*0.017)
-      XCTAssertTrue((0.047...0.049).contains(simd_distance(inside,outside)))
+      XCTAssertEqual(simd_distance(inside,outside),0.0515,accuracy:0.0005)
       let underneath = w+arm.axis*0.05+normal*0.025
       let ring = arm.cuff(w+arm.axis*0.0645+normal*0.025)
       let projected = arm.fitted(underneath)-w
@@ -85,6 +89,49 @@ final class CourtGarmentFitTests: XCTestCase {
       XCTAssertEqual(arm.fitted(palm),palm)
       XCTAssertEqual(arm.twistShare(at:palm),0)
       XCTAssertEqual(arm.twistShare(at:w+arm.axis*0.145),0)
+    }
+  }
+
+  func testSaraHandTintCoversTheThumbAndFadesUnderBothCuffs() {
+    for side: Float in [-1,1] {
+      let wrist = CourtPoint3D(side*0.4834,1.0724,-0.1887)
+      let arm = SaraAthleticFit.Forearm(elbow:[side*0.3526,1.2201,-0.0279],wrist:wrist)
+      for p: CourtPoint3D in [[side*0.438,1.034,-0.250],[side*0.524,0.958,-0.304],wrist] {
+        XCTAssertEqual(arm.handCoverage(at:p),1)
+      }
+      let edge = simd_normalize(simd_cross(arm.axis,[0,0,1]))*0.025
+      var previous: Float = 1
+      for mm in 0...90 {
+        let center = wrist+arm.axis*(Float(mm)/1000)
+        let coverage = arm.handCoverage(at:center+edge)
+        XCTAssertEqual(coverage,arm.handCoverage(at:center-edge),accuracy:0.00001)
+        XCTAssertLessThanOrEqual(coverage,previous)
+        previous = coverage
+      }
+      XCTAssertEqual(previous,0)
+    }
+  }
+
+  func testSaraTwistedRacketWristRetainsThickness() {
+    // Skin at the wrist has roughly 40% hand and 60% twist influence.
+    let fraction = SaraAthleticFit.Forearm.rollFraction(0.5)
+    let radius = CourtPoint3D(0.02575,0,0)
+    let axis = CourtPoint3D(0,0,1)
+    for angle: Float in [-1.4,-0.75,0,0.75,1.4] {
+      let hand = simd_quatf(angle:angle,axis:axis).act(radius)
+      let twist = simd_quatf(angle:angle*fraction,axis:axis).act(radius)
+      let width = 2*simd_length(0.4*hand+0.6*twist)
+      XCTAssertGreaterThan(width,0.050)
+      XCTAssertLessThanOrEqual(width,0.05151)
+    }
+  }
+
+  func testSaraWaistOverlapUsesConsistentOutwardNormals() {
+    for p: CourtPoint3D in [[0,1.007,-0.1237],[0.142,1.012,-0.021],[0,1.026,0.082]] {
+      let outward = simd_normalize(CourtPoint3D(p.x,0,p.z+0.021))
+      let n = SaraAthleticFit.shirtNormal(at:p,original:-outward)
+      XCTAssertGreaterThan(simd_dot(n,outward),0.97)
+      XCTAssertEqual(n,SaraAthleticFit.shirtNormal(at:p,original:outward))
     }
   }
 
