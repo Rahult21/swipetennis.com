@@ -1728,7 +1728,13 @@ import UIKit
       let spread = portraitSpread*max(0,(cheekSmile-0.24)/0.76)
       var lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
         + SIMD3<Float>(sign*0.003,0.001,0)*spread
-      let browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
+      var browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
+      if profile.surface == .sara {
+        // Give the brows a small response to an open vowel. Release it
+        // during concentration and let the cheek carry a closed smile.
+        let vowel = p.portraitSpeech*jawOpen*(1-p.focus)
+        browLift += (right ? 0.0016 : 0.0021)*vowel-0.00045*cheekSmile
+      }
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
       mouth += SIMD3<Float>(sign*0.0065,0.0016,0.004)*spread
@@ -1856,8 +1862,7 @@ import UIKit
         let warmth = eye == .eyeL ? smile.x : smile.y
         // The fitted opening already exposes the iris at rest. Focus and
         // smiling bring the upper lid down from that neutral position.
-        let rest = 1.00 - 0.08*p.focus - 0.12*warmth + 0.14*eyePitch
-        let aperture = max(0.002, (1 - p.blink) * rest)
+        let aperture = SaraFaceFit.aperture(blink:p.blink,focus:p.focus,smile:warmth,pitch:eyePitch)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
         // Ease the arch into a shallow line through the last part of
         // closure. Only the upper lash strip keeps this residual height.
@@ -2793,8 +2798,7 @@ import UIKit
     if renderMesh, let slot = saraEyeSlot {
       // Move the photographed iris inside the single curved eye surface.
       // Blink scales that same surface, so the iris stays under the lids.
-      let slide = max(-0.0022,min(0.0022,eyeYaw*0.011))
-      let offset = SIMD2<Float>(slide,-eyePitch*0.0036)*4.9
+      let offset = SaraFaceFit.gaze(yaw:eyeYaw,pitch:eyePitch)
       let step = SIMD2<Float>((offset.x*4096).rounded(),(offset.y*4096).rounded())/4096
       if step != shownEyeOffset, var component = entity.model {
         if var eye = component.materials[slot] as? CustomMaterial {

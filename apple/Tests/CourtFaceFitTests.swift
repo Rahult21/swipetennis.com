@@ -31,6 +31,55 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
+  func testSaraCenterColumnFacesOutWithoutFlippingAdjacentSkin() {
+    for p: CourtPoint3D in [[0,1.67975,-0.13668],[0,1.55183,-0.07809],[0,1.63775,-0.15548]] {
+      let n = simd_normalize(CourtPoint3D(0,0.09,1))
+      let fixed = SaraFaceFit.normal(at:p,normal:n)
+      XCTAssertLessThan(fixed.z,-0.95)
+      XCTAssertEqual(fixed,SaraFaceFit.normal(at:p,normal:-n))
+    }
+    XCTAssertEqual(SaraFaceFit.normal(at:[0.04,1.67,-0.124],normal:[0,0,1]),[0,0,1])
+  }
+
+  func testSaraNapeAndSkullPreserveCollarAndEars() {
+    for p: CourtPoint3D in [[0,1.518,0.02],[0,1.548,-0.078],[0.088,1.64,-0.04],[0,1.785,0]] {
+      XCTAssertEqual(SaraFaceFit.fitted(p),p)
+    }
+    let rear = CourtPoint3D(0,1.594,0.007)
+    XCTAssertGreaterThan(SaraFaceFit.fitted(rear).z,rear.z)
+    XCTAssertLessThan(simd_distance(SaraFaceFit.fitted(rear),rear),0.005)
+    let neck = SaraFaceFit.normal(at:rear,normal:simd_normalize([0,-0.13,0.99]))
+    let head = SaraFaceFit.normal(at:rear,normal:simd_normalize([0,-0.88,0.47]))
+    XCTAssertGreaterThan(simd_dot(neck,head),0.98)
+    XCTAssertLessThan(SaraFaceFit.fitted([0,1.72,-0.12]).z,-0.12)
+  }
+
+  func testSaraGazeStaysInsideLidsAndRespondsBeyondOldLimit() {
+    XCTAssertEqual(SaraFaceFit.gaze(yaw:0,pitch:0),.zero)
+    let far = SaraFaceFit.gaze(yaw:0.42,pitch:0.27)
+    XCTAssertGreaterThan(far.x,SaraFaceFit.gaze(yaw:0.24,pitch:0.27).x)
+    XCTAssertLessThan(far.x,0.0032*4.9)
+    XCTAssertLessThan(abs(far.y),0.0015*4.9)
+    XCTAssertEqual(far,-SaraFaceFit.gaze(yaw:-0.42,pitch:-0.27))
+  }
+
+  func testSaraBlinkClosesMonotonicallyAcrossExpressions() {
+    for smile: Float in [0,1] {
+      for focus: Float in [0,1] {
+        for pitch: Float in [-0.27,0.27] {
+          var last: Float = 1.025
+          for frame in 0...20 {
+            let opening = SaraFaceFit.aperture(blink:Float(frame)/20,focus:focus,smile:smile,pitch:pitch)
+            XCTAssertLessThanOrEqual(opening,last)
+            XCTAssertGreaterThan(opening,0)
+            last = opening
+          }
+          XCTAssertEqual(last,0.002)
+        }
+      }
+    }
+  }
+
   func testSaraRetainsAuthoredCheeksAndJawOnBothSides() {
     XCTAssertNil(CheekContour.profile(for:.sara))
     XCTAssertNil(WomensCheekFit(.sara))

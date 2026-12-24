@@ -784,7 +784,11 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     // Its U gradient crosses the mouth and eye in a single triangle.
     const float seam = smoothstep(6.0f,14.0f,fwidth(st.x) / max(0.003f,fwidth(st.y)))
                      * smoothstep(0.52f,0.57f,st.y);
-    color = mix(color,neutral,max(mask*0.60h,half(seam)));
+    // The side UVs jump directly from the jaw to a compressed strip
+    // behind the ear. Fade across several rows before that jump.
+    const half nape = half(smoothstep(0.105f,0.153f,face.x)*smoothstep(0.552f,0.602f,face.y)
+                           *(1.0f-smoothstep(0.700f,0.767f,face.y)));
+    color = mix(color,neutral,max(max(mask*0.60h,half(seam)),nape));
     const float mouth = length((st-float2(0.25f,0.655f))/float2(0.087f,0.046f));
     if (mouth < 1.45f) {
         half3 perioral = saraMouthSkin(pigment,atlas,st.x,st.y);
@@ -818,10 +822,17 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
                       + joint*half3(0.043h,-0.080h,-0.074h);
     const half3 shade = arm*half3(0.016h,-0.006h,-0.017h)
                       + leg*half3(0.012h,0.044h,0.057h);
-    const half grain = half(saraGrain(st*110)+0.48f*saraGrain(st*310));
+    // Fade pores at court distance. The larger flush pattern remains
+    // stable when the face covers only a few pixels in a replay.
+    const float footprint = max(fwidth(st.x),fwidth(st.y));
+    const float pores = 1.0f-smoothstep(0.25f,0.9f,310.0f*footprint);
+    const half grain = half(saraGrain(st*110)+0.48f*pores*saraGrain(st*310));
     const half flushVariation = half(saraGrain(st*31))*faceMask;
     color *= 1.h + faceMask*(.046h+.042h*maturity)*grain + flushVariation*half3(.061h,-.021h,-.038h);
-    const half3 skinTone = color * complexion * (1.0h + flush + shade);
+    const half orbital = portraitZone(face,float2(0.081f,0.854f),float2(0.057f,0.022f));
+    const half3 bloodTone = warmth*half3(0.009h,-0.006h,-0.004h)
+                          + orbital*half3(-0.015h,-0.032h,-0.027h);
+    const half3 skinTone = color * complexion * (1.0h + flush + shade + bloodTone);
     half3 scalpTone = skinTone;
     half scalpCover = 0.0h;
     if (scalp && parameters.uniforms().custom_parameter().w > 1.5f) {
@@ -896,8 +907,14 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float sweep = (st.x+0.004f*sin(9.0f*st.y))*256.0f;
     const half ribbon = half(sin(sweep)*(1.0f-smoothstep(0.6f,2.8f,fwidth(sweep))));
     half3 body = mix(mix(fibre,lock,0.30h),brown,0.20h)*(1.10h+0.17h*ribbon);
-    const half wisp = half(saraGrain(float2(across*940,st.y*7)));
-    body *= 1.08h+0.32h*strands+0.49h*wisp;
+    const float fibreID = across*940.0f;
+    const float resolved = 1.0f-smoothstep(0.24f,0.82f,fwidth(fibreID));
+    const half wisp = half(resolved*saraGrain(float2(fibreID,st.y*7)));
+    // Let broader, curved groups carry the sheen as fine fibres recede.
+    const float band = st.y*13.0f+1.3f*sin(across*33.0f+st.y*4.0f);
+    const half sheen = half(powr(0.5f+0.5f*cos(band),3.0f)
+                           *(1.0f-smoothstep(0.6f,2.5f,fwidth(band))));
+    body *= 1.06h+0.23h*strands+0.34h*wisp+0.085h*sheen;
     half atRoot = 0.0h;
     if (parameters.uniforms().custom_parameter().w > 0.5f) {
         const float2 root = parameters.geometry().uv1();
@@ -916,12 +933,14 @@ void saraHair(realitykit::surface_parameters parameters) {
         const float stagger = 0.50f+saraGrain(float2(floor(strand)*1.73f,7.0f));
         const float density = smoothstep(0.45f,1.91f,depth);
         const float side = smoothstep(1.14f,1.51f,angle);
-        const float cutoff = 0.04f+0.92f*(0.64f*stagger+0.36f*along);
+        const float visible = 1.0f-smoothstep(0.24f,0.85f,fwidth(strand));
+        const float fringe = 0.64f*stagger+0.36f*along;
+        const float cutoff = 0.04f+0.92f*mix(0.50f,fringe,visible);
         surface.set_opacity(half(step(cutoff,mix(density,1.0f,side))));
     }
     surface.set_base_color(body);
-    surface.set_roughness(mix(0.60h-0.045h*strands-0.035h*ribbon,0.79h,atRoot));
-    surface.set_specular(mix(0.21h,0.09h,atRoot));
+    surface.set_roughness(mix(0.64h-0.045h*strands-0.035h*ribbon-0.08h*sheen,0.79h,atRoot));
+    surface.set_specular(mix(0.16h+0.085h*sheen,0.09h,atRoot));
     surface.set_metallic(0.0h);
 }
 
@@ -978,21 +997,28 @@ void saraEye(realitykit::surface_parameters parameters) {
     constexpr sampler atlas(coord::normalized, address::clamp_to_edge,
                             filter::linear, mip_filter::linear);
     const float2 st = parameters.geometry().uv0();
-    const float2 uvGaze = st + parameters.uniforms().custom_parameter().xy;
-    const float2 offset = uvGaze - float2(0.125f,0.375f);
-    const float2 uv(uvGaze.x,1.0f-uvGaze.y);
-    const half3 pigment = parameters.textures().base_color().sample(atlas,uv).rgb;
-    const half sclera = half(smoothstep(0.033f,0.040f,length(offset)));
-    const half lid = half(smoothstep(0.004f,0.030f,offset.y));
-    const float radius = length(offset - float2(-0.010f,0.010f));
-    const half glint = half(1.0f - smoothstep(0.0006f,0.0036f,radius));
+    // Only the iris tracks the ball. Lid occlusion, the tear ducts and
+    // the corneal catchlight stay registered to the curved eye patch.
+    const float2 socket = st-float2(0.125f,0.375f);
+    const float2 gaze = parameters.uniforms().custom_parameter().xy;
+    const float2 iris = socket+gaze;
+    const float radius = length(iris);
+    const float pixel = max(0.001f,fwidth(radius));
+    const half sclera = half(smoothstep(0.033f-pixel,0.038f+pixel,radius));
+    const float2 uv = st+gaze;
+    const half3 pigment = parameters.textures().base_color().sample(atlas,float2(uv.x,1.0f-uv.y)).rgb;
+    const half corner = half(smoothstep(0.047f,0.088f,abs(socket.x)));
+    const half lid = half(smoothstep(0.002f,0.029f,socket.y));
+    const half rim = half(1.0f-smoothstep(0.001f,0.004f+pixel,abs(radius-0.032f)))
+                   * half(1.0f-smoothstep(0.003f,0.012f,pixel));
+    const half3 tone = mix(half3(0.92h,0.91h,0.90h),half3(0.79h,0.65h,0.62h),corner);
+    const float spot = length(socket-float2(-0.010f,0.010f));
+    const half glint = half((1.0f-smoothstep(0.0006f,0.0032f+pixel,spot))*min(1.0f,0.003f/pixel));
     auto surface = parameters.surface();
-    const half canthus = half(smoothstep(0.046f,0.088f,abs(offset.x)));
-    const half3 cornerTone = mix(half3(1),half3(0.84h,0.73h,0.69h),canthus*sclera);
-    surface.set_base_color(pigment * cornerTone * (1.0h - 0.12h*sclera - 0.24h*lid));
-    surface.set_emissive_color(half3(0.32h,0.35h,0.38h)*glint);
-    surface.set_roughness(0.245h);
-    surface.set_specular(0.31h);
+    surface.set_base_color(pigment*mix(half3(1),tone,sclera)*(1.0h-0.27h*lid-0.16h*rim));
+    surface.set_emissive_color(half3(0.29h,0.31h,0.33h)*glint);
+    surface.set_roughness(0.24h+0.12h*sclera);
+    surface.set_specular(0.30h-0.10h*sclera);
     surface.set_metallic(0.0h);
 }
 

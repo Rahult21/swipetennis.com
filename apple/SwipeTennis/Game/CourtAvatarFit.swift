@@ -235,6 +235,9 @@ import simd
         if let portrait, portrait.includes(material), reshape(&part,using:portrait.fitted) {
           changed = true
         }
+        if athlete == .sara, material == "Skin" || material == "SaraSkin", let normals = part.normals {
+          part.normals = .init(zip(part.positions,normals).map { SaraFaceFit.normal(at:$0,normal:$1) })
+        }
         if athlete == .raul, let name = material.split(separator:"_").first,
            name == "Head" || name == "Neck", let normals = part.normals {
           part.normals = .init(zip(part.positions,normals).map { p,n in
@@ -1441,7 +1444,7 @@ import simd
           let height = p.y-1.6057
           let upper = height > 0
           let arch = falloff(abs(p.x),at:0.006,radius:0.006)
-          let stretch: Float = upper ? 1.56+0.16*arch : 0.98+0.35*lateral
+          let stretch: Float = upper ? 1.25+0.10*arch : 0.90+0.28*lateral
           let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
           let projection = body*t*(0.0008+0.0044*(1-t))
           return SaraFaceFit.fitted(p)+[0,height*stretch*body,-projection]
@@ -1630,9 +1633,9 @@ import simd
     let height = p.y-(1.6687+0.0030*across)
     let span = smoothRamp(x,0.005,0.015)*(1-smoothRamp(x,0.052,0.069))
     let fade = 1-smoothRamp(abs(height),0.007,0.029)
-    let stretch: Float = height > 0 ? 0.13 : 0.30
+    let stretch: Float = height > 0 ? 0.10 : 0.21
     let open = stretch*min(0.007,max(-0.007,height))
-    return (0.0028-0.0056*across+open)*span*fade*smoothRamp(-p.z,0.080,0.110)
+    return (0.0022-0.0044*across+open)*span*fade*smoothRamp(-p.z,0.080,0.110)
   }
 
   private static func raulFace(_ p: CourtPoint3D) -> CourtPoint3D {
@@ -1797,15 +1800,26 @@ import simd
         points[i].y += edge*(0.0018*sin(210*p.x+32*p.z)+0.0011*sin(382*p.x)-0.0025*temple)
       }
       if bun[i] {
-        // Ease the upper rings into a dome with a horizontal tangent
-        // at the pole. Keep the knot's lower wrap and tie in place.
-        let t = min(1,max(0,(uv[i].y-0.54)/0.36))
-        let blend = t*t*(3-2*t)
-        let radial = SIMD2(p.x,p.z-0.074)
-        let dome = 1.845 - 13*simd_length_squared(radial)
-        points[i].y += (dome-p.y)*blend
-        let up = simd_normalize(CourtPoint3D(26*radial.x,1,26*radial.y))
-        normals[i] = simd_normalize(normals[i]*(1-blend)+up*blend)
+        // Follow the spiral up from the gathered tie. Round both the
+        // underside and the cap, pinning the first ring and closing the
+        // pole to one position even where the atlas wraps.
+        let h = min(1,max(0,(uv[i].y-0.10)/0.80))
+        let blend = smoothRamp(h,0,0.32)
+        let axis = 0.046+0.022*h+0.006*falloff(p.y,at:1.85,radius:0.106)
+        let radial = SIMD2(p.x,p.z-axis)
+        let direction = radial/max(0.00001,simd_length(radial))
+        let latitude = -1.19+2.7607963*h
+        let width = max(0,cos(latitude))
+        let angle = atan2(direction.x,direction.y)
+        let coil = sin(7*angle-8*h)+0.48*sin(13*angle+5*h)
+        let radius = width*(0.056+0.0019*coil*width)
+        let center = 0.049+0.018*h
+        let wrap = CourtPoint3D(direction.x*radius,1.805+0.043*sin(latitude),
+                                center+direction.y*radius*0.94)
+        points[i] += (wrap-p)*blend
+        let outward = simd_normalize(CourtPoint3D(direction.x*width,1.30*sin(latitude),direction.y*width/0.94))
+        let weight = blend*(0.78+0.22*h)
+        normals[i] = simd_normalize(normals[i]*(1-weight)+outward*weight)
       } else if previous[i] >= 0 || next[i] >= 0 {
         // Light adjacent locks as a single mass, keeping enough of their
         // local curvature to pick up fine highlights at grazing angles.
@@ -1814,7 +1828,14 @@ import simd
       }
     }
     if #available(iOS 27, *) {
-      let roots = points.map(saraRootUV)
+      // Across the rear seam, interpolating +pi and -pi can look like
+      // the forehead. Keep these ribbons above the clipping range. The
+      // underlying scalp still needs its own unmodified coverage mask.
+      let roots = points.map { point in
+        let uv = saraRootUV(point)
+        let behind = smoothRamp(abs(uv.x),1.86,2.32)
+        return SIMD2<Float>(uv.x,uv.y+max(0,5-uv.y)*behind)
+      }
       part.textureCoordinates1 = .init(roots)
       // Clipping cuts across some of the imported lock ribbons. Shade
       // their reattached ends along the scalp, including interpolated vertices.
@@ -1850,7 +1871,7 @@ import simd
     // along the base of the skull as it turns inward toward the neck.
     let edge = 1.614+0.034*ramp(side,0.12,1.08)+0.050*ramp(side,1.03,1.58)
     let roots = 1-ramp(p.y-edge,0,0.051)
-    let drop = (0.021+0.011*ramp(side,0.25,0.95)+0.0015*cos(13*angle))*roots*back
+    let drop = (0.018+0.009*ramp(side,0.25,0.95)+0.0015*cos(13*angle))*roots*back
     let y = p.y-drop
     let taper = (0.014+0.007*ramp(side,0.4,1.1))*roots*back*(1-ramp(y,1.59,1.64))
     // Gather the projecting lower layers into the upsweep, keeping a
@@ -1858,9 +1879,24 @@ import simd
     let base = 0.092-0.015*ramp(side,0.62,1.52)
     let bundle = max(0,radius-base)
     let gather = bundle*back*(0.86-0.46*ramp(p.y,1.64,1.72))*(1-ramp(p.y,1.72,1.79))
-    let r = radius-taper-gather
+    // Turn the ends inward against the nape instead of leaving a
+    // projecting shelf under the gathered locks.
+    let height = y+0.24*gather
+    let baseRadius = radius-taper-gather
+    // Follow the rounded occipital profile through the last 5 cm.
+    // Constrain both ways so ribbons cannot dive through the head and
+    // emerge again as isolated patches below the hairline.
+    let depth = max(0,1.650-height)
+    let tuck = 0.002*(1-ramp(height,1.599,1.615))
+    let scalp = 0.095-10.7*depth*depth-0.011*ramp(side,0.18,1.28)-tuck
+    let fitted = min(scalp+0.003,max(scalp,baseRadius))
+    let lower = baseRadius+(fitted-baseRadius)*back*(1-ramp(height,1.632,1.675))
+    // Blend the short centre lock into the surrounding upsweep, below
+    // the tie. Its upper edge otherwise protrudes when seen in profile.
+    let crest = max(0,lower-0.113)*(1-ramp(side,0.20,0.68))
+    let r = lower-0.92*crest*falloff(height,at:1.710,radius:0.052)
     let v = radial*(r/radius)
-    return [v.x,y+0.24*gather,v.y-0.045]
+    return [v.x,height,v.y-0.045]
   }
 
   // HairBase, Waves and Strands can arrive merged with other MFFFFFF

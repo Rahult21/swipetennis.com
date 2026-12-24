@@ -36,6 +36,7 @@ extension SkinTone {
 }
 
 extension AthleteKit {
+  var isStockSara: Bool { model == .sara && customFace == nil }
   var isStockRaul: Bool { model.avatar.skeleton == .raul && customFace == nil }
   var liveRaulPreview: Bool {
     #if targetEnvironment(simulator)
@@ -205,7 +206,8 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let rotation = orbit + Float(drag) * 0.012
-      let cameraAngle: Float = face && !kit.isStockRaul ? 0.18 : angle.radians + rotation
+      let faceAngle: Float = kit.isStockSara ? 0.18 + rotation : 0.18
+      let cameraAngle = face && !kit.isStockRaul ? faceAngle : angle.radians + rotation
       LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
   }

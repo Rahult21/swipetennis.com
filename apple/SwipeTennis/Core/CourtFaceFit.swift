@@ -154,16 +154,28 @@ struct WomensCheekFit {
 /// Keep Sara's original cheekbones, jaw and chin. Only align the
 /// moving features and their skin with the eye, nose and mouth details.
 enum SaraFaceFit {
+  private static func falloff(_ value: Float, at center: Float, radius: Float) -> Float {
+    let t = max(0,1-abs(value-center)/radius)
+    return t*t*(3-2*t)
+  }
+
+  // Ease the two overlapping rings into the same curve behind the ears.
+  // The front of the throat, collar and jaw silhouette stay in bind pose.
+  private static func nape(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard p.y > 1.531, p.y < 1.635, p.z > -0.046 else { return p }
+    let band = falloff(p.y,at:1.583,radius:0.052)
+    let back = falloff(max(0,0.008-p.z),at:0,radius:0.054)
+    let side = falloff(abs(p.x),at:0,radius:0.078)
+    return p + CourtPoint3D(p.x*0.072,0,0.0045)*(band*back*side)
+  }
+
   static func fitted(_ p: CourtPoint3D) -> CourtPoint3D {
-    guard p.y > 1.55, p.y < 1.73, p.z < -0.035 else { return p }
-    // Use the same continuous displacement for the face, lids, eye patches,
-    // nostrils and mouth. Sara faces -Z. All distances are in bind metres.
-    func falloff(_ value: Float, at center: Float, radius: Float) -> Float {
-      let t = max(0,1-abs(value-center)/radius)
-      return t*t*(3-2*t)
-    }
+    guard p.y > 1.531, p.y < 1.766 else { return p }
+    if p.z > -0.046 { return nape(p) }
+    // Apply the same displacement to skin, lids, eyes, nostrils and lips.
+    // Sara faces -Z. Distances are in bind metres.
     let x = abs(p.x)
-    let front = falloff(p.z,at:-0.121,radius:0.086)
+    let front = falloff(max(0,p.z+0.121),at:0,radius:0.075)
     let orbit = falloff(x,at:0.033,radius:0.029)
     let socket = orbit*falloff(p.y,at:1.671,radius:0.021)
     let brow = orbit*falloff(p.y,at:1.689,radius:0.022)
@@ -173,10 +185,59 @@ enum SaraFaceFit {
     let wing = falloff(x,at:0.014,radius:0.009)*falloff(p.y,at:1.635,radius:0.012)
     let corner = falloff(x,at:0.022,radius:0.012)*falloff(p.y,at:1.606,radius:0.011)
     let lip = falloff(x,at:0,radius:0.023)*falloff(p.y,at:1.602,radius:0.006)
-    let eyeDepth: Float = 0.0024*socket-0.0017*brow-0.00085*lid-0.00065*rim
-    let midDepth: Float = -0.0015*bridge+0.00085*wing
-    let lowerDepth: Float = 0.0016*corner-0.00085*lip
+    let forehead = falloff(x,at:0,radius:0.078)*falloff(p.y,at:1.720,radius:0.046)
+    let tip = falloff(x,at:0,radius:0.013)*falloff(p.y,at:1.636,radius:0.014)
+    let bow = falloff(x,at:0.006,radius:0.005)*falloff(p.y,at:1.611,radius:0.006)
+    let eyeDepth: Float = 0.0019*socket-0.0013*brow-0.00072*lid-0.00054*rim
+    let midDepth: Float = -0.0011*bridge+0.00045*wing+0.0014*tip-0.0022*forehead
+    let lowerDepth: Float = 0.0013*corner-0.00065*lip-0.00042*bow
     return p+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
+  }
+
+  static func normal(at p: CourtPoint3D, normal n: CourtPoint3D) -> CourtPoint3D {
+    guard p.y > 1.506, p.y < 1.78 else { return n }
+    // CourtSara's central vertex column has the opposite winding from
+    // its neighbours on the nose and throat. Correct before interpolation.
+    let reversed = abs(p.x) < 0.001 && p.z < -0.06 && n.z > 0
+    let n = reversed ? -n : n
+    let x = abs(p.x)
+    if p.z > -0.055, p.y < 1.635, x < 0.076 {
+      // The dense skull meets a much coarser neck. Share a tangent field
+      // across that overlap without averaging coincident vertices by index.
+      let band = falloff(p.y,at:1.591,radius:0.044)
+      let side = falloff(max(0,x-0.044),at:0,radius:0.032)
+      let back = falloff(max(0,-p.z),at:0,radius:0.055)
+      let blend = 0.92*band*side*back
+      let slope = 0.08+0.86*falloff(p.y,at:1.610,radius:0.043)
+      let radial = CourtPoint3D(p.x*1.12,-0.051*slope,max(0,p.z+0.044))
+      let target = simd_normalize(radial)
+      guard simd_dot(n,target) > 0 else { return n }
+      return simd_normalize(n+(target-n)*blend)
+    }
+    guard p.z < -0.115, n.z < 0 else { return n }
+    // Carry the bridge highlight across the duplicated centre line and
+    // soften the lower socket. Keep the nostrils and wet rim independent.
+    let nose = falloff(x,at:0,radius:0.011)*falloff(p.y,at:1.660,radius:0.033)
+    let socket = falloff(x,at:0.034,radius:0.023)*falloff(p.y,at:1.657,radius:0.009)
+    let blend = 0.69*nose+0.47*socket
+    guard blend > 0 else { return n }
+    let target = simd_normalize(CourtPoint3D(10*p.x,0.35*n.y,-1))
+    return simd_normalize(n+(target-n)*blend)
+  }
+
+  // Soft limits keep the iris moving through a wide glance without
+  // reaching the canthus. These offsets are in Sara's atlas coordinates.
+  static func gaze(yaw: Float, pitch: Float) -> SIMD2<Float> {
+    let horizontal = 0.0032*tanh(yaw*3.65)
+    let vertical = -0.0015*tanh(pitch*3.5)
+    return SIMD2<Float>(horizontal,vertical)*4.9
+  }
+
+  static func aperture(blink: Float, focus: Float, smile: Float, pitch: Float) -> Float {
+    let rest = 0.98-0.09*focus-0.14*smile+0.19*pitch
+    let t = min(1,max(0,blink))
+    // Finish contact with zero velocity and retain a nonzero skinning scale.
+    return max(0.002,min(1.025,rest)*(1-t*t*(3-2*t)))
   }
 }
 
