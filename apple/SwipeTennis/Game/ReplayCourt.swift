@@ -1106,7 +1106,7 @@ enum ReplayAngle: String, CaseIterable {
 
   func liveCamera(side: Int, intro: Float, player: Vec, trackedX: Float, ball: CourtPoint3D,
                   contact: Vec?, recovery: Vec?, style: MatchViewpoint, freeze: Bool, reduceMotion: Bool, time: Double, ovation: Double? = nil, longRally: Bool = false, trackingBall: Bool = false, salutingWinner: BaselineWalk? = nil,
-                  serving: Bool = false, receiving: Bool = false) {
+                  serving: Bool = false, receiving: Bool = false, fromRight: Bool = true) {
     if let walk = salutingWinner, let ovation {
       let frame = MatchCeremony.saluteView(winner:walk.position(at:ovation),side:walk.side,
         aspect:Float(bounds.width/max(1,bounds.height)))
@@ -1121,7 +1121,8 @@ enum ReplayAngle: String, CaseIterable {
     let aspect = max(0.32,Float(bounds.width/max(bounds.height,1)))
     let rotated = abs(aspect-previousAspect)>0.04
     let requested = receiving
-      ? PlayerCamera.serveReturn(side:side,player:player,mark:contact,ball:ball,aspect:aspect,style:style,reduceMotion:reduceMotion)
+      ? PlayerCamera.serveReturn(side:side,fromRight:fromRight,player:player,mark:contact,ball:ball,
+        aspect:aspect,style:style,reduceMotion:reduceMotion)
       : PlayerCamera.frame(side:side,player:player,trackedX:trackedX,receiver:contact,recovery:recovery,
       ball:ball,aspect:aspect,intro:intro,reduceMotion:reduceMotion,style:style,serving:serving)
     let startingServe = (serving && !wasServing) || (receiving && !wasReceiving)

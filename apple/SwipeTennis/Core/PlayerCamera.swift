@@ -40,50 +40,39 @@ struct PlayerCamera {
     return Self(eye:focus+direction*distance,target:focus,verticalFOV:45)
   }
 
-  /// Stay ten feet in front of the rear boards for the whole incoming serve.
-  /// Pan between the receiver and the visible mark. A wide return needs more
-  /// angular coverage, never a dolly backwards through the baseline seats.
-  static func serveReturn(side: Int, player: Vec, mark: Vec?, ball: CourtPoint3D,
+  /// Compose from the same deuce/ad stance as a serve at this end.
+  /// Feeding the receiver's wider stance into the service-box fit would
+  /// pull the lens into the stands on portrait phones.
+  static func serveReturn(side: Int, fromRight: Bool, player: Vec, mark: Vec?, ball: CourtPoint3D,
                           aspect: Float, style: MatchViewpoint, reduceMotion: Bool) -> Self {
-    let sign: Float = side == 0 ? 1 : -1
-    let end = side == 0 ? Float(PracticeEngine.length) : 0
-    let own = player.world(), guide = mark?.world() ?? own
-    let fixed = reduceMotion || style == .wide
-    let landscape = min(1,max(0,(aspect-0.75)/0.55))
-    let centre = Float(PracticeEngine.width/2)
-    let lane = own.x + (guide.x-own.x)*0.4
-    let x = fixed ? centre : lane + (centre-lane)*(0.12+0.68*landscape)
-    let height: Float = fixed ? 13 - 5*landscape : 5.0 + 1.3*landscape - 0.55*style.zoomLevel
-    let rail = CourtRunoff.rearBoard - 10*0.3048
-    // Only a player deliberately retreating deep into the runoff can move
-    // the rail. Leave clearance for their heels and the end wall.
-    let depth = fixed ? rail : min(CourtRunoff.rearBoard-0.2,max(rail,(own.z-end)*sign+4.8))
-    let eye = CourtPoint3D(x,height,end+sign*depth)
-    let near = fixed ? Float(-2.8) : (end-own.z)*sign-0.55
-    let far = Float(PracticeEngine.length)+0.9
-    let pitch = (atan2(height,depth+near)+atan2(height-3.65,depth+far))/2
-    let aim = CourtPoint3D(0,-sin(pitch),-sign*cos(pitch))
-    var tangent = tan((46-3*style.zoomLevel) * Float.pi/360)
-    // A horizontal span shares one camera depth. Fit its two ends together.
-    func fit(_ point: CourtPoint3D, radius: Float = 0) {
-      let dz = (eye.z-point.z)*sign, dy = height-point.y
-      let distance = max(0.001,dy*(-aim.y)+dz*abs(aim.z))
-      let up = dz*(-aim.y)-dy*abs(aim.z)
-      let span = max((abs(point.x-x)+radius)/aspect,abs(up))
-      tangent = max(tangent,1.08*span/distance)
+    let stance = ServeGeometry.stance(side,fromRight:fromRight)
+    let serve = frame(side:side,player:stance,trackedX:Float(stance.x),receiver:nil,recovery:nil,
+      ball:stance.world(height:3),aspect:aspect,intro:1,reduceMotion:reduceMotion,style:style,serving:true)
+    if reduceMotion || style == .wide {
+      return serve.fittingIncomingServe(stance.world(),mark:nil,aspect:aspect)
     }
-    if fixed {
-      // One stationary composition, including both wide return lanes.
-      fit([x,2.35,end+sign*2.8],radius:6)
-      fit([x,0,end+sign*2.8])
-    } else {
-      fit(own+[0,0,sign*0.55],radius:1.12)
-      fit(own+[0,2.2,0],radius:1.12)
-      fit(guide+[0,0,sign*0.45],radius:0.75)
-      fit([centre,3.65,end-sign*far],radius:2)
-      fit(ball)
+
+    return serve.shiftedForReturn(ball,mark:mark,player:player,aspect:aspect)
+      .fittingIncomingServe(ball,mark:mark,aspect:aspect)
+  }
+
+  // Preserve the serve lens and slide sideways only when a wide return
+  // would be clipped. The same constraint applies after camera smoothing.
+  private func shiftedForReturn(_ ball: CourtPoint3D, mark: Vec?, player: Vec?, aspect: Float) -> Self {
+    let forward = simd_normalize(target-eye)
+    let tangent = tan(verticalFOV * .pi/360)
+    var left = -Float.infinity, right = Float.infinity
+    func include(_ point: CourtPoint3D, padding: Float) {
+      let half = simd_dot(point-eye,forward)*tangent*aspect/1.08 - padding
+      left = max(left,point.x-half)
+      right = min(right,point.x+half)
     }
-    return Self(eye:eye,target:eye+aim*12,verticalFOV:Self.returnFOV(tangent,height:height,depth:depth,pitch:pitch))
+    if let player { include(player.world(height:2),padding:0.55) }
+    if let mark { include(mark.world(height:1.4),padding:0.48) }
+    include(ball,padding:0)
+    let x = left <= right ? min(right,max(left,eye.x)) : (left+right)/2
+    let shift = CourtPoint3D(x-eye.x,0,0)
+    return Self(eye:eye+shift,target:target+shift,verticalFOV:verticalFOV)
   }
 
   /// Solve the lower screen edge against the rear boundary, allowing for
@@ -101,8 +90,11 @@ struct PlayerCamera {
     let scale = max(1,extent(ball),mark.map { extent($0.world()) } ?? 0)
     let pitch = atan2(eye.y-target.y,abs(eye.z-target.z))
     let depth = abs(eye.z-Float(PracticeEngine.net))-Float(PracticeEngine.net)
-    let fov = Self.returnFOV(tan(verticalFOV * .pi/360)*scale,height:eye.y,depth:depth,pitch:pitch)
-    return Self(eye:eye,target:target,verticalFOV:fov)
+    let tangent = tan(verticalFOV * .pi/360)*scale
+    let fov = Self.returnFOV(tangent,height:eye.y,depth:depth,pitch:pitch)
+    let fit = Self(eye:eye,target:target,verticalFOV:abs(fov-verticalFOV) < 0.0001 ? verticalFOV : fov)
+    guard scale > 1, tan(fov * .pi/360)+0.0001 < tangent else { return fit }
+    return fit.shiftedForReturn(ball,mark:mark,player:nil,aspect:aspect)
   }
 
   static func frame(side: Int, player: Vec, trackedX: Float, receiver: Vec?, recovery: Vec?, ball: CourtPoint3D,

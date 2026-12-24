@@ -3,6 +3,12 @@ import simd
 @testable import TennisCore
 
 final class PlayerCameraTests: XCTestCase {
+  private func serviceView(side: Int, fromRight: Bool, aspect: Float, style: MatchViewpoint) -> PlayerCamera {
+    let player = Vec(x:(side == 0) == fromRight ? 4.8 : 3.43,y:ServeGeometry.stanceDepth(side))
+    return PlayerCamera.frame(side:side,player:player,trackedX:Float(player.x),receiver:nil,recovery:nil,
+      ball:player.world(height:2.95),aspect:aspect,intro:1,reduceMotion:false,style:style,serving:true)
+  }
+
   func testIncomingServesStayVisibleThroughTheBounce() throws {
     for seed in [0.25,0.5,0.85] {
       var game = PracticeEngine(settings:.init(surface:.hard,allCourtTraining:false))
@@ -17,13 +23,15 @@ final class PlayerCameraTests: XCTestCase {
         let pose = try XCTUnwrap(motion.frame)
         if game.phase == .live && pose.ball.z > 18.4 { sawBounce = true }
         for aspect: Float in [0.46,2.17] {
-          let lens = PlayerCamera.serveReturn(side:0,player:game.players[0].pos,mark:game.contactGuide(0),
+          let lens = PlayerCamera.serveReturn(side:0,fromRight:true,player:game.players[0].pos,mark:game.contactGuide(0),
             ball:pose.ball,aspect:aspect,style:.baseline,reduceMotion:false)
           for point in [pose.ball,pose.near[.leftShoe],pose.near[.rightShoe],pose.near[.head]] {
             let screen = lens.projected(point,aspect:aspect)
             XCTAssertLessThan(max(abs(screen.x),abs(screen.y)),1)
           }
-          XCTAssertEqual(lens.eye.z,Float(PracticeEngine.length)+6.632,accuracy:0.001)
+          let serve = serviceView(side:0,fromRight:true,aspect:aspect,style:.baseline)
+          XCTAssertEqual(lens.eye.z,serve.eye.z)
+          XCTAssertEqual(lens.eye.y,serve.eye.y)
         }
       }
       XCTAssertTrue(sawBounce)
@@ -48,7 +56,7 @@ final class PlayerCameraTests: XCTestCase {
     XCTAssertFalse(game.receivingServe(server))
   }
 
-  func testReturnRailKeepsTheCourtInFrontAndBothEndsPlayable() {
+  func testMatchingServeViewKeepsTheCourtInFrontAndBothEndsPlayable() {
     for side in 0...1 {
       let sign: Float = side == 0 ? 1 : -1
       let end = side == 0 ? Float(PracticeEngine.length) : 0
@@ -61,10 +69,19 @@ final class PlayerCameraTests: XCTestCase {
             for number in [1,2] {
               for lane in [4.4,6.1,9.38] {
                 let mark = Vec(x:right ? lane : 8.23-lane,y:ServeGeometry.returnDepth(server:1-side,number:number))
-                let lens = PlayerCamera.serveReturn(side:side,player:player,mark:mark,ball:toss,
+                let lens = PlayerCamera.serveReturn(side:side,fromRight:(side == 0) == right,player:player,mark:mark,ball:toss,
                                                    aspect:aspect,style:style,reduceMotion:false)
                 let setback = (lens.eye.z-end)*sign
-                XCTAssertEqual(CourtRunoff.rearBoard-setback,3.048,accuracy:0.001)
+                let serve = serviceView(side:side,fromRight:(side == 0) == right,aspect:aspect,style:style)
+                XCTAssertEqual(lens.eye.z,serve.eye.z)
+                XCTAssertEqual(lens.eye.y,serve.eye.y)
+                XCTAssertEqual(lens.target.z,serve.target.z)
+                XCTAssertEqual(lens.target.y,serve.target.y)
+                if lane == 6.1 && style == .baseline {
+                  XCTAssertEqual(lens.eye,serve.eye)
+                  XCTAssertEqual(lens.target,serve.target)
+                  XCTAssertEqual(lens.verticalFOV,serve.verticalFOV)
+                }
                 let pitch = atan2(lens.eye.y-lens.target.y,abs(lens.eye.z-lens.target.z))
                 let lowerRay = pitch+lens.verticalFOV * .pi/360
                 let floor = setback-lens.eye.y/tan(lowerRay)
@@ -86,11 +103,14 @@ final class PlayerCameraTests: XCTestCase {
       var first: PlayerCamera?
       for x in [-1.1,4.1,9.33] {
         let player = Vec(x:x,y:24.6), mark = Vec(x:x,y:23.77)
-        let lens = PlayerCamera.serveReturn(side:0,player:player,mark:mark,ball:mark.world(height:1.2),
+        let lens = PlayerCamera.serveReturn(side:0,fromRight:true,player:player,mark:mark,ball:mark.world(height:1.2),
                                            aspect:0.46,style:.baseline,reduceMotion:motion)
         let ball = Vec(x:8.23-x,y:23.77).world(height:1.2)
         let fit = lens.fittingIncomingServe(ball,mark:mark,aspect:0.46)
-        XCTAssertEqual(lens.eye,fit.eye)
+        XCTAssertEqual(lens.eye.y,fit.eye.y)
+        XCTAssertEqual(lens.eye.z,fit.eye.z)
+        if motion { XCTAssertEqual(lens.eye,fit.eye) }
+        XCTAssertLessThan(abs(fit.projected(mark.world(),aspect:0.46).x),1)
         let pitch = atan2(fit.eye.y-fit.target.y,fit.eye.z-fit.target.z)
         let floor = fit.eye.z-fit.eye.y/tan(pitch+fit.verticalFOV * .pi/360)
         XCTAssertLessThan(floor,Float(PracticeEngine.length)+CourtRunoff.rearBoard)

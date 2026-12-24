@@ -110,6 +110,10 @@ enum ServeGeometry {
   static func baselineDepth(server: Int, inside: Double) -> Double {
     server == 0 ? PracticeEngine.length - inside : inside
   }
+  static func stance(_ side: Int, fromRight: Bool) -> Vec {
+    Vec(x:(side == 0) == fromRight ? 4.8 : 3.43,y:stanceDepth(side))
+  }
+
   static func stanceDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: -0.0508) }
   static func landingDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: 0.3048) }
   static func recoveryDepth(_ server: Int) -> Double { baselineDepth(server: server, inside: -0.48) }
@@ -401,8 +405,7 @@ extension PracticeEngine {
 
   mutating func prepareSecondServe() {
     let server = scoring.server
-    let x = server == 0 ? (scoring.serveFromRight ? 4.8 : 3.43) : (scoring.serveFromRight ? 3.43 : 4.8)
-    players[server].pos = Vec(x: x, y: ServeGeometry.stanceDepth(server))
+    players[server].pos = ServeGeometry.stance(server,fromRight:scoring.serveFromRight)
     players[server].destination = players[server].pos
     players[server].velocity = .zero
     players[server].servedAndLandedAt = nil

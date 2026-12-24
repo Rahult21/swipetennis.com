@@ -793,12 +793,10 @@ struct PracticeEngine: Codable {
     let server = scoring.server
     let fromRight = scoring.serveFromRight
     // Each server keeps serving for the game, alternating deuce/ad service courts.
-    let serverX = server == 0 ? (fromRight ? 4.8 : 3.43) : (fromRight ? 3.43 : 4.8)
-    players[server].pos.x = serverX
-    players[server].pos.y = ServeGeometry.stanceDepth(server)
+    players[server].pos = ServeGeometry.stance(server,fromRight:fromRight)
     players[server].destination = players[server].pos
     let receiver = 1 - server
-    let receiverX = serverX < Self.width / 2 ? 6.1 : Self.width - 6.1
+    let receiverX = players[server].pos.x < Self.width / 2 ? 6.1 : Self.width - 6.1
     players[receiver].pos.x = receiverX
     players[receiver].destination = players[receiver].pos
     let initial = ServeGeometry.target(.body, from: players[server].pos,
