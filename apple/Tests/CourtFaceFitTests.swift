@@ -132,12 +132,47 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
-  func testSaraRetainsAuthoredCheeksAndJawOnBothSides() {
+  func testSaraChinIsRoundedAndClearsTheLowerLip() {
+    let base = SaraFaceFit.fitted([0,1.5653,-0.1116])
+    let pad = SaraFaceFit.fitted([0,1.582,-0.1363])
+    let underLip = SaraFaceFit.fitted([0,1.594,-0.1335])
+    XCTAssertLessThan(base.y,1.563)
+    XCTAssertGreaterThan(base.y,1.560)
+    XCTAssertGreaterThan(pad.z,-0.135)
+    XCTAssertLessThan(pad.z,underLip.z)
+    for p: CourtPoint3D in [[0.041,1.589,-0.109],[0.010,1.568,-0.122],[0.019,1.581,-0.131]] {
+      let q = SaraFaceFit.fitted(p)
+      XCTAssertEqual(SaraFaceFit.fitted([-p.x,p.y,p.z]),[-q.x,q.y,q.z])
+      XCTAssertLessThan(simd_distance(q,p),0.005)
+      XCTAssertGreaterThan(simd_distance(q,p),0.0005)
+      let n = SaraFaceFit.normal(at:q,normal:[0,0,-1])
+      XCTAssertEqual(simd_length(n),1,accuracy:0.00001)
+      XCTAssertLessThan(n.z,0)
+    }
+  }
+
+  func testSaraCupidBowTapersWithoutMovingSpeechSeam() {
+    let lip = SaraFaceFit.lipSurface
+    let centre = lip([0,1.61051,-0.1346])
+    let peak = lip([0.0055,1.61109,-0.13475])
+    let side = lip([0.012,1.6094,-0.134])
+    XCTAssertGreaterThan(peak.y,centre.y+0.001)
+    XCTAssertLessThan(peak.y,centre.y+0.0028)
+    XCTAssertLessThan(side.y,centre.y)
+    XCTAssertEqual(lip([-0.0055,1.61109,-0.13475]),[-peak.x,peak.y,peak.z])
+    for i in -22...22 {
+      let p = CourtPoint3D(Float(i)*0.001,1.6057,-0.14)
+      XCTAssertEqual(lip(p),SaraFaceFit.fitted(p))
+    }
+    let tip = CourtPoint3D(0.0225,1.606,-0.130)
+    XCTAssertEqual(lip(tip),SaraFaceFit.fitted(tip))
+  }
+
+  func testSaraRetainsCheekbonesAndUpperJawOnBothSides() {
     XCTAssertNil(CheekContour.profile(for:.sara))
     XCTAssertNil(WomensCheekFit(.sara))
-    // Bind points sampled from CourtSara, from the jaw through the
-    // cheekbone. Preserve the local slopes as well as the silhouette.
-    for point: CourtPoint3D in [[0,1.582,-0.122],[0.0546,1.6001,-0.0934],
+    // Preserve the cheekbone above the new lower jaw contour.
+    for point: CourtPoint3D in [[0,1.582,-0.074],[0.059,1.606,-0.0934],
                                [0.055,1.6196,-0.1094],[0.0341,1.6402,-0.1343],
                                [0.0551,1.6404,-0.1199],[0.0556,1.6499,-0.1188]] {
       for sign: Float in [-1,1] {

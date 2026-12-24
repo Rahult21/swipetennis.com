@@ -31,18 +31,60 @@ final class CourtGarmentFitTests: XCTestCase {
     let leg = SaraAthleticFit.leg
     let top = SaraAthleticFit.upperBody
     for p: CourtPoint3D in [[0.21,0.65,-0.05],[0.216,0.507,-0.06],[0.20,0.37,0.011],
-                            [0.134,1.14,-0.04],[0.24,1.39,-0.057],[0.28,1.30,-0.066]] {
+                            [0.132,1.14,-0.014],[0.24,1.39,-0.057],[0.28,1.30,-0.066]] {
       let q = leg(top(p))
       XCTAssertEqual(leg(top([-p.x,p.y,p.z])),[-q.x,q.y,q.z])
       XCTAssertGreaterThan(simd_distance(p,q),0.001)
       XCTAssertLessThan(simd_distance(p,q),0.009)
     }
-    XCTAssertLessThan(top([0.134,1.14,0]).x,0.134)
+    XCTAssertGreaterThan(top([0.134,1.14,0]).x,0.136)
     XCTAssertGreaterThan(leg([0.21,0.65,-0.05]).x,0.215)
     XCTAssertLessThan(leg([0.216,0.507,-0.06]).x,0.216)
     XCTAssertGreaterThan(leg([0.20,0.37,0.011]).z,0.013)
     for p: CourtPoint3D in [[0.09,1.72,0],[0.09,1.53,-0.04],[0.15,1.01,0],[0.17,0.76,0],[0.18,0.14,0]] {
       XCTAssertEqual(leg(top(p)),p)
+    }
+  }
+
+  func testSaraWaistRelaxesAcrossBothSidesWithoutPinchingOrHeavyFolds() {
+    let fit = SaraAthleticFit.upperBody
+    // Half-widths sampled at the side seam of CourtSara's dress.
+    let rows: [(Float,Float)] = [(1.085,0.138),(1.11,0.134),(1.135,0.132),
+                                  (1.16,0.129),(1.185,0.137),(1.21,0.134)]
+    var previous: Float = 0.14
+    for (y,x) in rows {
+      let q = fit([x,y,-0.014])
+      XCTAssertEqual(fit([-x,y,-0.014]),[-q.x,y,q.z])
+      XCTAssertTrue((0.136...0.148).contains(q.x))
+      XCTAssertLessThan(abs(q.x-previous),0.004)
+      previous = q.x
+      let n = SaraAthleticFit.shirtNormal(at:q,original:simd_normalize([1,0.45,0]))
+      XCTAssertEqual(simd_length(n),1,accuracy:0.00001)
+      XCTAssertLessThan(abs(n.y),0.23)
+    }
+    let crease = fit([0,1.12,-0.093])
+    let ridge = fit([0,1.14,-0.105])
+    XCTAssertLessThan(abs(crease.z-ridge.z),0.002)
+  }
+
+  func testSaraWristIsFullerOnBothArmsAndFadesBeforeTheKnuckles() {
+    for sign: Float in [-1,1] {
+      let w = CourtPoint3D(sign*0.4834,1.0724,-0.1887)
+      let arm = SaraAthleticFit.Forearm(elbow:[sign*0.3526,1.2201,-0.0279],wrist:w)
+      let normal = simd_normalize(simd_cross(arm.axis,[0,0,1]))
+      let inside = arm.fitted(w+normal*0.017)
+      let outside = arm.fitted(w-normal*0.017)
+      XCTAssertTrue((0.047...0.049).contains(simd_distance(inside,outside)))
+      let underneath = w+arm.axis*0.05+normal*0.025
+      let ring = arm.cuff(w+arm.axis*0.0645+normal*0.025)
+      let projected = arm.fitted(underneath)-w
+      XCTAssertGreaterThan(simd_length(simd_cross(ring-w,arm.axis)),
+                           simd_length(simd_cross(projected,arm.axis))+0.002)
+      XCTAssertEqual(arm.twistShare(at:underneath),1)
+      let palm = w-arm.axis*0.064+normal*0.022
+      XCTAssertEqual(arm.fitted(palm),palm)
+      XCTAssertEqual(arm.twistShare(at:palm),0)
+      XCTAssertEqual(arm.twistShare(at:w+arm.axis*0.145),0)
     }
   }
 

@@ -151,8 +151,8 @@ struct WomensCheekFit {
   }
 }
 
-/// Keep Sara's original cheekbones, jaw and chin. Only align the
-/// moving features and their skin with the eye, nose and mouth details.
+/// Fit Sara's lower face in bind space, retaining the cheekbones and
+/// the shared movement of the mouth, lids and nose.
 enum SaraFaceFit {
   private static func falloff(_ value: Float, at center: Float, radius: Float) -> Float {
     let t = max(0,1-abs(value-center)/radius)
@@ -167,6 +167,42 @@ enum SaraFaceFit {
     let back = falloff(max(0,0.008-p.z),at:0,radius:0.054)
     let side = falloff(abs(p.x),at:0,radius:0.078)
     return p + CourtPoint3D(p.x*0.072,0,0.0045)*(band*back*side)
+  }
+
+  // Round the short, flat underside into the sides of the jaw. Let
+  // the front pad project less than the lips and keep the throat fixed.
+  private static func chin(_ p: CourtPoint3D) -> CourtPoint3D {
+    guard p.y < 1.604, p.y > 1.553, p.z < -0.075 else { return p }
+    let x = abs(p.x)
+    let front = falloff(max(0,p.z+0.121),at:0,radius:0.046)
+    let centre = falloff(x,at:0,radius:0.048)
+    let underside = falloff(p.y,at:1.565,radius:0.026)
+    let pad = falloff(p.y,at:1.581,radius:0.017)
+    let fold = falloff(p.y,at:1.594,radius:0.009)
+    let jaw = falloff(x,at:0.041,radius:0.026)*falloff(p.y,at:1.589,radius:0.028)
+    let side: Float = p.x < 0 ? -1 : 1
+    let inset = side*0.0027*jaw
+    let drop = centre*(0.0041*underside+0.0011*pad)
+    let retreat = 0.00185*pad*centre+0.0007*jaw-0.00055*fold*centre
+    return p+CourtPoint3D(-inset,-drop,retreat)*front
+  }
+
+  // Keep the contact line and tips stationary. Two low peaks flank a
+  // shallow central dip, then taper across the upper lip toward the smile.
+  static func lipSurface(_ p: CourtPoint3D) -> CourtPoint3D {
+    let x = abs(p.x)
+    let lateral = min(1,x/0.0225)
+    let taper = max(0,(lateral-0.34)/0.66)
+    let body = 1-taper*taper*(3-2*taper)
+    let h = p.y-1.6057
+    let upper = h > 0
+    let t = min(1,abs(h)/(upper ? 0.0056 : 0.0066))
+    let peak = falloff(x,at:0.0055,radius:0.006)
+    let centre = falloff(x,at:0,radius:0.0048)
+    let roll = t*(1-t)*4
+    let lift: Float = upper ? 0.68+0.18*peak-0.09*centre : 0.84+0.26*lateral
+    let depth: Float = upper ? 0.00065*t+0.00085*roll+0.00030*peak*t : 0.0008*t+0.0011*roll
+    return fitted(p)+CourtPoint3D(0,h*lift*body,-depth*body)
   }
 
   static func fitted(_ p: CourtPoint3D) -> CourtPoint3D {
@@ -191,7 +227,7 @@ enum SaraFaceFit {
     let eyeDepth: Float = 0.0019*socket-0.0013*brow-0.00072*lid-0.00054*rim
     let midDepth: Float = -0.0011*bridge+0.00045*wing+0.0014*tip-0.0022*forehead
     let lowerDepth: Float = 0.0013*corner-0.00065*lip-0.00042*bow
-    return p+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
+    return chin(p)+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
   }
 
   static func normal(at p: CourtPoint3D, normal n: CourtPoint3D) -> CourtPoint3D {
@@ -213,6 +249,17 @@ enum SaraFaceFit {
       let target = simd_normalize(radial)
       guard simd_dot(n,target) > 0 else { return n }
       return simd_normalize(n+(target-n)*blend)
+    }
+    if p.y < 1.604, p.y > 1.554, p.z < -0.091, x < 0.061 {
+      // Blend the centre seam and the coarse under-chin rings into a
+      // continuous, forward-facing highlight. Keep the lower lip separate.
+      let band = falloff(p.y,at:1.58,radius:0.024)
+      let front = falloff(max(0,p.z+0.12),at:0,radius:0.029)
+      let width = falloff(max(0,x-0.021),at:0,radius:0.040)
+      let weight = band*front*width*0.56
+      let slope = max(-1.55,min(0.24,(p.y-1.580)*66))
+      let target = simd_normalize(CourtPoint3D(21*p.x,slope,-1))
+      if simd_dot(n,target) > 0 { return simd_normalize(n+(target-n)*weight) }
     }
     guard p.z < -0.115, n.z < 0 else { return n }
     // Carry the bridge highlight across the duplicated centre line and

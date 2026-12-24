@@ -728,8 +728,12 @@ void saraLips(realitykit::surface_parameters p) {
     const half crease = half((1-smoothstep(0.3f,2.2f,fwidth(phase)))*powr(0.5f+0.5f*cos(phase),6.0f));
     auto surface = p.surface();
     const float span = min(1.0f,abs(uv.x-0.375f)/0.115f);
-    const float depth = max(0.006f,(uv.y>0.118f ? 0.087f : 0.101f)*(1.0f-powr(span,1.55f)));
-    const half edge = half(smoothstep(0.45f,1.02f,abs(uv.y-0.118f)/depth));
+    const float peakDistance = (span-0.255f)/0.165f;
+    const float peak = exp(-peakDistance*peakDistance);
+    const float notch = 1.0f-smoothstep(0.0f,0.19f,span);
+    const float top = 0.083f+0.009f*peak-0.006f*notch;
+    const float depth = max(0.006f,(uv.y>0.118f ? top : 0.101f)*(1.0f-powr(span,1.55f)));
+    const half edge = half(smoothstep(0.52f,1.01f,abs(uv.y-0.118f)/depth));
     const half3 skin = saraMouthSkin(p.textures().base_color(),atlas,0.25f+(uv.x-0.375f)*0.56f,
                                       0.658f+(uv.y-0.118f)*0.33f);
     const half3 rose = mix(skin*half3(1.015h,0.69h,0.84h),half3(0.31h,0.143h,0.139h),0.40h);
@@ -737,8 +741,9 @@ void saraLips(realitykit::surface_parameters p) {
     const float lowerPad = (uv.y-0.077f)/0.033f;
     const half light = half((1.0f-span*span)*exp(-lowerPad*lowerPad));
     const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease)*(1.0h+0.105h*light);
-    const half bow = half((1.0f-smoothstep(0.22f,0.54f,span))*smoothstep(0.124f,0.178f,uv.y));
-    surface.set_base_color(mix(lip,skin,(0.38h+0.19h*bow)*edge)*half3(p.material_constants().base_color_tint()));
+    const half upper = half(smoothstep(0.120f,0.151f,uv.y));
+    const half3 shaped = lip*(1.0h-upper*half(0.054f-0.038f*peak));
+    surface.set_base_color(mix(shaped,skin,0.44h*edge)*half3(p.material_constants().base_color_tint()));
     surface.set_opacity(0.91h*(1.0h-edge));
     surface.set_roughness(0.73h+0.08h*crease);
     surface.set_specular(0.12h);
@@ -823,7 +828,8 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const float lateral = saturate(face.x / 0.070f);
         const float mid = 0.658f + 0.002f*lateral*lateral;
         const float span = max(0.002f,1.0f-lateral*lateral);
-        const float upper = 0.032f + 0.006f*exp(-((lateral-0.27f)*(lateral-0.27f))/0.0361f);
+        const float upper = 0.025f + 0.006f*exp(-((lateral-0.25f)*(lateral-0.25f))/0.032f)
+                          - 0.0025f*(1.f-smoothstep(0.f,0.18f,lateral));
         const float vertical = (st.y-mid)/(st.y>mid ? upper : 0.038f);
         const half coverage = half(1.0f-smoothstep(0.36f,1.26f,abs(vertical)/span))
                             * half(1.0f-smoothstep(0.87f,1.0f,lateral));
@@ -836,7 +842,12 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const float2 regions = parameters.uniforms().custom_parameter().w > 0.5f
                          ? parameters.geometry().uv1() : float2(0.0f);
     const bool scalp = regions.y > 1.7f;
-    const half arm = scalp ? 0.0h : half(saturate(regions.x));
+    // Both palms share a pigment tile. Some wrists used to blend the
+    // upper arm with the leg tint when the fingers crossed the hip line.
+    const float tile = 1.f-smoothstep(0.0002f,0.002f,distance(st,float2(.375f)));
+    const half hand = (scalp || st.y > .5f) ? 0.h : half(parameters.uniforms().custom_parameter().w > .5f
+                    ? saturate(regions.x-1.f) : tile);
+    const half arm = scalp ? 0.0h : max(hand,half(saturate(regions.x)));
     const half leg = half(saturate(-regions.x));
     const half joint = half(saturate(regions.y)) * max(arm,leg);
     const half3 flush = warmth*half3(0.042h,-0.038h,-0.022h)
@@ -874,7 +885,11 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const half3 fibre = root.rgb*saraRootFibres(angle,depth);
         scalpTone = mix(skinTone,fibre,scalpCover);
     }
-    surface.set_base_color(scalpTone);
+    // Diffuse court bounce softens the contrast of the turned-in racket
+    // palm. Mix the same fraction out of direct light on both hands.
+    const half bounce = hand*(nightCourt ? .115h : .18h);
+    surface.set_base_color(scalpTone*(1.h-bounce));
+    half3 reflected = skinTone*bounce*(nightCourt ? .68h : .86h);
     if (nightCourt) {
         // Midnight Pier's overhead lights leave the underside of the
         // cheek in shade. Carry a little reflected skin tone down that
@@ -883,8 +898,9 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         const half lateral = half(smoothstep(0.028f,0.068f,face.x)
                                 * (1.0f-smoothstep(0.174f,0.201f,face.x)));
         const half fill = 0.074h*slope*lateral + 0.032h*underEye + 0.054h*smile;
-        surface.set_emissive_color(skinTone*min(fill,0.085h)*(1.0h-half(seam)));
+        reflected += skinTone*min(fill,0.085h)*(1.0h-half(seam));
     }
+    surface.set_emissive_color(reflected);
     const half effort = smoothstep(.14h,.94h,half(parameters.uniforms().custom_parameter().x));
     const half damp = effort*max(max(.7h*warmth,moisture),.38h*max(arm,leg));
     const half skinRoughness = 0.67h-.17h*damp + faceMask*(.085h+.05h*maturity+.048h*grain) - 0.14h*moisture - 0.015h*warmth
@@ -1266,8 +1282,10 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float ribs = pull*exp(-44.f*bias*bias);
         const float detail = 1.f-smoothstep(.008f,.032f,fwidth(h));
         const float fold = .68f*gather*sin(wave)+.74f*ribs*sin(56.f*bias);
-        color *= half(1.f+.126f*detail*fold);
-        slope.y += detail*(.17f*gather*cos(wave)+.15f*ribs*cos(56.f*bias));
+        // On the one-piece dress use faint tension along the side seams.
+        const float tension = piece == 10 ? .10f+.20f*pull : 1.f;
+        color *= half(1.f+.126f*detail*fold*tension);
+        slope.y += detail*tension*(.17f*gather*cos(wave)+.15f*ribs*cos(56.f*bias));
         if (piece == 0 && pique) {
             const float neck = smoothstep(.81f,.91f,v)*(1.f-smoothstep(.044f,.1f,abs(u-.25f)));
             const float edge = smoothstep(.82f,.85f,v)*(1.f-smoothstep(.009f,.019f,abs(u-.25f)));

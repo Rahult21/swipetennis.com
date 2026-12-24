@@ -192,11 +192,14 @@ import simd
               // across the head/neck boundary must not introduce an arm tint.
               return SIMD2<Float>(min(7,max(0,root.y+1)),5+root.x)
             }
-            let arm = min(1,max(0,(abs(p.x)-0.15)/0.092))*min(1,max(0,(p.y-0.90)/0.10))
+            // Keep the entire hand on the arm palette, including the low
+            // fingertips. Reserve values above 1 for a soft palm fill.
+            let hand = smoothRamp(abs(p.x),0.414,0.477)
+            let arm = max(hand,min(1,max(0,(abs(p.x)-0.15)/0.092))*min(1,max(0,(p.y-0.90)/0.10)))
             let leg = min(1,max(0,(0.95-p.y)/0.12))
             let elbow = falloff(abs(p.x),at:0.353,radius:0.094)*falloff(p.y,at:1.22,radius:0.11)
             let knee = falloff(p.y,at:0.531,radius:0.096)
-            return SIMD2<Float>(arm-leg,arm*elbow+leg*knee)
+            return SIMD2<Float>(arm-leg*(1-hand)+hand,arm*elbow+leg*knee*(1-hand))
           })
           changed = true
         }
@@ -256,6 +259,28 @@ import simd
             }
             return q
           }) { changed = true }
+          if saraArms.count == 2, twist.count == 2, stride > 0 {
+            var fitted = weights
+            let fore = ["forearmL","forearmR"].map { joints.firstIndex(of:$0) }
+            for (i,p) in original.positions.enumerated() where abs(p.x) > 0.39 && p.y < 1.20 {
+              let side = p.x < 0 ? 0 : 1
+              let share = saraArms[side].twistShare(at:p)
+              guard share > 0, let elbow = fore[side] else { continue }
+              let row = (i*stride)..<((i+1)*stride)
+              guard let source = row.first(where:{ weights[$0].jointIndex == elbow && weights[$0].weight > 0 }) else { continue }
+              if let target = row.first(where:{ weights[$0].jointIndex == twist[side] }) {
+                let amount = weights[source].weight*share
+                fitted[source].weight -= amount
+                fitted[target].weight += amount
+              } else if let free = row.first(where:{ weights[$0].weight == 0 }) {
+                let amount = weights[source].weight*share
+                fitted[source].weight -= amount
+                fitted[free] = .init(jointIndex:twist[side],weight:amount)
+              }
+            }
+            part.jointInfluences = .init(influences:.init(fitted),influencesPerVertex:stride)
+            changed = true
+          }
         }
         // Soften the shading across the mouth corners without changing
         // expression weights or extending the cheek into the lips.
@@ -371,7 +396,14 @@ import simd
             }
             if retained.count != indices.count { part.triangleIndices = .init(retained); changed = true }
           }
-          if reshape(&part,using:SaraAthleticFit.upperBody) { changed = true }
+          if reshape(&part,using:SaraAthleticFit.upperBody) {
+            if let normals = part.normals {
+              part.normals = .init(zip(part.positions,normals).map {
+                SaraAthleticFit.shirtNormal(at:$0,original:$1)
+              })
+            }
+            changed = true
+          }
         }
         if speakingSara, dress, material.hasSuffix("Fabric") {
           drapeSaraSleeves(&part,joints:joints)
@@ -1176,7 +1208,10 @@ import simd
         // The rolled edge of the imported lip turns away from the key light.
         // Match the adjacent muzzle normal as we approach the outer margin.
         let x = min(1,abs(uv.x-0.375)/0.115)
-        let height = max(0.006,(uv.y > 0.118 ? 0.087 : 0.101)*(1-pow(x,1.55)))
+        // Match the fade in saraLips so a dark rim cannot outline the bow.
+        let distance = (x-0.255)/0.165
+        let top = 0.083+0.009*exp(-distance*distance)-0.006*(1-smoothRamp(x,0,0.19))
+        let height = max(0.006,(uv.y > 0.118 ? top : 0.101)*(1-pow(x,1.55)))
         let edge = smoothRamp(abs(uv.y-0.118)/height,0.30,0.94)
         let face = simd_normalize(CourtPoint3D(p.x*18,-0.08,-1))
         let outward = normals[i].z > 0 ? -normals[i] : normals[i]
@@ -1517,21 +1552,7 @@ import simd
       case "Fabric", "SaraFabric", "Piping", "SaraPiping":
         return { saraSnugFabric($0,hipHeight:hipHeight,lobby:lobbySara) }
       case "Eye", "SaraEye": return SaraFaceFit.fitted
-      case "Lips", "SaraLips":
-        return { p in
-          // Expand each lip away from its closed seam. Keep the width
-          // and corner anchors so the smile and jaw can still articulate.
-          let lateral = min(1,abs(p.x)/0.0225)
-          let taper = max(0,(lateral-0.34)/0.66)
-          let body = 1-taper*taper*(3-2*taper)
-          let height = p.y-1.6057
-          let upper = height > 0
-          let arch = falloff(abs(p.x),at:0.006,radius:0.006)
-          let stretch: Float = upper ? 1.25+0.10*arch : 0.90+0.28*lateral
-          let t = min(1,abs(height)/(upper ? 0.0056 : 0.0066))
-          let projection = body*t*(0.0008+0.0044*(1-t))
-          return SaraFaceFit.fitted(p)+[0,height*stretch*body,-projection]
-        }
+      case "Lips", "SaraLips": return SaraFaceFit.lipSurface
       case "DetailLidMargin_6", "SaraDetailLidMargin_6":
         return { p in
           // Seat the rounded margin just below the aperture. Retain the
@@ -2197,7 +2218,7 @@ import simd
     let waist = falloff(p.y,at:1.145,radius:0.129)
     let cloth = falloff(p.z,at:-0.087,radius:0.114)
     let fold = sin((p.y+0.14*p.x)*67)+0.44*sin((p.y-0.21*p.x)*97)
-    return p+[0,0,-fold*cloth*waist*0.0068]
+    return p+[0,0,-fold*cloth*waist*0.0012]
   }
 
   private static func saraSnugFabric(_ p: CourtPoint3D, hipHeight: Float, lobby: Bool) -> CourtPoint3D {
@@ -2207,7 +2228,7 @@ import simd
     if lobby && p.y >= 1.275 { return CourtGarmentFit.saraLobbyDrape(snugTop(p)) }
     let fold = saraFabric(p)-p
     let ease = 0.028*falloff(p.y,at:0.995,radius:0.085)
-    let top = snugTop(p)+fold*0.70+CourtPoint3D(p.x,0,p.z+0.024)*ease
+    let top = p+fold*0.60+CourtPoint3D(p.x,0,p.z+0.024)*ease
     // The lower shirt and the waistband share the atlas. Keep the narrow
     // tucked rows inside the waistband as the pelvis rolls under the torso.
     let band = falloff(max(p.y,1.028),at:1.028,radius:0.044)
@@ -2216,7 +2237,7 @@ import simd
     let edge = min(1,max(0,(p.y-1.012)/0.006))
     let tuck = band*inner*inner*(3-2*inner)*edge*edge*(3-2*edge)
     let tucked = top + SIMD3<Float>(p.x*0.06,-0.021,(p.z+0.020)*0.06)*tuck
-    let dress = CourtGarmentFit.dressWaist(CourtGarmentFit.gatheredTop(tucked,hip:hipHeight),hip:hipHeight)
+    let dress = CourtGarmentFit.dressWaist(tucked,hip:hipHeight)
     return lobby ? CourtGarmentFit.saraLobbyDrape(dress) : dress
   }
 

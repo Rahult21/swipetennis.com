@@ -605,21 +605,57 @@ enum SaraAthleticFit {
     return f*f
   }
 
+  // Sara's bodice is the visible torso. Several rows in the original
+  // pattern flare in opposite directions. Ease those rows toward one
+  // continuous section from the waistband to the lower ribs.
+  private static func panel(_ p: Point) -> Float {
+    ramp(p.y,1.016,1.068)*(1-ramp(p.y,1.215,1.303))*(1-ramp(abs(p.x),0.161,0.189))
+  }
+
+  private static func section(_ y: Float) -> (width: Float, depth: Float, center: Float) {
+    let hip = 1-ramp(y,1.013,1.116)
+    let ribs = ramp(y,1.117,1.322)
+    let chest = ramp(y,1.146,1.319)
+    return (0.139+0.004*hip+0.015*ribs,0.096+0.003*hip+0.017*chest,
+            -0.014-0.005*hip-0.018*chest)
+  }
+
   static func upperBody(_ p: Point) -> Point {
-    guard p.y > 1.014, p.y < 1.515 else { return p }
-    let x = abs(p.x)
-    let side: Float = p.x < 0 ? -1 : 1
-    if x < 0.20 {
-      // Leave the tucked seam, collar and underarm stitching in place.
-      let panel = 1-ramp(x,0.138,0.20)
-      let waist = bell(p.y,1.135,0.119)
-      let back = bell(p.y,1.316,0.148)
-      let lateral = p.x*panel*(0.033*back-0.048*waist)
-      let depth = (p.z+0.025)*panel*(0.029*back-0.034*waist)
-      return shoulder(p+[lateral,0,depth],side:side)
+    guard p.y > 1.014, p.y < 1.515, abs(p.x) < 0.385 else { return p }
+    var q = p
+    let amount = panel(p)
+    if amount > 0 {
+      let (width,depth,center) = section(p.y)
+      let z = p.z-center
+      let r = simd_length(SIMD2(p.x/width,z/depth))
+      // The inner tuck must stay inside the skirt. Keep a little ease at
+      // the side seams without pressing a horizontal ridge into the front.
+      if r > 0.52 {
+        let side = ramp(abs(p.x),0.064,0.138)
+        let release = bell(p.y,1.096,0.065)*side
+        let ease = 0.008*release*sin(46*(p.y-1.08)+abs(p.x)*14)
+        let blend = 0.91*amount*ramp(r,0.52,0.76)
+        q += Point(p.x,0,z)*(((1+ease)/r-1)*blend)
+      }
     }
-    if x < 0.385 { return shoulder(p,side:side) }
-    return p
+    return shoulder(q,side:p.x < 0 ? -1 : 1)
+  }
+
+  // Imported fold normals can survive even after the cloth has been
+  // flattened. Follow the local section and its slope across the waist.
+  static func shirtNormal(at p: Point, original: Point) -> Point {
+    let amount = panel(p)
+    guard amount > 0 else { return original }
+    let (w,d,c) = section(p.y)
+    let u = p.x/w, v = (p.z-c)/d
+    guard u*u+v*v > 0.65 else { return original }
+    let a = section(p.y-0.001), b = section(p.y+0.001)
+    let dx = u*(b.width-a.width)*500
+    let dz = ((b.center-a.center)+v*(b.depth-a.depth))*500
+    let slope = u/w*dx+v/d*dz
+    let outward = simd_normalize(Point(u/w,-slope,v/d))
+    guard simd_dot(original,outward) > 0.20 else { return original }
+    return simd_normalize(original+(outward-original)*(amount*0.84))
   }
 
   private static func shoulder(_ p: Point, side: Float) -> Point {
@@ -691,14 +727,25 @@ enum SaraAthleticFit {
 
     func fitted(_ p: Point) -> Point {
       let along = simd_dot(p-wrist,axis)
-      guard along > -0.029, along < 0.235 else { return p }
+      guard along > -0.054, along < 0.235 else { return p }
       let radial = p-wrist-axis*along
-      // Restore the hollow under the old stitched-in cuffs and bring
-      // the wrist into a gentle taper before the extensor muscle.
-      let wristPad = bell(along,0.028,0.057)
-      let muscle = bell(along,0.149,0.086)
-      let blend = 1-ramp(simd_length(radial),0.042,0.063)
-      return p+radial*((0.046*wristPad+0.065*muscle)*blend)
+      let radius = simd_length(radial)
+      guard radius > 0.0001, radius < 0.063 else { return p }
+      // The thin diameter of the stock wrist is only 34 mm. Round that
+      // axis more than the broad one, fading into the heel of the palm.
+      let edge = 1-ramp(radius,0.038,0.057)
+      let wristWeight = ramp(along,-0.054,-0.009)*(1-ramp(along,0.043,0.103))
+      let target = 0.0248+0.0025*ramp(along,0.012,0.082)
+      let pad = (0.0021+0.63*max(0,target-radius))*wristWeight*edge
+      let muscle = 0.065*bell(along,0.149,0.086)*(1-ramp(radius,0.042,0.063))
+      return p+radial*(muscle+pad/radius)
+    }
+
+    // Keep the short wrist section and cuff on the same roll axis.
+    // A direct hand/elbow blend pinches the wrist during pronation.
+    func twistShare(at p: Point) -> Float {
+      let h = simd_dot(p-wrist,axis)
+      return ramp(h,-0.029,0.007)*(1-ramp(h,0.064,0.127))
     }
 
     // One rigid, slightly tapered ring on the forearm twist joint.
@@ -709,7 +756,7 @@ enum SaraAthleticFit {
       let outward = p-wrist-axis*axial
       guard simd_length_squared(outward) > 0.000001 else { return p }
       let lip = bell(t,0,0.28)+bell(t,1,0.28)
-      let radius = 0.0292+0.0032*t-0.014*lip
+      let radius = 0.0305+0.0027*t-0.0148*lip
       return wrist+axis*(0.032+0.044*ramp(t,0.14,0.86))+simd_normalize(outward)*radius
     }
   }
