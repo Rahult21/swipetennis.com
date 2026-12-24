@@ -31,6 +31,58 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
+  func testSaraFrontLiftIsAsymmetricAndPreservesKnotsAndRoots() {
+    for point: CourtPoint3D in [[0,1.735,-0.122],[0,1.811,0.054],[-0.095,1.77,-0.04],
+                               [0.05,1.647,0.02],[0.01,1.740,-0.12]] {
+      XCTAssertEqual(SaraHairFit.lifted(point,covered:false),point)
+    }
+    let crest = CourtPoint3D(0.016,1.786,-0.092)
+    let raised = SaraHairFit.lifted(crest,covered:false)
+    let part = SaraHairFit.lifted([-0.024,1.786,-0.092],covered:false)
+    XCTAssertGreaterThan(raised.y-crest.y,0.015)
+    XCTAssertLessThan(raised.y-crest.y,0.023)
+    XCTAssertGreaterThan(raised.y-part.y,0.006)
+    XCTAssertLessThan(raised.z,crest.z)
+  }
+
+  func testSaraFrontSweepClearsBothHeadwearMeshes() {
+    for y: Float in [1.717,1.745,1.756,1.771] {
+      let point = CourtPoint3D(0.01,y,-0.12)
+      XCTAssertEqual(SaraHairFit.lifted(point,covered:true),point)
+    }
+    let crest = CourtPoint3D(0.016,1.791,-0.095)
+    let covered = SaraHairFit.lifted(crest,covered:true)
+    XCTAssertGreaterThan(covered.y,crest.y)
+    XCTAssertLessThan(covered.y,SaraHairFit.lifted(crest,covered:false).y)
+  }
+
+  func testSaraFrontFibresAreTaperedAndIndependentlyBounded() {
+    let (vertices,indices) = SaraHairFit.strands
+    let stride = (SaraHairFit.steps+1)*2
+    let underlayer = (SaraHairFit.columns+1)*(SaraHairFit.steps+1)
+    XCTAssertEqual(vertices.count,stride*SaraHairFit.count+underlayer)
+    XCTAssertEqual(indices.count,6*SaraHairFit.steps*(SaraHairFit.count+SaraHairFit.columns))
+    XCTAssertTrue(indices.allSatisfy { $0 < vertices.count })
+    XCTAssertLessThan(indices.count/3,9000)
+    for i in 0..<SaraHairFit.count {
+      let start = i*stride
+      let middle = start+SaraHairFit.steps
+      let last = start+stride-2
+      func width(_ index: Int) -> Float {
+        simd_distance(vertices[index].point,vertices[index+1].point)
+      }
+      XCTAssertLessThan(width(start),width(middle)*0.1)
+      XCTAssertLessThan(width(last),width(middle)*0.1)
+      XCTAssertLessThan(width(middle),0.00065)
+      XCTAssertLessThan(vertices[start].point.y,1.75)
+      XCTAssertGreaterThan(vertices[middle].point.y,1.77)
+      let base = i*6*SaraHairFit.steps
+      XCTAssertTrue(indices[base..<(base+6*SaraHairFit.steps)].allSatisfy { Int($0)/stride == i })
+    }
+    XCTAssertTrue(vertices.allSatisfy { abs(simd_length_squared($0.normal)-1)<0.0001 &&
+      abs($0.point.x)<0.075 && $0.point.z < 0 && $0.point.y<1.83 })
+  }
+
   func testSaraCenterColumnFacesOutWithoutFlippingAdjacentSkin() {
     for p: CourtPoint3D in [[0,1.67975,-0.13668],[0,1.55183,-0.07809],[0,1.63775,-0.15548]] {
       let n = simd_normalize(CourtPoint3D(0,0.09,1))

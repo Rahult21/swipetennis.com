@@ -241,6 +241,109 @@ enum SaraFaceFit {
   }
 }
 
+/// Sara's front sweep in head space. The front of the head faces -Z.
+/// Everything is fitted once, before animation and mesh caching.
+enum SaraHairFit {
+  private static func ramp(_ value: Float, _ start: Float, _ end: Float) -> Float {
+    let t = min(1,max(0,(value-start)/(end-start)))
+    return t*t*(3-2*t)
+  }
+
+  static func lifted(_ p: CourtPoint3D, covered: Bool) -> CourtPoint3D {
+    guard p.z < 0, p.y > 1.735, abs(p.x) < 0.093 else { return p }
+    // Leave the first roots on the forehead. A visor and a headband
+    // share a mesh cache entry, so clear the taller of the two.
+    let base = covered ? ramp(p.y,1.773,1.800) : ramp(p.y,1.743,1.783)
+    let side = 1-ramp(abs(p.x),0.032,0.093)
+    let sweep = ramp(-p.z,0,0.071)
+    let crest = 1-ramp(abs(p.x-0.016),0,0.072)
+    let part = 1-ramp(abs(p.x+0.024),0,0.017)
+    let volume = base*side*sweep*(covered ? 0.58 : 1)
+    let rise = 0.009+0.012*crest-0.003*part
+    let forward = (0.010+0.005*crest)*(1-ramp(p.y,1.774,1.805))
+    return p + CourtPoint3D(0.005*crest,rise,-forward)*volume
+  }
+
+  struct Fibre {
+    let point, normal: CourtPoint3D
+    let uv: SIMD2<Float>
+  }
+
+  // Subdivide a set of fine, tapered curves across the raised sweep.
+  // Both ends turn under the existing hair. A fixed sequence keeps the
+  // same part and loose hairs in the lobby, on court and in replays.
+  static let count = 224
+  static let steps = 16
+  static let columns = 40
+
+  private static func guide(_ across: Float, _ t: Float, _ skew: Float) -> (CourtPoint3D,CourtPoint3D) {
+    let arch = sin(Float.pi*t)
+    let lateral = (0.122*across-0.061)*(1-0.24*t)+skew*arch
+    let edge = lateral*lateral/(0.061*0.061)
+    let angle = 2.20*t
+    let y = 1.744+0.053*sin(angle)-0.009*edge
+    let z = -0.034-(0.081-0.019*edge)*cos(1.55*t)-0.012*arch+0.013*pow(1-t,8)
+    let normal = simd_normalize(CourtPoint3D(12*lateral,sin(angle),-cos(angle)))
+    let tuck = ramp(abs(across-0.5),0.32,0.50)
+    let point = lifted([lateral,y,z],covered:false)-normal*(0.010*tuck*arch)
+    return (point,normal)
+  }
+
+  static let strands: (vertices: [Fibre], indices: [UInt32]) = {
+    var vertices = [Fibre](), indices = [UInt32]()
+    vertices.reserveCapacity((count*2+columns+1)*(steps+1))
+    indices.reserveCapacity((count+columns)*steps*6)
+    var state: UInt32 = 380
+    func random() -> Float {
+      state = state &* 1664525 &+ 1013904223
+      return Float(state >> 8)/16777216
+    }
+    for i in 0..<count {
+      let across = (Float(i)+random())/Float(count)
+      let skew = 0.010+random()*0.006
+      let height = 0.0003+0.0018*random() + (i%13 == 0 ? 0.0025 : 0)
+      let width = 0.00014+0.00016*random()
+      let start = 0.766+0.218*random()
+      var last: UInt32 = 0
+      for row in 0...steps {
+        let t = Float(row)/Float(steps)
+        let arch = sin(Float.pi*t)
+        let (base,normal) = guide(across,t,skew)
+        let point = base+normal*(height*arch)
+        let angle = 2.20*t
+        let cross = simd_normalize(simd_cross(normal,CourtPoint3D(0,cos(angle),sin(angle))))
+        let halfWidth = width*(0.06+0.94*arch)
+        let current = UInt32(vertices.count)
+        for sign: Float in [-1,1] {
+          let uv = SIMD2<Float>(start+sign*0.00018,0.25+0.47*t)
+          vertices.append(Fibre(point:point+cross*(sign*halfWidth),normal:normal,uv:uv))
+        }
+        if row > 0 {
+          indices += [last,current,last+1,last+1,current,current+1]
+        }
+        last = current
+      }
+    }
+    // A continuous underlayer keeps daylight out between the fine
+    // strands at grazing angles. Its edges turn into the temple locks.
+    for col in 0...columns {
+      let across = Float(col)/Float(columns)
+      for row in 0...steps {
+        let t = Float(row)/Float(steps)
+        let (point,normal) = guide(across,t,0.013)
+        let uv = SIMD2<Float>(0.766+0.218*across,0.25+0.47*t)
+        let k = UInt32(vertices.count)
+        vertices.append(Fibre(point:point,normal:normal,uv:uv))
+        if col > 0 && row > 0 {
+          let j = k-UInt32(steps+1)
+          indices += [j-1,j,k-1,k-1,j,k]
+        }
+      }
+    }
+    return (vertices,indices)
+  }()
+}
+
 /// Local corrections in the neutral head, before the expression rig moves.
 /// Keep the upper ridge and the hollow below it independently adjustable.
 struct CheekContour {

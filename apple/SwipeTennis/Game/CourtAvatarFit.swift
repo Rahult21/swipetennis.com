@@ -339,7 +339,7 @@ import simd
           groomBrows(&part)
         }
         if athlete == .sara, material == "Hair" || material == "SaraHair",
-           groomSaraHair(&part) { changed = true }
+           groomSaraHair(&part,covered:headwear != .plain) { changed = true }
         if speakingSara && (material.hasSuffix("Lips") || material.contains("LipSeam")),
            let rig = contents.skeletons.first(where:{ $0.id == part.skeletonID }) ?? contents.skeletons.first,
            bindSaraSpeech(&part,seam:material.contains("LipSeam"),
@@ -356,6 +356,19 @@ import simd
           socketSkin += socketTriangles(part)
         }
         return part
+      }
+      if athlete == .sara, headwear == .plain,
+         let hair = parts.first(where:{ part in
+           let slot = part.materialIndex
+           guard component.materials.indices.contains(slot) else { return false }
+           let name = component.materials[slot].name
+           return name == "Hair" || name == "SaraHair"
+         }),
+         let rig = contents.skeletons.first(where:{ $0.id == hair.skeletonID }),
+         let head = rig.joints.firstIndex(where:{ $0.name.split(separator:"/").last == "head" }) {
+        let fibres = saraFrontStrands(hair,head:head)
+        changed = true
+        return MeshResource.Model(id:mesh.id,parts:parts+[fibres])
       }
       return MeshResource.Model(id:mesh.id,parts:parts)
     })
@@ -1749,7 +1762,24 @@ import simd
     return [a,(p.y-edge)/0.016]
   }
 
-  private static func groomSaraHair(_ part: inout MeshResource.Part) -> Bool {
+  @available(iOS 18, *)
+  private static func saraFrontStrands(_ hair: MeshResource.Part, head: Int) -> MeshResource.Part {
+    let sweep = SaraHairFit.strands
+    var part = MeshResource.Part(id:hair.id+"-sara-sweep",materialIndex:hair.materialIndex)
+    part.skeletonID = hair.skeletonID
+    part.positions = .init(sweep.vertices.map(\.point))
+    part.normals = .init(sweep.vertices.map(\.normal))
+    part.textureCoordinates = .init(sweep.vertices.map(\.uv))
+    if #available(iOS 27, *) {
+      part.textureCoordinates1 = .init(sweep.vertices.map { saraRootUV($0.point) })
+    }
+    part.triangleIndices = .init(sweep.indices)
+    let weights = Array(repeating:MeshJointInfluence(jointIndex:head,weight:1),count:sweep.vertices.count)
+    part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:1)
+    return part
+  }
+
+  private static func groomSaraHair(_ part: inout MeshResource.Part, covered: Bool) -> Bool {
     guard let triangles = part.triangleIndices, triangles.count.isMultiple(of:3),
           let texture = part.textureCoordinates, texture.count == part.positions.count,
           let source = part.normals, source.count == part.positions.count else { return false }
@@ -1846,6 +1876,20 @@ import simd
         let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))
         normals[i] = simd_normalize(normals[i]*(1-0.98*weight)+outward*(0.98*weight))
       }
+    }
+    // Keep clipping coordinates in the original root space. Bend
+    // normals with the lifted surface, preserving the imported knot.
+    for i in points.indices where !bun[i] {
+      let p = points[i]
+      let q = SaraHairFit.lifted(p,covered:covered)
+      guard p != q else { continue }
+      points[i] = q
+      let dx = SaraHairFit.lifted(p+[0.001,0,0],covered:covered)-q
+      let dy = SaraHairFit.lifted(p+[0,0.001,0],covered:covered)-q
+      let dz = SaraHairFit.lifted(p+[0,0,0.001],covered:covered)-q
+      let n = normals[i]
+      let adjusted = n.x*simd_cross(dy,dz)+n.y*simd_cross(dz,dx)+n.z*simd_cross(dx,dy)
+      if simd_length_squared(adjusted) > 1e-14 { normals[i] = simd_normalize(adjusted) }
     }
     part.triangleIndices = .init(kept)
     part.positions = .init(points)

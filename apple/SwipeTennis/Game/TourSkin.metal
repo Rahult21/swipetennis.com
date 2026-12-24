@@ -674,8 +674,29 @@ static inline float saraGrain(float2 p) {
     return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-0.5f;
 }
 
-// Shared bind-space pigment coordinates span the whole forehead and both
-// temples. Rows continue from the first fine hairs into the swept crown.
+// Keep the fine, tapered edge aligned on both the forehead and the
+// overlapping ribbons. Compress the sparse tips to a narrow transition,
+// allowing a few longer temple hairs to sit below the main sweep.
+static inline float saraRootDepth(float angle, float depth) {
+    const float temple = smoothstep(0.65f,1.45f,abs(angle));
+    const float edge = 0.16f*cos(5.0f*angle+0.7f)+0.054f*sin(17.0f*angle)
+                     + 0.025f*sin(41.0f*angle+0.6f);
+    const float fine = (depth+edge-0.06f)*mix(1.58f,1.22f,temple);
+    return mix(fine,depth, smoothstep(0.58f,3.8f,depth));
+}
+
+// Flow along the same part as SaraHairline. Resolve small groups first
+// and individual threads only when the current pixel can show them.
+static inline half saraRootFibres(float angle, float depth) {
+    const float flow = angle+(0.048f*depth+0.006f*depth*depth)*tanh(2.4f*(angle+0.14f))
+                     + 0.010f*sin(4.0f*angle+0.8f*depth);
+    const float wave = flow*124.0f + 0.65f*sin(34.0f*flow+depth);
+    const float fine = flow*842.0f+1.3f*sin(wave);
+    const float groups = sin(wave)*(1.0f-smoothstep(0.6f,2.8f,fwidth(wave)));
+    const float filament = cos(fine)*(1.0f-smoothstep(0.55f,2.6f,fwidth(fine)));
+    return half(1.0f+0.16f*groups+0.26f*filament);
+}
+
 static inline float2 saraRootMapUV(float angle, float depth) {
     return float2((angle+1.72f)/3.44f,(8.0f+512.0f*(4.58f-depth)/5.20f)/528.0f);
 }
@@ -837,7 +858,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     half scalpCover = 0.0h;
     if (scalp && parameters.uniforms().custom_parameter().w > 1.5f) {
         const float angle = regions.y - 5.0f;
-        const float depth = regions.x - 1.0f;
+        const float depth = saraRootDepth(angle,regions.x-1.0f);
         const float2 rootUV = saraRootMapUV(angle,depth);
         const half4 root = parameters.textures().custom().sample(atlas,rootUV);
         const half frontal = half(1.0f-smoothstep(1.48f,1.72f,abs(angle)));
@@ -850,7 +871,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         // dense root bed becomes fully brunette before the sweep rises off it.
         const half backing = half(smoothstep(0.34f,1.16f,depth));
         scalpCover = frontal*tips*mix(root.a,1.0h,backing);
-        const half3 fibre = root.rgb;
+        const half3 fibre = root.rgb*saraRootFibres(angle,depth);
         scalpTone = mix(skinTone,fibre,scalpCover);
     }
     surface.set_base_color(scalpTone);
@@ -914,18 +935,24 @@ void saraHair(realitykit::surface_parameters parameters) {
     const float band = st.y*13.0f+1.3f*sin(across*33.0f+st.y*4.0f);
     const half sheen = half(powr(0.5f+0.5f*cos(band),3.0f)
                            *(1.0f-smoothstep(0.6f,2.5f,fwidth(band))));
-    body *= 1.06h+0.23h*strands+0.34h*wisp+0.085h*sheen;
+    // A second family of thinner, slightly diverging strands catches
+    // highlights between the broad locks without flickering at distance.
+    const float filament = 3150.0f*across+2.8f*sin(st.y*14.0f+st.x*93.0f);
+    const half silk = half((1.0f-smoothstep(0.6f,2.7f,fwidth(filament)))
+                         *powr(0.5f+0.5f*sin(filament),7.0f));
+    body *= 1.02h+0.36h*strands+0.40h*wisp+0.13h*sheen+0.36h*silk;
     half atRoot = 0.0h;
     if (parameters.uniforms().custom_parameter().w > 0.5f) {
         const float2 root = parameters.geometry().uv1();
         const float angle = abs(root.x);
         const float frontal = 1.0f-smoothstep(1.50f,1.80f,angle);
-        const half3 swept = parameters.textures().custom().sample(atlas,saraRootMapUV(root.x,root.y)).rgb;
-        atRoot = half(frontal*(1.0f-smoothstep(2.45f,4.42f,root.y)));
+        const float depth = saraRootDepth(root.x,root.y);
+        const half3 swept = parameters.textures().custom().sample(atlas,saraRootMapUV(root.x,depth)).rgb
+                          * saraRootFibres(root.x,depth);
+        atRoot = half(frontal*(1.0f-smoothstep(1.55f,4.15f,depth)));
         body = mix(body,swept,atRoot);
         // Each fine swept strand joins the dense bed at its own height. Use
         // opaque coverage here so the room does not shine through stacked locks.
-        const float depth = root.y;
         const float flow = root.x+(0.048f*depth+0.006f*depth*depth)*tanh(2.4f*(root.x+0.14f))
                          +0.010f*sin(4.0f*root.x+0.8f*depth);
         const float strand = flow*910.0f;
