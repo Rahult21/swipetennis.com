@@ -1,10 +1,6 @@
 import RealityKit
 import simd
 
-extension AthleteModel {
-  var usesRefinedCourtModel: Bool { self == .sara || self == .raul }
-}
-
 /// Fit Court models in bind space, preserving the imported material slots
 /// and skeleton. Sara also has local cloth UVs and separate facial controls.
 @MainActor enum CourtAvatarFit {
@@ -79,10 +75,10 @@ extension AthleteModel {
     }
     let legs = ["L","R"].compactMap { side -> CourtLowerLeg? in
       guard let knee = bind("shin"+side), let ankle = bind("foot"+side) else { return nil }
-      return CourtLowerLeg(knee:knee,ankle:ankle,forward:athlete == .raul ? 1 : -1)
+      return CourtLowerLeg(knee:knee,ankle:ankle,forward:athlete.avatar.forward)
     }
     let cut = CourtGarmentFit.MensCut(athlete)
-    let garments = athlete.isWoman || athlete == .raul ? nil : MensGarments(
+    let garments = !athlete.avatar.mensTourFit ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
     let panels = ShirtPanels(mensFit:garments?.fit,polo:shirt == .polo)
     let joints = contents.skeletons.first?.joints.map { String($0.name.split(separator:"/").last ?? "") } ?? []

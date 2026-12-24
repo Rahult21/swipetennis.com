@@ -103,12 +103,20 @@ struct KitPreview: UIViewRepresentable {
   }
 
   private func updatePose(_ view: CourtReplayView, in holder: Coordinator) {
+    holder.windTime = windTime
+    Self.draw(view,kit:previewKit,base:holder.base,time:windTime,frontWarmup:frontWarmup,
+              closeUp:closeUp,garmentDetail:garmentDetail)
+  }
+
+  // Debug comparisons use the exact production pose for each locker view.
+  @MainActor static func draw(_ view: CourtReplayView, kit previewKit: AthleteKit,
+                              base: AthletePose, time windTime: TimeInterval?,
+                              frontWarmup: Bool = false, closeUp: Bool = false, garmentDetail: Bool = false) {
     if previewKit.isStockRaul {
-      holder.windTime = windTime
       view.drawPortrait(RaulLocker.pose(at:windTime),planted:true)
       return
     }
-    var pose = holder.base
+    var pose = base
     if frontWarmup, let windTime {
       pose.lockerWarmup(model:previewKit.model,at:windTime)
     } else {
@@ -130,7 +138,6 @@ struct KitPreview: UIViewRepresentable {
     if let windTime {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }
-    holder.windTime = windTime
     view.drawPortrait(pose)
   }
 

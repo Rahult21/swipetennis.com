@@ -36,7 +36,7 @@ extension SkinTone {
 }
 
 extension AthleteKit {
-  var isStockRaul: Bool { model == .raul && customFace == nil }
+  var isStockRaul: Bool { model.avatar.skeleton == .raul && customFace == nil }
   var liveRaulPreview: Bool {
     #if targetEnvironment(simulator)
     // Keep the snapshot fallback for the simulator's Form compositor.
@@ -58,13 +58,6 @@ extension CourtShoe {
   var texture: String { self == .chalk ? "CourtShoes.jpg" : "Shoe-"+rawValue+".jpg" }
 }
 
-private extension AthleteModel {
-  func wearsSkort(preference: Bool?) -> Bool {
-    // Sara's dress is baked into her mesh, including in saved kits.
-    self == .sara || (isWoman && (preference ?? true))
-  }
-}
-
 struct AthleteKit {
   var shoe = CourtShoe.chalk
   var racket = RacketFinish.classic
@@ -79,7 +72,7 @@ struct AthleteKit {
   var bottomColor = KitBottomColor.graphite
   var wristband = Wristband.chalk
   var preferredSkort: Bool?
-  var skort: Bool { model.wearsSkort(preference:preferredSkort) }
+  var skort: Bool { model.avatar.wearsSkort(preferredSkort) }
   var skinTone = SkinTone.bronze
   let model: AthleteModel
   var shirt: TennisKit
@@ -89,7 +82,7 @@ struct AthleteKit {
   static func dressed(_ model: AthleteModel, _ look: AvatarWardrobe, face: CustomFaceAsset? = nil) -> Self {
     Self(shoe:look.shoe,racket:look.racket,outfit:look.outfit,customFace:face,accessories:look.accessories,
          bottomColor:look.bottoms,wristband:look.wristband,preferredSkort:look.skort,skinTone:look.skinTone,
-         model:model,shirt:model == .raul ? (face == nil ? .polo : .crew) : look.shirt,color:look.color,prop:look.headwear)
+         model:model,shirt:model.avatar.shirt(look.shirt,personalFace:face != nil),color:look.color,prop:look.headwear)
   }
 
   @MainActor static func current(side: Int, localSide: Int, modelOverride: AthleteModel? = nil,
@@ -108,16 +101,11 @@ struct AthleteKit {
       }
       return dressed(model,look)
     }
-    var look = AvatarWardrobe.tour(model)
+    let profile = model.avatar
     let face = LocalPlayerMedia.shared.face
     let personal = face?.enabled == true && face?.model == selected ? face?.personalKit : nil
     let playerColor = personal?.color ?? matchAppearance?.wardrobe.color ?? AvatarLockerState.wardrobe(for:selected).color
-    // Raúl's tour appearance is also his identity when he is the opponent.
-    if playerColor == look.color && model != .raul {
-      look.color = playerColor == .ember ? .navy : .ember
-      look.outfit = nil
-    }
-    return dressed(model,look)
+    return dressed(model,profile.opponentWardrobe(against:playerColor))
   }
 
   static func tour(_ model: AthleteModel) -> Self { dressed(model,.tour(model)) }
@@ -151,7 +139,7 @@ struct LockerRoom: View {
     personal?.personalKit ?? currentCustom?.wardrobe ?? (lockerData.isEmpty ? AvatarLockerState.wardrobe(for:base) : .tour(base))
   }
   private var kit: AthleteKit { .dressed(base,look,face:personal) }
-  private var fixedCut: Bool { base == .sara || base == .raul }
+  private var fixedCut: Bool { base.avatar.cut != .separates }
   private var previewLabel: String {
     return "\(name), \(look.skinTone.rawValue) skin, \(look.color.rawValue) \(kit.shirt.rawValue), "
     + "\(kit.skort ? "skort" : "shorts"), \(look.accessories.retroVisor ? "Retro sun visor" : look.headwear.rawValue), "

@@ -387,19 +387,6 @@ private func hinge(_ start: CourtPoint3D, _ end: CourtPoint3D, length: Float, be
 }
 
 
-extension AthleteModel {
-  // Keep the existing camera framing and speed controls independent of limb fitting.
-  var usesFittedReplayPresentation: Bool { isWoman || self == .raul }
-
-  // Raul has his own measured shoulder, grip and leg anchors.
-  var usesSharedCourtRig: Bool { self != .raul }
-  // Court fits whose frame enters the head clearance zone on a drive.
-  var needsDriveClearance: Bool {
-    usesMensCourtFit || [.mara,.iconPlayer,.zuri,.lina,.tessa,.faye].contains(self)
-  }
-  var usesMensCourtFit: Bool { usesSharedCourtRig && !isWoman }
-}
-
 extension AthletePose {
   // The shoe marker is at the sole. The ankle rises on a toe pivot even
   // when the marker stays still. Solve against the same point as the mesh.

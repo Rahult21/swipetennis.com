@@ -49,3 +49,24 @@ Avatar Select rotation, serve landing, both wings, recovery, a slow replay
 and the entire handshake. Check saved selection and match resume after relaunch.
 Use real matches to verify responsiveness and sustained frame pacing before
 approving any visual upgrade. No backend or second player is needed for this pass.
+
+## Release 9B · all eight players
+
+Build 378 adds an autograph view to the previous 185 views. To compare Sara on
+two builds, run the same command on each installed build with its own revision.
+
+```sh
+python3 tools/raul-baseline/capture.py DEVICE ~/Documents/SwipeReview 378 "$(git rev-parse HEAD)" --player Sara
+```
+
+Choose Raul (the default), Nico, Remy, Luca, Sara, Mara, Tessa or Bea.
+Each run captures one athlete in the tour kit. Men face Sara and women face
+Raúl. The chosen player also serves from the far side. The report identifies
+both players. The validator rejects a wrong pairing and older builds accept
+only Raul. A failed model import stops the comparison. The grip detail follows
+the playing hand and equipped racket. The locker uses the production pose
+with a scripted orbit even for players whose Face tab has a fixed lens.
+
+For timing comparisons use matching devices, OS, build configuration and
+subject. Retain both reports and record actual gameplay separately. This
+debug path does not change the selected avatar, saved outfit or Cup identity.

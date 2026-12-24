@@ -832,7 +832,7 @@ struct PointReplay {
     // Raul has already shortened the approach for his native reach. Let
     // the recorded feet take over smoothly at impact so the lookahead
     // cannot pull his lead leg toward a different frame's plant.
-    let native = playerModels?[key == \RallyFrame.near ? 0 : 1] == .raul
+    let native = playerModels?[key == \RallyFrame.near ? 0 : 1].avatar.skeleton == .raul
     let blend: Float = native && pose.serviceArmWeight == 0 ? 1-pose.contactWeight : 1
     for direction in [-1,1] {
       let approach = direction == 1 && reaching

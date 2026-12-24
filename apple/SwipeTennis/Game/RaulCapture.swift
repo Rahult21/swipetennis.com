@@ -12,6 +12,7 @@ struct RaulCapture: UIViewControllerRepresentable {
 
   @MainActor final class Controller: UIViewController {
     private let folder: URL
+    private let pair: RaulBaseline.Pair
     private var job: Task<Void,Never>?
     private let status = UILabel()
     private var stage: ARView?
@@ -26,6 +27,8 @@ struct RaulCapture: UIViewControllerRepresentable {
     private var interrupted = false
 
     init(id: UUID) {
+      let requested = ProcessInfo.processInfo.environment["SWIPETENNIS_REVIEW_PLAYER"] ?? "Raul"
+      pair = .init(player:AthleteModel(rawValue:requested) ?? .raul)
       folder = URL.cachesDirectory.appending(path:"Raul-"+id.uuidString)
       super.init(nibName:nil,bundle:nil)
     }
@@ -62,7 +65,7 @@ struct RaulCapture: UIViewControllerRepresentable {
     }
     private func save(_ name: String) async throws {
       guard let stage else { throw Failure.noSurface }
-      status.text = "Raúl  •  " + name
+      status.text = "\(pair.player.displayName)  •  " + name
       for _ in 0..<5 {
         try await Task.sleep(for:.milliseconds(180))
         try checkSession()
@@ -83,23 +86,29 @@ struct RaulCapture: UIViewControllerRepresentable {
             view.bounds.height > view.bounds.width else { throw Failure.interrupted }
     }
     private func portraits() async throws {
-      for (move,time) in [(LobbyMove.racketTaps,RaulBaseline.tapsTime),(.interview,RaulBaseline.interviewTime)] {
-        let lobby = MatchdayPlayer.Stage(model:.raul,move:move,homeLobby:true,reviewKit:.tour(.raul))
+      for (move,time) in [(LobbyMove.racketTaps,RaulBaseline.tapsTime),(.interview,RaulBaseline.interviewTime),(.autograph,2.1)] {
+        let lobby = MatchdayPlayer.Stage(model:pair.player,move:move,homeLobby:true,reviewKit:.tour(pair.player))
+        guard lobby.hasFittedPlayer else { throw Failure.invalidClip }
         try await mount(lobby)
         lobby.reviewPose(at:time)
         try await save("lobby-"+move.rawValue)
       }
-      let locker = CourtReplayView(surface:.grass,studio:true,previewKit:.tour(.raul))
+      let kit = AthleteKit.tour(pair.player)
+      let base = AthletePose.lockerBase(for:pair.player)
+      let locker = CourtReplayView(surface:.grass,studio:true,previewKit:kit)
+      guard locker.hasFittedPlayers else { throw Failure.invalidClip }
       try await mount(locker)
-      locker.drawPortrait(RaulLocker.pose(at:RaulBaseline.lockerTime),planted:true)
+      KitPreview.draw(locker,kit:kit,base:base,time:RaulBaseline.lockerTime)
       for degrees in RaulBaseline.orbit {
         locker.portraitCamera(azimuth:Float(degrees) * .pi / 180)
         try await save(String(format:"select-%03d",degrees))
       }
+      KitPreview.draw(locker,kit:kit,base:base,time:RaulBaseline.lockerTime,closeUp:true)
       for degrees in [-90,0,45,90] {
         locker.portraitCamera(azimuth:Float(degrees) * .pi / 180,closeUp:true)
         try await save("face-\(degrees)")
       }
+      KitPreview.draw(locker,kit:kit,base:base,time:RaulBaseline.lockerTime,garmentDetail:true)
       locker.portraitCamera(azimuth:0.12,garmentDetail:true)
       try await save("kit")
     }
@@ -112,7 +121,8 @@ struct RaulCapture: UIViewControllerRepresentable {
     }
     private func courtReview(_ venue: TennisVenue,_ clips: [RaulBaseline]) async throws {
       let label = venue == .night ? "night" : "day"
-      let court = CourtReplayView(surface:.hard,venue:venue,models:RaulBaseline.models,reviewTourKit:true)
+      let court = CourtReplayView(surface:.hard,venue:venue,models:pair.models,reviewTourKit:true)
+      guard court.hasFittedPlayers else { throw Failure.invalidClip }
       try await mount(court)
       let aspect = Float(view.bounds.width / view.bounds.height)
       for sample in clips {
@@ -123,8 +133,9 @@ struct RaulCapture: UIViewControllerRepresentable {
           try await save(stem+"-live-\(offset)")
         }
         let impact = sample.frames[sample.contact]
-        let grip = RaulDriver.gripPose(impact.near)[.grip]
-        let side: Float = sample.clip.stroke == .backhand ? -1 : 1
+        let equipment = pair.player.avatar.racket(AvatarWardrobe.tour(pair.player).racket)
+        let grip = equipment.fitting(impact.near)[impact.near.racketHand]
+        let side: Float = (sample.clip.stroke == .backhand) != pair.player.leftHanded ? -1 : 1
         let detail = PlayerCamera(eye:grip+[0.44*side,0.32,-1.25],target:grip,verticalFOV:36)
         court.draw(impact,angle:.stroke,reduceMotion:false,powerBeat:nil,strokeCamera:detail,time:sample.clip.impact)
         try await save(stem+"-grip")
@@ -137,7 +148,7 @@ struct RaulCapture: UIViewControllerRepresentable {
           try await save(stem+"-replay-\(offset)")
         }
       }
-      let greeting = RaulBaseline.greeting(venue)
+      let greeting = RaulBaseline.greeting(venue,pair:pair)
       for (index,offset) in RaulBaseline.greetingOffsets.enumerated() {
         let time = greeting.arrival + offset
         court.draw(greeting.frame(at:time),angle:.neutral,reduceMotion:false,powerBeat:nil,handshake:true,
@@ -174,7 +185,8 @@ struct RaulCapture: UIViewControllerRepresentable {
     }
 
     private func opponentReview(_ venue: TennisVenue,_ recording: PointReplay,_ contact: Int) async throws {
-      let court = CourtReplayView(surface:.hard,venue:venue,models:RaulBaseline.opponentModels,reviewTourKit:true)
+      let court = CourtReplayView(surface:.hard,venue:venue,models:pair.opponentModels,reviewTourKit:true)
+      guard court.hasFittedPlayers else { throw Failure.invalidClip }
       try await mount(court)
       let aspect = Float(view.bounds.width / view.bounds.height)
       try await compareServe(court,recording,contact,venue == .night ? "night-bot" : "day-bot",aspect)
@@ -250,10 +262,10 @@ struct RaulCapture: UIViewControllerRepresentable {
       }
       do {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        let clips = RaulBaseline.strokes.compactMap { RaulBaseline($0) }
+        let clips = RaulBaseline.strokes.compactMap { RaulBaseline($0,pair:pair) }
         guard clips.count == RaulBaseline.strokes.count else { throw Failure.invalidClip }
         try await portraits()
-        guard let bot = RaulBaseline.opponentServe() else { throw Failure.invalidClip }
+        guard let bot = RaulBaseline.opponentServe(pair:pair) else { throw Failure.invalidClip }
         for venue in [TennisVenue.harbor,.night] {
           try await courtReview(venue,clips)
           try await opponentReview(venue,bot.recording,bot.contact)
@@ -264,13 +276,13 @@ struct RaulCapture: UIViewControllerRepresentable {
         let source = "iPhone"
         #endif
         let info = Bundle.main.infoDictionary ?? [:]
-        let report: [String:Any] = ["schema":1,"source":source,"surface":"scripted RealityKit",
+        let report: [String:Any] = ["schema":2,"player":pair.player.rawValue,"rival":pair.rival.rawValue,"source":source,"surface":"scripted RealityKit",
           "build":info["CFBundleVersion"] ?? "", "revision":info["SwipeTennisSourceRevision"] ?? "",
           "os":UIDevice.current.systemVersion,"captures":captures,"performance":metrics,
           "contactTicks":clips.map { $0.contact },"opponentContactTick":bot.contact]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys])
           .write(to:folder.appending(path:"report.json"),options:.atomic)
-        status.text = "Raúl • \(captures.count) views saved"
+        status.text = "\(pair.player.displayName) • \(captures.count) views saved"
       } catch {
         status.text = "Capture stopped • \(error)"
         try? String(describing:error).write(to:folder.appending(path:"failed.txt"),atomically:true,encoding:.utf8)

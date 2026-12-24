@@ -475,14 +475,7 @@ private struct RacketTapSequence {
 }
 
 @MainActor func lightLobbyPlayer(_ anchor: AnchorEntity, kit: AthleteKit) {
-  let shadowFill: Float
-  switch kit.skinTone {
-  case .espresso: shadowFill = 260
-  case .umber, .chestnut: shadowFill = 150
-  case .copper: shadowFill = 75
-  default: shadowFill = 0
-  }
-  lightPortrait(anchor,softDaylight:true,shadowFill:kit.model == .sara ? 0 : shadowFill)
+  lightPortrait(anchor,softDaylight:true,shadowFill:kit.model.avatar.shadowFill(kit.skinTone))
 }
 
 extension RaulLocker {
@@ -623,7 +616,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       #endif
       let kit = reviewKit ?? AthleteKit.current(side:0,localSide:0,modelOverride:model)
       stockPortrait = kit.customFace == nil
-      raulMotion = homeLobby && model == .raul && kit.customFace == nil
+      raulMotion = homeLobby && kit.isStockRaul
       let refined = model.usesRefinedCourtModel
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
@@ -792,6 +785,7 @@ struct MatchdayPlayer: UIViewRepresentable {
     }
 
     #if DEBUG
+    var hasFittedPlayer: Bool { player.usesAnatomicalMesh }
     func reviewPose(at time: Double) {
       stopAnimating()
       moveTime = time

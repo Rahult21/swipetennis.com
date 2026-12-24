@@ -10,8 +10,9 @@ import UIKit
   private let uprightPortrait: Bool
   private let lobbyMove: LobbyMove?
   private var racketVisible = true
-  private let usesNativeRacket: Bool
-  private var showingHandshake = false
+  private let equipment: AvatarRacket
+  private let greetingEquipment: AvatarRacket
+  private var activeEquipment: AvatarRacket = .shared
   private let athlete: AnatomicalAthlete?
   private let fallback: PrimitiveAthlete?
   private let racket: Entity
@@ -32,13 +33,22 @@ import UIKit
     // model or wardrobe used on court.
     let showcase = portrait && raulShowcase && kit.isStockRaul
     self.lobbyMove = showcase ? lobbyMove : nil
-    let customRig = model == .raul ? RaulDriver(kit:kit,signing:self.lobbyMove == .autograph) : nil
+    let profile = model.avatar
+    let customRig = profile.skeleton == .raul ? RaulDriver(kit:kit,signing:self.lobbyMove == .autograph) : nil
     uprightPortrait = showcase && customRig != nil
-    let solverKit = model == .raul ? AthleteKit.tour(.ilan) : kit
-    athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,fittedAnchors:customRig?.courtAnchors ?? [:],
-                               nightCourt:nightCourt,lobby:portrait)
+    let solverKit = profile.solver == model ? kit : AthleteKit.tour(profile.solver)
+    // A failed custom import must not silently turn Raúl into Ilan.
+    if profile.skeleton == .raul && customRig == nil {
+      athlete = nil
+    } else {
+      athlete = AnatomicalAthlete(kit:solverKit,side:poseSide ?? side,
+                                 fittedAnchors:customRig?.courtAnchors ?? [:],
+                                 nightCourt:nightCourt,lobby:portrait)
+    }
     raul = athlete == nil ? nil : customRig
-    usesNativeRacket = raul != nil && kit.racket == .classic
+    equipment = athlete == nil ? .shared : profile.racket(kit.racket)
+    greetingEquipment = profile.racket(kit.racket,handshake:true)
+    activeEquipment = equipment
     usesAnatomicalMesh = athlete != nil
     fallback = athlete == nil ? PrimitiveAthlete(kit:kit,side:poseSide ?? side,sphere:sphere) : nil
     self.side = side
@@ -68,34 +78,34 @@ import UIKit
   }
   func setRacketVisible(_ visible: Bool) {
     racketVisible = visible
-    racket.isEnabled = visible && (!usesNativeRacket || showingHandshake)
+    racket.isEnabled = visible && activeEquipment == .shared
   }
 
   func stringContact(above: Bool) -> CourtPoint3D {
     let normal = racket.orientation.act([0,0,1])
     let sign: Float = (normal.y >= 0) == above ? 1 : -1
-    let strings = !usesNativeRacket || showingHandshake ? 0.49 : RaulDriver.stringReach
+    let strings = activeEquipment.stringReach
     return racket.position + racket.orientation.act([0,strings,0]) + normal * (sign * 0.034)
   }
 
   func draw(_ p: AthletePose, handshake: Bool = false, winnerStep: Bool = false, plantedPortrait: Bool = false,
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0, lobbyTime: Float = 0,
             writing: RaulLobbyHands.Marker.Target? = nil) {
-    let pose = usesNativeRacket && !handshake ? RaulDriver.gripPose(p) : p
+    let active = handshake ? greetingEquipment : equipment
+    let pose = active.fitting(p)
     athlete?.pose(pose,handshake:handshake,renderMesh:raul == nil,
                   plantedPortrait:plantedPortrait,uprightPortrait:uprightPortrait,winnerStep:winnerStep,
                   lobbyAction:lobbyMove.map { RaulLobbyAction(move:$0,time:lobbyTime) },
                   interviewTime:interviewTime,ballHold:ballHold,palmUp:palmUp)
-    showingHandshake = handshake
+    activeEquipment = active
     fallback?.draw(pose,handshake:handshake)
     racket.position = athlete?.palms[pose.leftHanded ? 0 : 1] ?? pose[pose.racketHand]
-    racket.orientation = !usesNativeRacket || handshake ? pose.racketOrientation(at:racket.position)
-      : RaulDriver.racketFrame(pose,at:racket.position)
+    racket.orientation = active.orientation(pose,at:racket.position)
     if let raul, let athlete {
       // Handshakes use the shared prop in the non-greeting hand.
-      racket.isEnabled = (handshake || !usesNativeRacket) && racketVisible
+      racket.isEnabled = active == .shared && racketVisible
       raul.apply(pose,solver:athlete,grip:racket.position,racketFrame:racket.orientation,
-                 showRacket:usesNativeRacket && racketVisible && !handshake,plantedPortrait:plantedPortrait,
+                 showRacket:active == .integrated && racketVisible,plantedPortrait:plantedPortrait,
                  interviewTime:interviewTime,ballHold:ballHold,writing:writing)
     }
     if handshake {

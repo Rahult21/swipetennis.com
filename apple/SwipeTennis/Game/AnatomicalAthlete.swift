@@ -6,21 +6,7 @@ import UIKit
 /// Major joints are siblings under an identity root, so recorded positions are
 /// applied directly. Each hand carries its own local finger chains.
 @MainActor final class AnatomicalAthlete {
-  enum Joint: String, CaseIterable {
-    case root, pelvis, chest, neck, head, jaw, upperLip
-    case upperArmL, forearmL, handL, thighL, shinL, footL
-    case upperArmR, forearmR, handR, thighR, shinR, footR
-    case palmL, gripAxisL, palmR, gripAxisR
-    case lidTopL, lidTopR, lidBottomL, lidBottomR
-    case eyeL, eyeR, toeL, toeR, heelL, heelR
-    case deltoidL, deltoidR, elbowCapL, elbowCapR, hipCapL, hipCapR, kneeCapL, kneeCapR
-    case deltoidInnerL, deltoidOuterL, deltoidInnerR, deltoidOuterR
-    case elbowCapInnerL, elbowCapOuterL, elbowCapInnerR, elbowCapOuterR
-    case hipCapInnerL, hipCapOuterL, hipCapInnerR, hipCapOuterR
-    case kneeCapInnerL, kneeCapOuterL, kneeCapInnerR, kneeCapOuterR
-    case browL, browR, cheekL, cheekR, lipCornerL, lipCornerR, hemL, hemR, crown
-    case waist, clavL, clavR, twistL, twistR, tailBase, tailTip
-  }
+  typealias Joint = AvatarSkeleton.Joint
   struct SoleContact {
     let toe, heel: SIMD3<Float>
   }
@@ -88,6 +74,7 @@ import UIKit
   private let seams: [Seam]
   private let hasSleeves: Bool
   private let muscleProfile: Float
+  private let profile: AvatarProfile
   private let hairStyle: AthleteModel
   private let tourPortrait: Bool
   private let illustrated: Bool
@@ -148,6 +135,8 @@ import UIKit
   init?(kit: AthleteKit, side: Int, fittedAnchors: [Joint: CourtPoint3D] = [:], nightCourt: Bool = false, lobby: Bool = false, officialCoat: UIColor? = nil) {
     self.side = side
     wearsSkort = kit.skort
+    let profile = kit.model.avatar
+    self.profile = profile
     hairStyle = kit.model
     muscleProfile = kit.customFace == nil ? kit.model.muscleProfile : 0
     illustrated = kit.customFace?.rig?.illustrated == true
@@ -156,10 +145,9 @@ import UIKit
     let personal = kit.customFace?.personalKit != nil
     tourPortrait = kit.customFace == nil && TourPortrait(kit.model) != nil
     // The shared forearm edge is fitted to the selected upper-arm panel.
-    let speakingSara = lobby && kit.model == .sara
-    let prefix = (speakingSara ? "Lobby-" : "") + (personal ? "Personal-" : "")
-    let wrap = kit.headwear == .plain ? "" : "Band-"
-    let cacheKey = (prefix + (tourPortrait ? "Tour-" : "") + wrap + kit.shirt.rawValue + "-" + name) as NSString
+    let speakingSara = lobby && profile.surface == .sara
+    let cacheKey = profile.meshKey(shirt:kit.shirt,headwear:kit.headwear,personal:personal,
+                                   portrait:tourPortrait,speaking:speakingSara) as NSString
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
@@ -169,26 +157,19 @@ import UIKit
     }
     guard let copy = source?.clone(recursive:true) else { return nil }
     entity = copy
-    var keys: [Joint:Int] = [:]
-    for (i,path) in copy.jointNames.enumerated() {
-      if let name = path.split(separator:"/").last, let joint = Joint(rawValue:String(name)) { keys[joint] = i }
-    }
-    guard keys.count == Joint.allCases.count else { return nil }
     transforms = copy.jointTransforms
     let bindPoints = transforms.map(\.translation)
+    guard let skeleton = AvatarSkeleton(paths:copy.jointNames,points:bindPoints,
+                                        scale:profile.scale,overrides:fittedAnchors) else { return nil }
+    let keys = skeleton.index
     if let rig = kit.customFace?.rig, kit.model == (rig.female ? .woman : .man) {
       CourtAvatarFit.apply(copy,rig:rig)
     } else if let shape = kit.customFace?.shape {
       CourtAvatarFit.personalize(copy,shape:shape,left:bindPoints[keys[.eyeL]!],right:bindPoints[keys[.eyeR]!])
     }
-    // The baked rigs measure 1.80 m from the outsole to the scalp.
-    modelScale = Float(kit.model.heightCM) / 180
+    modelScale = profile.scale
     let scale = modelScale
-    var landmarks = bindPoints.map { $0*scale }
-    for (joint, point) in fittedAnchors {
-      if let i = keys[joint] { landmarks[i] = point }
-    }
-    rest = landmarks
+    rest = skeleton.landmarks
     copy.scale = SIMD3(repeating:scale)
     bindRotation = transforms.map(\.rotation)
     index = keys
@@ -373,7 +354,7 @@ import UIKit
         if let cached = Self.probesByModel[kit.model] {
           probes = cached
         } else {
-          let bodyMaterials: Set<String> = kit.model == .sara ? ["Skin","SaraSkin"] : ["Skin","Liner"]
+          let bodyMaterials: Set<String> = profile.surface == .sara ? ["Skin","SaraSkin"] : ["Skin","Liner"]
           let materialSlots = Set(component.materials.indices.filter { i in
             let label = component.materials[i].name ?? (i < parts.count ? parts[i] : "")
             return bodyMaterials.contains(label)
@@ -384,7 +365,7 @@ import UIKit
           probes = Self.clothProbes(mesh:component.mesh,slots:materialSlots,bindNames:copy.jointNames,
                                     standardJoints:keys,hip:bindHip)
           Self.probesByModel[kit.model] = probes
-          let fabrics: Set<String> = kit.model == .sara ? ["Fabric","SaraFabric","Piping","SaraPiping"] : ["Skort"]
+          let fabrics: Set<String> = profile.surface == .sara ? ["Fabric","SaraFabric","Piping","SaraPiping"] : ["Skort"]
           let clothSlots = Set(component.materials.indices.filter { i in
             fabrics.contains(component.materials[i].name ?? (i < parts.count ? parts[i] : ""))
           })
@@ -395,11 +376,11 @@ import UIKit
       let fittedHair = component.mesh.contents.models.contains { mesh in
         mesh.parts.contains { $0.id.hasSuffix("-tour-hair") }
       }
-      let fittedBrows = kit.model == .sara && component.mesh.contents.models.contains { mesh in
+      let fittedBrows = profile.surface == .sara && component.mesh.contents.models.contains { mesh in
         mesh.parts.contains { $0.id.hasSuffix("-brow-groom") }
       }
       var hairlineMap: MaterialParameters.Texture?
-      if #available(iOS 27, *), kit.model == .sara {
+      if #available(iOS 27, *), profile.surface == .sara {
         let roots = component.materials.first { $0.name == "Hairline" || $0.name == "SaraHairline" }
         hairlineMap = (roots as? PhysicallyBasedMaterial)?.baseColor.texture
       }
@@ -413,7 +394,7 @@ import UIKit
         if officialCoat != nil { labels.append(name) }
         if name == "Shoe" { shoeIndex = i }
         // Sara's UV atlas is embedded with the mesh, including her clothing.
-        if kit.model == .sara {
+        if profile.surface == .sara {
           if Self.accessorySurfaces.contains(name) { return Self.material(name,kit:kit) }
           if name == "Wristband" {
             var band = Self.material(name,kit:kit)
@@ -1064,7 +1045,7 @@ import UIKit
     let thighs = [left,right]
     let obstacles = skirtObstacles(relativeTo:hip,rotation:hips)
     let inverse = hips.inverse
-    let saraSkort = hairStyle == .sara
+    let saraSkort = profile.cut == .dress
     let fittedSkort: Bool
     if #available(iOS 18, *) { fittedSkort = hairStyle.isWoman }
     else { fittedSkort = false }
@@ -1361,10 +1342,10 @@ import UIKit
     // Use the rendered athlete's lengths and anatomical bend guides.
     let standardMen = !woman && !usesMeasuredFit
     let fittedMan = standardMen && fittedMatch && p.serviceArmWeight == 0
-    let fittedWoman = woman && hairStyle != .sara && fittedMatch && p.serviceArmWeight == 0
+    let fittedWoman = woman && profile.model != .sara && fittedMatch && p.serviceArmWeight == 0
     // The non-airborne slide braces on the free hand. Follow the bend
     // through that plant without changing the normal stride or stroke.
-    let slide = fittedMatch && (hairStyle == .sara || usesMeasuredFit)
+    let slide = fittedMatch && (profile.model == .sara || usesMeasuredFit)
       && p.floorBrace > 0 && p.diveWeight == 0
     let trackKnees = fittedMan || fittedWoman || slide
     let diveLanding = fittedMan && p.diveWeight > 0.75 && p.floorBrace > 0
@@ -1628,7 +1609,7 @@ import UIKit
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
     let chest = CourtBodyFrame.orientation(across:p[.rightShoulder]-p[.leftShoulder],up:up)
     // Sara’s fitted skort follows the leg with less free swing.
-    let skortMotion: Float = hairStyle == .sara ? 0.65 : 1
+    let skortMotion: Float = profile.cut == .dress ? 0.65 : 1
     let hemMotion: Float = wearsSkort ? skortMotion : woman ? 0.04 : 0.16
     let fistAccent: Float = woman ? p.reactionFist : 0
     let gaze = p.gaze * (1 - 0.36*fistAccent)
@@ -1670,7 +1651,7 @@ import UIKit
     // Open on the effort beat and relax as the fist drops.
     // The tour jaw pivots behind the mouth. It needs less travel than
     // Sara's translating lip or Raúl's independent controls.
-    let travel: Float = plantedPortrait && hairStyle != .sara ? (mara ? 0.91 : 0.72) : 1
+    let travel: Float = plantedPortrait && profile.model != .sara ? (mara ? 0.91 : 0.72) : 1
     let jawOpen = max(1.12*fistAccent,p.jawOpen*travel)
     set(.jaw,at:headCenter+head.act(anchor(.jaw)-anchor(.head)),
         rotation:head*simd_quatf(angle:0.048-jawOpen*0.201,axis:[1,0,0]))
@@ -1695,7 +1676,7 @@ import UIKit
       lip += SIMD3<Float>(0,-0.0013+jawOpen*0.002,-p.lipRound*0.004)
     }
     set(.upperLip,at:headCenter+head.act(lip),rotation:head)
-    if hairStyle == .sara {
+    if profile.surface == .sara {
       // The seam is centred at 1.6057 m in the bind mesh. Let the lower
       // lip drop and the seam fill the gap, with the corners still anchored.
       let open = min(0.92,jawOpen * 1.14)
@@ -1727,7 +1708,7 @@ import UIKit
       let travel: Float = illustrated ? 1+0.34*p.blink : 1
       let rotation = simd_quatf(angle:Float(angle)*closure*travel,axis:[1,0,0])
       var position = anchor(lid)-anchor(.head)
-      if (plantedPortrait || illustrated) && hairStyle != .sara && p.blink > 0 {
+      if (plantedPortrait || illustrated) && profile.surface != .sara && p.blink > 0 {
         // The imported lid pivot sits above the centre of the globe.
         // Rotate about the eye during contact so the lid stays in front
         // of the iris instead of disappearing inside it.
@@ -1761,7 +1742,7 @@ import UIKit
       var cornerFrame = head
       if jawLedPortrait {
         mouth += SIMD3<Float>(-sign*0.005*p.lipRound,-0.001*jawOpen,-0.002*p.lipRound)*modelScale
-      } else if plantedPortrait && hairStyle != .sara {
+      } else if plantedPortrait && profile.surface != .sara {
         // Pull the corners together for rounded vowels. Once the jaw
         // settles, lift the corners into the cheek instead.
         let lift = max(0,cheekSmile-0.42)*(1-jawOpen)
@@ -1771,7 +1752,7 @@ import UIKit
         mouth += pivot-curl.act(pivot)
         cornerFrame = head*curl
       }
-      if hairStyle == .sara {
+      if profile.surface == .sara {
         // The lips are weighted to the corners. Curl the tips around the
         // real seam, rather than pulling the entire lower lip up with them.
         // Relax the corners as the jaw opens. A broad smile spreads
@@ -1799,7 +1780,7 @@ import UIKit
         let free = max(0,1-jawOpen-p.lipRound)*(1-p.focus)
         lift.x *= 0.65
         lift.y *= 0.82
-        mouth.y += (hairStyle == .sara ? 0.0016 : 0.0010)*modelScale*free*cheekSmile
+        mouth.y += (profile.surface == .sara ? 0.0016 : 0.0010)*modelScale*free*cheekSmile
       }
       set(corner,at:headCenter+head.act(mouth),rotation:cornerFrame)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
@@ -1812,17 +1793,8 @@ import UIKit
     let localSway = SIMD2<Float>(localWind.x,-localWind.z)
     let tipWind = head.inverse.act([p.hairTipWind.x,0,p.hairTipWind.y])
     let tipSway = SIMD2<Float>(tipWind.x,-tipWind.z)
-    let crown, tied, tipBend: Float
-    switch hairStyle {
-    case .mara,.etta,.bea: (crown,tied,tipBend) = (0.15,0.33,0.29)
-    case .iconPlayer: (crown,tied,tipBend) = (0.20,0.49,0.43)
-    case .sara: (crown,tied,tipBend) = (0.12,0.29,0.19)
-    case .faye: (crown,tied,tipBend) = (0.19,0.43,0.38)
-    case .woman,.zuri,.lina,.sylvie,.tessa: (crown,tied,tipBend) = (0.12,0.58,0.43)
-    case .luca,.anton,.remy: (crown,tied,tipBend) = (0.12,0.10,0.06)
-    case .nico,.finn,.tomas: (crown,tied,tipBend) = (0.22,0.17,0.12)
-    case .man,.ilan,.emil,.ellis,.midnightBlue, .raul: (crown,tied,tipBend) = (0.31,0.26,0.18)
-    }
+    let hair = profile.hair
+    let (crown,tied,tipBend) = (hair.crown,hair.tie,hair.tip)
     func bendHair(_ angles: SIMD2<Float>) -> simd_quatf {
       simd_quatf(angle:angles.x,axis:[0,0,1])*simd_quatf(angle:angles.y,axis:[1,0,0])
     }
@@ -1837,7 +1809,7 @@ import UIKit
     let down = SIMD3<Float>(0,-1,0)
     let gravity = simd_quatf(from:head.act(down),to:down)
     // Sara wears a high knot. Keep the tie anchored during a deep bow.
-    let fall: Float = hairStyle == .sara ? 0.08 : 0.48
+    let fall = hair.gravity
     let hang = hairStyle.isWoman ? simd_slerp(simd_quatf(real:1,imag:.zero),gravity,fall)*head : head
     let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
@@ -1877,7 +1849,7 @@ import UIKit
     let eyePitch = max(-0.27,min(0.27,target.y-headPitch))
     let eyes = head * simd_quatf(angle:-eyeYaw,axis:[0,1,0]) * simd_quatf(angle:eyePitch,axis:[1,0,0])
     for eye in [Joint.eyeL,.eyeR] {
-      if hairStyle == .sara {
+      if profile.surface == .sara {
         // Sara has curved eye patches, not spherical eyeballs. Close the
         // white, lash line and iris together about the same horizontal axis.
         let lid: Joint = eye == .eyeL ? .lidTopL : .lidTopR
@@ -2403,7 +2375,7 @@ import UIKit
         }
         let finishing = fittedRacketArm && p.forehandFinish > 0
         let carryGrip = hitting ? finishing || !fittedRacketArm || p.serviceArmWeight > 0 : fittedMatch && !fittedFreeArm
-        if (hairStyle == .sara || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
+        if (profile.model == .sara || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
           // before solving the wrist and elbow around the fixed palm.
@@ -2791,7 +2763,7 @@ import UIKit
       poseSkirt(hip:hip,hips:hips,up:up,wind:wind*skortMotion,
                 ripple:p.hemRipple*skortMotion,twist:p.hemTwist*skortMotion,straightPortrait:closeStance,
                 matchMotion:p.sampleTime != nil && !plantedPortrait && !handshake && p.walkWeight == 0,
-                walkingSara:handshake && p.walking && hairStyle == .sara)
+                walkingSara:handshake && p.walking && profile.cut == .dress)
     }
     for finger in fingers {
       let easeGrip: Float = finger.side == hittingIndex ? 0.07 : 0.29
@@ -2800,7 +2772,7 @@ import UIKit
         : finger.side == hittingIndex ? 1 : p.supportGrip
       let fist = finger.side != hittingIndex ? max(p.reactionFist,p.victoryLift) : 0
       var relaxed = simd_quatf(angle:finger.bend*relaxedCurl,axis:finger.axis)
-      if let interviewTime, hairStyle == .sara, plantedPortrait, !handshake,
+      if let interviewTime, profile.surface == .sara, plantedPortrait, !handshake,
          finger.side == 0, hittingIndex == 1, holding == 0, fist == 0 {
         relaxed = interviewFinger(finger,relaxed:relaxed,time:interviewTime)
       }

@@ -48,3 +48,17 @@ class CaptureValidation(unittest.TestCase):
             write()
             with self.assertRaises(RuntimeError):
                 capture.verify(folder, 352, "tested")
+
+    def test_named_player_and_legacy_manifest(self):
+        self.assertEqual(capture.expected(378) - capture.expected(377), {"lobby-autograph"})
+        self.assertEqual(len(capture.expected(378)), 186)
+        for player in capture.PLAYERS:
+            rival = "Sara" if player in ("Raul", "Nico", "Remy", "Luca") else "Raul"
+            report = dict(schema=2, player=player, rival=rival)
+            capture.verify_subject(report, 378, player)
+            with self.assertRaises(RuntimeError):
+                capture.verify_subject(report, 378, rival)
+            with self.assertRaises(RuntimeError):
+                capture.verify_subject(dict(report, rival=player), 378, player)
+        with self.assertRaises(RuntimeError):
+            capture.verify_subject(dict(schema=1), 377, "Sara")

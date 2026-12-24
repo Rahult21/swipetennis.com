@@ -224,8 +224,6 @@ private func basis(_ x: V3, _ y: V3) -> Q {
   private static let fingerAxis = norm3([-0.135,0,1])
   private static let shaft = norm3([-0.245,-0.964,0.105])
   private static let racketBasis = basis(norm3(simd_cross(shaft,[1.28,0,1])),shaft)
-  // Grip-to-centre distance measured on the native Strings mesh.
-  static let stringReach: Float = 0.45
   private static let jointMap: [(Int,Joint)] = [
     (1,.pelvis),(2,.waist),(3,.chest),(4,.neck),(5,.head),
     (6,.clavR),(7,.upperArmR),(8,.forearmR),(9,.handR),(10,.thighR),(11,.shinR),(12,.footR),
@@ -275,29 +273,6 @@ private func basis(_ x: V3, _ y: V3) -> Q {
       fit[heel] = ankle+[0,-0.0888,0.0875]
     }
     return fit
-  }
-
-  /// Fit the hand targets to Raul's native string reach before solving the arms.
-  /// Keep the support hand with the corrected handle on a two-handed stroke.
-  static func gripPose(_ pose: AthletePose) -> AthletePose {
-    guard pose.contactWeight > 0 else { return pose }
-    let hand = pose.racketHand
-    let toStrings = pose[.strings]-pose[hand]
-    let reach = simd_length(toStrings)
-    guard reach > 0.001 else { return pose }
-    let shift = toStrings*(1-stringReach/reach)*pose.contactWeight
-    var fit = pose
-    fit[hand] += shift
-    fit[pose.leftHanded ? .grip : .leftHand] += shift*pose.supportGrip
-    return fit
-  }
-
-  static func racketFrame(_ pose: AthletePose, at grip: CourtPoint3D) -> simd_quatf {
-    let frame = pose.racketOrientation(at:grip)
-    let target = pose[.strings]-grip
-    guard pose.contactWeight > 0, simd_length_squared(target) > 0.0001 else { return frame }
-    let steer = Q(from:frame.act([0,1,0]),to:simd_normalize(target))
-    return simd_slerp(frame,steer*frame,pose.contactWeight)
   }
 
   func apply(_ p: AthletePose, solver: AnatomicalAthlete, grip: CourtPoint3D,

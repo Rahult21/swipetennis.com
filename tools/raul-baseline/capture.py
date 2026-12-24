@@ -1,4 +1,4 @@
-"""Run and verify the opt-in Raúl baseline on one already installed development build."""
+"""Run and verify the opt-in avatar baseline on one already installed development build."""
 import argparse
 import json
 import struct
@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 APP = "com.swipetennis.app"
+PLAYERS = ("Raul", "Nico", "Remy", "Luca", "Sara", "Mara", "Tessa", "Bea")
 VENUES = ("day", "night")
 OFFSETS = {
     "Serve": [-72, -24, 0, 18, 48, 66],
@@ -20,6 +21,8 @@ OFFSETS = {
 
 def expected(build=354):
     names = {"lobby-racketTaps", "lobby-interview", "kit"}
+    if int(build) >= 378:
+        names.add("lobby-autograph")
     names.update(f"select-{angle:03d}" for angle in range(0, 360, 15))
     names.update(f"face-{angle}" for angle in (-90, 0, 45, 90))
     for venue in VENUES:
@@ -41,10 +44,21 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def verify(folder, build, revision):
+def verify_subject(report, build, player):
+    check(player in PLAYERS, "Unknown player")
+    if int(build) < 378:
+        check(player == "Raul" and report["schema"] == 1, "Older builds support only Raul")
+        return
+    rival = "Raul" if player in ("Sara", "Mara", "Tessa", "Bea") else "Sara"
+    check(report.get("schema") == 2 and report.get("player") == player and report.get("rival") == rival,
+          "Wrong review pair")
+
+
+def verify(folder, build, revision, player="Raul"):
     report = json.loads((folder / "report.json").read_bytes())
     check(report["build"] == str(build) and report["revision"] == revision, "Wrong revision")
-    check(report["source"] == "iPhone" and report["schema"] == 1, "Wrong capture source")
+    check(report["source"] == "iPhone", "Wrong capture source")
+    verify_subject(report, build, player)
     names = expected(build)
     check(set(report["captures"]) == names and len(report["captures"]) == len(names), "Incomplete manifest")
     sizes = set()
@@ -75,7 +89,8 @@ def ctl(*args, timeout=45):
         return json.loads(report.read_bytes())["result"]
 
 
-def capture(device, destination, build, revision):
+def capture(device, destination, build, revision, player="Raul"):
+    check(player in PLAYERS and (build >= 378 or player == "Raul"), "Unsupported review subject")
     def command(*args, **kwargs):
         return ctl("device", *args[:2], "--device", device, *args[2:], **kwargs)
 
@@ -90,7 +105,7 @@ def capture(device, destination, build, revision):
     check(len(apps) == 1 and int(apps[0]["bundleVersion"]) == build, "Wrong installed build")
     key = str(uuid.uuid4()).upper()
     remote = "Library/Caches/Raul-" + key
-    folder = destination / ("Raul-" + key)
+    folder = destination / (player + "-" + key)
     destination.mkdir(parents=True, exist_ok=True)
 
     def copy(suffix, target, timeout=15):
@@ -99,7 +114,7 @@ def capture(device, destination, build, revision):
 
     print("Keep phone upright and foregrounded. Tap the court repeatedly during both timing prompts.", flush=True)
     command("process", "launch", "--terminate-existing", "--environment-variables",
-            json.dumps({"SWIPETENNIS_RAUL_RUN": key}), APP)
+            json.dumps({"SWIPETENNIS_RAUL_RUN": key, "SWIPETENNIS_REVIEW_PLAYER": player}), APP)
     deadline = time.monotonic() + 300
     with tempfile.TemporaryDirectory() as tmp:
         while time.monotonic() < deadline:
@@ -118,7 +133,7 @@ def capture(device, destination, build, revision):
             raise RuntimeError("No report after five minutes. Check unlock, pairing and Wi-Fi.")
     wireless()
     copy("", folder, timeout=240)
-    verify(folder, build, revision)
+    verify(folder, build, revision, player)
     command("process", "launch", "--terminate-existing", APP)
 
 
@@ -128,5 +143,6 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("build", type=int)
     parser.add_argument("revision", help="Full signed source SHA")
+    parser.add_argument("--player", choices=PLAYERS, default="Raul")
     args = parser.parse_args()
-    capture(args.device, args.destination, args.build, args.revision)
+    capture(args.device, args.destination, args.build, args.revision, args.player)
