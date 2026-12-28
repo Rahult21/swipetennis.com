@@ -5,6 +5,61 @@ import simd
 final class PointReplayTests: XCTestCase {
   private let tick = PointReplay.tick
 
+  func testSaraSwingGuidesReleaseAtImpactAndAsTheBackhandOpens() {
+    XCTAssertEqual(SaraCourtMotion.forehand(at:-0.2).preparation,1)
+    XCTAssertEqual(SaraCourtMotion.forehand(at:0.2).finish,1)
+    XCTAssertEqual(SaraCourtMotion.forehand(at:0.45).finish,0)
+    for ms in -50...40 {
+      let guide = SaraCourtMotion.forehand(at:Float(ms)/1000)
+      XCTAssertEqual(guide.preparation,0)
+      XCTAssertEqual(guide.finish,0)
+    }
+    func speed(_ grip: Float, _ contact: Float, _ finish: Float) -> Float {
+      SaraCourtMotion.bendSpeed(46,upper:0.30,finish:finish,engagement:grip,contact:contact)
+    }
+    XCTAssertEqual(speed(1,1,0),46)
+    XCTAssertEqual(speed(0,0,0),46)
+    XCTAssertGreaterThan(speed(0.5,0,0),speed(1,0,0))
+    XCTAssertEqual(speed(1,0,1)*0.30,2.5,accuracy:0.00001)
+  }
+
+  func testSaraHairAndHemSettleAcrossFrameRates() {
+    let target = SIMD2<Float>(0.46,-0.24)
+    let skirt = SIMD3<Float>(0.04,-0.06,0.26)
+    let hairStep = SaraCourtMotion.follow(.zero,velocity:.zero,target:target,rate:14,dt:0.5)
+    let hemStep = SaraCourtMotion.follow(.zero,velocity:.zero,target:skirt,rate:12,dt:0.5)
+    for fps in [30,60,120] {
+      var hair = SIMD2<Float>.zero, velocity = SIMD2<Float>.zero
+      var hem = SIMD3<Float>.zero, drift = SIMD3<Float>.zero
+      let dt = 1/Float(fps)
+      for _ in 0..<(fps/2) {
+        (hair,velocity) = SaraCourtMotion.follow(hair,velocity:velocity,target:target,rate:14,dt:dt)
+        (hem,drift) = SaraCourtMotion.follow(hem,velocity:drift,target:skirt,rate:12,dt:dt)
+        let tip = SaraCourtMotion.tipLag(velocity:velocity)
+        XCTAssertLessThanOrEqual(simd_length(tip),0.090001)
+        XCTAssertLessThanOrEqual(simd_dot(velocity,tip),0)
+      }
+      XCTAssertLessThan(simd_distance(hair,hairStep.0),0.00001)
+      XCTAssertLessThan(simd_distance(velocity,hairStep.1),0.00001)
+      XCTAssertLessThan(simd_distance(hem,hemStep.0),0.00001)
+      XCTAssertLessThan(simd_distance(drift,hemStep.1),0.00001)
+    }
+  }
+
+  func testSaraReplayMirrorsAndInterpolatesHairWithoutMovingTheGrip() {
+    var a = AthletePose()
+    a[.grip] = [0.2,1.1,0.3]
+    a.hairTipLag = [-0.06,0.02]
+    var b = a
+    b.hairTipLag = [0.02,0.04]
+    let mid = a.blended(to:b,by:0.5)
+    XCTAssertEqual(mid[.grip],a[.grip])
+    XCTAssertEqual(mid.hairTipLag.x,-0.02,accuracy:0.000001)
+    XCTAssertEqual(mid.hairTipLag.y,0.03,accuracy:0.000001)
+    let left = mid.reflectedForLeftHand(across:0)
+    XCTAssertEqual(left.hairTipLag,[-mid.hairTipLag.x,mid.hairTipLag.y])
+  }
+
   func testFinalHandshakeStartsAtMidcourtAndStaggersThePlayersAtHalfTheBaselineTime() throws {
     let baseline = MatchHandshake(starts: [
       Vec(x:PracticeEngine.width/2,y:PracticeEngine.length),
@@ -770,7 +825,7 @@ extension PointReplayTests {
       let clip = fittedReplay([model,.raul],surface:.grass,seed:31061,through:1,plan:.shortAngles)
       let hit = try XCTUnwrap(clip.strikes.dropFirst(3).first)
       XCTAssertEqual(hit.rallyDriveStance,.forehand)
-      let active = model == .man || model == .anton || model == .tomas
+      let active = model == .man || model == .anton || model == .tomas || model == .sara
       let turn = try XCTUnwrap(clip.frame(at:hit.time-0.18)).near
       let follow = try XCTUnwrap(clip.frame(at:hit.time+0.16)).near
       XCTAssertEqual(turn.forehandPreparation > 0,active,model.displayName)

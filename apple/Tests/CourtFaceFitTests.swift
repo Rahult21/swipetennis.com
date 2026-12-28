@@ -3,6 +3,16 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testSaraTracksContactThroughAnIdleBlinkAndServiceToss() {
+    for frame in 0...20 {
+      let blink = Float(frame)/20
+      XCTAssertEqual(SaraFaceFit.closure(blink:blink,contact:0,serve:0),blink)
+      XCTAssertEqual(SaraFaceFit.closure(blink:blink,contact:1,serve:0),0)
+      XCTAssertEqual(SaraFaceFit.closure(blink:blink,contact:0,serve:1),0)
+      XCTAssertEqual(SaraFaceFit.closure(blink:blink,contact:0.5,serve:0),blink*0.5,accuracy:0.00001)
+    }
+  }
+
   func testMaraSoftensSkinCreasesWithoutFlippingEitherWinding() {
     for point: CourtPoint3D in [[0,1.582,-0.164],[0,1.612,-0.173],
                                 [0.022,1.631,-0.164],[-0.031,1.689,-0.156]] {

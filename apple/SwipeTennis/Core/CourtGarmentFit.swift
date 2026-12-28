@@ -389,12 +389,12 @@ enum CourtGarmentFit {
     return gatheredTop(fitted,hip:hip)
   }
 
-  // Sara's short sleeves are sewn directly to the chest. In the lobby,
-  // soften the transition across the join once, before caching the mesh.
+  // Sara's short sleeves are sewn directly to the chest. Keep more
+  // upper arm influence for the overhead reach on court.
   // Channels are chest, clavicle, deltoid and upper arm on the same side.
   // A zero vector marks points outside this part of the skeleton.
-  static func saraLobbyWeights(_ points: [CourtPoint3D], triangles: [UInt32],
-                               original: [SIMD4<Float>]) -> [SIMD4<Float>] {
+  static func saraSleeveWeights(_ points: [CourtPoint3D], triangles: [UInt32],
+                                original: [SIMD4<Float>], onCourt: Bool) -> [SIMD4<Float>] {
     guard points.count == original.count, triangles.count.isMultiple(of:3) else { return original }
     var weights = original
     var blend = [Float](repeating:0,count:points.count)
@@ -417,7 +417,7 @@ enum CourtGarmentFit {
       // give part of the arm's pull back to the ribs, retaining rotation.
       let cuff = ramp(x-1.44*max(0,p.y-1.336),0.203,0.177)
       let side = ramp(x,0.070,0.108)*ramp(x-0.48*max(0,p.y-1.350),0.193,0.103)
-      let share = 0.72*side*ramp(p.y,1.475,1.365)*ramp(p.y,1.26,1.29)*cuff
+      let share = (onCourt ? 0.42 : 0.72)*side*ramp(p.y,1.475,1.365)*ramp(p.y,1.26,1.29)*cuff
       let w = original[i]
       weights[i] = w+SIMD4(w.z+w.w,0,-w.z,-w.w)*share
       blend[i] = 0.86*ramp(p.y,1.29,1.34)*ramp(p.y,1.50,1.45)

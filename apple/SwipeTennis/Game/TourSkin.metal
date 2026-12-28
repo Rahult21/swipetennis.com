@@ -863,11 +863,16 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     // stable when the face covers only a few pixels in a replay.
     const float footprint = max(fwidth(st.x),fwidth(st.y));
     const float pores = 1.0f-smoothstep(0.25f,0.9f,310.0f*footprint);
-    const half grain = half(saraGrain(st*110)+0.48f*pores*saraGrain(st*310));
+    const float detail = 1.0f-smoothstep(0.25f,0.9f,110.0f*footprint);
+    const half grain = half(detail*saraGrain(st*110)+0.48f*pores*saraGrain(st*310));
     const half flushVariation = half(saraGrain(st*31))*faceMask;
     color *= 1.h + faceMask*(.046h+.042h*maturity)*grain + flushVariation*half3(.061h,-.021h,-.038h);
     const half orbital = portraitZone(face,float2(0.081f,0.854f),float2(0.057f,0.022f));
+    // Keep the exertion tint on the fleshy cheek, clear of the eye socket.
+    const half effort = smoothstep(.14h,.94h,half(parameters.uniforms().custom_parameter().x));
+    const half blush = effort*faceMask*(1.0h-orbital)*half(1.0f-smoothstep(0.15f,1.0f,cheek));
     const half3 bloodTone = warmth*half3(0.009h,-0.006h,-0.004h)
+                          + blush*half3(0.034h,-0.016h,-0.012h)
                           + orbital*half3(-0.015h,-0.032h,-0.027h);
     const half3 skinTone = color * complexion * (1.0h + flush + shade + bloodTone);
     half3 scalpTone = skinTone;
@@ -906,7 +911,6 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
         reflected += skinTone*min(fill,0.085h)*(1.0h-half(seam));
     }
     surface.set_emissive_color(reflected);
-    const half effort = smoothstep(.14h,.94h,half(parameters.uniforms().custom_parameter().x));
     const half damp = effort*max(max(.7h*warmth,moisture),.38h*max(arm,leg));
     const half skinRoughness = 0.67h-.17h*damp + faceMask*(.085h+.05h*maturity+.048h*grain) - 0.14h*moisture - 0.015h*warmth
                              - 0.085h*arm - 0.092h*leg + 0.086h*joint;

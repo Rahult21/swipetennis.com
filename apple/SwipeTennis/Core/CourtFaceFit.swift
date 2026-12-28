@@ -298,6 +298,13 @@ enum SaraFaceFit {
     return SIMD2<Float>(horizontal,vertical)*4.9
   }
 
+  // The final contact weight is set after the idle blink is sampled.
+  // Apply it to the whole eye, including the lash and lower rim, in replay too.
+  static func closure(blink: Float, contact: Float, serve: Float) -> Float {
+    let watch = min(1,max(0,contact,serve))
+    return min(1,max(0,blink))*(1-watch*watch*(3-2*watch))
+  }
+
   static func aperture(blink: Float, focus: Float, smile: Float, pitch: Float) -> Float {
     let rest = 0.98-0.09*focus-0.14*smile+0.19*pitch
     let t = min(1,max(0,blink))

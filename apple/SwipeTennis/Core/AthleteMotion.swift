@@ -108,6 +108,7 @@ struct AthletePose {
   var walking: Bool { walkWeight > 0.5 }
   var sampleTime: Double?
   var hairSway = SIMD2<Float>.zero
+  var hairTipLag = SIMD2<Float>.zero
   /// Gust at the free lengths in court coordinates, independent of head orientation.
   var hairWind = SIMD2<Float>.zero
   var hairTipWind = SIMD2<Float>.zero
@@ -221,6 +222,7 @@ struct AthletePose {
     out.soleHeading = soleHeading.map { SIMD2(-$0.y,-$0.x) }
     out.toePivotYaw = -SIMD2(toePivotYaw.y,toePivotYaw.x)
     out.hairSway.x = -hairSway.x
+    out.hairTipLag.x = -hairTipLag.x
     out.fabricLag.x = -fabricLag.x
     out.hemTwist = -hemTwist
     return out
@@ -304,6 +306,7 @@ struct AthletePose {
     result.hemTwist += (other.hemTwist-hemTwist)*fraction
     result.hemRipple += (other.hemRipple-hemRipple)*fraction
     result.hairSway += (other.hairSway-hairSway)*fraction
+    result.hairTipLag += (other.hairTipLag-hairTipLag)*fraction
     result.fingerCurl += (other.fingerCurl-fingerCurl)*fraction
     result.supportGrip += (other.supportGrip-supportGrip)*fraction
     result.footRoll += (other.footRoll-footRoll)*fraction
@@ -366,6 +369,40 @@ struct AthletePose {
       result[.racketEdge] = result[.strings] + q.act([0.132,0,0])
     }
     return result
+  }
+}
+
+enum SaraCourtMotion {
+  // Each guide is inactive around impact. Let the free arm lead the
+  // turn, then carry the hitting wrist only after the ball has left.
+  static func forehand(at time: Float) -> (preparation: Float, finish: Float) {
+    let turn = ramp(time,-0.40,-0.24)*(1-ramp(time,-0.15,-0.055))
+    let wrap = ramp(time,0.04,0.13)*(1-ramp(time,0.29,0.44))
+    return (turn,wrap)
+  }
+
+  // Limit elbow travel in metres per second. The support arm is free
+  // again when it leaves the grip, and both arms are free at impact.
+  static func bendSpeed(_ speed: Float, upper: Float, finish: Float,
+                        engagement: Float, contact: Float) -> Float {
+    let cap = (5.6-3.1*finish)/upper
+    return speed-max(0,speed-cap)*engagement*(1-contact)
+  }
+
+  // Exact critically damped step for a constant target. Hair and fabric
+  // can settle at different rates without changing stiffness at 120 Hz.
+  static func follow<V: SIMD>(_ position: V, velocity: V, target: V,
+                              rate: Float, dt: Float) -> (position: V, velocity: V) where V.Scalar == Float {
+    guard dt > 0 else { return (position,velocity) }
+    let offset = position-target
+    let slope = velocity+offset*rate
+    let decay = exp(-rate*dt)
+    return (target+(offset+slope*dt)*decay,(velocity-slope*(rate*dt))*decay)
+  }
+
+  static func tipLag(velocity: SIMD2<Float>) -> SIMD2<Float> {
+    let lag = velocity * -0.035
+    return lag * min(1,0.09/max(0.0001,simd_length(lag)))
   }
 }
 
@@ -1940,6 +1977,10 @@ struct AthleteMotion {
     if fitted && forehand && (model == .man || model == .tomas || model == .anton) {
       pose.forehandPreparation = ramp(time,-0.42,-0.25)*(1-ramp(time,-0.13,-0.035))
       pose.forehandFinish = ramp(time,0,0.09)*(1-ramp(time,0.33,0.48))
+    } else if model == .sara && saraSwing {
+      let guide = SaraCourtMotion.forehand(at:time)
+      pose.forehandPreparation = guide.preparation
+      pose.forehandFinish = guide.finish
     }
     pose.saraSmash = saraSmash
     pose.sampleTime = game.time
@@ -2736,20 +2777,32 @@ struct AthleteMotion {
       let wanted = SIMD2<Float>(max(-0.48,min(0.48,-0.044*turning-0.035*headTurn-0.025*lateral)),
         max(-0.26,min(0.38,-simd_dot(velocity,forward)*0.035 - 0.16*pushOff + 0.18*landingLoad)))
       lastHairGaze = gaze.x
-      hairVelocity += ((wanted-hair)*118-hairVelocity*16)*tick
-      hair += hairVelocity*tick
       // Relative airflow trails a running player; the hem keeps rotating
       // briefly when the hips brake after a stroke.
       let trail = SIMD2<Float>(velocity.x,velocity.z)*(-0.006)+SIMD2<Float>(acceleration.x,acceleration.z)*(-0.0011)
       let wantedTwist = max(-0.27,min(0.27,-turning*0.021))
-      clothVelocity += ((trail-clothLag)*92-clothVelocity*15)*tick
-      clothLag += clothVelocity*tick
-      twistVelocity += ((wantedTwist-clothTwist)*115-twistVelocity*15)*tick
-      clothTwist += twistVelocity*tick
+      if model == .sara {
+        let step = Float(dt)
+        (hair,hairVelocity) = SaraCourtMotion.follow(hair,velocity:hairVelocity,target:wanted,rate:14,dt:step)
+        let cloth = SaraCourtMotion.follow(SIMD3<Float>(clothLag,clothTwist),
+          velocity:SIMD3<Float>(clothVelocity,twistVelocity),target:SIMD3<Float>(trail,wantedTwist),rate:12,dt:step)
+        clothLag = [cloth.position.x,cloth.position.y]
+        clothTwist = cloth.position.z
+        clothVelocity = [cloth.velocity.x,cloth.velocity.y]
+        twistVelocity = cloth.velocity.z
+      } else {
+        hairVelocity += ((wanted-hair)*118-hairVelocity*16)*tick
+        hair += hairVelocity*tick
+        clothVelocity += ((trail-clothLag)*92-clothVelocity*15)*tick
+        clothLag += clothVelocity*tick
+        twistVelocity += ((wantedTwist-clothTwist)*115-twistVelocity*15)*tick
+        clothTwist += twistVelocity*tick
+      }
     } else if reduceMotion {
       hair = .zero; hairVelocity = .zero; lastHairGaze = nil
       clothLag = .zero; clothVelocity = .zero; clothTwist = 0; twistVelocity = 0
     }
+    if model == .sara { pose.hairTipLag = SaraCourtMotion.tipLag(velocity:hairVelocity) }
     pose.fabricLag = clothLag
     pose.hemTwist = clothTwist
     lastShoulderYaw = chestYaw; pose.hairSway = hair
@@ -3899,6 +3952,7 @@ struct AthleteMotion {
         walking.hemRipple = pose.hemRipple
         walking.hemDrift = pose.hemDrift
         walking.hairSway = pose.hairSway
+        walking.hairTipLag = pose.hairTipLag
         walking.exertion = pose.exertion
         walking.recoveryBreath = pose.recoveryBreath
         // An out ball can keep the winner moving until its second bounce.

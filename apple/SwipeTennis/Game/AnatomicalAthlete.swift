@@ -1345,6 +1345,9 @@ import UIKit
     let closeStance = plantedPortrait && woman
     let balancedLobby = plantedPortrait && !usesMeasuredFit
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
+    let saraCourt = profile.model == .sara && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
+    let blink = profile.surface == .sara
+      ? SaraFaceFit.closure(blink:p.blink,contact:p.contactWeight,serve:p.serviceArmWeight) : p.blink
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
     let standardMen = !woman && !usesMeasuredFit
@@ -1364,7 +1367,10 @@ import UIKit
     let step: Float = winnerStep && usesMeasuredFit ? 1 : p.walkWeight
     let raulWalk = usesMeasuredFit && (handshake ? p.walking : step > 0)
     let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
-    let rollTime = fittedMan || measuredStride ? p.sampleTime : nil
+    // Filter twist about each bone without delaying its endpoints. Allow
+    // quicker pronation during the service reach and through impact.
+    let rollTime = fittedMan || measuredStride || saraCourt ? p.sampleTime : nil
+    let effortRoll: Float = saraCourt ? max(p.serviceArmWeight,p.contactWeight) : 0
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
     var capturedShoulder = (p[.leftShoulder]+p[.rightShoulder])*0.5
@@ -1592,7 +1598,10 @@ import UIKit
     let handDistance = simd_length(handRay)
     // Ease both ends of the torso lean during takeoff. The contact
     // pose and the fully braced position keep their recorded reach.
-    var excess = handDistance-radius+0.015
+    // Release the extra reach allowance as Sara returns to ready. Keep
+    // the full extension needed for the toss, hit and two-handed grip.
+    let reachDemand: Float = saraCourt ? max(effortRoll,p.supportGrip,min(1,p.airborneReach)) : 1
+    var excess = handDistance-radius+0.015*reachDemand
     if fittedMatch && !usesMeasuredFit && p.diveWeight > 0 {
       let width = min(0.045,0.045*p.diveWeight*60)*(1-p.contactWeight)*(1-p.floorBrace)
       if width > 0 {
@@ -1610,7 +1619,7 @@ import UIKit
       torso = LimbGeometry.divePosture(torso,hip:hip,headReach:simd_distance(anchor(.head),hipMid),
                                        grip:p[p.racketHand],weight:p.diveWeight,brace:p.floorBrace)
     }
-    let breath = 0.017*p.recoveryBreath*(1-muscleProfile*2)
+    let breath = (saraCourt ? 0.006 : 0.017)*p.recoveryBreath*(1-muscleProfile*2)
     let shoulder = hip+torso*(simd_distance(shoulderMid,hipMid)+breath)
     let up = simd_normalize(shoulder-hip)
     let hips = CourtBodyFrame.orientation(across:p[.rightHip]-p[.leftHip],up:up)
@@ -1626,7 +1635,7 @@ import UIKit
       * simd_quatf(angle:headPitch,axis:[1,0,0])
     set(.pelvis,at:hip+hips.act(anchor(.pelvis)-hipMid),rotation:hips)
     var middle = simd_slerp(hips,chest,0.52)
-    if !woman && fittedMatch {
+    if (!woman && fittedMatch) || saraCourt {
       // The jersey is weighted directly to the pelvis, spine and chest.
       // Keep its centre on the spine while the two ends turn independently.
       let spine = middle.act([0,1,0])
@@ -1644,7 +1653,8 @@ import UIKit
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
     let mara = hairStyle == .mara && tourPortrait
-    let restingSmile: Float = (mara ? 0.08 : 0.14) * ease
+    let recoveryBreath: Float = saraCourt ? p.recoveryBreath*(1-p.focus)*(1-effortRoll) : 0
+    let restingSmile: Float = (saraCourt ? 0.075+0.065*recoveryBreath : mara ? 0.08 : 0.14) * ease
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     if hairStyle.hasClosedSmile {
       if tourPortrait {
@@ -1709,18 +1719,18 @@ import UIKit
       // The fitted women's inner corners need a little more travel at the
       // end of the blink to bring the upper and lower lash roots together.
       let closed: Float = hairStyle.isWoman ? (upperLid ? 1.17 : 1.12) : 1
-      let closure = rest+(1-rest)*p.blink+(closed-1)*p.blink*p.blink
+      let closure = rest+(1-rest)*blink+(closed-1)*blink*blink
       // The illustrated eye opening is taller. Follow the larger arc,
       // rotating about the globe in both the lobby and on court.
-      let travel: Float = illustrated ? 1+0.34*p.blink : 1
+      let travel: Float = illustrated ? 1+0.34*blink : 1
       let rotation = simd_quatf(angle:Float(angle)*closure*travel,axis:[1,0,0])
       var position = anchor(lid)-anchor(.head)
-      if (plantedPortrait || illustrated) && profile.surface != .sara && p.blink > 0 {
+      if (plantedPortrait || illustrated) && profile.surface != .sara && blink > 0 {
         // The imported lid pivot sits above the centre of the globe.
         // Rotate about the eye during contact so the lid stays in front
         // of the iris instead of disappearing inside it.
         let offset = SIMD3<Float>(0,woman ? -0.015 : -0.020,0)*modelScale
-        position += (offset-rotation.act(offset))*p.blink
+        position += (offset-rotation.act(offset))*blink
       }
       set(lid,at:headCenter+head.act(position),rotation:head*rotation)
     }
@@ -1735,12 +1745,15 @@ import UIKit
       let spread = portraitSpread*max(0,(cheekSmile-0.24)/0.76)
       var lift = SIMD3<Float>(sign*0.003,0.0072,-0.0022)*max(woman ? 0.46*fistAccent : p.reactionFist,cheekSmile)
         + SIMD3<Float>(sign*0.003,0.001,0)*spread
-      var browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * p.blink
+      var browLift: Float = (right ? 0.0031 : 0.0019) * cheekSmile - 0.0008 * blink
       if profile.surface == .sara {
         // Give the brows a small response to an open vowel. Release it
         // during concentration and let the cheek carry a closed smile.
         let vowel = p.portraitSpeech*jawOpen*(1-p.focus)
         browLift += (right ? 0.0016 : 0.0021)*vowel-0.00045*cheekSmile
+        // Cheeks tighten with effort and soften on the recovery breath.
+        browLift += 0.0011*recoveryBreath-0.00055*effortRoll
+        lift.y += (0.0012*effortRoll+0.00065*blink)*modelScale
       }
       let corner: Joint = right ? .lipCornerR : .lipCornerL
       var mouth = anchor(corner)-anchor(.head)+SIMD3<Float>(sign*0.0026,0.0054,0.0002)*cheekSmile
@@ -1827,7 +1840,7 @@ import UIKit
     let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
-    let ripple = SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
+    let ripple = profile.model == .sara ? p.hairTipLag : SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
     let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.31)
     set(.tailTip,at:tip,rotation:sway*bendHair(tipAngle))
     for (i,lock) in bobLocks.enumerated() {
@@ -1869,7 +1882,7 @@ import UIKit
         let warmth = eye == .eyeL ? smile.x : smile.y
         // The fitted opening already exposes the iris at rest. Focus and
         // smiling bring the upper lid down from that neutral position.
-        let aperture = SaraFaceFit.aperture(blink:p.blink,focus:p.focus,smile:warmth,pitch:eyePitch)
+        let aperture = SaraFaceFit.aperture(blink:blink,focus:p.focus,smile:warmth,pitch:eyePitch)
         let lash: Joint = eye == .eyeL ? .lidBottomL : .lidBottomR
         // Ease the arch into a shallow line through the last part of
         // closure. Only the upper lash strip keeps this residual height.
@@ -1878,18 +1891,18 @@ import UIKit
         var margin = anchor(lash)-anchor(.head)
         // Let the lower rim follow the smiling cheek without separating
         // the eye layers as they close.
-        let rise = 0.0008*warmth*(1-p.blink)*modelScale
+        let rise = 0.0008*warmth*(1-blink)*modelScale
         margin.y += (anchor(eye).y-anchor(lash).y)*(1-lashScale) + rise
         // Scale about the fitted lower lid, 20 mm below the eye joint.
         let pivotDepth: Float = 0.020
-        margin.y += (pivotDepth*(lashScale-1)-0.0035*p.blink)*modelScale
-        margin.z -= 0.0023*p.blink*modelScale
+        margin.y += (pivotDepth*(lashScale-1)-0.0035*blink)*modelScale
+        margin.z -= 0.0023*blink*modelScale
         set(lash,at:headCenter+head.act(margin),rotation:head)
         transforms[index[lash]!].scale.y = lashScale
         var local = anchor(lid) - anchor(.head)
         local.y += (anchor(eye).y - anchor(lid).y) * (1 - aperture)
         local.y += rise + (aperture-1)*pivotDepth*modelScale
-        local.z += pow(p.blink,4)*0.003*modelScale
+        local.z += pow(blink,4)*0.003*modelScale
         set(lid,at:headCenter + head.act(local),rotation:head)
         transforms[index[lid]!].scale.y = aperture
       } else {
@@ -2407,13 +2420,15 @@ import UIKit
               let task = hitting ? p.contactWeight : max(p.supportGrip,p.floorBrace,deflection)
               // Let the wrist roll through the finish even as the elbow
               // extends. Contact still overrides the rotation limit.
-              let weight = (finishing ? 1 : room*room*(3-2*room))*max(0,1-task)
+              let slack = room*room*(3-2*room)
+              let carry = saraCourt ? slack*p.forehandFinish : 1
+              let weight = (finishing ? carry : slack)*max(0,1-task)
               handRotation = simd_slerp(handRotation,limited,weight)
               wristPoint = palm+handRotation.act(offset)
             }
           }
           lastGripFrame[index] = p.sampleTime.map { ($0,handRotation,palm) }
-        } else if standardMen {
+        } else if standardMen || saraCourt {
           lastGripFrame[index] = nil
         }
         if fittedRacketArm && p.contactWeight > 0 && p.serviceArmWeight == 0 {
@@ -2503,7 +2518,11 @@ import UIKit
         // his chest. Slow only the elbow turn after forehand contact.
         let finishTravel: Float = hairStyle == .man ? 1.32 : 2.5
         let travel: Float = finishing ? finishTravel : 5.6
-        let bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
+        var bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
+        if saraCourt && p.saraGroundstroke {
+          bendSpeed = SaraCourtMotion.bendSpeed(speed,upper:arms[index].upper,finish:p.forehandFinish,
+            engagement:hitting ? 1 : p.supportGrip,contact:p.contactWeight)
+        }
         let e = elbowBends[index].follow(clear,shoulder:s,wrist:wristPoint,
           time:p.sampleTime,floor:0.047,outward:bend,speed:bendSpeed)
         let upperRotation = align(upper,end:fore,from:s,to:e,base:chest,
@@ -2570,8 +2589,8 @@ import UIKit
       }
       let e = s+upperRotation.act(anchor(fore)-anchor(upper))
       let wristPoint = e+proximal.act(anchor(hand)-anchor(fore))
-      let armFrame = upperRoll[index].follow(upperRotation,from:s,to:e,time:rollTime,speed:12)
-      let foreFrame = forearmRoll[index].follow(proximal,from:e,to:wristPoint,time:rollTime,speed:16)
+      let armFrame = upperRoll[index].follow(upperRotation,from:s,to:e,time:rollTime,speed:12+6*effortRoll)
+      let foreFrame = forearmRoll[index].follow(proximal,from:e,to:wristPoint,time:rollTime,speed:16+8*effortRoll)
       set(upper,at:s,rotation:armFrame)
       set(fore,at:e,rotation:foreFrame)
       palms[index] = wristPoint-handRotation.act(offset)
@@ -2601,7 +2620,7 @@ import UIKit
       let roll = atan2(sin(signedRoll),max(0.18,cos(signedRoll)))
       let fraction = profile.model == .sara ? SaraAthleticFit.Forearm.rollFraction(t) : t
       let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*fraction,axis:axis)*foreFrame
-      let wristFrame = wristRoll[index].follow(sleeve,from:e,to:wristPoint,time:rollTime,speed:19)
+      let wristFrame = wristRoll[index].follow(sleeve,from:e,to:wristPoint,time:rollTime,speed:19+10*effortRoll)
       set(twist,at:e+(wristPoint-e)*t,rotation:wristFrame)
       set(hand,at:wristPoint,rotation:handRotation)
       var hipOffset = anchor(thigh)-hipMid
@@ -2693,7 +2712,7 @@ import UIKit
         let kneeSpeed: Float = 10-3.5*rise*rise*(3-2*rise)*min(1,brace*5)
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
                                       floor:0.106*modelScale,outward:outside,speed:kneeSpeed,floorEase:floorEase)
-      } else if (standardMen && fittedMatch) || fittedWoman || slide || measuredStride || raulLegs {
+      } else if (standardMen && fittedMatch) || fittedWoman || slide || measuredStride || raulLegs || saraCourt {
         // Follow the previous bend plane through a near-straight plant.
         // The knee moves on its hinge circle, leaving the planted shoe fixed.
         k = kneeBends[index].follow(hinge,shoulder:h,wrist:ankle,time:p.sampleTime,
@@ -2834,7 +2853,7 @@ import UIKit
     if renderMesh, let rim = saraLowerRim {
       // The socket stays still while the lash sweeps down. Fade its wet
       // edge before contact so only the closing lash describes the seam.
-      let t = min(1,max(0,(p.blink-0.25)/0.33))
+      let t = min(1,max(0,(blink-0.25)/0.33))
       let opacity = 1-t*t*(3-2*t)
       if opacity != shownRimOpacity, var component = entity.model {
         var material = rim.material

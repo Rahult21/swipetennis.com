@@ -406,8 +406,8 @@ import simd
             changed = true
           }
         }
-        if speakingSara, dress, material.hasSuffix("Fabric") {
-          drapeSaraSleeves(&part,joints:joints)
+        if dress, material.hasSuffix("Fabric") {
+          drapeSaraSleeves(&part,joints:joints,onCourt:!speakingSara)
         }
         if athlete.isWoman, dress || ["Tank","Shirt","SidePanel"].contains(material),
            let pelvis = joints.firstIndex(of:"pelvis") {
@@ -1231,7 +1231,7 @@ import simd
   }
 
   @available(iOS 18, *)
-  private static func drapeSaraSleeves(_ part: inout MeshResource.Part, joints: [String]) {
+  private static func drapeSaraSleeves(_ part: inout MeshResource.Part, joints: [String], onCourt: Bool) {
     guard let skin = part.jointInfluences, let triangles = part.triangleIndices,
           skin.influences.count == 4*part.positions.count,
           let chest = joints.firstIndex(of:"chest") else { return }
@@ -1252,7 +1252,7 @@ import simd
       }
       if abs(row.sum()-1) < 0.001 { original[i] = row }
     }
-    let fitted = CourtGarmentFit.saraLobbyWeights(points,triangles:Array(triangles),original:original)
+    let fitted = CourtGarmentFit.saraSleeveWeights(points,triangles:Array(triangles),original:original,onCourt:onCourt)
     for i in points.indices where fitted[i] != original[i] {
       let bones = points[i].x > 0 ? right : left
       for k in 0..<4 {
