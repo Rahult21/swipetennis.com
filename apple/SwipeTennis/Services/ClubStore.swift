@@ -124,6 +124,7 @@ struct ClubDirectory: Decodable {
   }
   var fixtures:[Fixture]?
   var reminders: [Reminder]?
+  var hasAlerts: Bool?
   var scheduled: [ClubPlan]?
 }
 
@@ -153,7 +154,9 @@ struct ClubInvitationPreview: Decodable {
     refreshID = request
     let next: ClubDirectory = try await account.request("clubs", authenticated: true)
     guard current == account.identity?.userID, current == owner, refreshID == request, !Task.isCancelled else { return }
+    let requestDelivery = next.hasAlerts == true && directory.hasAlerts != true
     directory = next
+    if requestDelivery { await ClubAlertDelegate.requestDelivery() }
   }
 }
 

@@ -727,8 +727,8 @@ extension CourtPresentationTests {
       XCTAssertTrue(bots.filter { $0.isWoman == player.isWoman }.isSubset(of:rivals))
       XCTAssertFalse(rivals.contains(player))
     }
-    XCTAssertEqual(AthleteModel.playerSelection(nil),.sara)
-    XCTAssertEqual(AthleteModel.playerSelection("unknown"),.sara)
+    XCTAssertEqual(AthleteModel.playerSelection(nil),.raul)
+    XCTAssertEqual(AthleteModel.playerSelection("unknown"),.raul)
     for model in AthleteModel.allCases {
       let local = AthleteModel.playerSelection(model.rawValue)
       XCTAssertEqual(model.isSelectable,selectable.contains(model))

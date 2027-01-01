@@ -103,6 +103,36 @@ test('public discovery, private invitation, multiple memberships, and one admin 
   } finally { sql.close(); }
 });
 
+test('alert opt-outs persist and a new meetup RSVP defaults to a 30-minute reminder', async () => {
+  const {sql,api} = await fixture();
+  try {
+    const {id} = await create(api,'a','Weekly');
+    const path = '/clubs/'+id;
+    await join(api,id,'b','a');
+    for (const kind of ['challenge','created','started','live']) {
+      await api('b',path+'/alerts',{kind,enabled:false});
+    }
+    await api('a',path+'/decision',{player:'b',accept:true});
+    assert.deepEqual((await api('b',path+'/alerts')).enabled,[]);
+    assert.equal((await api('b','/clubs')).hasAlerts,false);
+    assert.equal((await api('a','/clubs')).hasAlerts,true);
+    const starts = Date.now()+600000;
+    const nights = path+'/nights';
+    await api('a',nights,{action:'weekly',starts});
+    const rsvp = {action:'rsvp',starts,available:true};
+    await api('b',nights,rsvp);
+    assert.equal((await api('b',nights)).remind,true);
+    assert.deepEqual((await api('b','/clubs')).reminders,[{clubID:id,starts}]);
+    await api('b',nights,{...rsvp,remind:false});
+    await api('b',nights,rsvp);
+    assert.equal((await api('b',nights)).remind,false);
+    assert.deepEqual((await api('b','/clubs')).reminders,[]);
+    await api('b',nights,{...rsvp,remind:true});
+    await api('b',nights,{...rsvp,available:false});
+    assert.deepEqual((await api('b','/clubs')).reminders,[]);
+  } finally { sql.close(); }
+});
+
 test('club draw minimum, bot progression, membership, history, awards, rematches and activity', async () => {
   const {sql,api,rooms} = await fixture();
   try {
@@ -113,12 +143,16 @@ test('club draw minimum, bot progression, membership, history, awards, rematches
     const alerts = path+'/alerts';
     const feed = id=>api(id,'/club-alerts?after=0');
     await api('d',alerts,{kind:'live',enabled:true},404);
-    assert.deepEqual((await api('c',alerts)).enabled,[]);
-    for (const kind of ['created','started','live']) await api('c',alerts,{kind,enabled:true});
-    await api('b',alerts,{kind:'live',enabled:true});
+    for (const user of ['a','b','c']) {
+      assert.deepEqual((await api(user,alerts)).enabled.sort(),['challenge','created','live','started']);
+    }
+    await api('a',alerts,{kind:'created',enabled:false});
+    for (const kind of ['created','started']) await api('b',alerts,{kind,enabled:false});
     const tournament = await api('b',path+'/draw',{title:'Saturday Cup',size:4,requestID:crypto.randomUUID()});
     const cups = '/cups/'+tournament.code;
     assert.deepEqual((await feed('c')).events.map(e=>e.kind),['created']);
+    await join(api,club,'e','a');
+    assert.deepEqual((await feed('e')).events,[]);
     assert.deepEqual((await feed('b')).events,[]);
     await api('a',alerts,{kind:'created',enabled:true});
     assert.deepEqual((await feed('a')).events,[]);
@@ -230,6 +264,7 @@ test('a private invite leads to one shared rivalry result, even after retry and 
     const preview = '/club-invites/'+token;
     assert.equal((await api(null,preview)).status,'pending');
     assert.equal((await api('b',preview,{accept:true})).status,'member');
+    assert.deepEqual((await api('b',club+'/alerts')).enabled.sort(),['challenge','created','live','started']);
     const challenge = await api('b',club+'/draw',{opponent:'a',requestID:crypto.randomUUID()});
     const duel = await api('a','/cups/'+challenge.code+'/join',{});
     assert.equal(duel.status,'playing');
@@ -458,7 +493,7 @@ test('club pushes target active subscribed sessions and advance the device curso
   try {
     const {id} = await create(api,'a','Court Club');
     await join(api,id,'b','a');
-    await api('b','/clubs/'+id+'/alerts',{kind:'created',enabled:true});
+    assert.equal((await api('b','/clubs')).hasAlerts,true);
     const token = 'a'.repeat(64);
     await api('b','/club-alert-device',{token});
     const {code} = await api('a','/clubs/'+id+'/draw',{title:'Evening Cup',size:4,requestID:crypto.randomUUID()});
@@ -494,7 +529,7 @@ test('name-only private club, scheduled counter, exclusive court and private H2H
     for (const player of ['b','c']) {
       await api('a',base+'/invite',{player});
       await api(player,base+'/invitation',{accept:true});
-      await api(player,base+'/alerts',{kind:'challenge',enabled:true});
+      assert.ok((await api(player,base+'/alerts')).enabled.includes('challenge'));
     }
     assert.equal((await api('a',series)).matches,0);
     await api('d',series,undefined,404);

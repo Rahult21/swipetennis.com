@@ -102,8 +102,13 @@ export async function nightAction(db,club,user,data,now,open) {
   }
   if (action==='rsvp') {
     if (typeof data.available!=='boolean' || !starts || starts!==await nextTime(db,club.id,now)) throw conflict('The weekly time changed. Refresh this club.');
-    if (data.available===true) await db.prepare('INSERT OR REPLACE INTO club_rsvp VALUES(?,?,?,?)')
-      .bind(club.id,user,starts,Number(data.remind===true)).run();
+    if (data.remind!==undefined && typeof data.remind!=='boolean') throw cupError(400,'Invalid reminder setting.');
+    // Repeating an RSVP for the same meetup must keep an explicit opt-out.
+    if (data.available) await db.prepare(`INSERT INTO club_rsvp (club_id,user_id,starts,remind)
+      VALUES(?1,?2,?3,COALESCE(?4,1))
+      ON CONFLICT(club_id,user_id) DO UPDATE SET starts=excluded.starts,
+        remind=CASE WHEN club_rsvp.starts=excluded.starts THEN COALESCE(?4,club_rsvp.remind) ELSE excluded.remind END`)
+      .bind(club.id,user,starts,data.remind===undefined ? null : Number(data.remind)).run();
     else await db.prepare('DELETE FROM club_rsvp WHERE club_id=? AND user_id=?').bind(club.id,user).run();
     return ok;
   }

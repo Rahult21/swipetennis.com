@@ -129,7 +129,7 @@ async function rivalry(db, club, params, now) {
 }
 
 async function directory(db, id, now) {
-  const [clubs, invitations, requests, challenges, scheduled, reminders, fixtures] = await Promise.all([
+  const [clubs, invitations, requests, challenges, scheduled, reminders, fixtures, alerts] = await Promise.all([
     rows(db, `SELECT ${clubFields},
       COUNT(CASE WHEN h.completed_at>=? THEN 1 END) AS activity, MAX(h.completed_at) AS latestMatch
       FROM club_members m JOIN clubs c ON c.id=m.club_id
@@ -152,9 +152,10 @@ async function directory(db, id, now) {
       FROM fixture_times t JOIN club_nights n ON n.id=t.night JOIN club_members m ON m.club_id=n.club_id
       LEFT JOIN club_fixtures f ON f.night=n.id AND f.slot=t.slot
       WHERE m.user_id=? AND n.closed=0 AND t.starts>=? AND f.code IS NULL
-      AND EXISTS(SELECT 1 FROM json_each(n.roster) WHERE value=m.user_id) ORDER BY t.starts LIMIT 25`,id,now-3600000)
+      AND EXISTS(SELECT 1 FROM json_each(n.roster) WHERE value=m.user_id) ORDER BY t.starts LIMIT 25`,id,now-3600000),
+    first(db,'SELECT 1 FROM club_alert_preferences WHERE user_id=? LIMIT 1',id)
   ]);
-  return {clubs, invitations, requests: requests.map(r => r.id), challenges, scheduled, reminders,
+  return {hasAlerts:!!alerts, clubs, invitations, requests: requests.map(r => r.id), challenges, scheduled, reminders,
     fixtures:fixtures.flatMap(({roster,...fixture})=>{
       const players=JSON.parse(roster), pair=players.length===2?players:pairs(players)[fixture.slot];
       return pair?.includes(id)?[fixture]:[];

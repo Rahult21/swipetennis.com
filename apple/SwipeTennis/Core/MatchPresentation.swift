@@ -616,7 +616,7 @@ enum AthleteModel: String, CaseIterable, Codable {
     isSelectable ? self : (isWoman ? .sara : .raul)
   }
 
-  static let defaultSelection: Self = .sara
+  static let defaultSelection: Self = .raul
   static func playerSelection(_ rawValue: String?) -> Self {
     rawValue.flatMap(Self.init(rawValue:))?.playableSelection ?? defaultSelection
   }
