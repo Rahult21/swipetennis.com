@@ -38,6 +38,12 @@ While holding the lock, fetch `origin/main` before each install and check the de
 
 Verify the installed build number on each device against the signed app. Launch the app on each unlocked target. Report the published SHA, build number, and each device’s installation and launch status, including any signing, connectivity, or lock blocker.
 
+# TestFlight distribution
+
+Whenever the user asks to send a SwipeTennis update to TestFlight, automatically add that build to the **Friends and Family** external testing group and submit it for external testing without asking for separate confirmation, unless the user specifies otherwise.
+
+After Apple processes the upload, provide concise “What to Test” notes for the changes and complete any required TestFlight review submission. Verify the build number, group assignment and status in App Store Connect. Report whether the group can install the build or whether processing, review or another blocker is pending.
+
 # Release handoff
 
 After each release, include a brief hands-on checklist with the actions to try and the expected results. Distinguish checks that need two players or a live backend.
