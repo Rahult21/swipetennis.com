@@ -336,9 +336,9 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Pause practice"].waitForExistence(timeout:15))
   }
 
-  func testScoreOnlyResumesNextPointAutomatically() {
+  func testDefaultShowsScoreAndResumesWithoutPointRecap() {
     let app = XCUIApplication()
-    app.launchArguments = ["-showPointResults","NO","-watchedQuickStartV1","YES"]
+    app.launchArguments = ["-watchedQuickStartV1","YES"]
     app.launchEnvironment["SWIPETENNIS_TEST_MATCH_POINT"] = "ordinaryPoint"
     launchReady(app)
     app.buttons["matchdayResume"].tap()
@@ -470,6 +470,7 @@ final class SwipeTennisUITests: XCTestCase {
 
   func testFullCourtAndPauseInBothOrientations() {
     let app = XCUIApplication()
+    app.launchArguments += ["-showPointResults", "YES"]
     defer { XCUIDevice.shared.orientation = .portrait }
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
       XCUIDevice.shared.orientation = orientation
@@ -1164,6 +1165,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments = ["-watchedQuickStartV1", "YES"]
     XCUIDevice.shared.orientation = .portrait
     defer { XCUIDevice.shared.orientation = .portrait }
+    app.launchArguments += ["-showPointResults", "YES"]
     launchReady(app)
     openPracticeSetup(app)
     for venue in ["Linden Gardens · Grass", "Copper Terraces · Clay", "Harbor Glass · Hard", "Midnight Pier · Hard"] {
@@ -2230,6 +2232,7 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchEnvironment["SWIPETENNIS_TEST_CAREER"] = UUID().uuidString
     app.launchArguments += ["-athleteModel","Raul"]
+    app.launchArguments += ["-showPointResults", "YES"]
     launchReady(app)
     let career = app.buttons["soloCareer"]
     waitForHitTarget(career)
@@ -2541,6 +2544,7 @@ final class SwipeTennisUITests: XCTestCase {
   func testCareerResumesAtSavedPointAfterQuickPlay() throws {
     let app = XCUIApplication()
     app.launchArguments += ["-watchedQuickStartV1", "YES"]
+    app.launchArguments += ["-showPointResults", "YES"]
     launchReady(app)
     let career = app.buttons["soloCareer"]
     XCTAssertTrue(career.waitForExistence(timeout: 10))
@@ -2928,6 +2932,7 @@ final class SwipeTennisUITests: XCTestCase {
     app.launchArguments += ["-watchedQuickStartV1", "YES"]
     app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
       "SWIPETENNIS_LOCAL_TEST_USER":user,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    app.launchArguments += ["-showPointResults", "YES"]
     launchReady(app)
     app.buttons["quickCup"].tap()
     let draw = app.buttons.containing(.staticText,identifier:env["TOUR_TEST_TITLE"] ?? "Replay test").firstMatch
@@ -2972,6 +2977,7 @@ final class SwipeTennisUITests: XCTestCase {
     let app = XCUIApplication()
     app.launchEnvironment = ["SWIPETENNIS_LOCAL_TEST_URL":"http://127.0.0.1:8788/api/",
       "SWIPETENNIS_LOCAL_TEST_USER":owner,"SWIPETENNIS_LOCAL_TEST_TOKEN":token]
+    app.launchArguments += ["-showPointResults", "YES"]
     launchReady(app)
     startConfiguredMatch(app)
     chooseOpeningService(app)

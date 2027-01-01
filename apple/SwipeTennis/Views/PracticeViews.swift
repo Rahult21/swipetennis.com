@@ -158,7 +158,7 @@ struct PracticeSetupView: View {
 }
 struct PracticeGameView: View {
   @EnvironmentObject private var journal: AppStore
-  @AppStorage("showPointResults") private var showPointResults = true
+  @AppStorage("showPointResults") private var showPointResults = false
   @EnvironmentObject var account: CoachAccountStore
   @Environment(\.dismiss) var dismiss
   @Environment(\.scenePhase) var scenePhase
@@ -285,7 +285,7 @@ struct PracticeGameView: View {
           .padding(.trailing, 2).padding(.bottom, game.displayedServeGauges?.server == 0 ? 35 : 1)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         }
-        if let event = game.coach.events.last, event.success, game.phase.isPlaying && !session.paused {
+        if showPointResults, let event = game.coach.events.last, event.success, game.phase.isPlaying && !session.paused {
           LiveCoachAward(event: event, recent: game.time - game.coach.lastEventAt < 1.5)
             .id(event.id)
         }
@@ -841,7 +841,7 @@ struct MatchCoachRecap: View {
 
 /// A single-screen recap, with a bounded row per rule rather than a scrolling event log.
 struct PointResultCard: View {
-  @AppStorage("showPointResults") private var showPointResults = true
+  @AppStorage("showPointResults") private var showPointResults = false
   let game: PracticeEngine
   var compact = false
   var landscape = false

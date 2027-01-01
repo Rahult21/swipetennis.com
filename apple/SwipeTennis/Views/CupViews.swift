@@ -416,7 +416,7 @@ struct CupMatchView: View {
   private let introCup: QuickCup
   private let introIDs: [String]
   private let opponentID: String?
-  @AppStorage("showPointResults") private var showPointResults = true
+  @AppStorage("showPointResults") private var showPointResults = false
   @StateObject private var session: CupMatchSession
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase

@@ -303,7 +303,7 @@ struct RootView: View {
   }
 }
 struct SettingsView: View {
-  @AppStorage("showPointResults") private var showPointResults = true
+  @AppStorage("showPointResults") private var showPointResults = false
   @AppStorage("haptics") var haptics = true
   @AppStorage("voice") var voice = false
   @AppStorage("tilt") var tilt = false
@@ -338,7 +338,10 @@ struct SettingsView: View {
       }
       Section {
         Toggle("Tilt to move", isOn: $tilt).disabled(!Immersion.shared.motionAvailable)
-        Toggle("Show point results", isOn: $showPointResults)
+        Toggle(isOn: $showPointResults) {
+          Text("Show point results")
+          Text("Turn on for live CP awards and a recap after each point. Match Coachability always appears at the end.")
+        }
         Toggle("Yellow hitting zone", isOn: $showHittingZone)
         Toggle("White recovery position", isOn: $showRecovery)
         Toggle("Blue serve position", isOn: $showServePosition)

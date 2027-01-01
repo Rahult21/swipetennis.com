@@ -99,6 +99,7 @@ Physical-device validation is still needed for haptic feel, tilt calibration, Bl
 
 ## Coachability and accounts
 
+- By default, players see the score between points and one Coachability recap at the end of the match. Settings → Controls → Show point results enables live CP awards and point recaps. Scoring, saved records and existing player preferences stay the same.
 - Each applicable opportunity earns +2 when followed or −1 when missed. New opportunities can score again within the same tennis point; duplicate callbacks cannot. The first six rules cover short-ball approaches, behind-baseline center lobs, first-serve returns at the server, second-serve returns inside/on the rise, first-serve wide then crosscourt, and following deliberate direction changes to net.
 - A short ball bounces at least 5 metres inside the baseline; the same predicate controls CP rule 1 and the gold contact ring. Approaches require a forward command and at least 0.5 m of progress, or existing net coverage. No missed-approach penalty is issued when a point ends within 0.35 seconds, before a reasonable response is possible.
 - Serve-return rules take priority over the rally lob rule. Straight-up swipes return a first serve toward the server; straight-down rally swipes aim a center lob. The coach switches from movement to shot guidance once the yellow run is queued, then offers an approach cue when relevant.
