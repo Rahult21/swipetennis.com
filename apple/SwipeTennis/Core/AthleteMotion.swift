@@ -4500,13 +4500,16 @@ extension AthletePose {
     let lift = model == .sara ? wave*wave : wave
     let step = lively ? 0.032 + 0.012 * beat : 0
     let hand: Float = leftHanded ? -1 : 1
-    let settle: Float = model == .sara ? -0.044 : model == .raul ? 0.066 : open ? -0.061 : 0.038
-    let shift = hand * (settle + 0.019 * sway)
+    let settle: Float = model == .raul ? 0.066 : open ? -0.061 : 0.038
+    // The same mark is seen from both sides as the locker camera orbits.
+    // Keep Sara's weight between her heels and turn only with the racket.
+    let sara = model == .sara
+    let shift = sara ? 0.004*sway : hand * (settle + 0.019 * sway)
     // Raul's head follows the shirt frame, including in the portrait.
     let angle: Float = model == .raul ? (closeUp ? -0.18 : -0.12) : (open ? -0.32 : 0.29)
-    let turn = hand * (angle + 0.038 * beat - 0.085 * lift)
+    let turn = sara ? 0.008*beat - 0.025*lift : hand * (angle + 0.038 * beat - 0.085 * lift)
     let lean: Float = lively ? -0.075 : wide ? -0.036 : -0.016
-    let shoulderRoll: Float = model == .sara ? 0.072 + 0.019 * sway : wide ? -0.048 : -shift
+    let shoulderRoll: Float = sara ? 0.004 * sway : wide ? -0.048 : -shift
     let inhale: Float = model == .sara ? 0.004 * beat : 0
     let pivot = (self[.leftHip] + self[.rightHip]) * 0.5
     let chest = (self[.leftShoulder] + self[.rightShoulder]) * 0.5
@@ -4527,14 +4530,14 @@ extension AthletePose {
       // Start from a standing portrait, independent of the return-ready
       // width, heel lift and knee guides on the incoming court frame.
       let center = (self[lead]+self[trail])*0.5
-      self[lead] = center+[0.094,0,-0.075]
-      self[trail] = center+[-0.109,0,0.055]
-      soleHeading = [0.17,-0.09]
+      self[lead] = center+[0.112,0,-0.012]
+      self[trail] = center+[-0.112,0,0.012]
+      soleHeading = [0.11,-0.11]
       heelPitch = 0
       footRoll = .zero
       sampleTime = time
       for (hip,knee,shoe) in [(BodyJoint.leftHip,BodyJoint.leftKnee,trail),(.rightHip,.rightKnee,lead)] {
-        self[knee] = (self[hip]+self[shoe])*0.5 + [0,0,shoe == lead ? -0.09 : -0.057]
+        self[knee] = (self[hip]+self[shoe])*0.5 + [0,0,-0.062]
       }
     } else {
       self[lead].z -= 0.095
@@ -4612,8 +4615,8 @@ extension AthletePose {
       let returnSmile = ramp(cycle,5.58,6.29)-ramp(cycle,7.27,8.66)
       let warmth = greeting+0.81*returnSmile
       smile = [0.59+0.36*warmth-0.23*follow,0.52+0.34*warmth-0.19*follow]
-      gaze = [(closeUp ? 0.14 : 0.02)+0.13*follow+0.024*sway,0.015+0.02*beat-0.22*follow]
-      eyeTarget = [(closeUp ? 0.17 : 0.02)+0.23*glance,0.012-0.43*glance]
+      gaze = [0.075*follow+0.012*sway,0.015+0.012*beat-0.10*follow]
+      eyeTarget = [0.16*glance,0.012-0.32*glance]
       blink = max(ramp(cycle,3.03,3.10)-ramp(cycle,3.11,3.23),
                   ramp(cycle,5.42,5.49)-ramp(cycle,5.50,5.64))
     }

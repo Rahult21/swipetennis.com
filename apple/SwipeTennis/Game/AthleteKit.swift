@@ -206,7 +206,7 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let rotation = orbit + Float(drag) * 0.012
-      let faceAngle: Float = kit.isStockSara ? 0.18 + rotation : 0.18
+      let faceAngle: Float = kit.isStockSara ? rotation : 0.18
       let cameraAngle = face && !kit.isStockRaul ? faceAngle : angle.radians + rotation
       LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }

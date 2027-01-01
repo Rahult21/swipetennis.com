@@ -279,14 +279,20 @@ enum SaraFaceFit {
       let target = simd_normalize(CourtPoint3D(21*p.x,slope,-1))
       if simd_dot(n,target) > 0 { return simd_normalize(n+(target-n)*weight) }
     }
-    guard p.z < -0.115, n.z < 0 else { return n }
-    // Carry the bridge highlight across the duplicated centre line and
-    // soften the lower socket. Keep the nostrils and wet rim independent.
-    let nose = falloff(x,at:0,radius:0.011)*falloff(p.y,at:1.660,radius:0.033)
-    let socket = falloff(x,at:0.034,radius:0.023)*falloff(p.y,at:1.657,radius:0.009)
-    let blend = 0.69*nose+0.47*socket
+    guard p.z < -0.090, n.z < 0, p.y > 1.615, p.y < 1.699 else { return n }
+    // Average across the split centre seam in head space. Fade the curved
+    // bridge into the cheek plane without crossing the lower lid or nostril.
+    let front = falloff(max(0,p.z+0.123),at:0,radius:0.033)
+    let bridge = falloff(x,at:0,radius:0.022)*falloff(p.y,at:1.658,radius:0.041)
+    let tip = falloff(x,at:0,radius:0.017)*falloff(p.y,at:1.638,radius:0.012)
+    let cheek = falloff(max(0,abs(x-0.035)-0.012),at:0,radius:0.024)
+      * falloff(p.y,at:1.645,radius:0.025)
+    let rim = falloff(x,at:0.034,radius:0.026)*falloff(p.y,at:1.656,radius:0.010)
+    let blend = front*min(0.86,0.78*bridge+0.62*tip+0.72*cheek+0.46*rim)
     guard blend > 0 else { return n }
-    let target = simd_normalize(CourtPoint3D(10*p.x,0.35*n.y,-1))
+    let slope = 10*p.x + 0.54*tanh(110*p.x)*(bridge+0.45*tip)
+    let vertical = 0.18*n.y + 0.15*bridge + 27*(p.y-1.638)*tip + 6*(p.y-1.643)*cheek
+    let target = simd_normalize(CourtPoint3D(slope,vertical,-1))
     return simd_normalize(n+(target-n)*blend)
   }
 
@@ -350,14 +356,18 @@ enum SaraHairFit {
 
   private static func guide(_ across: Float, _ t: Float, _ skew: Float) -> (CourtPoint3D,CourtPoint3D) {
     let arch = sin(Float.pi*t)
-    let lateral = (0.122*across-0.061)*(1-0.24*t)+skew*arch
+    // Curve small groups away from the part before gathering at the tie.
+    // A shared envelope keeps the scalp layer under the individual fibres.
+    let group = 2*Float.pi*(7*across+0.19*sin(12*across)+0.16*t)
+    let ridge = 0.0017*sin(group)+0.0007*sin(1.98*group+1.2)
+    let lateral = (0.122*across-0.061)*(1-0.24*t)+(skew+0.003*sin(8*across))*arch
     let edge = lateral*lateral/(0.061*0.061)
     let angle = 2.20*t
     let y = 1.744+0.053*sin(angle)-0.009*edge
     let z = -0.034-(0.081-0.019*edge)*cos(1.55*t)-0.012*arch+0.013*pow(1-t,8)
     let normal = simd_normalize(CourtPoint3D(12*lateral,sin(angle),-cos(angle)))
     let tuck = ramp(abs(across-0.5),0.32,0.50)
-    let point = lifted([lateral,y,z],covered:false)-normal*(0.010*tuck*arch)
+    let point = lifted([lateral,y,z],covered:false)+normal*((ridge-0.010*tuck)*arch)
     return (point,normal)
   }
 
@@ -372,8 +382,8 @@ enum SaraHairFit {
     }
     for i in 0..<count {
       let across = (Float(i)+random())/Float(count)
-      let skew = 0.010+random()*0.006
-      let height = 0.0003+0.0018*random() + (i%13 == 0 ? 0.0025 : 0)
+      let skew = 0.011+random()*0.004
+      let height = 0.0002+0.0011*random() + (i%17 == 0 ? 0.0018 : 0)
       let width = 0.00014+0.00016*random()
       let start = 0.766+0.218*random()
       var last: UInt32 = 0

@@ -1947,19 +1947,25 @@ import simd
       }
     }
     if #available(iOS 27, *) {
-      // Across the rear seam, interpolating +pi and -pi can look like
-      // the forehead. Keep these ribbons above the clipping range. The
-      // underlying scalp still needs its own unmodified coverage mask.
-      let roots = points.map { point in
+      // The nape spans the angular seam. Use continuous head-space
+      // coordinates there, above the depth range of the fringe and knot.
+      // Overlapping lock ends then share a single sweep into the tie.
+      let roots = points.indices.map { i -> SIMD2<Float> in
+        let point = points[i]
         let uv = saraRootUV(point)
         let behind = smoothRamp(abs(uv.x),1.86,2.32)
-        return SIMD2<Float>(uv.x,uv.y+max(0,5-uv.y)*behind)
+        let root = SIMD2<Float>(uv.x,uv.y+max(0,5-uv.y)*behind)
+        guard !bun[i], behind > 0 else { return root }
+        let weight = smoothRamp(abs(uv.x),2.12,2.42)
+        let rear = SIMD2<Float>(18*point.x,20+45*(point.y-1.69))
+        return root+(rear-root)*weight
       }
       part.textureCoordinates1 = .init(roots)
       // Clipping cuts across some of the imported lock ribbons. Shade
       // their reattached ends along the scalp, including interpolated vertices.
       for i in points.indices {
-        let weight = (1-smoothRamp(abs(roots[i].x),1.50,1.80))*(1-smoothRamp(roots[i].y,2.30,4.55))
+        let front = (1-smoothRamp(abs(roots[i].x),1.50,1.80))*(1-smoothRamp(roots[i].y,2.30,4.55))
+        let weight = max(front,0.88*smoothRamp(roots[i].y,12,16))
         guard weight > 0 else { continue }
         let p = points[i]
         let outward = simd_normalize(CourtPoint3D(p.x*1.32,p.y-1.697,p.z+0.035))

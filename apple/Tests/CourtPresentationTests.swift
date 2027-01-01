@@ -172,6 +172,61 @@ final class CourtPresentationTests: XCTestCase {
     }
   }
 
+  func testSaraLobbyGesturesCloseSmoothlyAndKeepPropTargets() {
+    for move in LobbyMove.allCases {
+      func frame(_ time: Double) -> AthletePose {
+        var p = AthletePose()
+        p[.leftShoulder] = [-0.185,1.46,0]
+        p[.rightShoulder] = [0.185,1.46,0]
+        p[.leftElbow] = p[.leftShoulder]+[-0.04,-0.28,0.015]
+        p[.leftHand] = p[.leftElbow]+[-0.02,-0.27,-0.05]
+        p[.grip] = [0.17,1.23,-0.31]
+        SaraLobbyMotion.follow(&p,move:move,time:Float(time))
+        return p
+      }
+      let first = frame(0)
+      var prior = first
+      var excursion: Float = 0
+      for sample in 1...780 {
+        let p = frame(Double(sample)*move.duration/780)
+        excursion = max(excursion,simd_distance(p[.leftShoulder],first[.leftShoulder]))
+        XCTAssertEqual(p[.grip],first[.grip])
+        XCTAssertEqual(p[.leftShoulder]+p[.rightShoulder],[0,2.92,0])
+        if move == .interview {
+          for (a,b) in [(BodyJoint.leftShoulder,BodyJoint.leftElbow),(.leftElbow,.leftHand)] {
+            XCTAssertEqual(simd_distance(p[a],p[b]),simd_distance(first[a],first[b]),accuracy:0.00001)
+          }
+        } else {
+          XCTAssertEqual(p[.leftHand],first[.leftHand])
+        }
+        for j in [BodyJoint.leftShoulder,.leftElbow,.leftHand,.rightElbow] {
+          XCTAssertLessThan(simd_distance(p[j],prior[j]),0.011)
+        }
+        prior = p
+      }
+      XCTAssertGreaterThan(excursion,0.007)
+      XCTAssertLessThan(simd_distance(first[.leftHand],prior[.leftHand]),0.00001)
+      XCTAssertLessThan(simd_distance(first[.leftShoulder],prior[.leftShoulder]),0.00001)
+    }
+    XCTAssertEqual(SaraLobbyMotion.microphone(0),0)
+    XCTAssertEqual(SaraLobbyMotion.microphone(2),1)
+    XCTAssertEqual(SaraLobbyMotion.microphone(6.5),0)
+  }
+
+  func testSaraInspectionStaysLevelThroughBreathAndRacketTurn() {
+    let base = AthletePose.lockerBase(for:.sara)
+    for i in 0...528 {
+      var p = base
+      p.poseForLocker(model:.sara,closeUp:i.isMultiple(of:2),time:Double(i)/60)
+      let line = p[.rightShoulder]-p[.leftShoulder]
+      XCTAssertLessThan(abs(line.y),0.002)
+      XCTAssertLessThan(abs(line.z),0.013)
+      XCTAssertLessThan(abs(p[.leftHip].y-p[.rightHip].y),0.001)
+      XCTAssertLessThan(abs(p[.head].x-4.115),0.004)
+      XCTAssertLessThan(abs(p.gaze.x),0.09)
+    }
+  }
+
   func testSaraLockerReturnsHerAttentionToTheViewerWithoutMovingHerFeet() {
     let base = AthletePose.lockerBase(for:.sara)
     func frame(_ t: Double) -> AthletePose {

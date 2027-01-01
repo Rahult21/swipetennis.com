@@ -138,7 +138,8 @@ struct KitPreview: UIViewRepresentable {
     if let windTime {
       pose.applyBreeze(at: windTime, position: Vec(x:4.115,y:24.6), side: 0, venue: .lawn, reduceMotion: false)
     }
-    view.drawPortrait(pose)
+    // Exclude the return-ready forward lean and reach solver from inspection.
+    view.drawPortrait(pose,planted:previewKit.isStockSara && !frontWarmup)
   }
 
   static func dismantleUIView(_ view: CourtReplayView, coordinator: Coordinator) {

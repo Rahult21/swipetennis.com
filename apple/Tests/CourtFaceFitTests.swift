@@ -93,6 +93,22 @@ final class CourtFaceFitTests: XCTestCase {
       abs($0.point.x)<0.075 && $0.point.z < 0 && $0.point.y<1.83 })
   }
 
+  func testSaraMidfaceBlendsTheCheekAndBridgeWithoutFlatteningTheProfile() {
+    let a = simd_normalize(CourtPoint3D(0.9,0.45,-1))
+    let b = simd_normalize(CourtPoint3D(-0.15,-0.39,-1))
+    for p: CourtPoint3D in [[0.007,1.651,-0.144],[0.035,1.644,-0.134],[0.05,1.647,-0.124]] {
+      let n = SaraFaceFit.normal(at:p,normal:a)
+      let opposite = CourtPoint3D(-1,1,1)
+      XCTAssertEqual(n,SaraFaceFit.normal(at:p*opposite,normal:a*opposite)*opposite)
+      XCTAssertEqual(simd_length(n),1,accuracy:0.00001)
+      XCTAssertLessThan(simd_distance(n,SaraFaceFit.normal(at:p,normal:b)),0.70*simd_distance(a,b))
+      XCTAssertGreaterThan(n.x,0.1)
+    }
+    for p: CourtPoint3D in [[0.035,1.671,-0.128],[0,1.61,-0.14],[0.08,1.65,-0.1],[0.02,1.65,0.04]] {
+      XCTAssertEqual(SaraFaceFit.normal(at:p,normal:a),a)
+    }
+  }
+
   func testSaraCenterColumnFacesOutWithoutFlippingAdjacentSkin() {
     for p: CourtPoint3D in [[0,1.67975,-0.13668],[0,1.55183,-0.07809],[0,1.63775,-0.15548]] {
       let n = simd_normalize(CourtPoint3D(0,0.09,1))

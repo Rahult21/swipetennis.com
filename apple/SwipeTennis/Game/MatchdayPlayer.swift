@@ -201,25 +201,25 @@ private enum LobbyPose {
 
   // Keep the relaxed arm's direction-based fitting. The elbow leads the
   // thought, the hand opens last, then the forearm folds back to the side.
-  private static func interviewGesture(_ pose: inout AthletePose, sara: Bool, time t: Float) {
+  private static func interviewGesture(_ pose: inout AthletePose, time t: Float) {
     let lead = ease(t,1.15,1.86)*(1-ease(t,2.07,2.76))
     let sweep = ease(t,1.29,1.99)*(1-ease(t,2.14,2.91))
     let open = ease(t,1.53,2.03)*(1-ease(t,2.28,2.95))
     let shoulder = pose[.leftShoulder]
     let upper = pose[.leftElbow]-shoulder
     let lower = pose[.leftHand]-pose[.leftElbow]
-    let elbowDirection: CourtPoint3D = sara ? [-0.24,-1,-0.18] : [-0.29,-1,-0.12]
-    let palmDirection: CourtPoint3D = sara ? [0.27,0.16,-1] : [0.14,0.04,-1]
+    let elbowDirection: CourtPoint3D = [-0.29,-1,-0.12]
+    let palmDirection: CourtPoint3D = [0.14,0.04,-1]
     func arc(_ segment: CourtPoint3D, toward end: CourtPoint3D, by weight: Float) -> CourtPoint3D {
       let turn = simd_quatf(from:simd_normalize(segment),to:simd_normalize(end))
       return simd_slerp(simd_quatf(angle:0,axis:[1,0,0]),turn,weight).act(segment)
     }
-    let reach: Float = sara ? 1 : 0.79
+    let reach: Float = 0.79
     pose[.leftElbow] = shoulder + arc(upper,toward:elbowDirection,by:reach*lead)
     pose[.leftHand] = pose[.leftElbow] + arc(lower,toward:palmDirection,by:reach*sweep)
     pose.fingerCurl.x -= 0.15*open
     // Let the wrist turn with the reach. The driver times each digit separately.
-    if !sara { pose.relaxedFreeArm -= 0.44*open }
+    pose.relaxedFreeArm -= 0.44*open
   }
 
   static func stageStance(_ pose: inout AthletePose, model: AthleteModel, transfer: Float = 0,
@@ -264,7 +264,6 @@ private enum LobbyPose {
         pose.gaze.y -= (down ? 0.041 : 0.026)*dip
       }
     }
-    let speaking = move == .interview && (sara || raul)
     if move == .interview && raul {
       // Transfer toward the front shoe before the ribs follow.
       let load = ease(t,0.89,1.71)*(1-ease(t,2.23,2.99))
@@ -298,8 +297,9 @@ private enum LobbyPose {
       pose[.leftHip].y -= 0.20*shift
     }
     if homePosition { RaulLobbyMotion.settle(&pose,move:move,time:t) }
-    if speaking { interviewGesture(&pose,sara:sara,time:t) }
+    if raul && move == .interview { interviewGesture(&pose,time:t) }
     if homePosition { RaulLobbyMotion.align(&pose,move:move) }
+    if sara { SaraLobbyMotion.follow(&pose,move:move,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width: Float = Float(model.heightCM) * (closeStance ? 0.115/173 : 0.146/188)
@@ -761,7 +761,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         if !bodyMoving && speech < 0.001 && !Immersion.shared.isSpeaking(inLobby:model) { return }
         // Avoid skipping a large part of a hand gesture after a slow
         // frame or an app resume. Props and body use the same clock.
-        let step = min(event.deltaTime,raulMotion ? 1.0/30 : 0.10)
+        let step = min(event.deltaTime,raulMotion || model == .sara ? 1.0/30 : 0.10)
         elapsed += step
         if bodyMoving {
           moveTime += step
@@ -839,7 +839,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       } else {
         ball.isEnabled = false
         let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
-        let lift = raise*raise*(3-2*raise)
+        let lift = model == .sara ? SaraLobbyMotion.microphone(t) : raise*raise*(3-2*raise)
         var pose = LobbyPose.standing(dip:0.01)
         var hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
         if model == .sara { hand += CourtPoint3D(0.012,-0.045,-0.046)*(1-lift) }

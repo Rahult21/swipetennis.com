@@ -148,6 +148,63 @@ struct LobbyExpression {
   }
 }
 
+/// Sara's lobby gestures share the prop clock. Sample analytically so a
+/// replayed bounce, a reduced-motion still and a live gesture agree.
+enum SaraLobbyMotion {
+  static func ease(_ t: Float, _ start: Float, _ end: Float) -> Float {
+    let u = min(1,max(0,(t-start)/(end-start)))
+    return u*u*u*(10+u*(6*u-15))
+  }
+
+  static func microphone(_ t: Float) -> Float {
+    ease(t,0.03,0.89)*(1-ease(t,5.46,6.45))
+  }
+
+  static func follow(_ pose: inout AthletePose, move: LobbyMove, time t: Float) {
+    func arc(_ start: Float, _ peak: Float, _ end: Float) -> Float {
+      ease(t,start,peak)*(1-ease(t,peak,end))
+    }
+    let phase = t*(2 * Float.pi/Float(move.duration))
+    let turn, dip: Float
+    switch move {
+    case .interview:
+      // The ribs turn first, then the upper arm, forearm and fingers.
+      // Elbow and hand follow curved paths of constant segment length.
+      let lift = arc(0.86,1.89,3.16)
+      let open = arc(1.04,2.04,3.29)
+      let release = arc(1.22,2.19,3.39)
+      turn = 0.015*arc(0.68,1.74,3.04)-0.009*microphone(t)
+      dip = 0.004*lift-0.005*microphone(t)
+      let upper = pose[.leftElbow]-pose[.leftShoulder]
+      let lower = pose[.leftHand]-pose[.leftElbow]
+      let raise = simd_quatf(angle:0.34*lift,axis:simd_normalize([1,0,-0.42]))
+      let fold = simd_quatf(angle:1.15*open,axis:[1,0,0])
+      let sweep = simd_quatf(angle:-0.23*release+0.04*sin(2*phase),axis:[0,1,0])
+      pose[.leftElbow] = pose[.leftShoulder]+raise.act(upper)
+      pose[.leftHand] = pose[.leftElbow]+sweep.act(fold.act(lower))
+      pose.fingerCurl.x -= 0.12*release
+    case .autograph:
+      turn = -0.013*arc(0,1.55,3.72)+0.016*arc(3.83,4.61,6.35)
+      dip = 0.005*arc(0.15,1.65,3.73)+0.009*arc(3.87,4.58,5.89)
+    case .racketTaps:
+      turn = -0.014*arc(1.51,3.16,4.65)+0.012*arc(4.28,4.85,5.54)
+      dip = 0.007*arc(0.53,0.93,1.32)+0.007*arc(1.29,1.67,2.05)
+    }
+    // Keep the hands on their targets. Carry each elbow partway with the
+    // shoulder while crossing the body, and fully for an unoccupied arm.
+    let offset = CourtPoint3D(0,dip+0.002*sin(2*phase),turn+0.003*sin(phase))
+    pose[.leftShoulder] += offset
+    pose[.rightShoulder] -= offset
+    pose[.rightElbow] -= offset*0.53
+    if move == .interview {
+      pose[.leftElbow] += offset
+      pose[.leftHand] += offset
+    } else {
+      pose[.leftElbow] += offset*0.53
+    }
+  }
+}
+
 /// Home lobby only. The eyes acquire a target before the head turns.
 /// Use clip time for prop contacts and continuous time for small refixations.
 enum RaulLobbyMotion {

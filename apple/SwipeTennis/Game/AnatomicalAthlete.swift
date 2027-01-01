@@ -1241,6 +1241,9 @@ import UIKit
           at += hips.act([0,min(0.135*modelScale,lift)*release*release*(3-2*release)*max(raised,edgeLift),0])
         }
         if saraPortrait {
+          // Leave clearance between the upper pleats over both quadriceps.
+          // The waistband and the bottom edge keep their original fit.
+          at += guide.outward*(modelScale*0.006*bridge*bridge)
           let hem = min(1,max(0,(q-0.42)/0.50))
           // The free leg angles forward. Carry the lower pleats over the
           // quadriceps in the direction the thigh projects, keeping the
@@ -1369,7 +1372,8 @@ import UIKit
     let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
     // Filter twist about each bone without delaying its endpoints. Allow
     // quicker pronation during the service reach and through impact.
-    let rollTime = fittedMan || measuredStride || saraCourt ? p.sampleTime : nil
+    let saraLobby = profile.model == .sara && plantedPortrait && uprightPortrait
+    let rollTime = fittedMan || measuredStride || saraCourt || saraLobby ? p.sampleTime : nil
     let effortRoll: Float = saraCourt ? max(p.serviceArmWeight,p.contactWeight) : 0
     let socketWidth: Float = closeStance ? 0.86 : 1
     var hip = (p[.leftHip]+p[.rightHip])*0.5
@@ -2092,7 +2096,14 @@ import UIKit
       let ahead = chest.act([0,0,-1])
       let targetHand = p[right ? .grip : .leftHand]
       let acrossBody = min(1,max(0,-simd_dot(targetHand-shoulder,lateral)*(right ? 1 : -1)/0.32))
-      let glide = up*(elevation*(0.055+0.070*p.serviceArmWeight))+ahead*(max(0,simd_dot(arm,ahead))*0.024+0.082*acrossBody)
+      var glide = up*(elevation*(0.055+0.070*p.serviceArmWeight))+ahead*(max(0,simd_dot(arm,ahead))*0.024+0.082*acrossBody)
+      if saraLobby {
+        // A bent elbow can lift the hand while the upper arm points down.
+        // Carry that effort through the collarbone before solving the wrist.
+        let reach = min(1,max(0,simd_dot(targetHand-socket,ahead)/0.38))
+        let load = reach*reach*(3-2*reach)
+        glide += (ahead*0.011+up*0.008)*load
+      }
       let clavRotation = simd_quatf(from:simd_normalize(socket-pivot),
                                     to:simd_normalize(socket+glide-pivot))*chest
       set(clav,at:pivot,rotation:clavRotation)
@@ -2519,6 +2530,7 @@ import UIKit
         let finishTravel: Float = hairStyle == .man ? 1.32 : 2.5
         let travel: Float = finishing ? finishTravel : 5.6
         var bendSpeed = fittedMan || overhead ? min(speed,travel/arms[index].upper) : speed
+        if saraLobby { bendSpeed = 7.5 }
         if saraCourt && p.saraGroundstroke {
           bendSpeed = SaraCourtMotion.bendSpeed(speed,upper:arms[index].upper,finish:p.forehandFinish,
             engagement:hitting ? 1 : p.supportGrip,contact:p.contactWeight)

@@ -775,7 +775,7 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     const half forehead = portraitZone(st, float2(0.25f, 0.90f), float2(0.087f, 0.062f));
     const half bridge = portraitZone(st, float2(0.25f, 0.775f), float2(0.035f, 0.067f));
     const half chin = portraitZone(face,float2(0.0f,0.601f),float2(0.073f,0.043f));
-    const half moisture = max(max(forehead,bridge),0.46h*chin);
+    const half moisture = max(max(forehead,0.58h*bridge),0.46h*chin);
     const half faceMask = portraitZone(st,float2(0.25f,0.805f),float2(0.206f,0.198f));
     const half3 smoothColor = pigment.sample(atlas,uv,level(2.0f)).rgb;
     const half maturity = half(parameters.uniforms().custom_parameter().y);
@@ -785,6 +785,12 @@ static inline void shadeSaraComplexion(realitykit::surface_parameters parameters
     // nearby cheek skin, leaving the lash and mouth edges outside the fade.
     const half underEye = portraitZone(face,float2(0.081f,0.808f),float2(0.068f,0.027f))
                         * half(1.0f-smoothstep(0.815f,0.825f,face.y));
+    // Soften the baked-in nose highlight and upper cheek colour transitions
+    // while retaining the animated lid rim, nostrils and lip boundary.
+    const half midface = max(bridge,portraitZone(face,float2(.095f,.781f),float2(.086f,.054f)))
+                       * half(smoothstep(.729f,.752f,face.y)*(1.f-smoothstep(.807f,.828f,face.y)));
+    const half3 diffuseSkin = pigment.sample(atlas,uv,level(5.0f)).rgb;
+    color = mix(color,mix(smoothColor,diffuseSkin,.78h),.80h*midface);
     const half smile = portraitZone(face,float2(0.064f,0.669f),float2(0.033f,0.025f))
                      * half(smoothstep(0.658f,0.666f,face.y));
     if (underEye + smile > 0.0h) {
@@ -975,7 +981,38 @@ void saraHair(realitykit::surface_parameters parameters) {
         const half3 swept = parameters.textures().custom().sample(atlas,saraRootMapUV(root.x,depth)).rgb
                           * saraRootFibres(root.x,depth);
         atRoot = half(frontal*(1.0f-smoothstep(1.55f,4.15f,depth)));
-        body = mix(body,swept,atRoot);
+        // The imported lock strips have independent highlights. Continue
+        // one set of curved fibres across them in scalp coordinates. Fade
+        // the field near the crown pole and the wrap behind the ear.
+        const float part = tanh(2.4f*(root.x+0.14f));
+        const float u = root.x + 0.063f*depth*part - 0.021f*depth
+                      + 0.022f*sin(root.x*5.0f+0.78f*depth);
+        const float bend = 1.5f*sin(14.0f*u+0.42f*depth);
+        const float group = 41.0f*u + bend;
+        const float thin = 441.0f*u + 2.3f*sin(group) + 0.38f*depth;
+        const float visibleGroup = 1.0f-smoothstep(.7f,3.0f,fwidth(group));
+        const float visibleHair = 1.0f-smoothstep(.55f,2.8f,fwidth(thin));
+        const half glint = half(visibleGroup*(.14f*sin(group)+.08f*sin(2.1f*group))
+                              + visibleHair*(.16f*sin(thin)+.09f*sin(1.63f*thin)));
+        const half blend = half((1.0f-smoothstep(1.42f,2.38f,angle))
+                              * (1.0f-smoothstep(3.2f,5.5f,depth)));
+        const half3 lengths = mix(body,half3(.044h,.026h,.020h),.56h)*(1.0h+glint);
+        body = mix(body,lengths,blend);
+        body = mix(body,swept*(1.0h+.74h*glint),atRoot);
+        // At the nape the UVs continue across the centre in head space.
+        // Narrow the groups towards the bun and suppress the rectangular
+        // highlights baked into the ends of the overlapping ribbons.
+        const float rise = root.y-20.0f;
+        const float gather = root.x*(1.0f+.052f*rise)
+                           + .038f*sin(4.6f*root.x+.8f*rise) + .014f*rise;
+        const float wave = 32.f*gather+1.5f*sin(9.f*gather+.7f*rise);
+        const float threadPhase = 382.f*gather+1.7f*sin(wave)+rise;
+        const float locks = sin(wave)*(1.f-smoothstep(.65f,2.8f,fwidth(wave)));
+        const float fibres = sin(threadPhase)*(1.f-smoothstep(.65f,2.8f,fwidth(threadPhase)));
+        const half nape = half(smoothstep(12.f,16.f,root.y));
+        const half3 gathered = half3(.039h,.023h,.018h)*half(1.f+.16f*locks+.20f*fibres);
+        body = mix(body,gathered,.90h*nape);
+        atRoot = max(atRoot,.78h*nape);
         // Each fine swept strand joins the dense bed at its own height. Use
         // opaque coverage here so the room does not shine through stacked locks.
         const float flow = root.x+(0.048f*depth+0.006f*depth*depth)*tanh(2.4f*(root.x+0.14f))
