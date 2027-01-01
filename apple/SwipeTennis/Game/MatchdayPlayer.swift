@@ -653,15 +653,18 @@ struct MatchdayPlayer: UIViewRepresentable {
         ball.addChild(stroke)
         ink.append(stroke)
       }
-      let handle = ModelEntity(mesh:.generateBox(size:[0.029,0.214,0.029], cornerRadius:0.014),materials:[graphite])
-      handle.position.y = 0.046
+      // Extend the foot below Sara’s pinky without lowering the grille.
+      let extra: Float = model == .sara ? SaraAthleticFit.Microphone.extensionBelowGrip : 0
+      let diameter: Float = model == .sara ? 2*SaraAthleticFit.Microphone.radius : 0.029
+      let handle = ModelEntity(mesh:.generateBox(size:[diameter,0.214+extra,diameter], cornerRadius:0.014),materials:[graphite])
+      handle.position.y = 0.046-extra*0.5
       let grille = ModelEntity(mesh:.generateSphere(radius:0.032),materials:[SimpleMaterial(color:.gray,roughness:0.93,isMetallic:true)])
       grille.position.y = 0.173
       grille.scale = [1,1.15,1]
       microphone.addChild(handle)
       microphone.addChild(grille)
       let metal = SimpleMaterial(color:UIColor(white:0.82,alpha:1),roughness:0.32,isMetallic:true)
-      for (y,radius,height): (Float,Float,Float) in [(0.173,0.0327,0.003),(0.132,0.018,0.009),(-0.057,0.015,0.008)] {
+      for (y,radius,height): (Float,Float,Float) in [(0.173,0.0327,0.003),(0.132,0.018,0.009),(-0.057-extra,0.015,0.008)] {
         let band = ModelEntity(mesh:.generateSphere(radius:radius),materials:[metal])
         band.scale.y = height/(2*radius)
         band.position.y = y

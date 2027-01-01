@@ -828,15 +828,32 @@ enum SaraAthleticFit {
 
   // Finger centres must clear the handle along the entire bone, including
   // the middle of the chord. Keep the measured lengths and axial spacing.
-  static func gripRadius(from: Float, chordSquared: Float, digit: Int, segment: Int) -> Float {
+  static func gripRadius(from: Float, chordSquared: Float, digit: Int, segment: Int,
+                         handleRadius: Float = 0.0175) -> Float {
     // In CourtSara the digit anchors run along the back of each finger.
     // Include the distance from that line to the centre of the pad.
     let inset: Float = [0.006,0.007,0.0075,0.0055][digit-2]
     let pad: Float = inset+[0.007,0.0065,0.0055][segment-1]-(digit == 5 ? 0.0009 : 0)
-    let clearance = 0.0175+pad
+    let clearance = handleRadius+pad
     let tangent = sqrt(max(0,from*from-clearance*clearance))
     let reach = max(0,sqrt(max(0,chordSquared))-tangent)
-    return max(segment == 1 ? 0.028+inset : clearance,sqrt(clearance*clearance+reach*reach))
+    let first = handleRadius+0.0105+inset
+    return max(segment == 1 ? first : clearance,sqrt(clearance*clearance+reach*reach))
+  }
+
+  enum Microphone {
+    // Metres along the shaft from the palm landmark. Keep the bottom band
+    // clear of the little finger, even when the mic is lowered.
+    static let radius: Float = 0.0145
+    static let extensionBelowGrip: Float = 0.019
+    static let thumb: [Point] = [[0.019,0.036,0.015],[0.033,0.012,-0.007],[0.026,-0.019,-0.002]]
+
+    static func slide(digit: Int, segment: Int, height: Float) -> Float {
+      // Guide the knuckles into parallel rows. Settle the pads against the
+      // handle before curling the last phalanx around the far side.
+      let row: Float = 0.005-0.0195*Float(digit-2)
+      return (row-height)*(segment == 1 ? 0.65 : 1)
+    }
   }
 
   static let thumbGrip: [Point] = [[0.019,0.036,0.015],[0.0366,0.013,-0.006],[0.0296,-0.019,-0.001]]

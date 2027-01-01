@@ -190,6 +190,12 @@ enum SaraFaceFit {
     return p+CourtPoint3D(-inset,-drop,retreat)*front
   }
 
+  // The portrait already has raised cheeks and a slight curve in the mesh.
+  // Let a quiet greeting lift the corners independently of gameplay reactions.
+  static func portraitCornerLift(smile: Float, quiet: Float) -> Float {
+    0.00165*smile + 0.00038*quiet
+  }
+
   // Keep the contact line and tips stationary. Two low peaks flank a
   // shallow central dip, then taper across the upper lip toward the smile.
   static func lipSurface(_ p: CourtPoint3D) -> CourtPoint3D {
@@ -205,7 +211,7 @@ enum SaraFaceFit {
     let roll = t*(1-t)*4
     // The scan already has a convex lip. Turn the outer rows back
     // into the face instead of projecting their edges beyond the skin.
-    let lift: Float = upper ? 0.47+0.13*peak-0.055*centre : 0.63+0.20*lateral
+    let lift: Float = upper ? 0.84+0.10*peak-0.075*centre : 0.75+0.27*lateral
     let rim = t*t*(3-2*t)
     let depth: Float = upper ? (0.00018+0.00020*peak)*roll-0.00072*rim
                              : 0.00022*roll-0.00225*rim

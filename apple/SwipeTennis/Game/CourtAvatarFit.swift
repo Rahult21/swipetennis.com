@@ -1207,13 +1207,14 @@ import simd
         let x = min(1,abs(uv.x-0.375)/0.115)
         // Match the fade in saraLips so a dark rim cannot outline the bow.
         let distance = (x-0.245)/0.20
-        let top = 0.085+0.008*exp(-distance*distance)-0.004*(1-smoothRamp(x,0,0.21))
-        let height = max(0.006,(uv.y > 0.118 ? top : 0.101)*(1-pow(x,1.55)))
+        let top = 0.083+0.010*exp(-distance*distance)-0.005*(1-smoothRamp(x,0,0.21))
+        let height = max(0.006,(uv.y > 0.118 ? top : 0.104)*(1-pow(x,1.58)))
         let edge = smoothRamp(abs(uv.y-0.118)/height,0.30,0.94)
         let roll = min(1,max(-1,(uv.y-0.151)/0.032))
         let face = simd_normalize(CourtPoint3D(p.x*18,-0.05+0.12*roll,-1))
         let outward = normals[i].z > 0 ? -normals[i] : normals[i]
-        normals[i] = simd_normalize(outward*(0.70-0.64*edge)+face*(0.30+0.64*edge))
+        let blend = 0.30+0.64*edge+0.18*(1-edge)*(1-smoothRamp(uv.y,0.055,0.115))
+        normals[i] = simd_normalize(outward*(1-blend)+face*blend)
       }
       guard lips || (p.y >= 1.565 && p.y < 1.621 && p.z < -0.108) else { continue }
       let u = (lips ? Float(0.375) : Float(0.25))-uv.x
@@ -1419,10 +1420,10 @@ import simd
       for i in 0...48 {
         let u = Float(i-24)/24
         let x = 0.0225*u
-        let y = 1.60575+0.00056*sin(abs(u)*3.14)
+        let y = 1.60575+0.00035*sin(abs(u)*3.14)
         let z = -0.1405+0.0105*u*u
         for lower in [false,true] {
-          let point = SaraFaceFit.fitted([x,y+(lower ? -0.00055 : 0.00055),z])
+          let point = SaraFaceFit.fitted([x,y+(lower ? -0.00036 : 0.00036),z])
           points.append(point)
           bind(point.x,lower:lower)
         }

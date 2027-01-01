@@ -171,6 +171,24 @@ final class CourtFaceFitTests: XCTestCase {
     }
   }
 
+  func testSaraPortraitLipsKeepTheirVolumeAndALowSmile() {
+    let seam = SaraFaceFit.lipSurface([0,1.6057,-0.13971])
+    let upper = SaraFaceFit.lipSurface([0,1.61028,-0.13711]).y-seam.y
+    let lower = seam.y-SaraFaceFit.lipSurface([0,1.59911,-0.13459]).y
+    XCTAssertGreaterThan(upper,0.0075)
+    XCTAssertGreaterThan(lower,upper)
+    XCTAssertLessThan(lower,0.0135)
+    var last: Float = 0
+    for step in 0...100 {
+      let smile = Float(step)/100
+      let lift = SaraFaceFit.portraitCornerLift(smile:smile,quiet:1-0.40*smile)
+      XCTAssertGreaterThan(lift,last)
+      XCTAssertLessThan(lift,0.0022)
+      last = lift
+    }
+    XCTAssertEqual(SaraFaceFit.portraitCornerLift(smile:0,quiet:0),0)
+  }
+
   func testSaraLipMarginsReturnToTheFaceInProfile() {
     // Centre column samples from the outer edges of the animated patch.
     for p: CourtPoint3D in [[0,1.61028,-0.13711],[0,1.59911,-0.13459]] {

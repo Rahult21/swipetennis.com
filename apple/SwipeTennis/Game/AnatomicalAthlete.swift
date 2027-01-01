@@ -230,7 +230,9 @@ import UIKit
     let shaft = simd_normalize(points[keys[.gripAxisL]!] - points[keys[.palmL]!])
     // A pen and the interview microphone have their own narrower grasp.
     let saraRacket = profile.model == .sara && (lobbyMove == nil || lobbyMove == .racketTaps)
+    let saraMic = profile.model == .sara && lobbyMove == .interview
     let thumbTargets: [SIMD3<Float>] = saraRacket ? SaraAthleticFit.thumbGrip
+      : saraMic ? SaraAthleticFit.Microphone.thumb
       : [[0.019,0.036,0.015],[0.028,0.010,-0.009],[0.016,-0.021,-0.003]]
     var grips: [Int:simd_quatf] = [:]
     for digit in 1...5 {
@@ -246,10 +248,13 @@ import UIKit
           let z = simd_dot(at,shaft)
           let radial = at-z*shaft
           let from = max(0.001,simd_length(radial))
-          let slide = simd_dot(bone,shaft)*0.62
+          let slide = saraMic
+            ? SaraAthleticFit.Microphone.slide(digit:digit,segment:segment,height:z)
+            : simd_dot(bone,shaft)*0.62
           let chordSquared = length*length - slide*slide
-          let radius: Float = saraRacket
-            ? SaraAthleticFit.gripRadius(from:from,chordSquared:chordSquared,digit:digit,segment:segment)
+          let radius: Float = saraRacket || saraMic
+            ? SaraAthleticFit.gripRadius(from:from,chordSquared:chordSquared,digit:digit,segment:segment,
+                                         handleRadius:saraMic ? SaraAthleticFit.Microphone.radius/scale : 0.0175)
             : [0.028,0.025,0.024][segment-1]
           let cosine = (from*from+radius*radius-chordSquared)/(2*from*radius)
           let bend = simd_quatf(angle:-acos(max(-1,min(1,cosine))),axis:shaft)
@@ -414,19 +419,20 @@ import UIKit
             eyeSlot = i
             if let shader = Self.eyeShader, pbr.baseColor.texture != nil,
                let eye = try? CustomMaterial(from:pbr,surfaceShader:shader) { return eye }
-            pbr.roughness = .init(floatLiteral:0.18)
-            pbr.clearcoat = .init(floatLiteral:0.38)
-            pbr.clearcoatRoughness = .init(floatLiteral:0.14)
+            pbr.roughness = .init(floatLiteral:0.63)
+            pbr.specular = .init(floatLiteral:0.035)
+            pbr.clearcoat = .init(floatLiteral:0)
           case "DetailLipSeam_13", "SaraDetailLipSeam_13":
             if speakingSara {
-              pbr.baseColor = .init(tint:UIColor(red:0.21,green:0.055,blue:0.065,alpha:1))
+              pbr.baseColor = .init(tint:UIColor(red:0.35,green:0.135,blue:0.115,alpha:1))
               pbr.roughness = .init(floatLiteral:1)
               pbr.specular = .init(floatLiteral:0)
               pbr.faceCulling = .none
               return pbr
             }
             // A muted, matte crease between the separate textured lips.
-            pbr.baseColor.tint = UIColor(red:0.62,green:0.375,blue:0.34,alpha:1)
+            pbr.baseColor = .init(tint:UIColor(red:0.52,green:0.25,blue:0.215,alpha:1))
+            pbr.emissiveColor = .init(color:UIColor(red:0.30,green:0.13,blue:0.115,alpha:1))
             pbr.roughness = .init(floatLiteral:0.81)
             pbr.specular = .init(floatLiteral:0.09)
           case "Lips", "SaraLips":
@@ -1794,7 +1800,13 @@ import UIKit
         let closedSmile = quiet*(1-fistAccent)*(1-0.40*cheekSmile)
         mouth += SIMD3<Float>(sign*0.0014,0.00235,0.00035)*closedSmile*modelScale
         lift += SIMD3<Float>(sign*0.00032,0.00085,-0.00015)*closedSmile*modelScale
-        let curl = simd_quatf(angle:sign*(0.068*cheekSmile+0.056*closedSmile),axis:[0,0,1])
+        let portrait = plantedPortrait && !handshake && !winnerStep
+        if portrait {
+          mouth.y = anchor(corner).y-anchor(.head).y
+          mouth.y += (SaraFaceFit.portraitCornerLift(smile:cheekSmile,quiet:closedSmile)
+                      - 0.0016*jawOpen*cheekSmile)*modelScale
+        }
+        let curl = simd_quatf(angle:sign*(0.068*cheekSmile+0.056*closedSmile)*(portrait ? 0.30 : 1),axis:[0,0,1])
         let pivot: SIMD3<Float> = [0,-0.019,0.018]
         mouth += (pivot-curl.act(pivot))*modelScale
         mouth += [sign*(0.0009*cheekSmile-0.004*p.lipRound),0.0002*cheekSmile-0.002*jawOpen,-0.001*p.lipRound]
@@ -1810,7 +1822,9 @@ import UIKit
         let free = max(0,1-jawOpen-p.lipRound)*(1-p.focus)
         lift.x *= 0.65
         lift.y *= 0.82
-        mouth.y += (profile.surface == .sara ? 0.0016 : 0.0010)*modelScale*free*cheekSmile
+        if profile.surface != .sara || !plantedPortrait {
+          mouth.y += (profile.surface == .sara ? 0.0016 : 0.0010)*modelScale*free*cheekSmile
+        }
       }
       set(corner,at:headCenter+head.act(mouth),rotation:cornerFrame)
       set(brow,at:headCenter+head.act(anchor(brow)-anchor(.head)+gather+[0,browLift,0]),rotation:head)
@@ -2329,7 +2343,8 @@ import UIKit
           // A tennis handle crosses the palm diagonally. Let that diagonal
           // vary between the knuckle line and the heel of the hand as the
           // racket lays back, without moving the grip off the handle.
-          let diagonal = max(-0.44,min(0.44,simd_dot(handle,alongArm)-simd_dot(knuckles,restHand)))
+          let microphone = interviewTime != nil && profile.model == .sara && hitting
+          let diagonal = microphone ? 0 : max(-0.44,min(0.44,simd_dot(handle,alongArm)-simd_dot(knuckles,restHand)))
           let gripAxis = simd_normalize(knuckles+restHand*diagonal)
           let bind = handBasis(gripAxis,towardWrist:offset)
           let aligned = simd_quatf(from:open.act(gripAxis),to:handle)*open

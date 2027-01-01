@@ -192,6 +192,36 @@ final class CourtGarmentFitTests: XCTestCase {
     }
   }
 
+  func testSaraInterviewFingersClearTheMicrophoneAndBottomBand() {
+    typealias Mic = SaraAthleticFit.Microphone
+    // CourtSara knuckles in the grip frame, in millimetres.
+    let rows: [[Float]] = [[32.96,5.39,26.44,23.61], [39.50,-20.75,35.00,28.73],
+                           [39.30,-41.16,30.72,25.76], [32.98,-61.52,22.10,16.24]]
+    let scale = AthleteModel.sara.avatar.scale
+    var previous: Float = 1
+    for (i,row) in rows.enumerated() {
+      var radius = row[0]/1000, height = row[1]/1000
+      for segment in 1...3 {
+        let length = row[min(segment+1,3)]/1000
+        let slide = Mic.slide(digit:i+2,segment:segment,height:height)
+        height += slide
+        let square = length*length-slide*slide
+        let end = SaraAthleticFit.gripRadius(from:radius,chordSquared:square,
+          digit:i+2,segment:segment,handleRadius:Mic.radius/scale)
+        let chord = sqrt(square)
+        XCTAssertGreaterThan(chord,abs(end-radius))
+        XCTAssertLessThan(chord,end+radius)
+        let along = max(0,min(chord,(radius*radius+square-end*end)/(2*chord)))
+        let clearance = sqrt(max(0,radius*radius-along*along))
+        XCTAssertGreaterThan(clearance,Mic.radius/scale+0.009)
+        XCTAssertGreaterThan((height-0.009)*scale,-Mic.extensionBelowGrip-0.053)
+        radius = end
+      }
+      XCTAssertGreaterThan(previous-height,0.017)
+      previous = height
+    }
+  }
+
   func testSaraLobbyDressHasRoomAcrossChestAndInsideSleeves() {
     let fit = CourtGarmentFit.saraLobbyDrape
     for p: CourtPoint3D in [[0,1.35,-0.14],[0.12,1.314,-0.117],[0.195,1.37,-0.067]] {

@@ -731,19 +731,24 @@ void saraLips(realitykit::surface_parameters p) {
     const float peakDistance = (span-0.245f)/0.20f;
     const float peak = exp(-peakDistance*peakDistance);
     const float notch = 1.0f-smoothstep(0.0f,0.21f,span);
-    const float top = 0.085f+0.008f*peak-0.004f*notch;
-    const float depth = max(0.006f,(uv.y>0.118f ? top : 0.101f)*(1.0f-powr(span,1.55f)));
-    const half edge = half(smoothstep(0.52f,1.01f,abs(uv.y-0.118f)/depth));
+    const float top = 0.083f+0.010f*peak-0.005f*notch;
+    const float depth = max(0.006f,(uv.y>0.118f ? top : 0.104f)*(1.0f-powr(span,1.58f)));
+    const half edge = half(smoothstep(0.51f,0.99f,abs(uv.y-0.118f)/depth));
     const half3 skin = saraMouthSkin(p.textures().base_color(),atlas,0.25f+(uv.x-0.375f)*0.56f,
                                       0.658f+(uv.y-0.118f)*0.33f);
-    const half3 rose = mix(skin*half3(1.015h,0.69h,0.84h),half3(0.31h,0.143h,0.139h),0.40h);
+    const half3 rose = mix(skin*half3(0.99h,0.62h,0.73h),half3(0.32h,0.121h,0.102h),0.46h);
     // A broad, diffuse highlight describes the lower pad at lobby scale.
     const float lowerPad = (uv.y-0.077f)/0.033f;
     const half light = half((1.0f-span*span)*exp(-lowerPad*lowerPad));
     const half3 lip = mix(rose,pigment,0.16h)*(1-0.045h*crease)*(1.0h+0.105h*light);
     const half upper = half(smoothstep(0.120f,0.151f,uv.y));
     const half3 shaped = lip*(1.0h-upper*half(0.054f-0.038f*peak));
-    surface.set_base_color(mix(shaped,skin,0.44h*edge)*half3(p.material_constants().base_color_tint()));
+    // A little bounced light under the lower roll keeps the edge soft
+    // through a turn. Fade it out at the opening and both mouth corners.
+    const half bounce = half((1.f-smoothstep(.060f,.116f,uv.y))*(1.f-span*span));
+    const half3 color = mix(shaped,skin,0.57h*edge)*half3(p.material_constants().base_color_tint());
+    surface.set_base_color(color*(1.h-.17h*bounce));
+    surface.set_emissive_color(color*(.18h*bounce));
     surface.set_opacity(0.91h*(1.0h-edge));
     surface.set_roughness(0.73h+0.08h*crease);
     surface.set_specular(0.12h);
@@ -1106,8 +1111,10 @@ void saraEye(realitykit::surface_parameters parameters) {
     auto surface = parameters.surface();
     surface.set_base_color(pigment*mix(half3(1),tone,sclera)*(1.0h-0.27h*lid-0.16h*rim));
     surface.set_emissive_color(half3(0.29h,0.31h,0.33h)*glint);
-    surface.set_roughness(0.24h+0.12h*sclera);
-    surface.set_specular(0.30h-0.10h*sclera);
+    // The preview's blue court reflection can cover an entire half iris.
+    // Keep the small socket highlight above as the dominant reflection.
+    surface.set_roughness(0.64h+0.06h*sclera);
+    surface.set_specular(0.026h+0.012h*sclera);
     surface.set_metallic(0.0h);
 }
 
