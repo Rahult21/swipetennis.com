@@ -63,8 +63,10 @@ struct AvatarProfile {
   /// panels out of the roster correction, even on a customized outfit.
   func skinFlags(visor: Bool, night: Bool, face: Bool) -> Int {
     let shade = visor ? 1 : 0
-    guard face, model.usesTourPolish else { return shade }
-    return shade | (model == .mara ? 2 : 0) | 4 | (night ? 8 : 0)
+    guard face, surface == .tour else { return shade }
+    // All stock heads use the same cheek UVs. Keep the full-face
+    // treatment restricted to the six portraits calibrated for it.
+    return shade | (model == .mara ? 2 : 0) | (model.usesTourPolish ? 4 : 0) | (night ? 8 : 0) | 16
   }
 
   func shadowFill(_ tone: SkinTone) -> Float {

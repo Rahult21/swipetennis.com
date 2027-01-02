@@ -159,8 +159,44 @@ enum SaraFaceFit {
     return t*t*(3-2*t)
   }
 
+  // The head and throat have different ring spacings. Measure distance
+  // along a diagonal through their junction so the curved underside of
+  // the jaw and the nearly vertical throat can share one smooth profile.
+  private static func junction(_ p: CourtPoint3D) -> (offset: CourtPoint3D, normal: CourtPoint3D, weight: Float)? {
+    guard p.y > 1.54, p.y < 1.62, p.z > -0.102 else { return nil }
+    let radial = CourtPoint3D(p.x,0,p.z+0.040)
+    let radius = simd_length(radial)
+    guard radius > 0.035 else { return nil }
+    let axis = radial/radius
+    let front = -axis.z
+    let t = min(1,max(0,(front+0.18)/1.18))
+    let turn = t*t*(3-2*t)
+    let height = 1.594-0.028*turn
+    let width = 0.050-0.007*turn
+    let d = p.y-height+radius-width
+    let band = falloff(max(0,abs(d)-0.009),at:0,radius:0.020)
+    let weight = band*falloff(max(0,1.562-p.y),at:0,radius:0.014)
+      * falloff(max(0,-p.z-0.088),at:0,radius:0.014)
+      * falloff(max(0,0.043-radius),at:0,radius:0.008)
+    guard weight > 0 else { return nil }
+    // A quadratic fillet joins the two tangents over 32 mm. Move
+    // along the perpendicular so that d is unchanged for the normal.
+    let u = min(1,max(0,(d+0.016)/0.032))
+    let arc = u*(d+0.016-0.016*u)
+    let lower = -0.04+0.23*turn
+    let upper = 0.55+0.39*turn
+    let target = width+lower*d+(upper-lower)*arc
+    let slope = lower+(upper-lower)*u
+    let angular = (-0.007+0.035*slope+0.23*d+0.16*arc)*6*t*(1-t)/1.18
+    let tangent = CourtPoint3D(0,0,-1)-axis*front
+    // Soften changes across the widely spaced neck columns.
+    let normal = axis*(1-slope)-CourtPoint3D(0,slope,0)-tangent*(0.52*angular/radius)
+    let correction = 0.0036*tanh((target-radius)/0.005)*(1-0.48*turn)
+    let offset = (axis-CourtPoint3D(0,1,0))*(weight*correction)
+    return (offset,simd_normalize(normal),weight)
+  }
+
   // Ease the two overlapping rings into the same curve behind the ears.
-  // The front of the throat, collar and jaw silhouette stay in bind pose.
   private static func nape(_ p: CourtPoint3D) -> CourtPoint3D {
     guard p.y > 1.531, p.y < 1.635, p.z > -0.046 else { return p }
     let band = falloff(p.y,at:1.583,radius:0.052)
@@ -220,7 +256,9 @@ enum SaraFaceFit {
 
   static func fitted(_ p: CourtPoint3D) -> CourtPoint3D {
     guard p.y > 1.531, p.y < 1.766 else { return p }
-    if p.z > -0.046 { return nape(p) }
+    let base = p.z > -0.046 ? nape(p) : chin(p)
+    if let join = junction(p) { return base+(p-base)*join.weight+join.offset }
+    if p.z > -0.046 { return base }
     // Apply the same displacement to skin, lids, eyes, nostrils and lips.
     // Sara faces -Z. Distances are in bind metres.
     let x = abs(p.x)
@@ -240,7 +278,7 @@ enum SaraFaceFit {
     let eyeDepth: Float = 0.0019*socket-0.0013*brow-0.00072*lid-0.00054*rim
     let midDepth: Float = -0.0011*bridge+0.00045*wing+0.0014*tip-0.0022*forehead
     let lowerDepth: Float = 0.0013*corner-0.00065*lip-0.00042*bow
-    return chin(p)+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
+    return base+CourtPoint3D(0,0,(eyeDepth+midDepth+lowerDepth)*front)
   }
 
   // The skin mesh also contains the arms and hands. Invert a reversed
@@ -258,8 +296,22 @@ enum SaraFaceFit {
     // CourtSara's central vertex column has the opposite winding from
     // its neighbours on the nose and throat. Correct before interpolation.
     let reversed = abs(p.x) < 0.001 && p.z < -0.06 && n.z > 0
-    let n = reversed ? -n : n
+    var n = reversed ? -n : n
     let x = abs(p.x)
+    // The lower neck rings are up to 13 mm apart. Give the last
+    // exposed ring a smooth radial normal before it turns into the jaw.
+    if p.y < 1.59, p.z > -0.094 {
+      let band = falloff(p.y,at:1.561,radius:0.029)
+      let front = falloff(max(0,-p.z-0.080),at:0,radius:0.014)
+      let radial = CourtPoint3D(p.x,-0.004,p.z+0.034)
+      if simd_dot(n,radial) > 0 {
+        n = simd_normalize(n+(simd_normalize(radial)-n)*(band*front))
+      }
+    }
+    if let join = junction(p) {
+      let oriented = simd_dot(n,join.normal) < 0 ? -n : n
+      return simd_normalize(oriented+(join.normal-oriented)*join.weight)
+    }
     if p.z > -0.055, p.y < 1.635, x < 0.076 {
       // The dense skull meets a much coarser neck. Share a tangent field
       // across that overlap without averaging coincident vertices by index.
@@ -664,10 +716,14 @@ struct RaulExpression {
     let brow = ramp(1-abs(p.y-1.731)/0.020)*ramp((0.074-x)/0.023)
     let temple = ramp((x-0.050)/0.027)*ramp(1-abs(p.y-1.765)/0.050)
     let throat = ramp((1.647-p.y)/0.038)*ramp((p.z-0.042)/0.045)
-    let depth = 0.004*chin+0.0015*brow-profileRelief(p)
+    // Carry the plane under the eyes forward into the upper lip, fading
+    // before the iris and ear. Both profiles use the same bind-space fit.
+    let midface = ramp((p.y-1.605)/0.034)*ramp((1.710-p.y)/0.032)
+    let support = midface*ramp((p.z-0.036)/0.064)
+    let depth = 0.003*chin+0.0015*brow-profileRelief(p)-0.0028*support
     // Blend the wide section under the earlobe into the hinge and neck.
     let hinge = ramp((x-0.036)/0.034)*ramp(1-abs(p.y-1.649)/0.045)
-    let lateral = -p.x*(0.059*corner+0.032*temple+0.023*throat+0.084*hinge)
+    let lateral = -p.x*(0.040*corner+0.032*temple+0.023*throat+0.055*hinge)
     let q = p + CourtPoint3D(lateral,0.0021*corner,-front*depth)
     // Keep the atlas iris centers fixed as the lids and cheek move around them.
     let socket = ramp(1-abs(x-0.035)/0.020)*ramp(1-abs(p.y-1.710)/0.011)
@@ -752,7 +808,7 @@ struct RaulExpression {
     let cheek = ramp(1-abs(p.y-1.659)/0.039)*ramp(1-abs(x-0.046)/0.033)
     let nose = ramp(1-x/0.024)*ramp(1-abs(p.y-1.670)/0.030)*front
     let lateral = -p.x*0.077*side*jaw
-    let height = 0.005*chin+0.003*jaw*side+0.0008*nose
+    let height = 0.0015*chin+0.002*jaw*side+0.0008*nose
     return p + CourtPoint3D(lateral,height,0.003*cheek*front-0.003*chin)
   }
 

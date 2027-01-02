@@ -3,6 +3,19 @@ import simd
 @testable import TennisCore
 
 final class RaulExpressionTests: XCTestCase {
+  func testRaulProfileHasRoomBelowTheLowerLipOnBothSides() {
+    for sign: Float in [-1,1] {
+      let lip = RaulExpression.face(RaulExpression.refine([sign*0.00316,1.633,0.12181]))
+      let chin = RaulExpression.face([sign*0.004,1.60703,0.11933])
+      XCTAssertGreaterThan(lip.y-chin.y,0.023)
+      XCTAssertGreaterThan(lip.z-chin.z,0.003)
+      let point = CourtPoint3D(sign*0.047,1.607,0.052)
+      let head = RaulPortraitFit.napeNormal(point,[0,-1,0])
+      let neck = RaulPortraitFit.napeNormal(point,[sign,0,0])
+      XCTAssertGreaterThan(simd_dot(head,neck),0.96)
+    }
+  }
+
   func testContourPreservesLipSeamAndForeheadAndSoftensChin() {
     for point: CourtPoint3D in [[0,1.637,0.124],[0,1.723,0.118],[0.032,1.711,0.109]] {
       XCTAssertEqual(RaulExpression.contour(point),point)

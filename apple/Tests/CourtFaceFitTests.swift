@@ -3,6 +3,21 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testSaraJawAndNeckShareLightingBelowBothEars() {
+    for sign: Float in [-1,1] {
+      for point: CourtPoint3D in [[0.050,1.591,-0.042],[0.046,1.580,-0.060],[0.041,1.575,-0.068]] {
+        let p = point*CourtPoint3D(sign,1,1)
+        let q = SaraFaceFit.fitted(p)
+        XCTAssertLessThan(simd_distance(p,q),0.005)
+        let jaw = SaraFaceFit.normal(at:q,normal:[0,-1,0])
+        let neck = SaraFaceFit.normal(at:q,normal:[sign,0,0])
+        XCTAssertGreaterThan(simd_dot(jaw,neck),0.99)
+        XCTAssertGreaterThan(neck.x*sign,0.3)
+        XCTAssertLessThan(jaw.y,0)
+      }
+    }
+  }
+
   func testSaraTracksContactThroughAnIdleBlinkAndServiceToss() {
     for frame in 0...20 {
       let blink = Float(frame)/20

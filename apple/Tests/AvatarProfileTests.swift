@@ -174,7 +174,9 @@ extension AvatarProfileTests {
           XCTAssertEqual(flags & 1 != 0,visor)
           XCTAssertEqual(flags & 2 != 0,player == .mara)
           XCTAssertEqual(flags & 4 != 0,sharedFaces.contains(player))
-          XCTAssertEqual(flags & 8 != 0,night && sharedFaces.contains(player))
+          let tour = player != .sara && player != .raul
+          XCTAssertEqual(flags & 8 != 0,night && tour)
+          XCTAssertEqual(flags & 16 != 0,tour)
           XCTAssertEqual(profile.skinFlags(visor:visor,night:night,face:false),visor ? 1 : 0)
         }
       }

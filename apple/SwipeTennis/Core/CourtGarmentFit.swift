@@ -879,15 +879,17 @@ enum RaulPortraitFit {
     // The upper rings already follow the head. Continue the nape into
     // the occiput while keeping the throat tucked behind the chin.
     let tuck = ramp(p.y,1.606,1.655)
-    let side = band*(0.094+0.067*join-0.19*tuck)
-    let back = nape*band*(0.006+0.013*join-0.024*tuck)
+    // Taper toward the hinge over the full length of the neck. The old
+    // top flare projected beyond the jaw immediately below the ear.
+    let side = band*(0.065+0.050*join-0.12*tuck)
+    let back = nape*band*(0.006+0.017*join-0.028*tuck)
     return napeSurface(p+[p.x*side,0,-back],skull:false,blendSides:blendSides)
   }
 
   // The two meshes meet behind the ear. Match depth and tangent over
   // their overlap, then turn the last neck rings inside the skull.
   private static func napeWeight(_ p: Point) -> Float {
-    let back = ramp(-p.z,-0.002,0.016)*(1-ramp(abs(p.x),0.036,0.063))
+    let back = ramp(-p.z,-0.009,0.016)*(1-ramp(abs(p.x),0.036,0.061))
     return back*ramp(p.y,1.586,1.615)*(1-ramp(p.y,1.653,1.676))
   }
 
@@ -896,26 +898,26 @@ enum RaulPortraitFit {
   // Both shells are carried by the head joint throughout this strip.
   private static func jawJoin(_ p: Point) -> (weight: Float, height: Float, radius: Float, normal: Point)? {
     let x = abs(p.x)
-    guard x > 0.032, x < 0.074, p.z > -0.030, p.z < 0.055,
-          p.y > 1.587, p.y < 1.666 else { return nil }
-    let t = min(1,max(0,p.z/0.046))
-    let rise = p.y-1.641+0.022*t*t*(3-2*t)
-    let band = ramp(rise,-0.030,-0.006)*(1-ramp(rise,0.006,0.024))
-    let side = ramp(x,0.032,0.045)*(1-ramp(x,0.066,0.074))
-    let w = side*band*ramp(p.z,-0.030,-0.010)*(1-ramp(p.z,0.027,0.055))
+    guard x > 0.023, x < 0.074, p.z > -0.030, p.z < 0.070,
+          p.y > 1.565, p.y < 1.671 else { return nil }
+    let t = min(1,max(0,p.z/0.061))
+    let rise = p.y-1.641+0.036*t*t*(3-2*t)
+    let band = ramp(rise,-0.040,-0.010)*(1-ramp(rise,0.009,0.030))
+    let side = ramp(x,0.032,0.045)*(1-ramp(x,0.065,0.074))
+    let w = side*band*ramp(p.z,-0.030,-0.010)*(1-ramp(p.z,0.048,0.070))
     guard w > 0 else { return nil }
     let z = p.z-0.016
-    let radius = 0.057-9*z*z+rise*(0.24+10*rise)
+    let radius = 0.059-10*z*z+rise*(0.19+7*rise)
     // Derivatives of the same curve keep lighting continuous on both
     // sides even where the imported vertex rows don't line up.
-    let dy = 0.24+20*rise
-    let dz = -18*z+dy*(0.022/0.046)*6*t*(1-t)
+    let dy = 0.19+14*rise
+    let dz = -20*z+dy*(0.036/0.061)*6*t*(1-t)
     let n = simd_normalize(Point(copysign(1,p.x),-dy,-dz))
     return (w,rise,radius,n)
   }
 
   static func napeSurface(_ p: Point, skull: Bool, blendSides: Bool = true) -> Point {
-    guard p.y > 1.586, p.y < 1.676 else { return p }
+    guard p.y > 1.565, p.y < 1.676 else { return p }
     let side = blendSides ? jawJoin(p) : nil
     // Hand off from depth to width in bind space, so changing the
     // depth of one shell cannot shift the other's side contour.
@@ -934,12 +936,23 @@ enum RaulPortraitFit {
   }
 
   static func napeNormal(_ p: Point, _ normal: Point, blendSides: Bool = true) -> Point {
-    guard p.y > 1.586, p.y < 1.676 else { return normal }
+    guard p.y > 1.565, p.y < 1.676 else { return normal }
     let w = napeWeight(p)
     let tangent = simd_normalize(Point(16.4*p.x,-20*(p.y-1.627),-1))
-    let back = w > 0 ? simd_normalize(normal+(tangent-normal)*w) : normal
-    guard blendSides, let join = jawJoin(p) else { return back }
-    return simd_normalize(back+(join.normal-back)*join.weight)
+    var surface = w > 0 ? simd_normalize(normal+(tangent-normal)*w) : normal
+    if blendSides, let join = jawJoin(p) {
+      surface = simd_normalize(surface+(join.normal-surface)*join.weight)
+    }
+    // Continue the tangent round the front of the throat. The original
+    // neck rings are sparse here and otherwise catch light individually.
+    let throat = ramp(p.y,1.565,1.588)*(1-ramp(p.y,1.606,1.630))
+      * ramp(p.z,0.015,0.048)*(1-ramp(p.z,0.073,0.093))*(1-ramp(abs(p.x),0.033,0.060))
+    if throat > 0 {
+      let slope = ramp(p.y,1.577,1.609)
+      let radial = simd_normalize(Point(p.x,-0.009-0.053*slope,p.z-0.012))
+      surface = simd_normalize(surface+(radial-surface)*throat)
+    }
+    return surface
   }
 
   static func thigh(_ p: Point) -> Point {

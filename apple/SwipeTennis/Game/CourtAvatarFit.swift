@@ -191,6 +191,9 @@ import simd
           // The arms and legs reuse the same atlas tile. Carry their masks
           // through skinning without changing the original pigment UVs.
           part.textureCoordinates1 = .init(part.positions.map { p in
+            // Sara's neck, legs and hands reuse the same pigment tile.
+            // Mark the throat below the scalp so only it takes the jaw tint.
+            if p.y > 1.51 && p.y < 1.615 && abs(p.x) < 0.10 { return SIMD2<Float>(0,-1) }
             if p.y > 1.575 {
               // Keep the scalp UV registered to the skin through the head pose.
               let root = saraRootUV(p)
