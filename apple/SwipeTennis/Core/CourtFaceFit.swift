@@ -151,6 +151,35 @@ struct WomensCheekFit {
   }
 }
 
+/// A soft strip centred on the visible mandible, independent of atlas
+/// seams. Evaluate on the fitted vertices of both shells before skinning.
+enum JawBlend {
+  private static func ramp(_ v: Float) -> Float {
+    let t = min(1,max(0,v))
+    return t*t*(3-2*t)
+  }
+
+  static func sara(_ p: CourtPoint3D) -> Float {
+    let front = ramp((-p.z-0.038)/0.056)
+    let height = 1.592-0.024*front
+    let band = 1-ramp((abs(p.y-height)-0.009)/0.022)
+    return band*(1-ramp((-p.z-0.091)/0.025))
+  }
+
+  static func raul(_ p: CourtPoint3D) -> SIMD2<Float> {
+    let front = ramp((p.z-0.008)/0.059)
+    let distance = p.y-(1.635-0.037*front)
+    let band = 1-ramp((abs(distance)-0.014)/0.024)
+    let weight = band*(1-ramp((p.z-0.081)/0.025))
+    // Occlusion peaks underneath the jaw and releases gradually
+    // down the throat. Each overlapping surface samples the same arc.
+    let under = ramp((0.014-distance)/0.045)
+    let nape = ramp((0.021-p.z)/0.055)
+    let light = 0.59-0.10*front+0.12*nape+under*(0.41-0.23*front)
+    return [light,-1-weight]
+  }
+}
+
 /// Fit Sara's lower face in bind space, retaining the cheekbones and
 /// the shared movement of the mouth, lids and nose.
 enum SaraFaceFit {
@@ -186,7 +215,9 @@ enum SaraFaceFit {
     let lower = -0.04+0.23*turn
     let upper = 0.55+0.39*turn
     let target = width+lower*d+(upper-lower)*arc
-    let slope = lower+(upper-lower)*u
+    // Avoid a hard annular shadow from the rapid change of slope
+    // over the last coarse ring. Roll the normal out over two rings.
+    let slope = 0.08+0.64*(lower+(upper-lower)*min(1,max(0,(d+0.026)/0.052)))
     let angular = (-0.007+0.035*slope+0.23*d+0.16*arc)*6*t*(1-t)/1.18
     let tangent = CourtPoint3D(0,0,-1)-axis*front
     // Soften changes across the widely spaced neck columns.
@@ -720,7 +751,14 @@ struct RaulExpression {
     // before the iris and ear. Both profiles use the same bind-space fit.
     let midface = ramp((p.y-1.605)/0.034)*ramp((1.710-p.y)/0.032)
     let support = midface*ramp((p.z-0.036)/0.064)
-    let depth = 0.003*chin+0.0015*brow-profileRelief(p)-0.0028*support
+    // Restore depth below the eyes without stretching the sockets,
+    // chin tip or ear attachments. Keep the transition broad enough
+    // for the upper lip to follow the base of the nose during speech.
+    let maxilla = ramp((p.y-1.597)/0.042)*ramp((1.711-p.y)/0.035)
+    let side = ramp((x-0.006)/0.026)
+    let centre = 0.29+0.34*ramp((1.655-p.y)/0.015)
+    let projection = maxilla*ramp((p.z-0.027)/0.065)*(centre+(1-centre)*side)
+    let depth = 0.003*chin+0.0015*brow-profileRelief(p)-0.0028*support-0.0053*projection
     // Blend the wide section under the earlobe into the hinge and neck.
     let hinge = ramp((x-0.036)/0.034)*ramp(1-abs(p.y-1.649)/0.045)
     let lateral = -p.x*(0.040*corner+0.032*temple+0.023*throat+0.055*hinge)
@@ -741,15 +779,15 @@ struct RaulExpression {
     }
     // A shallow saddle below the brow leads into an inclined bridge.
     // Retain the wings and the undercut at the base of the nose.
-    let root = -0.0036*zone(1.709,0.019,0.021)
+    let root = -0.00225*zone(1.709,0.019,0.021)
     let ridge = 0.0016*zone(1.676,0.016,0.021)-0.0021*zone(1.690,0.014,0.016)
     let tip = -0.0012*zone(1.669,0.006,0.014)-0.0026*zone(1.658,0.012,0.019)
     // Recess the closed seam between the lip rolls, then round the
     // chin below the fold. The corners remain free to lift in a smile.
-    let lips = -0.0021*zone(1.633,0.019,0.036)
+    let lips = -0.0013*zone(1.633,0.019,0.036)
     let seam = -0.0007*zone(1.637,0.005,0.028)
-    let fold = -0.0018*zone(1.621,0.011,0.033)
-    let chin = 0.0014*zone(1.610,0.013,0.039)
+    let fold = -0.0025*zone(1.621,0.011,0.033)
+    let chin = 0.0043*zone(1.609,0.012,0.039)
     return root+ridge+tip+lips+seam+fold+chin
   }
 

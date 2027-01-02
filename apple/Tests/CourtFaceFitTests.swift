@@ -3,6 +3,31 @@ import XCTest
 @testable import TennisCore
 
 final class CourtFaceFitTests: XCTestCase {
+  func testMandibleBlendFollowsTheJawAndReleasesTheCollarAndFace() {
+    for sign: Float in [-1,1] {
+      for p: CourtPoint3D in [[0.050,1.591,-0.042],[0.046,1.580,-0.060],[0.041,1.575,-0.068]] {
+        let q = SaraFaceFit.fitted(p*CourtPoint3D(sign,1,1))
+        XCTAssertGreaterThan(JawBlend.sara(q),0.94)
+      }
+      for p: CourtPoint3D in [[0.050,1.636,0.009],[0.055,1.618,0.037],[0.047,1.607,0.052]] {
+        let q = p*CourtPoint3D(sign,1,1)
+        let head = RaulPortraitFit.napeSurface(q,skull:true)
+        let neck = RaulPortraitFit.napeSurface(q,skull:false)
+        XCTAssertEqual(JawBlend.raul(head).y,-2)
+        XCTAssertEqual(JawBlend.raul(neck),JawBlend.raul(head))
+      }
+    }
+    let underJaw = JawBlend.raul([0.052,1.634,0.006])
+    let lowerNeck = JawBlend.raul([0.052,1.613,0.006])
+    XCTAssertLessThan(underJaw.x,lowerNeck.x)
+    for p: CourtPoint3D in [[0,1.515,0],[0,1.57,-0.124],[0,1.665,-0.041]] {
+      XCTAssertEqual(JawBlend.sara(p),0)
+    }
+    for p: CourtPoint3D in [[0,1.54,0],[0,1.61,0.115],[0,1.70,0.04]] {
+      XCTAssertEqual(JawBlend.raul(p).y,-1)
+    }
+  }
+
   func testSaraJawAndNeckShareLightingBelowBothEars() {
     for sign: Float in [-1,1] {
       for point: CourtPoint3D in [[0.050,1.591,-0.042],[0.046,1.580,-0.060],[0.041,1.575,-0.068]] {

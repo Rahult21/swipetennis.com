@@ -3,6 +3,17 @@ import simd
 @testable import TennisCore
 
 final class RaulExpressionTests: XCTestCase {
+  func testRaulMidfaceProjectsBeyondTheCheekHollowOnBothSides() {
+    for sign: Float in [-1,1] {
+      let p = CourtPoint3D(sign*0.038,1.661,0.091)
+      let q = RaulExpression.face(p)
+      XCTAssertGreaterThan(q.z,p.z+0.005)
+      let upper = RaulExpression.face([sign*0.003,1.641,0.119])
+      let chin = RaulExpression.face([sign*0.004,1.607,0.119])
+      XCTAssertGreaterThan(upper.z-chin.z,0.006)
+    }
+  }
+
   func testRaulProfileHasRoomBelowTheLowerLipOnBothSides() {
     for sign: Float in [-1,1] {
       let lip = RaulExpression.face(RaulExpression.refine([sign*0.00316,1.633,0.12181]))

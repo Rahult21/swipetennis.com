@@ -193,7 +193,9 @@ import simd
           part.textureCoordinates1 = .init(part.positions.map { p in
             // Sara's neck, legs and hands reuse the same pigment tile.
             // Mark the throat below the scalp so only it takes the jaw tint.
-            if p.y > 1.51 && p.y < 1.615 && abs(p.x) < 0.10 { return SIMD2<Float>(0,-1) }
+            if p.y > 1.51 && p.y < 1.624 && abs(p.x) < 0.10 {
+              return SIMD2<Float>(0,-1-JawBlend.sara(SaraFaceFit.fitted(p)))
+            }
             if p.y > 1.575 {
               // Keep the scalp UV registered to the skin through the head pose.
               let root = saraRootUV(p)
@@ -335,6 +337,11 @@ import simd
         }
         if athlete == .raul, let name = material.split(separator:"_").first,
            name == "Head" || name == "Neck", let normals = part.normals {
+          if #available(iOS 27, *) {
+            // As on Sara, the negative range below -1 in UV1 carries
+            // the shared jaw falloff rather than a texture coordinate.
+            part.textureCoordinates1 = .init(part.positions.map(JawBlend.raul))
+          }
           part.normals = .init(zip(part.positions,normals).map { p,n in
             let jaw = RaulExpression.jawNormal(at:p,normal:n)
             return RaulPortraitFit.napeNormal(p,jaw,blendSides:raulShowcase)
