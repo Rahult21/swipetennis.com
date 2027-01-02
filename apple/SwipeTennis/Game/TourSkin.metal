@@ -1134,6 +1134,54 @@ void tourHair(realitykit::surface_parameters p) {
     const bool cap = control.x < 0.5f;
     const bool braid = control.x > 2.5f;
     const half3 tint = half3(p.material_constants().base_color_tint());
+    if (control.w > .5f) {
+        // Matching U intervals in TourHair.wave. The core always writes
+        // depth. Only the outer cards and single hairs have cutout edges.
+        const bool fine = st.x > .68f, card = st.x > .32f && !fine;
+        const float u = saturate((st.x-(fine ? .70f : card ? .35f : 0.f))/.30f);
+        const float v = st.y;
+        const float edge = min(u,1.f-u);
+        const float du = fwidth(u);
+        const float3 world = p.geometry().world_position();
+        const float3 tangent = dfdx(world)*dfdy(st.x)-dfdy(world)*dfdx(st.x);
+        const float3 along = tangent*rsqrt(max(1.e-24f,dot(tangent,tangent)));
+        const float3 halfVector = normalize(p.geometry().view_direction()+float3(-.48f,.80f,-.25f));
+        const float alignment = dot(along,halfVector);
+        const float glint = exp2(-12.f*alignment*alignment);
+        float coverage = 1.f;
+        float value = .66f+.22f*edge;
+        float streak = 0.f;
+        if (fine) {
+            value = 1.62f;
+            coverage = .78f;
+        } else if (du < .35f) {
+            // Advect two scales of pigment and coverage down the strand.
+            // Fade subpixel fibres first, then skip the noise at court scale.
+            const float path = u+.031f*sin(9.f*v+4.f*u)+.013f*sin(17.f*v-8.f*u);
+            const float coarse = saraGrain(float2(4.4f*path,1.7f*v))*(1.f-smoothstep(.08f,.35f,du));
+            const float strands = card ? 32.f : 48.f;
+            const float detail = 1.f-smoothstep(.60f,3.4f,du*strands);
+            const float fibre = saraGrain(float2(path*strands,3.7f*v))*detail;
+            streak = .91f*coarse+1.45f*fibre;
+            value += streak;
+            if (card) {
+                const float border = .13f+.26f*coarse+.38f*fibre;
+                coverage = smoothstep(border-.07f,border+.07f,edge)
+                         * smoothstep(.0f,.19f,v+.17f*fibre+.12f*coarse);
+            }
+        }
+        auto hair = p.surface();
+        const half shine = half(max(.0f,(.23f+glint)*((fine ? 1.32f : .45f)+streak)));
+        const half3 warm = half3(.021h,.012h,.007h)*shine;
+        hair.set_base_color(tint*half(max(.28f,value)) + warm);
+        hair.set_emissive_color(warm*.33h + tint*half(.15f*value));
+        hair.set_specular(.041h+.041h*shine);
+        hair.set_roughness(.72h-.12h*shine);
+        hair.set_metallic(0.h);
+        hair.set_opacity(half(coverage));
+        return;
+    }
+
     const bool lock = control.x > .5f && control.x < 1.5f;
     const float width = cap ? 27.f : (braid ? .56f : 1.f);
     const float arc = st.x*width + (cap ? .13f : .042f)*sin(6.283185f*(st.y+st.x));
@@ -1155,7 +1203,7 @@ void tourHair(realitykit::surface_parameters p) {
         const float depth = 1.f-st.y;
         const float end = .007f+.006f*fold+.020f*grain+.012f*streaks;
         const float roots = smoothstep(end,end+.061f,depth);
-        surface.set_opacity(half(roots*control.y));
+        if (control.z < .5f) surface.set_opacity(half(roots*control.y));
         color *= half(.77f+.23f*smoothstep(.0f,.17f,depth));
     } else if (lock) {
         const float side = min(st.x,1.f-st.x);
@@ -1171,8 +1219,17 @@ void tourHair(realitykit::surface_parameters p) {
         const float2 cut = float2(132.f*st.x,22.f*st.y);
         const float amount = 1.f-smoothstep(.36f,1.2f,fwidth(cut.x));
         const half fuzz = half(amount*saraGrain(cut+float2(sin(9.f*st.y),0.f)));
-        color = mix(color,tint,.24h)*(1.h+.51h*fuzz);
-        surface.set_emissive_color(half3(.005h,.0028h,.0016h)*(.56h+fuzz));
+        const half fade = half(smoothstep(.80f,1.f,st.y));
+        color = mix(color,tint,.40h)*(1.h+.70h*fuzz);
+        color += half3(.026h,.008h,.003h)*fade*(1.h+fuzz);
+        // The sky reflection can draw a blue stripe between warm locks,
+        // even over a solid backing. Keep highlights on the fibres.
+        surface.set_base_color(color*half3(.74h,.67h,.57h));
+        surface.set_emissive_color(tint*.18h+half3(.004h,.002h,.001h)*(.56h+fuzz));
+        surface.set_roughness(.94h);
+        surface.set_specular(.005h);
+        surface.set_metallic(0.h);
+        return;
     } else if (control.z > .5f && !cap) {
         // Keep the foundation quiet. Vary the widths and brightness of
         // the fibres along each lock, filtering them at court distance.

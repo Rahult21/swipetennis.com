@@ -525,7 +525,8 @@ import UIKit
            kit.customFace?.rig?.illustrated != true, let shader = Self.tourHairShader,
            var hair = try? CustomMaterial(from:base,surfaceShader:shader) {
           let curls: Float = kit.customFace != nil ? 0 : kit.model == .mara ? 1 : kit.model == .nico ? 2 : 0
-          hair.custom.value = [kind,kit.model == .luca ? 0.84 : 1,curls,0]
+          let cards = curls > 0 && (name == "GroomStrands" || name == "PonyCore")
+          hair.custom.value = [kind,kit.model == .luca ? 0.84 : 1,curls,cards ? 1 : 0]
           return hair
         }
         if name == "Teeth" { teeth = (i,base) }
@@ -759,7 +760,11 @@ import UIKit
         mat.roughness = .init(floatLiteral:0.66)
         mat.specular = .init(floatLiteral:0.15)
         mat.faceCulling = .none
-        if kind < 1.5 {
+        let flowing = kit.customFace == nil && (kit.model == .mara || kit.model == .nico)
+        if flowing && (name == "GroomStrands" || name == "PonyCore") {
+          mat.blending = .transparent(opacity:.init(floatLiteral:1))
+          mat.opacityThreshold = 0.38
+        } else if kind < 1.5 && !(flowing && name == "GroomBase") {
           mat.blending = .transparent(opacity:.init(floatLiteral:1))
         }
         break

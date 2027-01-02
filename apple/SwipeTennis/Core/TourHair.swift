@@ -9,21 +9,22 @@ struct CurlDynamics {
     let crown, tail: Int
     var count: Int { crown + tail }
     init(_ model: AthleteModel) {
-      crown = model == .mara ? 16 : model == .nico ? 23 : 0
-      tail = model == .mara ? 15 : 0
+      crown = model == .mara ? 24 : model == .nico ? 36 : 0
+      tail = model == .mara ? 24 : 0
     }
     static func name(_ i: Int) -> String { "tourCurl\(i)" }
   }
 
   private struct Spring {
     let frequency, damping, response, limit: Float
-    let lateral, bob: Float
+    let lateral, bob, follow: Float
     var offset = V.zero
     var velocity = V.zero
     init(index: Int, layout: Layout) {
       let phase = Float(index)*2.399963
       let tail = index >= layout.crown
       let high = layout.tail == 0
+      follow = tail ? 0.27 : 0.17
       frequency = (tail ? 17 : high ? 25 : 31) + 4.5*sin(phase)
       damping = (tail ? 0.43 : 0.55) + 0.10*cos(phase*1.71)
       response = (tail ? 0.049 : high ? 0.067 : 0.047)*(1+0.32*cos(phase))
@@ -32,9 +33,9 @@ struct CurlDynamics {
       bob = (tail ? 0.43 : 0.68)*cos(phase*1.38)
     }
 
-    mutating func advance(_ drive: SIMD2<Float>, load: Float, step: Float, steps: Int) {
+    mutating func advance(_ drive: SIMD2<Float>, load: Float, neighbour: V, step: Float, steps: Int) {
       let force = V(drive.x + lateral*drive.y, load + bob*drive.x, drive.y - lateral*drive.x)
-      let target = force*response
+      let target = force*response*(1-follow) + neighbour*follow
       for _ in 0..<steps {
         let acceleration = (target-offset)*(frequency*frequency) - velocity*(2*damping*frequency)
         velocity += acceleration*step
@@ -73,8 +74,14 @@ struct CurlDynamics {
       let gust = pose.hairWind*0.10 + pose.hairTipWind*0.065
       let drive = impulse + pose.hairTipLag*1.35 + sway*0.52 + gust
       let load = -0.32*drive.y + 0.20*impulse.x
+      // Share a little momentum with the adjacent curl from the previous
+      // sample. Keep the crown and ponytail independent across the tie.
+      let previousOffsets = springs.map(\.offset)
       for i in springs.indices {
-        springs[i].advance(drive,load:load,step:step,steps:steps)
+        let first = i < layout.crown ? 0 : layout.crown
+        let end = i < layout.crown ? layout.crown : layout.count
+        let neighbour = previousOffsets[i == first ? end-1 : i-1]
+        springs[i].advance(drive,load:load,neighbour:neighbour,step:step,steps:steps)
       }
     }
     lastTime = time
@@ -226,6 +233,14 @@ struct TourHair {
         p.x *= 1-0.065*high*corner
         p.y += high*(0.007-0.010*corner*corner-3.4*p.x*p.x)
       }
+      if flowing && athlete == .nico {
+        // Build volume into the stationary, opaque scalp itself. The lift
+        // vanishes before the band and is independent of simulated sway.
+        let level = min(1,max(0,(p.y-1.735)/0.047))
+        let front = min(1,max(0,(-p.z+0.026)/0.17))
+        let rise = (0.013+0.009*front)*level*level*(3-2*level)
+        p += n*rise
+      }
       cap[i] = p+n*(depth*sin(.pi*t)+clearance)
     }
   }
@@ -247,7 +262,13 @@ struct TourHair {
   func foundation() -> Surface {
     var body = Surface()
     body.sheet(columns:cols,rows:rows) { c,r in
-      let p = cap[r*cols+c%cols]
+      var p = cap[r*cols+c%cols]
+      if flowing && athlete == .nico {
+        // Fill between neighbouring arcs under the high sweep. Unlike
+        // the moving outer fibres, this liner also covers the resting pose.
+        let level = min(1,max(0,(p.y-1.736)/0.043))
+        p += outward(p)*(0.0074*level*level*(3-2*level))
+      }
       let u = Float(c)/Float(cols), v = Float(r)/Float(rows)
       let angle = u*Self.tau
       let fold = 0.064*sin(10*angle+hand*4*v+curl*sin(16*v))*sin(.pi*v)
@@ -297,39 +318,55 @@ struct TourHair {
         }
       }
     }
-    let columns = round ? 10 : 8
+    // Three isolated U ranges in tourHair. The backing, fibre cards and
+    // flyaways share a frame so their roots cannot slide during a replay.
+    let columns = round ? 5 : 3
     surface.sheet(columns:columns,rows:rows) { c,r in
       let u = Float(c)/Float(columns), t = Float(r)/Float(rows)
       let v = path[r], axis = axes[r]
-      let angle = (u-0.5)*(round ? Self.tau : 3.25)
+      let angle = (u-0.5)*(round ? Self.tau : 3.52)
       let side = axis*sin(angle), face = v.normal*cos(angle)
-      let relief: Float = round ? 0.77 : 0.42
-      let tuft = sin(phase+3*angle+0.46*sin(11*t))
-      let p = v.center+(side+face*relief)*v.width*(1+0.087*tuft)
-      let normal = simd_normalize(side*(round ? 0.78 : 0.52)+face+v.normal*(round ? 0 : 0.5)+axis*(0.19*tuft))
-      return Vertex(p,normal,u,1-t,bone,v.weight)
+      let relief: Float = round ? 0.64 : 0.29
+      let p = v.center+(side+face*relief)*v.width
+      let normal = simd_normalize(side*(round ? 0.74 : 0.39)+face+v.normal*(round ? 0 : 0.7))
+      return Vertex(p,normal,0.30*u,1-t,bone,v.weight)
     }
-    for i in 0..<fibers {
-      let key = phase+Float(i)*2.4
-      let sign: Float = i.isMultiple(of:2) ? 1 : -1
+    let cards = athlete == .nico ? 5 : 4
+    for i in 0..<(cards+fibers) {
+      let fine = i >= cards
+      let key = phase+Float(i)*2.399963+0.53*cos(phase*2.1)
+      let lane = (Float(i)+0.5)/Float(cards)*2-1
+      let side: Float = i.isMultiple(of:2) ? 1 : -1
+      let span: Float = fine ? 0.00034+0.00014*cos(key) : 0.30+0.09*sin(key)
+      let range: Float = fine ? 0.70 : 0.35
+      // Trace every bend of the exposed fibres. The broad backing
+      // supplies coverage between them with fewer transverse slices.
       surface.sheet(columns:1,rows:rows) { c,r in
-        let v = path[r], t = Float(r)/Float(rows), u = Float(c)
+        let t = Float(r)/Float(rows)
+        let v = path[r], axis = axes[r]
         let arc = max(0,sin(.pi*t))
-        let angle = key+0.50*sin(8*t+key)
-        let dx = round ? sin(angle) : sign*(0.44+0.49*cos(angle))
-        let dz = round ? cos(angle)*0.81 : 0.46*sqrt(max(0,1-dx*dx))
-        let brush = axes[r]*dx+v.normal*dz
-        // A strand can leave its lock at a bend, then rejoins the
-        // moving guide. Stagger the tips on the free lengths.
-        let loose = round ? t*t : arc
-        let lift = arc*(0.003+0.0028*cos(key+12*t))+loose*0.003
-        let radius = v.width+lift
-        let taper = max(0,1-abs(2*t-1))
-        let thin = (0.00044+0.00020*cos(key))*(2*u-1)*(0.08+sqrt(taper))
-        let edge = round ? axes[r]*cos(angle)-v.normal*sin(angle) : axes[r]
-        let p = v.center+brush*radius+edge*thin
-        let normal = simd_normalize(brush+v.normal*0.28+axes[r]*(0.34*sin(key)))
-        return Vertex(p,normal,u,1-t,bone,v.weight)
+        let drift = sin(key+8*t+1.3*sin(phase+4*t))
+        let fan = arc*(fine ? 0.0075 : 0.0032)*(0.7+0.55*drift)
+        let split: Float = round ? t*t*(fine ? 0.005 : 0.0025) : 0
+        let radius = v.width+fan+split
+        let direction, across, normal: Point
+        if round {
+          let angle = key+1.85*t+0.61*drift
+          direction = axis*sin(angle)+v.normal*(0.68*cos(angle))
+          across = axis*cos(angle)-v.normal*sin(angle)
+          normal = simd_normalize(direction)
+        } else {
+          let x = (fine ? side*0.79 : lane)+0.29*drift
+          let z = 0.38*sqrt(max(0,1-x*x))+0.10
+          direction = axis*x+v.normal*z
+          across = axis+v.normal*(0.23*cos(key+7*t)-0.34*x)
+          normal = simd_normalize(v.normal+axis*(0.45*x+0.16*drift))
+        }
+        let lift: Float = fine ? 0.0057 : 0.0017
+        let rise = arc*lift*(1+0.72*sin(13*t+key))
+        let width = span*(fine ? 0.05+sqrt(arc) : v.width*(1-0.7*t*t))
+        let p = v.center+direction*radius+normal*rise+across*(c == 0 ? -width : width)
+        return Vertex(p,normal,range+0.30*Float(c),1-t,bone,v.weight)
       }
     }
   }
@@ -346,36 +383,43 @@ struct TourHair {
       let phase = Float(j)*2.399963
       let lane = (Float(j)+0.5)/Float(count)*2-1
       let bone = lane < 0 ? "groomCrownL" : "groomCrownR"
-      wave(&locks,bone:bone,seed:j,rows:44,fibers:5) { t in
+      wave(&locks,bone:bone,seed:j,rows:high ? 40 : 36,fibers:high ? 3 : 2) { t in
         let arc = max(0,sin(.pi*t))
         let p: Point
         let height, width, weight: Float
         if high {
-          // Start above the band and stagger the ends across the part.
-          // The front locks bend sideways, while the shorter ones behind
-          // them taper down towards the ears and nape.
+          // Cross the low waves at the headband with shorter S-shaped locks.
+          // Grow the surface curls sideways over the temples and back
+          // towards the part, varying the endpoints and roll by section.
           let root = lane*Float.pi
           let front = (1+cos(root))*0.5
-          let bend = 12.2*t+2.3*root+0.61*sin(phase)
-          let sweep = (0.44+0.43*front)*t+0.21*arc*sin(bend)
-          let angle = root+sweep+0.06*cos(phase)
-          // Alternate long and short roots to cover the transition
-          // from the tapered sides without a straight seam above the band.
-          let from = 0.601+0.35*front+0.042*sin(phase)
-          let level = from*(1-t)+0.088*t*cos(phase)+0.039*arc*cos(bend)
+          // Interleave four heights around the skull. Neighbouring
+          // paths cover one another's ends even at the back of the band.
+          let low = j.isMultiple(of:4)
+          let band = Float(j%4)
+          let direction: Float = sin(root+0.52+0.31*band) > 0 ? 1 : -1
+          let wave = (13.6+1.75*cos(phase))*t+1.8*band+1.1*root
+          let length = (low ? 0.98 : 1.36)+0.31*sin(phase)
+          let roll = (0.050+0.018*cos(phase))*sin(wave+phase)
+          let angle = root+direction*(length*(t-0.46)+roll)
+          let layer: Float = 0.875-0.214*band
+          let slope: Float = low ? 0.095 : 0.32+0.12*sin(phase)
+          let y = layer-slope*(t-0.42)+0.074*sin(wave)+0.036*cos(phase)
+          let level = (0.49+0.226*(1+cos(angle)))*y
           p = sample(angle+(level < 0 ? .pi : 0),abs(level))
-          let crest = 0.014+0.011*front+0.006*sin(phase)+0.007*cos(bend)
-          height = crest*sqrt(arc)-0.004
-          width = (0.0138+0.0032*sin(phase))*(0.24+sqrt(arc))
-          weight = (0.31+0.08*sin(phase))*arc*arc
+          let crest = 0.013+0.002*front+0.002*sin(phase)+0.003*cos(wave)
+          let arch = sqrt(arc)
+          height = crest*arch-0.004
+          width = (0.011+0.0024*sin(phase))*(0.18+arch)*(1-0.43*t*t)
+          weight = (0.26+0.08*sin(phase))*arc*arc
         } else {
           let angle = 1.56*lane
-          let bend = 17*t+6*lane+0.72*cos(phase)
+          let bend = (18+1.8*sin(phase))*t+6*lane+0.53*cos(phase)
           let x = sin(angle)*(0.965-0.92*t*t*t)+arc*(0.067*sin(bend)+0.030*sin(5*t))
           let z = -0.96*cos(angle)*(1-t)+0.586*t+0.041*arc*cos(bend)
           p = sample(atan2(x,-z),min(0.984,sqrt(x*x+z*z)))
-          height = (0.004+0.003*sin(phase)+0.004*cos(bend))*arc-0.003
-          width = (0.0105+0.003*sin(phase))*(0.35+0.72*arc)
+          height = (0.004+0.002*sin(phase)+0.003*cos(bend))*arc-0.003
+          width = (0.0082+0.0028*sin(phase))*(0.35+0.72*arc)
           weight = (0.15+0.03*sin(phase))*arc*arc
         }
         let n = outward(p)
@@ -415,20 +459,26 @@ struct TourHair {
         let a = Self.tau*(Float(j)+Float(layer)*0.42)/Float(layout.tail)
         let inner = layer == 0
         let reach: Float = (inner ? 0.86 : layer == 1 ? 0.96 : 0.90)+0.092*sin(phase)
-        wave(&tail,bone:"tailTip",seed:j+layer*layout.tail,rows:40,round:true,fibers:inner ? 0 : 3) { v in
+        wave(&tail,bone:"tailTip",seed:j+layer*layout.tail,rows:32,round:true,fibers:inner ? 0 : 3) { v in
           let t = reach*v
           let open = min(1,max(0,(t-0.055)*4))
-          let spread: Float = inner ? 0.018 : layer == 1 ? 0.046 : 0.062
-          let radius = 0.006+open*(spread*(1-0.39*v*v*v)+0.005*cos(phase))
-          let bend = (17+2.4*cos(phase))*v+phase
-          let spiral = open*(0.005+0.011*v)
-          let x = radius*cos(a)+spiral*sin(bend)-0.023*t*t
-          let y = 0.027*sin(.pi*t)-0.178*pow(t,1.27)+0.007*v*sin(bend+phase)
+          let spread: Float = inner ? 0.018 : layer == 1 ? 0.046 : 0.059
+          let radius = 0.006+open*(spread*(1-0.34*v*v*v)+0.005*cos(phase))
+          let bend = (18+3.2*cos(phase))*v+phase+0.65*sin(7*v+phase)
+          // Let the ends curl back under themselves instead of
+          // converging into straight points at the bottom of the tail.
+          let hook = max(0,(v-0.82)/0.18)
+          let turn = 4.8*hook*hook
+          let spiral = open*(0.006+0.008*v)
+          let x = radius*cos(a)+spiral*sin(bend+turn)-0.023*t*t
+          let arch = 0.018*sin(.pi*min(1,t*1.85))*(0.71+0.36*cos(a))
+          let tip = hook*hook*(0.011+0.003*cos(phase))
+          let y = 0.027*sin(.pi*t)-0.178*pow(t,1.27)+0.007*v*sin(bend+phase)+arch+tip
           let z = 0.061*sin(2.68*t)+0.041*t
-          let radial = radius*sin(a)*0.61+spiral*cos(bend)
+          let radial = radius*sin(a)*0.61+spiral*cos(bend+turn)
           let offset = Point(x,y+radial*(1-open),z+radial*open)
-          let body: Float = inner ? 0.014 : layer == 1 ? 0.010 : 0.006
-          let width = (0.003+body*open)*(1-0.98*pow(v,3))
+          let body: Float = inner ? 0.011 : layer == 1 ? 0.008 : 0.005
+          let width = (0.003+body*open)*(1-0.98*pow(v,4))
           let k = min(1,max(0,(v-0.22-0.038*sin(phase))/0.66))
           return Section(center:tie+offset,normal:[0,1,0],width:width,weight:k*k*(3-2*k))
         }
@@ -533,6 +583,7 @@ struct TourHair {
   /// Soft lower layers with a common wave carried across neighbouring locks.
   func nape() -> Surface {
     var layers = Surface()
+    if flowing && athlete == .nico { return layers }
     let length: Float
     switch athlete {
     case .sylvie: length = 0.103

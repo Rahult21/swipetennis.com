@@ -316,6 +316,21 @@ struct RaulCapture: UIViewControllerRepresentable {
       }
       do {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        if ProcessInfo.processInfo.environment["SWIPETENNIS_REVIEW_HAIR"] == "1" {
+          for player in [AthleteModel.mara,.nico] {
+            let pair = RaulBaseline.Pair(player:player)
+            let clips = RaulBaseline.strokes.compactMap { RaulBaseline($0,pair:pair) }
+            guard clips.count == RaulBaseline.strokes.count else { throw Failure.invalidClip }
+            let court = CourtReplayView(surface:.hard,venue:.harbor,models:pair.models,reviewTourKit:true)
+            guard court.hasFittedPlayers else { throw Failure.invalidClip }
+            try await mount(court)
+            try await profile(court,clips,player.rawValue)
+          }
+          let data = try JSONSerialization.data(withJSONObject:metrics,options:[.prettyPrinted,.sortedKeys])
+          try data.write(to:folder.appending(path:"report.json"),options:.atomic)
+          status.text = "Hair review saved"
+          return
+        }
         if rosterOnly {
           try await rosterPortraits()
           let data = try JSONEncoder().encode(captures)

@@ -129,7 +129,23 @@ extension TourHairTests {
         continue
       }
       check(sweep)
-      XCTAssertEqual(style.foundation().vertices.map(\.point),original.foundation().vertices.map(\.point))
+      let fitted = style.foundation().vertices
+      let initial = original.foundation().vertices
+      if model == .nico {
+        XCTAssertTrue(style.nape().vertices.isEmpty)
+        XCTAssertGreaterThan(fitted[0].point.y-initial[0].point.y,0.012)
+        for (a,b) in zip(fitted,initial) where b.point.y < 1.73 {
+          XCTAssertEqual(a.point,b.point)
+        }
+      } else {
+        XCTAssertEqual(fitted.map(\.point),initial.map(\.point))
+      }
+      XCTAssertLessThan(sweep.indices.count/3,model == .nico ? 64000 : 34000)
+      for section in sweep.sections {
+        let roots = sweep.vertices[section.range].filter { $0.uv.y == 1 }
+        XCTAssertEqual(roots.filter { $0.uv.x > 0.32 && $0.uv.x < 0.68 }.count,model == .nico ? 10 : 8)
+        XCTAssertEqual(roots.filter { $0.uv.x > 0.68 }.count,model == .nico ? 6 : 4)
+      }
       XCTAssertEqual(sweep.vertices.map(\.point),style.sweep().vertices.map(\.point))
       XCTAssertEqual(Set(sweep.sections.map(\.guide)),Set(0..<layout.crown))
       XCTAssertEqual(sweep.sections.flatMap(\.range),Array(sweep.vertices.indices))
@@ -153,6 +169,7 @@ extension TourHairTests {
     let style = try XCTUnwrap(TourHair(.mara,points:p,uv:u))
     let pony = try XCTUnwrap(style.pony(points:tail,uv:uv))
     let layout = CurlDynamics.Layout(.mara)
+    XCTAssertLessThan(pony.indices.count/3,52000)
     XCTAssertEqual(pony.sections.map(\.guide),Array(layout.crown..<layout.count))
     XCTAssertEqual(pony.sections.flatMap(\.range),Array(pony.vertices.indices))
     XCTAssertTrue(pony.vertices.allSatisfy { $0.bone == "tailTip" && (0...1).contains($0.weight) })
@@ -170,7 +187,7 @@ extension TourHairTests {
 
   func testCurlInertiaSettlesAndResetsAcrossCuts() {
     for model in [AthleteModel.mara,.nico] {
-      let count = model == .mara ? 31 : 23
+      let count = model == .mara ? 48 : 36
       var curls = CurlDynamics()
       var pose = AthletePose.lockerBase(for:model)
       pose.sampleTime = 0
