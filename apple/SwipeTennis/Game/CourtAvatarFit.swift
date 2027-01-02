@@ -54,10 +54,11 @@ import simd
     install(contents,on:model)
   }
 
-  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain, raulShowcase: Bool = false) {
-    guard #available(iOS 18, *), let component = model.model else { return }
+  @discardableResult
+  static func refine(_ model: ModelEntity, athlete: AthleteModel, personal: Bool = false, tourPortrait: Bool = true, shirt: TennisKit = .crew, speakingSara: Bool = false, headwear: KitProp = .plain, raulShowcase: Bool = false) -> ModelEntity {
+    guard #available(iOS 18, *), let component = model.model else { return model }
     var contents = component.mesh.contents
-    guard !contents.skeletons.isEmpty else { return }
+    guard !contents.skeletons.isEmpty else { return model }
     let thigh = model.jointNames.firstIndex { $0.split(separator:"/").last == "thighR" }
     let hipHeight = thigh.map { model.jointTransforms[$0].translation.y } ?? 0.9145
     func bind(_ name: String) -> CourtPoint3D? {
@@ -517,7 +518,17 @@ import simd
         return MeshResource.Model(id:mesh.id,parts:parts)
       })
     }
-    if fitHair(&contents,athlete:athlete,stock:tourPortrait && !personal,headwear:headwear,labels:component.materials.map { $0.name ?? "" },joints:joints) {
+    let stock = tourPortrait && !personal
+    let layout = CurlDynamics.Layout(athlete)
+    let slots = component.materials.map { $0.name ?? "" }
+    if stock && layout.count > 0 {
+      // Some older runtimes keep the imported joint table. Rebuild with
+      // the original guides if extra joints cannot be installed.
+      var moving = contents
+      if fitHair(&moving,athlete:athlete,stock:true,headwear:headwear,labels:slots,joints:joints,layout:layout),
+         let fitted = curlModel(moving,from:model,layout:layout) { return fitted }
+    }
+    if fitHair(&contents,athlete:athlete,stock:stock,headwear:headwear,labels:slots,joints:joints) {
       changed = true
     }
     if changed {
@@ -525,6 +536,7 @@ import simd
         ? portraitKit(&contents,labels:component.materials.map { $0.name ?? "" },joints:joints) : []
       install(contents,on:model,adding:labels)
     }
+    return model
   }
 
   // Imported material names are read-only. Carry the new names with
@@ -904,7 +916,8 @@ import simd
   /// leave the original skinned parts intact, including the original tail.
   @available(iOS 18, *)
   private static func fitHair(_ contents: inout MeshResource.Contents, athlete: AthleteModel, stock: Bool,
-                              headwear: KitProp, labels: [String], joints: [String]) -> Bool {
+                              headwear: KitProp, labels: [String], joints: [String],
+                              layout: CurlDynamics.Layout? = nil) -> Bool {
     guard !athlete.usesRefinedCourtModel,
           let head = joints.firstIndex(of:"head"), let tie = joints.firstIndex(of:"tailBase"),
           let slot = labels.firstIndex(of:"GroomBase") else { return false }
@@ -931,6 +944,19 @@ import simd
        let strip = parts.first(where:{ $0.materialIndex == slot }) {
       band = TourHair.Band(Array(strip.positions))
     } else { band = nil }
+    if let layout {
+      guard contents.skeletons.count == 1, var rig = contents.skeletons.first,
+            let tip = bones["tailTip"], rig.joints.count == joints.count else { return false }
+      for i in 0..<layout.count {
+        // Siblings inherit the source's bind matrix. Keep imported
+        // indices stable for the racket, face, clothing and hands.
+        var joint = rig.joints[i < layout.crown ? head : tip]
+        let base = joint.name.split(separator:"/").last!
+        joint.name = String(joint.name.dropLast(base.count))+CurlDynamics.Layout.name(i)
+        rig.joints.append(joint)
+      }
+      contents.skeletons = .init([rig])
+    }
     var replacements = [Int:MeshResource.Part]()
     for (name,surface) in surfaces where !surface.vertices.isEmpty {
       guard let index = labels.firstIndex(of:name),
@@ -950,6 +976,20 @@ import simd
         guard let guide = bones[v.bone] else { return false }
         weights.append(.init(jointIndex:anchor,weight:1-v.weight))
         weights.append(.init(jointIndex:guide,weight:v.weight))
+      }
+      if let layout {
+        for section in surface.sections {
+          guard section.guide < layout.count else { return false }
+          for i in section.range {
+            let v = surface.vertices[i]
+            // Compress the band zone and leave the tie and hair roots fixed.
+            let clearance: Float = name == "PonyCore" || band == nil ? 1 :
+              min(1,max(0,(v.point.y-1.747)/0.026))
+            let amount = v.weight*clearance
+            weights[2*i] = .init(jointIndex:anchor,weight:1-amount)
+            weights[2*i+1] = .init(jointIndex:joints.count+section.guide,weight:amount)
+          }
+        }
       }
       part.jointInfluences = .init(influences:.init(weights),influencesPerVertex:2)
       replacements[index] = part
@@ -971,6 +1011,29 @@ import simd
     let models = Set(contents.models.map(\.id))
     contents.instances = .init(contents.instances.filter { models.contains($0.model) })
     return true
+  }
+
+  @available(iOS 18, *)
+  private static func curlModel(_ contents: MeshResource.Contents, from model: ModelEntity,
+                                layout: CurlDynamics.Layout) -> ModelEntity? {
+    guard let original = model.model, let mesh = try? MeshResource.generate(from:contents) else { return nil }
+    // A loaded USD entity can retain its old pose table when only its
+    // mesh changes. Create the template with the extended rig in place.
+    let result = ModelEntity(mesh:mesh,materials:original.materials)
+    let names = model.jointNames, rest = model.jointTransforms
+    guard rest.count == names.count, result.jointNames.count == names.count+layout.count else { return nil }
+    var bind = Dictionary(uniqueKeysWithValues:zip(names,rest))
+    for i in 0..<layout.count {
+      let source = i < layout.crown ? "head" : "tailTip"
+      guard let path = names.first(where:{ $0.split(separator:"/").last == Substring(source) }) else { return nil }
+      bind[String(path.dropLast(source.count))+CurlDynamics.Layout.name(i)] = bind[path]
+    }
+    let transforms = result.jointNames.compactMap { bind[$0] }
+    guard transforms.count == result.jointNames.count else { return nil }
+    result.name = model.name
+    result.transform = model.transform
+    result.jointTransforms = transforms
+    return result
   }
 
   private static func install(_ contents: MeshResource.Contents, on model: ModelEntity, adding labels: [String] = []) {

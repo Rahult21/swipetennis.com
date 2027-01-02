@@ -71,6 +71,8 @@ import UIKit
   private static var probesByModel: [AthleteModel:[ClothProbe]] = [:]
   private let bobLocks: [Int]
   private let groomGuides: [Int?]
+  private let curlJoints: [Int]
+  private var previewCurls = CurlDynamics()
   private let seams: [Seam]
   private let hasSleeves: Bool
   private let muscleProfile: Float
@@ -151,9 +153,9 @@ import UIKit
     var source = Self.models.object(forKey:cacheKey)
     if source == nil, let url = Bundle.main.url(forResource:name,withExtension:"usdz"),
        let asset = try? Entity.load(contentsOf:url), let model = asset.findEntity(named:"Athlete") as? ModelEntity {
-      CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,tourPortrait:tourPortrait,shirt:kit.shirt,speakingSara:speakingSara,headwear:kit.headwear)
-      Self.models.setObject(model,forKey:cacheKey)
-      source = model
+      let fitted = CourtAvatarFit.refine(model,athlete:kit.model,personal:personal,tourPortrait:tourPortrait,shirt:kit.shirt,speakingSara:speakingSara,headwear:kit.headwear)
+      Self.models.setObject(fitted,forKey:cacheKey)
+      source = fitted
     }
     guard let copy = source?.clone(recursive:true) else { return nil }
     entity = copy
@@ -178,10 +180,13 @@ import UIKit
     // Imported digit offsets are local to their parent, unlike the arm joints.
     let paths = Dictionary(uniqueKeysWithValues:copy.jointNames.enumerated().map { ($0.element,$0.offset) })
     let names = Dictionary(uniqueKeysWithValues:paths.compactMap { path,i -> (String,Int)? in
-      guard let name = path.split(separator:"/").last, name.hasPrefix("digit") else { return nil }
+      guard let name = path.split(separator:"/").last, name.hasPrefix("digit") || name.hasPrefix("tourCurl") else { return nil }
       return (String(name),i)
     })
     bobLocks = ["L","R","N"].compactMap { suffix in paths["root/head/lock"+suffix] }
+    let layout = CurlDynamics.Layout(kit.model)
+    let curls = (0..<layout.count).compactMap { names[CurlDynamics.Layout.name($0)] }
+    curlJoints = curls.count == layout.count ? curls : []
     groomGuides = ["groomCrownL","groomCrownR","groomLockL","groomLockR","groomNape"].map {
       paths["root/head/" + $0]
     }
@@ -1909,6 +1914,22 @@ import UIKit
       }
       let bend = limited(drift + flutter, to:limit)
       transforms[index].rotation = bendHair(bend) * bindRotation[index]
+    }
+    if !curlJoints.isEmpty {
+      let layout = CurlDynamics.Layout(hairStyle)
+      // Match play carries simulated positions in the recording. The
+      // locker and lobby use their own clock and never alter match state.
+      let offsets = p.curlOffsets.isEmpty
+        ? previewCurls.sample(model:hairStyle,pose:p,reduced:p.sampleTime == nil)
+        : p.curlOffsets
+      for (i,joint) in curlJoints.enumerated() {
+        let crownLock = i < layout.crown
+        let source = index[crownLock ? .head : .tailTip]!
+        var transform = transforms[source]
+        let offset = offsets.indices.contains(i) ? offsets[i] : .zero
+        transform.translation += (crownLock ? head : sway).act(offset)
+        transforms[joint] = transform
+      }
     }
     // Eyes can acquire the ball while the heavier head is still turning.
     // Bound rotation within the fitted lids, including abrupt replay cuts.

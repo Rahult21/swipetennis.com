@@ -1,5 +1,88 @@
 import simd
 
+/// Independent spring guides in head-local metres. Only their deflections
+/// are recorded in the pose. A replay never needs the previous render frame.
+struct CurlDynamics {
+  typealias V = SIMD3<Float>
+
+  struct Layout {
+    let crown, tail: Int
+    var count: Int { crown + tail }
+    init(_ model: AthleteModel) {
+      crown = model == .mara ? 16 : model == .nico ? 23 : 0
+      tail = model == .mara ? 15 : 0
+    }
+    static func name(_ i: Int) -> String { "tourCurl\(i)" }
+  }
+
+  private struct Spring {
+    let frequency, damping, response, limit: Float
+    let lateral, bob: Float
+    var offset = V.zero
+    var velocity = V.zero
+    init(index: Int, layout: Layout) {
+      let phase = Float(index)*2.399963
+      let tail = index >= layout.crown
+      let high = layout.tail == 0
+      frequency = (tail ? 17 : high ? 25 : 31) + 4.5*sin(phase)
+      damping = (tail ? 0.43 : 0.55) + 0.10*cos(phase*1.71)
+      response = (tail ? 0.049 : high ? 0.067 : 0.047)*(1+0.32*cos(phase))
+      limit = tail ? 0.018 : high ? 0.022 : 0.013
+      lateral = 0.34*sin(phase)
+      bob = (tail ? 0.43 : 0.68)*cos(phase*1.38)
+    }
+
+    mutating func advance(_ drive: SIMD2<Float>, load: Float, step: Float, steps: Int) {
+      let force = V(drive.x + lateral*drive.y, load + bob*drive.x, drive.y - lateral*drive.x)
+      let target = force*response
+      for _ in 0..<steps {
+        let acceleration = (target-offset)*(frequency*frequency) - velocity*(2*damping*frequency)
+        velocity += acceleration*step
+        offset += velocity*step
+        // Stop outward travel at the end of the lock's available slack.
+        let length = simd_length(offset)
+        if length > limit {
+          let n = offset/length
+          offset = n*limit
+          velocity -= n*max(0,simd_dot(n,velocity))
+        }
+      }
+    }
+  }
+  private var springs = [Spring]()
+  private var previous: SIMD2<Float>?
+  private var lastTime: Double?
+
+  mutating func sample(model: AthleteModel, pose: AthletePose, reduced: Bool) -> [V] {
+    let layout = Layout(model)
+    guard layout.count > 0, !reduced, let time = pose.sampleTime, time.isFinite else {
+      if !springs.isEmpty { self = Self() }
+      return []
+    }
+    let elapsed = time-(lastTime ?? time)
+    if springs.count != layout.count || elapsed < 0 || elapsed > 0.20 {
+      springs = (0..<layout.count).map { Spring(index:$0,layout:layout) }
+      previous = nil
+    }
+    let dt = previous == nil ? 0 : Float(elapsed)
+    let sway = pose.hairSway
+    if dt > 0 {
+      let steps = max(1,Int(ceil(dt*120)))
+      let step = dt/Float(steps)
+      let impulse = ((previous ?? sway)-sway)*(0.046/max(dt,0.001))
+      let gust = pose.hairWind*0.10 + pose.hairTipWind*0.065
+      let drive = impulse + pose.hairTipLag*1.35 + sway*0.52 + gust
+      let load = -0.32*drive.y + 0.20*impulse.x
+      for i in springs.indices {
+        springs[i].advance(drive,load:load,step:step,steps:steps)
+      }
+    }
+    lastTime = time
+    previous = sway
+    return springs.map(\.offset)
+  }
+}
+
 /// Rebuild the shared tour groom once, in bind metres, from the athlete's own
 /// cap and tie. Keep the imported skeleton, facial fit and wardrobe slots.
 struct TourHair {
@@ -22,6 +105,8 @@ struct TourHair {
   struct Surface {
     var vertices = [Vertex]()
     var indices = [UInt32]()
+    // Contiguous sections include the main lock and every attached fiber.
+    var sections = [(range:Range<Int>, guide:Int)]()
     mutating func sheet(columns: Int, rows: Int, vertex: (Int,Int) -> Vertex) {
       let start = UInt32(vertices.count), stride = UInt32(columns+1)
       for r in 0...rows {
@@ -246,6 +331,56 @@ struct TourHair {
     }
   }
 
+  /// Follow a short section of each lock with an open, rolling curl.
+  /// The two ends are buried at different rows of the parent ribbon,
+  /// sharing its weights so the curl stretches with the hair underneath.
+  private func ringlets(_ surface: inout Surface, start: Int, rows: Int, seed: Int, tail: Bool) {
+    let high = athlete == .nico
+    let layers = tail ? 2 : 3
+    for layer in 0..<layers {
+      let phase = Float(seed)*2.399963 + Float(layer)*3.71
+      let center = (Float(layer)+0.65)/Float(layers)+0.087*sin(phase*1.72)
+      let reach: Float = (tail ? 0.18 : 0.143)+0.036*cos(phase)
+      let from = max(0.045,center-reach), to = min(0.985,center+reach)
+      let radius: Float = (high ? 0.011 : tail ? 0.0082 : 0.0076)*(1+0.22*cos(phase))
+      let turn: Float = (high ? 6.8 : 8.4)+1.22*cos(phase*1.16)
+      let steps = 16
+      var path = [Vertex]()
+      for r in 0...steps {
+        let t = Float(r)/Float(steps), a = phase+turn*t
+        let level = (from+(to-from)*t)*Float(rows)
+        let row = min(rows-1,Int(level)), f = level-Float(row)
+        let j = start+row*7+3
+        let lo = surface.vertices[j], hi = surface.vertices[j+7]
+        let origin = lo.point+(hi.point-lo.point)*f
+        let n = simd_normalize(lo.normal+(hi.normal-lo.normal)*f)
+        let span = surface.vertices[j+2].point-surface.vertices[j-2].point
+        let lateral = span-n*simd_dot(span,n)
+        let across = lateral/max(simd_length(lateral),0.00001)
+        let flow = simd_cross(n,across)
+        let arch = max(0,sin(.pi*t))
+        let x = radius*cos(a)*arch
+        let y = radius*0.59*sin(a)*arch
+        let z = radius*arch*(0.77+0.30*sin(a+phase))-0.0035
+        let point = origin+across*x+flow*y+n*z
+        let weight = lo.weight+(hi.weight-lo.weight)*f
+        path.append(Vertex(point,n,t,1-level/Float(rows),lo.bone,weight))
+      }
+      surface.sheet(columns:5,rows:steps) { c,r in
+        let v = path[r], t = v.uv.x, u = Float(c)/5
+        let roll = Self.tau*(u-0.5)
+        let width = radius*(0.086+0.81*sin(.pi*t))*(1-0.34*t)
+        let tangent = path[min(r+1,steps)].point-path[max(0,r-1)].point
+        let lateral = simd_cross(tangent,v.normal)
+        let side = lateral*(sin(roll)/max(0.000001,simd_length(lateral)))
+        let face = v.normal*cos(roll)
+        let point = v.point+(side+face*0.65)*width
+        let normal = simd_normalize(side+face+v.normal*0.86)
+        return Vertex(point,normal,u,v.uv.y,v.bone,v.weight)
+      }
+    }
+  }
+
   /// Build broad, overlapping locks. Each starts inside the dense layer.
   /// The two edges tuck in and the centre catches a continuous highlight.
   func sweep() -> Surface {
@@ -300,6 +435,9 @@ struct TourHair {
       }
       if detailedCurls {
         curlDetail(&locks,start:startIndex,rows:rows,tail:false,seed:j)
+        ringlets(&locks,start:startIndex,rows:rows,seed:j,tail:false)
+        let guide = j*CurlDynamics.Layout(athlete).crown/count
+        locks.sections.append((startIndex..<locks.vertices.count,guide))
       }
     }
     return locks
@@ -443,12 +581,12 @@ struct TourHair {
         let relief = core ? 0 : open*(0.006*roll+0.004*curl*sin(phase+9*t))
         let radius = volume + relief*(1-v*v*v) - (core ? 0 : 0.001)
         let radial = x*cos(angle)+z*(0.80*sin(angle))
-        let fan = core ? 0 : (0.004+0.003*curl)*v*v*v
+        let fan = core ? 0 : (detailedCurls ? 0.012 : 0.004+0.003*curl)*v*v*v
         var offset = radial*(radius+fan)+bridge
         if athlete == .mara && !core {
           // Stagger the loose curls while keeping the tie and guides fixed.
           let bend = phase+(detailedCurls ? 19+3*cos(phase) : 17)*t
-          let swing: Float = detailedCurls ? 0.0058+0.0016*sin(phase) : 0.004
+          let swing: Float = detailedCurls ? 0.0085+0.0021*sin(phase) : 0.004
           offset += (x*sin(bend)+z*cos(bend))*(swing*open*v)
         }
         let tilt: Float = core ? 0 : 0.18*(2*u-1)
@@ -461,6 +599,8 @@ struct TourHair {
       }
       if detailedCurls && !core {
         curlDetail(&tail,start:startIndex,rows:30,tail:true,seed:j)
+        ringlets(&tail,start:startIndex,rows:30,seed:j,tail:true)
+        tail.sections.append((startIndex..<tail.vertices.count,CurlDynamics.Layout(athlete).crown+j))
       }
     }
     return tail

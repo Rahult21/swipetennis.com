@@ -109,6 +109,7 @@ struct AthletePose {
   var sampleTime: Double?
   var hairSway = SIMD2<Float>.zero
   var hairTipLag = SIMD2<Float>.zero
+  var curlOffsets = [SIMD3<Float>]()
   /// Gust at the free lengths in court coordinates, independent of head orientation.
   var hairWind = SIMD2<Float>.zero
   var hairTipWind = SIMD2<Float>.zero
@@ -223,6 +224,7 @@ struct AthletePose {
     out.toePivotYaw = -SIMD2(toePivotYaw.y,toePivotYaw.x)
     out.hairSway.x = -hairSway.x
     out.hairTipLag.x = -hairTipLag.x
+    for i in out.curlOffsets.indices { out.curlOffsets[i].x *= -1 }
     out.fabricLag.x = -fabricLag.x
     out.hemTwist = -hemTwist
     return out
@@ -307,6 +309,13 @@ struct AthletePose {
     result.hemRipple += (other.hemRipple-hemRipple)*fraction
     result.hairSway += (other.hairSway-hairSway)*fraction
     result.hairTipLag += (other.hairTipLag-hairTipLag)*fraction
+    if curlOffsets.count == other.curlOffsets.count {
+      for i in curlOffsets.indices {
+        result.curlOffsets[i] += (other.curlOffsets[i]-curlOffsets[i])*fraction
+      }
+    } else if fraction >= 0.5 {
+      result.curlOffsets = other.curlOffsets
+    }
     result.fingerCurl += (other.fingerCurl-fingerCurl)*fraction
     result.supportGrip += (other.supportGrip-supportGrip)*fraction
     result.footRoll += (other.footRoll-footRoll)*fraction
@@ -530,6 +539,7 @@ struct AthleteMotion {
   private var returnLanding: (left: CourtPoint3D, right: CourtPoint3D)?
   private var gaze = SIMD2<Float>.zero
   private var exertion: Float = 0
+  private var curls = CurlDynamics()
   private var hair = SIMD2<Float>.zero, hairVelocity = SIMD2<Float>.zero
   private var lastHairGaze: Float?
   private var clothLag = SIMD2<Float>.zero, clothVelocity = SIMD2<Float>.zero
@@ -2808,6 +2818,7 @@ struct AthleteMotion {
     lastShoulderYaw = chestYaw; pose.hairSway = hair
     pose.applyBreeze(at: game.time, position: player.pos, side: side,
       venue: game.settings.matchVenue, reduceMotion: reduceMotion)
+    pose.curlOffsets = curls.sample(model:model,pose:pose,reduced:reduceMotion)
     // Track the knees outward over the wider base as the feet plant for the shot.
     // Keep the loaded hard-court footprint during the stroke. Release with the
     // push off, so a moving hip or changing reach cannot drag the support shoe.
@@ -3953,6 +3964,7 @@ struct AthleteMotion {
         walking.hemDrift = pose.hemDrift
         walking.hairSway = pose.hairSway
         walking.hairTipLag = pose.hairTipLag
+        walking.curlOffsets = pose.curlOffsets
         walking.exertion = pose.exertion
         walking.recoveryBreath = pose.recoveryBreath
         // An out ball can keep the winner moving until its second bounce.

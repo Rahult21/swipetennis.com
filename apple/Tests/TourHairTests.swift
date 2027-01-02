@@ -130,26 +130,39 @@ extension TourHairTests {
       XCTAssertEqual(style.foundation().vertices.map(\.point),original.foundation().vertices.map(\.point))
       XCTAssertEqual(sweep.vertices.map(\.point),style.sweep().vertices.map(\.point))
       let hairs = model == .mara ? 290 : 322
-      // Two rounded ridges per parent, plus the individual 12-segment strips.
-      XCTAssertEqual(sweep.indices.count-base.indices.count,(count*8+hairs)*12*6)
+      let layout = CurlDynamics.Layout(model)
+      XCTAssertEqual(Set(sweep.sections.map(\.guide)),Set(0..<layout.crown))
+      // Two ridges, individual strips and round, tapered loops per parent.
+      let loopIndices = 16*5*6
+      XCTAssertEqual(sweep.indices.count-base.indices.count,(count*8+hairs)*12*6+count*3*loopIndices)
       XCTAssertEqual(Set(sweep.vertices.map(\.bone)),Set(base.vertices.map(\.bone)))
-      let stride = 7*29+13*(10+2*hairs/count)
+      let stride = 7*29+13*(10+2*hairs/count)+3*17*6
       XCTAssertEqual(sweep.vertices.count,count*stride)
       for k in 0..<count {
         let start = k*stride
-        for v in sweep.vertices[(start+7*29)..<(start+stride)] {
+        XCTAssertEqual(sweep.sections[k].range,start..<(start+stride))
+        let firstLoop = start+stride-3*17*6
+        for index in (start+7*29)..<(start+stride) {
+          let v = sweep.vertices[index]
           let t = (1-v.uv.y)*28, r = min(27,Int(t))
           let a = sweep.vertices[start+7*r+3], b = sweep.vertices[start+7*r+10]
           XCTAssertEqual(v.bone,a.bone)
           XCTAssertEqual(v.weight,a.weight+(b.weight-a.weight)*(t-Float(r)),accuracy:0.000001)
           let axis = a.point+(b.point-a.point)*(t-Float(r))
-          XCTAssertLessThan(simd_distance(v.point,axis),0.020)
+          XCTAssertLessThan(simd_distance(v.point,axis),index >= firstLoop ? 0.025 : 0.020)
+          if index >= firstLoop {
+            let row = (index-firstLoop)/6%17
+            if row == 0 || row == 16 {
+              XCTAssertLessThan(simd_distance(v.point,axis),0.007)
+            }
+          }
         }
       }
       if model == .mara {
         let pony = try XCTUnwrap(style.pony(points:tail,uv:uv))
         let old = try XCTUnwrap(original.pony(points:tail,uv:uv))
-        XCTAssertEqual(pony.indices.count-old.indices.count,(15*8+90)*12*6)
+        XCTAssertEqual(pony.indices.count-old.indices.count,(15*8+90)*12*6+15*2*loopIndices)
+        XCTAssertEqual(pony.sections.map(\.guide),Array(layout.crown..<layout.count))
         XCTAssertEqual(pony.vertices.filter { $0.uv.y == 1 }.map(\.point),
                        old.vertices.filter { $0.uv.y == 1 }.map(\.point))
         XCTAssertTrue(pony.vertices.allSatisfy { $0.bone == "tailTip" && (0...1).contains($0.weight) })
@@ -157,3 +170,68 @@ extension TourHairTests {
     }
   }
 }
+
+extension TourHairTests {
+  func testCurlInertiaSettlesAndResetsAcrossCuts() {
+    for model in [AthleteModel.mara,.nico] {
+      let count = model == .mara ? 31 : 23
+      var curls = CurlDynamics()
+      var pose = AthletePose.lockerBase(for:model)
+      pose.sampleTime = 0
+      let still = [Point](repeating:.zero,count:count)
+      XCTAssertEqual(curls.sample(model:model,pose:pose,reduced:false),still)
+      pose.sampleTime = 0.05
+      pose.hairSway = [0.29,-0.08]
+      let bent = curls.sample(model:model,pose:pose,reduced:false)
+      XCTAssertEqual(Set(bent).count,count)
+      XCTAssertEqual(curls.sample(model:model,pose:pose,reduced:false),bent)
+      pose.hairSway = .zero
+      pose.sampleTime = 0.1
+      let released = curls.sample(model:model,pose:pose,reduced:false)
+      XCTAssertNotEqual(released,bent)
+      XCTAssertNotEqual(released,still)
+      var settled = released
+      for i in 3...82 {
+        pose.sampleTime = Double(i)*0.05
+        settled = curls.sample(model:model,pose:pose,reduced:false)
+        XCTAssertTrue(settled.allSatisfy { simd_length($0) < 0.02201 })
+      }
+      XCTAssertTrue(settled.allSatisfy { simd_length($0) < 0.00001 })
+      pose.sampleTime = 0.1
+      pose.hairSway = [0.28,0.09]
+      XCTAssertEqual(curls.sample(model:model,pose:pose,reduced:false),still)
+      pose.sampleTime = 3
+      XCTAssertEqual(curls.sample(model:model,pose:pose,reduced:false),still)
+      XCTAssertTrue(curls.sample(model:model,pose:pose,reduced:true).isEmpty)
+      XCTAssertTrue(curls.sample(model:.sara,pose:pose,reduced:false).isEmpty)
+      XCTAssertTrue(curls.sample(model:.raul,pose:pose,reduced:false).isEmpty)
+    }
+  }
+
+  func testCurlPlaybackIsIndependentOfPlaybackOrder() {
+    var a = AthletePose.lockerBase(for:.mara)
+    a.curlOffsets = [Point(0.005,0,0),Point(0,0.01,0)]
+    var b = a
+    b.curlOffsets = [.zero,.zero]
+    let middle = a.curlOffsets.map { $0*0.5 }
+    XCTAssertEqual(a.blended(to:b,by:0.5).curlOffsets,middle)
+    XCTAssertEqual(b.blended(to:a,by:0.5).curlOffsets,middle)
+    XCTAssertEqual(a.reflectedForLeftHand(across:0).curlOffsets,[Point(-0.005,0,0),Point(0,0.01,0)])
+  }
+}
+
+#if DEBUG
+extension TourHairTests {
+  func testMatchRecordsIndependentLocksAtBothEnds() throws {
+    for model in [AthleteModel.mara,.nico] {
+      let pair = RaulBaseline.Pair(player:model)
+      let near = try XCTUnwrap(RaulBaseline(.forehand,pair:pair))
+      let far = try XCTUnwrap(RaulBaseline.opponentServe(pair:pair))
+      for offsets in [near.frames[near.contact].near.curlOffsets,far.recording.frames[far.contact].far.curlOffsets] {
+        XCTAssertEqual(Set(offsets).count,CurlDynamics.Layout(model).count,model.rawValue)
+        XCTAssertTrue(offsets.allSatisfy { simd_length($0) <= 0.02201 })
+      }
+    }
+  }
+}
+#endif
