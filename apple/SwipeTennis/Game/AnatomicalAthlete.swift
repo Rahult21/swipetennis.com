@@ -556,7 +556,8 @@ import UIKit
         // Bit zero selects visor shading. Bit one selects Mara's facial finish.
         let finish: Float = kit.model == .mara && kit.customFace == nil ? 2 : 0
         skin.custom.value = [0,finish + (kit.headwear == .visor ? 1 : 0),portrait,0]
-        if name != "HairRoots" {
+        if name != "HairRoots" && officialCoat == nil {
+          // The trimmed official portrait has no limbs to shade.
           // Negative values select the UV0 atlas on older systems.
           let detail = 1+kit.model.limbHair
           if #available(iOS 27, *) { skin.custom.value.w = detail }
@@ -3108,7 +3109,8 @@ extension AnatomicalAthlete {
   static func trim(_ component: inout ModelComponent, labels: [String], neck: CourtPoint3D,
                    head: CourtPoint3D, woman: Bool) -> Bool {
     let facial: Set<String> = ["Skin","CrewSkin","HairRoots","Eyes","Lashes","Brows","Teeth"]
-    let hair: Set<String> = ["GroomBase","GroomStrands","LooseFringe","LooseLayers","LockBody",
+    // Keep loose fringe off the bridge of the nose in both official poses.
+    let hair: Set<String> = ["GroomBase","GroomStrands","LooseLayers","LockBody",
                              "HairlineFibres","SweepFibres","PonyCore","PonyElastic","Braids"]
     var contents = component.mesh.contents
     var slots = [Int]()
@@ -3119,9 +3121,6 @@ extension AnatomicalAthlete {
         let slot = part.materialIndex
         guard labels.indices.contains(slot) else { continue }
         let name = labels[slot]
-        // The optional front lock crosses the bridge on the male tour
-        // head. Omit it on the official copy for the toss and chair.
-        if !woman && name == "LooseFringe" { continue }
         if hair.contains(name) {
           part.positions = .init(part.positions.map { OfficialFit.groom($0,head:head,woman:woman) })
         } else if name == "Skin" || name == "CrewSkin" {

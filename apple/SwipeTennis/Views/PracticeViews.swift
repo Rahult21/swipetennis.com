@@ -379,6 +379,7 @@ struct PracticeGameView: View {
         if game.phase.isPlaying && !session.paused { session.scene.configureMotion() }
         if game.settings.slamRound == nil && (account.profile != nil || account.isSignedIn || session.scene.engine.settings.playerName.isEmpty) {
           session.scene.engine.settings.playerName = account.displayName
+          session.scene.engine.settings.scoreboardFirstName = account.profile?.firstName
         }
         session.snapshot = session.scene.engine
         session.scene.reduceMotion = reduceMotion
@@ -586,7 +587,7 @@ struct PracticeSessionSheet: View {
               systemImage: "tennisball").font(.subheadline.weight(.semibold)).foregroundStyle(TennisTheme.lime)
             ForEach(0..<2) { side in
               HStack {
-                Text(game.name(side)).font(.title3.weight(.semibold))
+                Text(game.scoreboardName(side)).font(.title3.weight(.semibold))
                 if game.openingToss == nil && game.scoring.server == side {
                   Image(systemName: "tennisball.fill").font(.caption).foregroundStyle(TennisTheme.lime)
                     .accessibilityLabel("Serving")
@@ -721,7 +722,7 @@ struct BetweenPointScore: View {
 
   var body: some View {
     VStack(spacing:8) {
-      PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)],round:game.settings.slamRound)
+      PointScoreboard(score:game.scoring,names:game.scoreboardNames,round:game.settings.slamRound)
       if game.showsAffirmation, let reaction = game.pointResolution?.reaction, let quote = reaction.affirmation {
         VStack(spacing:3) {
           Text(reaction.displayText).font(.title3.italic())
@@ -892,7 +893,7 @@ struct PointResultCard: View {
           .accessibilityIdentifier(game.scoring.format == .tiebreak ? "resultScore" : "resultGames")
 
         if game.scoring.format == .tennis && game.phase != .finished {
-          Text("Points: \(game.name(0)) \(game.scoring.pointLabel(0)) · \(game.name(1)) \(game.scoring.pointLabel(1))")
+          Text("Points: \(game.scoreboardName(0)) \(game.scoring.pointLabel(0)) · \(game.name(1)) \(game.scoring.pointLabel(1))")
             .font(.caption).accessibilityIdentifier("resultScore")
         }
       }.monospacedDigit().foregroundStyle(TennisTheme.lime).multilineTextAlignment(.center)

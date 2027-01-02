@@ -768,12 +768,19 @@ struct ClubInvitationView: View {
           ClubNameRow(club: preview.club)
           LabeledContent("Club admin", value: preview.adminName)
           LabeledContent("Members", value: preview.memberCount.formatted())
+          if preview.status == .pending {
+            LabeledContent("Expires", value: Date(timeIntervalSince1970: preview.expiresAt / 1000)
+              .formatted(date: .abbreviated, time: .shortened))
+            if preview.publicLink == true {
+              Text("Anyone signed in with this link can join immediately.").font(.caption)
+            }
+          }
         }
         switch preview.status {
         case .pending:
           if account.isSignedIn {
             Section {
-              Button(preview.group == true ? "Request to join" : "Accept invitation", systemImage: "person.badge.plus") { decide(accept: true) }
+              Button(preview.publicLink == true ? "Join club" : preview.group == true ? "Request to join" : "Accept invitation", systemImage: "person.badge.plus") { decide(accept: true) }
                 .accessibilityIdentifier("acceptClubLink")
               Button("Decline invitation", role: .destructive) { decide(accept: false) }
                 .accessibilityIdentifier("declineClubLink")
@@ -853,13 +860,12 @@ private struct ClubInviteSharing: View {
   let club: ClubSummary
   @EnvironmentObject private var account: CoachAccountStore
   @State private var link: ClubInviteLink?
-  @State private var group: ClubInviteLink?
-  @State private var groupStatus = ""
   @State private var composer: ClubInviteLink?
   @State private var busy = false
   @State private var error: String?
 
   var body: some View {
+    SharedClubLink(club: club, direct: true)
     Button("Text an invite", systemImage: "message") { createLink(forText: true) }
       .disabled(busy)
       .accessibilityIdentifier("textClubInvite")
@@ -884,31 +890,10 @@ private struct ClubInviteSharing: View {
     Button(link == nil ? "Create invite link" : "Create another invite link", systemImage: "link") {
       createLink(forText: false)
     }.disabled(busy).accessibilityIdentifier("createClubInviteLink")
-    Text("One person per link · Expires in 7 days. Share a fresh link for each player via Messages or WhatsApp.")
+    Text("One person per link · Expires in 24 hours. Share a fresh link for each player via Messages or WhatsApp.")
       .font(.caption).foregroundStyle(.secondary)
-    DisclosureGroup("Group invitation · Admin approval") {
-      Text("Up to 20 requests in 7 days. Creating a link replaces the previous group link.").font(.caption)
-      if let group { ShareLink(item:group.shareURL) { Label("Share group link",systemImage:"person.3") } }
-      Button("Create new group link") { groupLink(false) }
-      Button("Revoke current group link",role:.destructive) { groupLink(true) }
-      if !groupStatus.isEmpty { Text(groupStatus).font(.caption) }
-    }.disabled(busy)
+    SharedClubLink(club: club, direct: false)
     if let error { Text(error).foregroundStyle(.red) }
-  }
-
-  private func groupLink(_ revoke: Bool) {
-    guard !busy, let owner = account.identity?.userID else { return }
-    busy = true
-    Task {
-      defer { busy = false }
-      do {
-        struct Reply: Decodable { let token: String? }
-        let reply: Reply = try await account.clubWrite("clubs/" + club.id + "/group-link",["revoke":revoke])
-        guard account.identity?.userID == owner else { return }
-        group = reply.token.flatMap { ClubInviteLink(token:$0) }
-        groupStatus = revoke ? "Group link revoked" : "Group link ready"
-      } catch { self.error = error.localizedDescription }
-    }
   }
 
   private func createLink(forText: Bool) {
@@ -923,6 +908,72 @@ private struct ClubInviteSharing: View {
         link = ClubInviteLink(token: result.token)
         if forText { composer = link }
         error = link == nil ? "Could not create an invitation link. Try again." : nil
+      } catch {
+        if account.identity?.userID == owner { self.error = error.localizedDescription }
+      }
+    }
+  }
+}
+
+private struct SharedClubLink: View {
+  let club: ClubSummary
+  let direct: Bool
+  @EnvironmentObject private var account: CoachAccountStore
+  @State private var link: ClubInviteLink?
+  @State private var expires: Date?
+  @State private var confirmCreate = false
+  @State private var busy = false
+  @State private var status = ""
+  @State private var error: String?
+
+  var body: some View {
+    DisclosureGroup(direct ? "Public join link" : "Group invitation · Admin approval") {
+      Text(direct
+        ? "Anyone with the link can sign in and join immediately, even if this club is private. Expires in 24 hours."
+        : "Up to 20 requests in 24 hours. Each player needs your approval.")
+        .font(.caption)
+      if let link, let expires {
+        TimelineView(.explicit([Date(), expires])) { context in
+          if context.date < expires {
+            VStack(alignment: .leading) {
+              ShareLink(item: link.shareURL, subject: Text("Join " + club.name + " on SwipeTennis")) {
+                Label(direct ? "Share public link" : "Share group link", systemImage: "square.and.arrow.up")
+              }
+              Text("Expires " + expires.formatted(date: .abbreviated, time: .shortened))
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          } else {
+            Text("Link expired").font(.caption)
+          }
+        }
+      }
+      Button(direct ? "Create public link" : "Create new group link") { confirmCreate = true }
+        .confirmationDialog("Creating a new link replaces the previous one of this type.", isPresented: $confirmCreate,
+                            titleVisibility: .visible) {
+          Button(direct ? "Create public link" : "Create group link") { update(revoke: false) }
+        }
+      Button(direct ? "Revoke current public link" : "Revoke current group link", role: .destructive) {
+        update(revoke: true)
+      }
+      if !status.isEmpty { Text(status).font(.caption) }
+      if let error { Text(error).foregroundStyle(.red) }
+    }.disabled(busy)
+  }
+
+  private func update(revoke: Bool) {
+    guard !busy, let owner = account.identity?.userID else { return }
+    busy = true
+    Task {
+      defer { busy = false }
+      do {
+        struct Reply: Decodable { let token: String?; let expiresAt: Double? }
+        let path = "clubs/" + club.id + (direct ? "/public-link" : "/group-link")
+        let reply: Reply = try await account.clubWrite(path, ["revoke": revoke])
+        guard account.identity?.userID == owner else { return }
+        link = reply.token.flatMap { ClubInviteLink(token: $0) }
+        expires = reply.expiresAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+        status = revoke ? "Link revoked" : ""
+        error = !revoke && (link == nil || expires == nil) ? "Could not create a link. Try again." : nil
       } catch {
         if account.identity?.userID == owner { self.error = error.localizedDescription }
       }

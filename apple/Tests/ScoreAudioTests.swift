@@ -85,6 +85,18 @@ final class ScoreAudioTests: XCTestCase {
     }
   }
 
+  func testOfficialGroomKeepsStrandsAboveTheBridgeInEveryPortraitStyle() {
+    let head = CourtPoint3D(0,1.643,-0.046)
+    for woman in [false,true] {
+      for x: Float in [-0.044,0,0.044] {
+        let tip = head+CourtPoint3D(x,0.030,-0.105)
+        XCTAssertGreaterThanOrEqual(OfficialFit.groom(tip,head:head,woman:woman).y, head.y+0.069)
+      }
+      let side = head+CourtPoint3D(0.084,0.020,-0.085)
+      XCTAssertEqual(OfficialFit.groom(side,head:head,woman:woman),side)
+    }
+  }
+
   func testOfficialGroomAddsCrownVolumeWithoutMovingTheHairlineOrCollar() {
     let head = CourtPoint3D(0,1.645,-0.05)
     for woman in [false,true] {

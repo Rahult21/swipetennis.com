@@ -3,6 +3,30 @@ import XCTest
 @testable import TennisCore
 
 final class PracticeScoringTests: XCTestCase {
+  func testScoreboardRespectsCompoundFirstNameAndIgnoresStaleProfile() {
+    var settings = PracticeSettings(playerName: "Mary Ann Jones", opponentName: "Raul")
+    settings.scoreboardFirstName = "Mary Ann"
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardName(0), "Mary Ann")
+    settings.playerName = "Alex Smith"
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardName(0), "Alex")
+  }
+
+  func testScoreboardMatchesSingleNameBotsWithoutChangingPlayerIdentity() {
+    var settings = PracticeSettings(scoring: .tiebreak, playerName: " Ana-María de León ", opponentName: " Raul ")
+    let game = PracticeEngine(settings: settings)
+    XCTAssertEqual(game.scoreboardNames, ["Ana-María", "Raul"])
+    XCTAssertEqual(game.scoreSummary, "Ana-María 0 · Raul 0 points")
+    XCTAssertEqual(game.name(0), "Ana-María de León")
+    settings.opponentName = "Alex · AI"
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardNames, ["Ana-María", "Alex · AI"])
+    settings.opponentName = "Raul Costa"
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardNames, ["Ana-María de León", "Raul Costa"])
+    settings.local = true
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardNames, ["Ana-María de León", "Raul Costa"])
+    settings.opponentName = "Raul"
+    XCTAssertEqual(PracticeEngine(settings: settings).scoreboardNames, ["Ana-María de León", "Raul"])
+  }
+
   private func game(_ score: inout PracticeScore, _ winner: Int) {
     for _ in 0..<4 { score.award(winner) }
   }

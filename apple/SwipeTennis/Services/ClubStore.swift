@@ -134,6 +134,8 @@ struct ClubInvitationPreview: Decodable {
   let memberCount: Int
   let adminName: String
   let group: Bool?
+  let publicLink: Bool?
+  let expiresAt: Double
   let status: Status
 }
 

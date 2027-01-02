@@ -82,8 +82,13 @@ enum OfficialFit {
     let crest = min(1,abs(offset.x+(woman ? -0.013 : 0.019))/0.105)
     let volume = max(height*(1-0.50*crest),back*root)
     let fullness: Float = woman ? 0.145 : 0.125
+    // The front of the face is -Z. Sweep low tips above the brows on
+    // all nine portraits, blending out before the temples and side locks.
+    let front = Float(StrokeAnimation.ease(Double((-offset.z-0.065)/0.015)))
+    let center = Float(StrokeAnimation.ease(Double((0.072-abs(offset.x))/0.026)))
+    let lift = max(0,0.070-offset.y)*front*center
     return p+CourtPoint3D(offset.x*fullness*volume,
-      height*((woman ? 0.023 : 0.027)-0.017*crest*crest)+back*root*0.005,
+      lift+height*((woman ? 0.023 : 0.027)-0.017*crest*crest)+back*root*0.005,
       offset.z*0.095*volume)
   }
 }

@@ -26,7 +26,7 @@ struct ReplayReview: Identifiable {
     score = game.scoring
     round = game.settings.slamRound
     models = [game.athleteModel(0), game.athleteModel(1)]
-    names = [game.name(0), game.name(1)]
+    names = game.scoreboardNames
     winner = MatchHandshake.reviewWinner(match:game.scoring.winner,point:game.coach.records.last?.winner,
                                          hitter:clip.strikes.last?.hitter)
     let recording = clip.canPlay ? clip : PointReplay.restoredFlight(from:game)

@@ -588,7 +588,7 @@ struct CupMatchView: View {
             finishedBreak = game.feedback.id
           }
         } else if game.showsPointResult && game.phase == .point && !showPointResults && highlightFinished {
-          PointScoreboard(score:game.scoring,names:[game.name(0), game.name(1)])
+          PointScoreboard(score:game.scoring,names:game.scoreboardNames)
             .task(id: !showCourtMenu && scenePhase == .active && !session.waitingForNext) {
               guard !showCourtMenu, scenePhase == .active, !session.waitingForNext else { return }
               guard !Task.isCancelled, session.scene.engine.phase == .point else { return }

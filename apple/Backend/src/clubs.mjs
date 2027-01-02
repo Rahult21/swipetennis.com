@@ -204,7 +204,7 @@ async function admit(db, club, actor, target, kind, accept, now) {
 }
 async function makeInviteLink(db, club, actor, now) {
   const token = randomToken();
-  const expiresAt = now + 7 * day;
+  const expiresAt = now + day;
   const results = await db.batch([
     db.prepare('DELETE FROM club_invite_links WHERE expires_at<=?').bind(now),
     db.prepare(`INSERT INTO club_invite_links(token_hash,club_id,issued_by,expires_at)
@@ -232,16 +232,39 @@ async function inviteLinkPreview(db, hash, actor, now) {
 
 export async function clubInviteLink(db, token, actor, method, read, now=Date.now()) {
   const hash = await digest(token);
-  const group=await first(db,`SELECT ${clubFields},g.expires expiresAt,g.remaining,
+  // A public link never consumes an approval slot. Recheck the hash and
+  // expiry at insertion so a replacement or revocation wins over a stale preview.
+  const group=await first(db,`SELECT ${clubFields},g.expires expiresAt,g.remaining,g.direct,
     p.display_name displayName,u.email_mask alias,
     (SELECT COUNT(*) FROM club_members WHERE club_id=c.id) memberCount,
     EXISTS(SELECT 1 FROM club_members WHERE club_id=c.id AND user_id=?1) joined,
     EXISTS(SELECT 1 FROM club_admissions WHERE club_id=c.id AND user_id=?1 AND kind='request') requested
-    FROM club_groups g JOIN clubs c ON c.id=g.club_id JOIN users u ON u.id=c.admin_id
-    LEFT JOIN player_profiles p ON p.user_id=u.id WHERE hash=?2 AND expires>?3`,actor ?? null,hash,now);
+    FROM (
+      SELECT club_id,expires,remaining,0 direct FROM club_groups WHERE hash=?2 AND expires>?3
+      UNION ALL
+      SELECT club_id,expires_at,NULL,1 FROM club_public_links WHERE token_hash=?2 AND expires_at>?3
+    ) g JOIN clubs c ON c.id=g.club_id JOIN users u ON u.id=c.admin_id
+    LEFT JOIN player_profiles p ON p.user_id=u.id`,actor ?? null,hash,now);
   if (group) {
-    const {expiresAt,remaining,displayName,alias,memberCount,joined,requested,...club}=group;
-    const result={club,expiresAt,memberCount,adminName:personName({displayName,alias}),group:true};
+    const {expiresAt,remaining,direct,displayName,alias,memberCount,joined,requested,...club}=group;
+    const result={club,expiresAt,memberCount,adminName:personName({displayName,alias}),
+      ...(direct ? {publicLink:true} : {group:true})};
+    if (direct) {
+      if (joined || method==='GET') return {...result,status:joined?'member':'pending'};
+      const accept=(await read())?.accept;
+      if (accept===false) return {...result,status:'declined'};
+      if (!actor || accept!==true) throw cupError(400,'Choose whether to join the club.');
+      const [, , membership]=await db.batch([
+        db.prepare(`INSERT OR IGNORE INTO club_members(club_id,user_id,joined_at)
+          SELECT club_id,?,? FROM club_public_links WHERE token_hash=? AND expires_at>?`).bind(actor,now,hash,now),
+        db.prepare(`DELETE FROM club_admissions WHERE club_id=?1 AND user_id=?2
+          AND EXISTS(SELECT 1 FROM club_members WHERE club_id=?1 AND user_id=?2)`).bind(club.id,actor),
+        db.prepare(`SELECT COUNT(*) total FROM club_members WHERE club_id=?1
+          HAVING MAX(user_id=?2)=1`).bind(club.id,actor)
+      ]);
+      if (!membership.results.length) throw cupError(404,'This public link is no longer available.');
+      return {...result,status:'member',memberCount:membership.results[0].total};
+    }
     if(joined || requested) return {...result,status:joined?'member':'requested'};
     if(!remaining) throw cupError(410,'Ask the administrator for a new group link.');
     if(method==='GET') return {...result,status:'pending'};
@@ -532,17 +555,21 @@ export async function clubRoute(db, account, url, method, read, room, now=Date.n
   if (club.adminID!==id) throw cupError(403,'Only the club admin can do that.');
   if (method==='POST' && ['edit','remove','delete'].includes(action))
     return adminChange(db,club,id,action,await read(),room,now);
-  if (method==='POST' && action==='group-link') {
-    if(club.adminID!==id) throw cupError(403,'Admin only.');
+  if (method==='POST' && (action==='group-link' || action==='public-link')) {
+    const direct = action==='public-link';
     if ((await read())?.revoke===true) {
-      await db.prepare('DELETE FROM club_groups WHERE club_id=? AND EXISTS(SELECT 1 FROM clubs WHERE id=? AND admin_id=?)').bind(clubID,clubID,id).run();
+      const table = direct ? 'club_public_links' : 'club_groups';
+      await db.prepare(`DELETE FROM ${table} WHERE club_id=?1 AND EXISTS
+        (SELECT 1 FROM clubs WHERE id=?1 AND admin_id=?2)`).bind(clubID,id).run();
       return ok;
     }
-    const token=randomToken();
-    const result=await db.prepare('INSERT OR REPLACE INTO club_groups SELECT id,?,?,20 FROM clubs WHERE id=? AND admin_id=?')
-      .bind(await digest(token),now+7*day,clubID,id).run();
+    const token=randomToken(), expiresAt=now+day;
+    const result=await db.prepare(direct
+      ? 'INSERT OR REPLACE INTO club_public_links SELECT id,?,? FROM clubs WHERE id=? AND admin_id=?'
+      : 'INSERT OR REPLACE INTO club_groups SELECT id,?,?,20 FROM clubs WHERE id=? AND admin_id=?')
+      .bind(await digest(token),expiresAt,clubID,id).run();
     if (!result.meta.changes) throw cupError(403,'Admin only.');
-    return {token};
+    return {token,expiresAt};
   }
   if (method==='POST' && action==='invite-link') return makeInviteLink(db,clubID,id,now);
   if (method==='GET' && action==='players') {

@@ -194,6 +194,7 @@ private struct CupMessage: Decodable {
     side = match.playerIDs.firstIndex(of: identity.userID) ?? 0
     isAuthority = !watching && match.authorityID == identity.userID
     var engine = cup.engine(for: match)
+    if !watching && side == 0 { engine.settings.scoreboardFirstName = identity.profile?.firstName }
     if isAuthority && engine.settings.local { engine.legacyGuestServe = true }
     var roster = AthleteModel.roster(localSide: side, selected: .selected)
     if watching {
@@ -300,6 +301,7 @@ private struct CupMessage: Decodable {
           if snapshot.settings.rallyRatings == nil {
             snapshot.settings.rallyRatings = scene.engine.settings.rallyRatings
           }
+          if side == 0 { snapshot.settings.scoreboardFirstName = identity.profile?.firstName }
           snapshot.restoreCourtFootwork()
           scene.engine = snapshot
           scene.restorePresentation()

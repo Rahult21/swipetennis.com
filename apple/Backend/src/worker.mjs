@@ -71,7 +71,7 @@ export default {
         const health = {ok: true, rulesVersion: 3, clubsVersion: 3, journalVersion: 1};
         if (url.searchParams.get('check') === '5a') {
           try {
-            await env.DB.prepare('SELECT b.revision,g.remaining,f.vote1,t.starts,i.player,p.stage FROM career_backups b,club_groups g,club_four f,fixture_times t,draw_invites i,pilot_steps p LIMIT 0').all();
+            await env.DB.prepare('SELECT b.revision,g.remaining,l.expires_at,f.vote1,t.starts,i.player,p.stage FROM career_backups b,club_groups g,club_public_links l,club_four f,fixture_times t,draw_invites i,pilot_steps p LIMIT 0').all();
             return json({ok:true,careerBackup:1,clubSeries:1,pilot:1});
           } catch { return json({ok:false},503); }
         }

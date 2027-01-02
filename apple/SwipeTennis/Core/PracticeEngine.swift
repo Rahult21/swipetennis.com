@@ -212,6 +212,8 @@ struct PracticeSettings: Codable {
   var scoring: PracticeScoring = .tennis
   var playerName = ""
   var opponentName = ""
+  // Local profile hint for compound first names, excluded from saves and network snapshots.
+  var scoreboardFirstName: String?
 
   enum CodingKeys: String, CodingKey {
     case local, tournament, botST, rallyRatings, botCapabilities, avatarBot, avatarMatchPlayerSTR, pressureDay, clubEncounter, slamRound, soloEvent, venue, difficulty, style, opponentSpecialty, surface, allCourtTraining, scoring, playerName, opponentName

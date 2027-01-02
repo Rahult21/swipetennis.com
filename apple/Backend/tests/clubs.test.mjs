@@ -964,3 +964,66 @@ test('pilot accounting counts each club pair once and separates Full Tour repeat
     assert.equal(result[5].met,1);
   } finally {sql.close();}
 });
+
+test('public club links admit multiple signed-in players directly and only admins can manage them',async()=>{
+  const {api,sql}=await fixture();
+  try {
+    const {id}=await create(api,'a','Friends','private'), path='/clubs/'+id;
+    const admin=path+'/public-link';
+    await api('b',admin,{},404);
+    const start=Date.now();
+    const {token,expiresAt}=await api('a',admin,{});
+    const invite='/club-invites/'+token;
+    assert.match(token,/^[a-f0-9]{64}$/);
+    assert.equal(sql.prepare('SELECT token_hash FROM club_public_links').get().token_hash,await digest(token));
+    assert.ok(expiresAt>=start+86400000 && expiresAt<=Date.now()+86400000);
+    const preview=await api(null,invite);
+    assert.equal(preview.publicLink,true);
+    assert.equal(preview.status,'pending');
+    assert.equal(preview.expiresAt,expiresAt);
+    assert.equal(preview.memberCount,1);
+    await api(null,invite,{accept:true},401);
+    await api('d',invite,{},400);
+    assert.equal((await api('d',invite,{accept:false})).status,'declined');
+    await api('d',path,undefined,404);
+    const group='/club-invites/'+(await api('a',path+'/group-link',{})).token;
+    await api('b',group,{accept:true});
+    await api('a',path+'/invite',{player:'c'});
+    for(const player of ['b','b','c']) {
+      const reply=await api(player,invite,{accept:true});
+      assert.equal(reply.status,'member');
+      assert.equal(reply.memberCount,player==='b'?2:3);
+      await api(player,path);
+    }
+    assert.equal(sql.prepare('SELECT count(*) n FROM club_admissions').get().n,0);
+    await api('b',admin,{revoke:true},403);
+    await api('b',admin,{},403);
+    const next='/club-invites/'+(await api('a',admin,{})).token;
+    await api('e',invite,{accept:true},404);
+    await api('a',admin,{revoke:true});
+    await api('e',next,{accept:true},404);
+    assert.equal((await api('e',group,{accept:true})).status,'requested');
+    const final='/club-invites/'+(await api('a',admin,{})).token;
+    await api('a',path+'/transfer',{player:'b'});
+    await api('e',final,{accept:true},404);
+  } finally { sql.close(); }
+});
+
+test('all newly issued club invitation links expire in 24 hours, including on direct POST',async()=>{
+  const {api,sql}=await fixture();
+  try {
+    const {id}=await create(api,'a','One day');
+    for(const [type,table,field] of [['invite','club_invite_links','expires_at'],
+        ['group','club_groups','expires'],['public','club_public_links','expires_at']]) {
+      const before=Date.now();
+      const {token,expiresAt}=await api('a','/clubs/'+id+'/'+type+'-link',{});
+      assert.ok(expiresAt>=before+86400000 && expiresAt<=Date.now()+86400000);
+      const invite='/club-invites/'+token;
+      assert.equal((await api(null,invite)).expiresAt,expiresAt);
+      sql.prepare(`UPDATE ${table} SET ${field}=?`).run(Date.now());
+      await api(null,invite,undefined,404);
+      await api('b',invite,{accept:true},404);
+    }
+    assert.equal(sql.prepare('SELECT COUNT(*) n FROM club_members').get().n,1);
+  } finally { sql.close(); }
+});

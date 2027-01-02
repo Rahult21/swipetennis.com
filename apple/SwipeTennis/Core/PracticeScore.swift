@@ -99,23 +99,40 @@ struct PracticeScore: Codable {
 }
 
 extension PracticeEngine {
+  // Match the single-name bot on the scoreboard only. Profiles and saved
+  // match records keep the original display names.
+  func scoreboardName(_ side: Int) -> String {
+    let full = name(side)
+    guard side == 0, !settings.local else { return full }
+    // Cup bots carry a disclosure suffix. It isn't part of their name.
+    var rival = settings.opponentName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let suffix = " · AI"
+    if rival.hasSuffix(suffix) { rival.removeLast(suffix.count) }
+    guard !rival.isEmpty, !rival.contains(where: { $0.isWhitespace }) else { return full }
+    if let first = settings.scoreboardFirstName, !first.isEmpty,
+       full == first || full.hasPrefix(first + " ") { return first }
+    return String(full.prefix { !$0.isWhitespace })
+  }
+
+  var scoreboardNames: [String] { [scoreboardName(0), name(1)] }
+
   var scoreSummary: String {
     if scoring.format == .tiebreak {
-      return "\(name(0)) \(scoring.points[0]) · \(name(1)) \(scoring.points[1]) points"
+      return "\(scoreboardName(0)) \(scoring.points[0]) · \(scoreboardName(1)) \(scoring.points[1]) points"
     }
-    return "Games: \(name(0)) \(scoring.games[0]) · \(name(1)) \(scoring.games[1])"
+    return "Games: \(scoreboardName(0)) \(scoring.games[0]) · \(scoreboardName(1)) \(scoring.games[1])"
   }
 
   var scoreSituation: String {
-    if let winner = scoring.winner { return "\(name(winner)) won the \(scoring.lastAward.rawValue)." }
+    if let winner = scoring.winner { return "\(scoreboardName(winner)) won the \(scoring.lastAward.rawValue)." }
     if scoring.deuce { return "Deuce" }
-    if let side = scoring.advantage { return "Advantage: \(name(side))" }
-    return "\(name(scoring.server)) serving · \(scoring.serveFromRight ? "Deuce" : "Ad") court"
+    if let side = scoring.advantage { return "Advantage: \(scoreboardName(side))" }
+    return "\(scoreboardName(scoring.server)) serving · \(scoring.serveFromRight ? "Deuce" : "Ad") court"
   }
 
   var scoreAnnouncement: String {
     let points = scoring.format == .tennis && scoring.winner == nil
-      ? " Points: \(name(0)) \(scoring.pointLabel(0)), \(name(1)) \(scoring.pointLabel(1))." : ""
+      ? " Points: \(scoreboardName(0)) \(scoring.pointLabel(0)), \(scoreboardName(1)) \(scoring.pointLabel(1))." : ""
     return "\(feedback.title) \(scoreSummary).\(points)"
   }
 }
