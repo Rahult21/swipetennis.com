@@ -401,10 +401,21 @@ extension PracticeEngine {
     return contactSerial + (phase == .serving ? 1 : 0)
   }
 
+  // Match play distinguishes a drive from an angle. The crosscourt
+  // lesson teaches direction first. Use the same interpretation for the
+  // preview and the committed return so both aim at the same half.
+  private func shotSelection(_ delta: Vec, side: Int) -> ShotSwipe? {
+    if side == 0, demo?.lesson == .crosscourt, delta.y <= -5,
+       abs(delta.x) >= max(5, -delta.y * 0.12) {
+      return ShotSwipe(kind: .cross, lateral: delta.x < 0 ? -1 : 1)
+    }
+    return ShotSwipe.read(delta)
+  }
+
   mutating func selectShotSwipe(_ delta: Vec, side: Int, displayedLanding: Vec? = nil) {
     guard canChooseShot(side) else { return }
     if delta.length < 5 { beginSplit(side); return }
-    guard let selection = ShotSwipe.read(delta) else { return }
+    guard let selection = shotSelection(delta, side: side) else { return }
     if showsGoldenContact(side) || isLiveCup && phase == .live && players[side].receiveFlight != contactSerial {
       receiveAtGuide(side)
     } else if phase == .live, let yellow = contactGuide(side),
@@ -421,7 +432,7 @@ extension PracticeEngine {
   }
 
   func swipeLanding(_ delta: Vec, side: Int) -> Vec? {
-    guard let selection = ShotSwipe.read(delta) else { return nil }
+    guard let selection = shotSelection(delta, side: side) else { return nil }
     let reach = ShotSwipe.strength(delta.length)
     let deep = selection.kind == .angle ? 3.6 : 0.85
     let depth = 8.8 + (deep - 8.8) * reach

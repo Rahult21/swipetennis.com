@@ -76,7 +76,7 @@ struct SoloCareerView: View {
           if let review = last.review { Text(review).font(.subheadline) }
           LabeledContent("Coachability", value: "\(last.coachPoints > 0 ? "+" : "")\(last.coachPoints) CP")
           let lesson = last.encounter.practiceLesson
-          if !demos.progress.mastery(lesson).isMastered {
+          if !demos.progress.mastery(lesson).isComplete {
             Button { drill = lesson } label: { Label("Practice " + lesson.title.lowercased(), systemImage: "figure.tennis") }
           }
         }

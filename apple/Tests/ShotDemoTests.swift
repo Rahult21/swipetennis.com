@@ -44,7 +44,7 @@ final class ShotDemoTests: XCTestCase {
       XCTAssertFalse(try XCTUnwrap(inactive.demo?.result).success, "Automatic \(lesson) must not pass")
     }
   }
-  func testMistakeResetsStreakDemonstrationsNeverCountAndMasteredLessonsStayHidden() throws {
+  func testOnlyRealDistinctAttemptsCountAndFirstSuccessFinishes() throws {
     var progress = DemoProgress()
     let lesson = DemoLesson.crosscourt
     func result(_ success: Bool, demo: Bool = false) -> DemoOutcome {
@@ -52,13 +52,11 @@ final class ShotDemoTests: XCTestCase {
     }
     progress.record(result(true, demo: true), lesson: lesson)
     XCTAssertEqual(progress.mastery(lesson).attempts, 0)
-    let first = result(true)
+    let first = result(false)
     progress.record(first, lesson: lesson); progress.record(first, lesson: lesson)
-    XCTAssertEqual(progress.mastery(lesson).streak, 1)
-    XCTAssertFalse(progress.mastery(lesson).isMastered)
-    progress.record(result(false), lesson: lesson)
-    XCTAssertEqual(progress.mastery(lesson).streak, 0)
-    for _ in 0..<DemoMastery.target { progress.record(result(true), lesson: lesson) }
+    XCTAssertEqual(progress.mastery(lesson).attempts, 1)
+    XCTAssertFalse(progress.mastery(lesson).isComplete)
+    progress.record(result(true), lesson: lesson)
     XCTAssertFalse(progress.remaining.contains(lesson))
     progress.record(result(false), lesson: lesson)
     XCTAssertTrue(progress.mastery(lesson).isMastered)
@@ -69,7 +67,7 @@ final class ShotDemoTests: XCTestCase {
   func testProgressIsAccountScopedAndGuestProgressIsClaimedOnlyOnce() throws {
     var archive = DemoProgressArchive()
     var guest = DemoProgress()
-    for _ in 0..<DemoMastery.target { guest.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: .dropShot) }
+    guest.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: .dropShot)
     archive.profiles[DemoProgressArchive.guest] = guest
     let one = DemoProgressArchive.profile(for: "one"), two = DemoProgressArchive.profile(for: "two")
     archive.claimGuest(for: one)
@@ -81,10 +79,50 @@ final class ShotDemoTests: XCTestCase {
     XCTAssertEqual(archive.guestClaimedBy, one)
   }
 
+  // Reproduce two distinct touches, including the preview landing that the
+  // court passes through CupInput when a finger lifts.
+  private func swipe(_ delta: Vec, in game: inout PracticeEngine) {
+    let guide = game.swipeMovementGuide(0)
+    let epoch = game.shotGestureEpoch(0)
+    var touch = PracticeGesture(side: 0, intent: guide == nil ? .shot : .movement,
+      movementEpoch: game.contactSerial, shotEpoch: epoch, allowsDrop: game.canDrawDrop(0),
+      targetGuide: guide, movementOrigin: game.players[0].pos)
+    let start = Vec(x: 4, y: 21)
+    for i in 0...2 {
+      let fraction = Double(i) / 2
+      let screen = Vec(x: delta.x * fraction, y: delta.y * fraction)
+      let court = Vec(x: start.x + screen.x / 25, y: start.y + screen.y / 25)
+      guard let action = touch.update(at: court, screenPoint: screen, ended: i == 2,
+        timestamp: fraction * 0.45, playerPosition: game.players[0].pos) else { continue }
+      var input = CupInput(action, shotEpoch: epoch, movementEpoch: touch.movementEpoch,
+        runPace: touch.runPace, shotDistance: touch.screenTravelled)
+      input.displayedLanding = ShotDirection(action: action, side: 0, epoch: epoch, game: game, time: 0)?.landing
+      input.apply(to: &game, side: 0)
+    }
+  }
+
+  func testQuickStartTwoSwipesAllowBothSidesSlowReadersAndDifferentDiagonals() throws {
+    for attempt in 0...1 {
+      let sign = attempt == 1 ? 1.0 : -1.0
+      for (dx, dy, wait) in [(65.0, 70.0, 0), (105, 48, 20), (26, 123, 30), (45, 50, 650)] {
+        var game = PracticeEngine(settings: .init())
+        game.beginShotDemo(.crosscourt, attempt: attempt, demonstration: false, quickStart: true)
+        swipe(Vec(x: sign * 60, y: 0), in: &game)
+        for _ in 0..<wait { game.step(1/120) }
+        XCTAssertNil(game.demo?.result)
+        swipe(Vec(x: -sign * dx, y: -dy), in: &game)
+        finish(&game)
+        let result = try XCTUnwrap(game.demo?.result)
+        XCTAssertTrue(result.success, "side \(attempt), \(dx)/\(dy), \(wait) ticks: \(result.message)")
+        XCTAssertLessThan((try XCTUnwrap(game.flight).landing.x - PracticeEngine.width / 2) * sign, 0)
+      }
+    }
+  }
+
   func testQuickStartServeForehandAndBackhandCanBeCompleted() throws {
     for (lesson, attempt) in [(DemoLesson.serveWide, 0), (.crosscourt, 1), (.crosscourt, 0)] {
       var game = PracticeEngine(settings: .init())
-      game.beginShotDemo(lesson, attempt: attempt, demonstration: false)
+      game.beginShotDemo(lesson, attempt: attempt, demonstration: false, quickStart: true)
       for _ in 0..<1200 where game.demo?.result == nil {
         game.performDemoScript()
         game.step(1/120, random: { 0.5 })
@@ -154,9 +192,7 @@ final class ShotDemoTests: XCTestCase {
   func testAllMasteredLessonsAreOmittedAfterReload() throws {
     var progress = DemoProgress()
     for lesson in DemoLesson.allCases {
-      for _ in 0..<DemoMastery.target {
-        progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
-      }
+      progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
     }
     let restored = try JSONDecoder().decode(DemoProgress.self, from: JSONEncoder().encode(progress))
     XCTAssertTrue(restored.remaining.isEmpty)
@@ -183,13 +219,13 @@ final class ShotDemoTests: XCTestCase {
       XCTAssertEqual(engine.demo?.completedExchanges, 3)
       var progress = DemoProgress()
       progress.record(engine.demo!.result!, lesson: lesson)
-      XCTAssertEqual(progress.mastery(lesson).streak, 0)
+      XCTAssertFalse(progress.mastery(lesson).isComplete)
 
       engine.beginShotDemo(lesson, attempt: 1, demonstration: false)
       finish(&engine, learner: true)
       XCTAssertEqual(engine.demo?.completedExchanges, 4)
       progress.record(try XCTUnwrap(engine.demo?.result), lesson: lesson)
-      XCTAssertEqual(progress.mastery(lesson).streak, 1, "One four-exchange rally is only one of six attempts")
+      XCTAssertTrue(progress.mastery(lesson).isMastered)
     }
   }
 
@@ -221,20 +257,20 @@ final class ShotDemoTests: XCTestCase {
   func testCourtUnlockRequiresTheSpecificFirstFiveSkillsAndSurvivesReload() throws {
     var progress = DemoProgress()
     func master(_ lesson: DemoLesson) {
-      for _ in 0..<DemoMastery.target { progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson) }
+      progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
     }
     XCTAssertEqual(Array(DemoLesson.allCases.prefix(5)), DemoLesson.courtEntrySkills)
     for lesson in [DemoLesson.centerLob, .dropShot, .slice, .overhead, .serveWide] { master(lesson) }
     XCTAssertFalse(progress.unlocksCourt, "Five optional skills cannot bypass the five required skills")
-    XCTAssertEqual(progress.requiredMasteredCount, 0)
+    XCTAssertEqual(progress.requiredCompletedCount, 0)
     for lesson in DemoLesson.courtEntrySkills.dropLast() { master(lesson) }
     XCTAssertFalse(progress.unlocksCourt)
-    XCTAssertEqual(progress.requiredMasteredCount, 4)
+    XCTAssertEqual(progress.requiredCompletedCount, 4)
     XCTAssertEqual(progress.next, .shortAngle)
     master(.shortAngle)
     let restored = try JSONDecoder().decode(DemoProgress.self, from: JSONEncoder().encode(progress))
     XCTAssertTrue(restored.unlocksCourt)
-    XCTAssertEqual(restored.requiredMasteredCount, 5)
+    XCTAssertEqual(restored.requiredCompletedCount, 5)
     XCTAssertTrue(restored.requiredRemaining.isEmpty)
     XCTAssertFalse(DemoProgress().unlocksCourt, "A different player's empty profile remains locked")
   }
@@ -247,14 +283,14 @@ final class ShotDemoTests: XCTestCase {
       "shortAngle":{"streak":3,"attempts":3,"recentAttempts":[]}},"lastLesson":"shortAngle"}
       """
     let restored = try JSONDecoder().decode(DemoProgress.self, from: Data(old.utf8))
-    XCTAssertEqual(restored.requiredMasteredCount, 3)
+    XCTAssertEqual(restored.requiredCompletedCount, 3)
     XCTAssertEqual(restored.requiredRemaining, [.rallyRecovery, .recoverySplit])
     XCTAssertFalse(restored.unlocksCourt)
     XCTAssertEqual(restored.next, .rallyRecovery)
     XCTAssertFalse(restored.remaining.contains(.crosscourt))
   }
 
-  func testPreviouslyEarnedMasteryRemainsCompleteWhenTargetIncreases() throws {
+  func testPreviouslyEarnedMasteryAndPartialSuccessSurviveUpgrade() throws {
     let old = """
       {"lessons":{"crosscourt":{"streak":2,"attempts":2,"recentAttempts":[]},
       "downLine":{"streak":3,"attempts":3,"recentAttempts":[]},
@@ -263,29 +299,25 @@ final class ShotDemoTests: XCTestCase {
     let progress = try JSONDecoder().decode(DemoProgress.self, from: Data(old.utf8))
     for lesson in [DemoLesson.crosscourt, .downLine] {
       XCTAssertTrue(progress.mastery(lesson).isMastered)
-      XCTAssertEqual(progress.mastery(lesson).completedAttempts, lesson == .crosscourt ? 2 : 3)
+      XCTAssertEqual(progress.mastery(lesson).attempts, lesson == .crosscourt ? 2 : 3)
       XCTAssertFalse(progress.remaining.contains(lesson))
     }
-    XCTAssertFalse(progress.mastery(.shortAngle).isMastered)
-    XCTAssertEqual(progress.requiredMasteredCount, 2)
+    XCTAssertTrue(progress.mastery(.shortAngle).isMastered)
+    XCTAssertEqual(progress.requiredCompletedCount, 3)
   }
 
-  func testLearningFlowAdvancesAfterSixAttemptsSkipsMasteredAndIgnoresLateCallbacks() {
+  func testLearningFlowAdvancesAfterOneSuccessSkipsCompletedAndIgnoresLateCallbacks() {
     var progress = DemoProgress()
     func succeed(_ lesson: DemoLesson) {
       progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
     }
-    for _ in 0..<6 { succeed(.slice) }
+    succeed(.slice)
     var flow = DemoLessonFlow(first: .rallyRecovery)
     var visited: [DemoLesson] = []
     for _ in DemoLesson.allCases {
       guard let lesson = flow.current else { break }
       visited.append(lesson)
       XCTAssertFalse(flow.advance(after: lesson, progress: progress))
-      for _ in 0..<5 {
-        succeed(lesson)
-        XCTAssertFalse(flow.advance(after: lesson, progress: progress), "Fewer than six attempts must not advance")
-      }
       succeed(lesson)
       XCTAssertTrue(flow.advance(after: lesson, progress: progress))
       let next = flow.current
@@ -299,33 +331,87 @@ final class ShotDemoTests: XCTestCase {
     XCTAssertTrue(progress.remaining.isEmpty)
   }
 
-  func testEverySkillRequiresSixCleanAttemptsEvenAfterSavingPartialProgress() throws {
-    var progress = DemoProgress()
-    for lesson in DemoLesson.allCases {
-      for attempt in 1...5 {
-        progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
-        progress = try JSONDecoder().decode(DemoProgress.self, from: JSONEncoder().encode(progress))
-        XCTAssertFalse(progress.mastery(lesson).isMastered, "\(lesson) must remain unfinished at \(attempt)/6")
-        XCTAssertEqual(progress.mastery(lesson).completedAttempts, attempt)
-      }
-    }
-    XCTAssertFalse(progress.unlocksCourt)
-    XCTAssertEqual(progress.remaining.count, DemoLesson.allCases.count)
-    for lesson in DemoLesson.allCases {
-      progress.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: lesson)
-      XCTAssertTrue(progress.mastery(lesson).isMastered)
-      XCTAssertEqual(progress.mastery(lesson).completedAttempts, 6)
-    }
-    let restored = try JSONDecoder().decode(DemoProgress.self, from: JSONEncoder().encode(progress))
-    XCTAssertTrue(restored.remaining.isEmpty)
-    XCTAssertTrue(restored.unlocksCourt)
+  private func miss() -> DemoOutcome {
+    DemoOutcome(id: UUID(), success: false, message: "Miss", demonstration: false)
   }
 
-  func testGuestMergeNeverReplacesEarnedMasteryWithALargerUnfinishedStreak() throws {
+  func testEveryLessonAdvancesAfterThreeMissesWithoutAwardingMastery() throws {
+    var progress = DemoProgress()
+    var flow = DemoLessonFlow(first: .rallyRecovery)
+    for lesson in DemoLesson.allCases {
+      for n in 1...3 {
+        let result = miss()
+        XCTAssertTrue(progress.record(result, lesson: lesson))
+        XCTAssertFalse(progress.record(result, lesson: lesson))
+        progress = try JSONDecoder().decode(DemoProgress.self, from: JSONEncoder().encode(progress))
+        XCTAssertEqual(progress.mastery(lesson).attempts, n)
+        XCTAssertFalse(progress.mastery(lesson).isMastered)
+        XCTAssertEqual(flow.advance(after: lesson, progress: progress), n == 3)
+      }
+      XCTAssertFalse(progress.record(miss(), lesson: lesson))
+    }
+    XCTAssertTrue(progress.unlocksCourt)
+    XCTAssertNil(flow.current)
+  }
+
+  func testQuickStartCapSurvivesReplayAndRelaunchAndResetsForNextShot() throws {
+    var progress = WarmupProgress()
+    for step in WarmupFeed.allCases {
+      XCTAssertEqual(progress.feed, step)
+      for n in 1...3 {
+        let watch = DemoOutcome(id: UUID(), success: true, message: "", demonstration: true)
+        XCTAssertFalse(progress.record(watch, for: step))
+        XCTAssertTrue(progress.record(miss(), for: step))
+        progress = try JSONDecoder().decode(WarmupProgress.self, from: JSONEncoder().encode(progress))
+        XCTAssertEqual(progress.tries.attempts, n)
+        XCTAssertEqual(progress.tries.isComplete, n == 3)
+      }
+      XCTAssertFalse(progress.record(miss(), for: step))
+      progress.advance()
+      XCTAssertFalse(progress.record(miss(), for: step))
+    }
+  }
+
+  func testBlueTracksTheDemoDragThenWaitsForTheSwingOnEveryServe() throws {
+    for lesson in [DemoLesson.serveWide, .serveBody, .serveCenter] {
+      var game = PracticeEngine(settings: .init())
+      game.beginShotDemo(lesson, attempt: 0, demonstration: true, quickStart: true)
+      let goal = try XCTUnwrap(game.demo?.target)
+      let start = try XCTUnwrap(game.demo?.initialBlue)
+      if lesson == .serveWide { XCTAssertGreaterThan(start.distance(to: goal), 2.8) }
+      for _ in 0..<120 { game.step(1/120) }
+      let midway = try XCTUnwrap(game.servePreparation)
+      XCTAssertFalse(midway.pickedBlue)
+      XCTAssertLessThan(midway.target.distance(to: goal), start.distance(to: goal))
+      XCTAssertGreaterThan(midway.target.distance(to: goal), 0.01)
+      XCTAssertEqual(midway.target, midway.destination)
+      for _ in 0..<150 { game.step(1/120) }
+      XCTAssertTrue(game.servePreparation?.pickedBlue == true)
+      XCTAssertEqual(game.servePreparation?.target, goal)
+      XCTAssertNil(game.servePreparation?.tossElapsed)
+      finish(&game)
+      XCTAssertTrue(try XCTUnwrap(game.demo?.result).success)
+    }
+  }
+
+  func testQuickStartWaitsForMovementAndRejectsWrongSideOrStraightUp() throws {
+    for x in [0.0, 50] {
+      var game = PracticeEngine(settings: .init())
+      game.beginShotDemo(.crosscourt, attempt: 1, demonstration: false, quickStart: true)
+      for _ in 0..<800 { game.step(1/120) }
+      XCTAssertEqual(game.flight?.elapsed, 0)
+      swipe(Vec(x: 90, y: 0), in: &game)
+      swipe(Vec(x: x, y: -70), in: &game)
+      finish(&game)
+      XCTAssertFalse(try XCTUnwrap(game.demo?.result).success)
+    }
+  }
+
+  func testGuestMergeNeverReplacesEarnedMasteryWithAssistedCompletion() throws {
     let legacy = try JSONDecoder().decode(DemoMastery.self,
       from: Data("{\"streak\":2,\"attempts\":2,\"recentAttempts\":[]}".utf8))
     var partial = DemoProgress()
-    for _ in 0..<5 { partial.record(.init(id: UUID(), success: true, message: "", demonstration: false), lesson: .crosscourt) }
+    for _ in 0..<3 { partial.record(miss(), lesson: .crosscourt) }
     var completed = DemoProgress()
     completed.lessons[DemoLesson.crosscourt.rawValue] = legacy
     for guestWasMastered in [false, true] {

@@ -214,6 +214,12 @@ extension PracticeEngine {
     let target = ServeGeometry.bounded(point, from: players[side].pos,
       server: side, fromRight: scoring.serveFromRight,leftHanded:athleteModel(side).leftHanded)
     let moved = target.distance(to: serve.destination) > 0.001
+    if demo?.target != nil {
+      // Keep the lesson's visible blue marker under the finger. The match
+      // reticle still moves at its normal rate.
+      servePreparation?.target = target
+      servePreparation?.destination = target
+    }
     if usesLegacyServeTiming(side) {
       if moved || !serve.pickedBlue || serve.tuningDeadline == nil {
         servePreparation?.tuningDeadline = serve.elapsed + 0.5
@@ -223,7 +229,7 @@ extension PracticeEngine {
       servePreparation?.aimingBlue = nil
       servePreparation?.pickedBlue = true
       servePreparation?.tossID = UUID()
-      servePreparation?.tuningDeadline = serve.elapsed + ServePreparation.placementPause
+      servePreparation?.tuningDeadline = serve.elapsed + (demo?.demonstration == false ? 0 : ServePreparation.placementPause)
     } else {
       servePreparation?.aimingBlue = true
       servePreparation?.tossID = nil

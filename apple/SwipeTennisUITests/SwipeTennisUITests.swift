@@ -2581,6 +2581,54 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertEqual(app.staticTexts["resultScore"].label, savedScore)
   }
 
+  func testQuickStartCrosscourtAndThreeTryLimit() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-completedQuickStartV1", "NO"]
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    let play = app.buttons["warmupPlay"]
+    let next = app.buttons["warmupNext"]
+    let retry = app.buttons["warmupRetry"]
+    func stroke(_ x: CGFloat, _ y: CGFloat) {
+      let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+      start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: x, dy: y)))
+    }
+    XCTAssertTrue(play.waitForExistence(timeout: 20))
+    play.tap()
+    XCTAssertTrue(app.staticTexts["serveControlStatus"].waitForExistence(timeout: 8))
+    app.buttons["Pause Quick Start"].tap()
+    app.buttons["Skip this shot"].tap()
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    play.tap()
+    XCTAssertTrue(app.staticTexts["warmupCue"].waitForExistence(timeout: 8))
+    stroke(80, 0)
+    // Read the cue at a beginner's pace, then make a wide diagonal.
+    let prompt = app.staticTexts["warmupCue"]
+    let cue = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS 'up and left'"), object: prompt)
+    XCTAssertEqual(XCTWaiter.wait(for: [cue], timeout: 6), .completed)
+    stroke(-114, -50)
+    XCTAssertTrue(next.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["Nice shot!"].exists)
+    XCTAssertFalse(retry.exists)
+    next.tap()
+    XCTAssertTrue(play.waitForExistence(timeout: 8))
+    play.tap()
+    for attempt in 1...3 {
+      XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+      stroke(-75, 0)
+      stroke(-70, -80) // Deliberately stay on the wrong side.
+      if attempt < 3 {
+        XCTAssertTrue(retry.waitForExistence(timeout: 15))
+        retry.tap()
+      }
+    }
+    XCTAssertTrue(next.waitForExistence(timeout: 15))
+    XCTAssertFalse(retry.exists)
+    XCTAssertTrue(app.staticTexts["Let’s keep going."].exists)
+    next.tap()
+    XCTAssertTrue(app.buttons["lobbyPractice"].waitForExistence(timeout: 20))
+  }
+
   func testFirstLaunchRequiresQuickStart() {
     let app = XCUIApplication()
     app.launchArguments = ["-completedQuickStartV1", "NO"]

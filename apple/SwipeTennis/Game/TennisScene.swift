@@ -880,7 +880,10 @@ import SwiftUI
       let style: MatchViewpoint = spectating || engine.demo != nil || preparingNextPoint ? .wide : matchCamera
       stadium.updateCourtside(for:engine,reduceMotion:reduceMotion)
       stadium.showCheer(spectatorCheer, side: perspectiveSide)
-      stadium.liveCamera(side:perspectiveSide,intro:Float(StrokeAnimation.ease(entrance/Self.entranceDuration)),
+      // Keep the finger and its target in a stable frame from the first
+      // lesson frame. The rotating entrance still plays in matches.
+      let intro = engine.demo == nil ? Float(StrokeAnimation.ease(entrance/Self.entranceDuration)) : 1
+      stadium.liveCamera(side:perspectiveSide,intro:intro,
         player:engine.players[perspectiveSide].pos,trackedX:cameraPlayerX,ball:frame.ball,
         contact:engine.contactGuide(perspectiveSide),recovery:engine.outgoingMovementGuide(perspectiveSide)?.to,
         style:style,freeze:engine.phase.isPlaying && (!touchGestures.isEmpty || !serveTouches.isEmpty),reduceMotion:reduceMotion,time:animationTime,ovation:preparingNextPoint ? nil : engine.arenaOvationTime,
@@ -967,17 +970,17 @@ import SwiftUI
       contactRings[side].lineWidth = golden ? 4.2 : 2
       contactRings[side].glowWidth = golden ? 2 : 0
       contactRings[side].alpha = golden && !reduceMotion ? 0.6 + 0.4 * (0.5 + 0.5 * sin(animationTime * 2 * .pi)) : 1
-      contactRings[side].isHidden = !visualAids.yellow || !visible || contact == nil
+      contactRings[side].isHidden = !visualAids.yellow || !visible || contact == nil || engine.demo?.target != nil
       if let contact, visible { placeRing(contactRings[side], at: contact, radius: PracticeEngine.contactRadius) }
       drawMovementRings(side:side,visible:visible)
     }
     if let goal = engine.demo?.target, engine.phase == .serving {
       targetRing.isHidden = false
-      let placed = engine.demo?.quickStart == true && engine.servePreparation.map {
+      let placed = engine.servePreparation.map {
         ServeLessonTarget.accepts(blue: $0.target, mint: goal)
       } == true
-      targetRing.strokeColor = .systemMint
-      targetRing.fillColor = placed ? .systemMint.withAlphaComponent(0.24) : .clear
+      targetRing.strokeColor = UIColor(red: 0.41, green: 1, blue: 0.76, alpha: 1)
+      targetRing.fillColor = targetRing.strokeColor.withAlphaComponent(placed ? 0.42 : 0.09)
       targetRing.setScale(1)
       placeRing(targetRing, at: goal, radius: ServeLessonTarget.mintRadius)
     } else if let demo = engine.demo, demo.lesson == .recoverySplit, demo.stage == .rallyRecovery,
@@ -1002,7 +1005,9 @@ import SwiftUI
     servePath.isHidden = !visualAids.blue || !visualAids.yellow || engine.phase != .serving || engine.servePreparation?.swingCommitted != true
     if engine.phase == .serving, let serve = engine.servePreparation {
       placeRing(serveRing, at: serve.target, radius: ServeLessonTarget.blueRadius)
-      serveRing.alpha = serve.isTossing ? 1 : 0.85
+      let teaching = engine.demo?.target != nil
+      serveRing.alpha = teaching || serve.isTossing ? 1 : 0.85
+      serveRing.fillColor = UIColor.systemBlue.withAlphaComponent(teaching ? 0.82 : 0.22)
       let line = CGMutablePath()
       line.move(to: project(serve.intendedLanding))
       if let receiver = engine.serveReceiveTarget(1 - serve.server) { line.addLine(to: project(receiver)) }
@@ -1148,21 +1153,31 @@ import SwiftUI
     let player = project(engine.players[0].pos)
     var from = player, to = player
     var tap = false, circle = false
+    var dragPoint: CGPoint?
     if engine.phase == .serving, let goal = demo.target, let serve = engine.servePreparation {
       guard visualAids.blue else { return }
-      if serve.acceptsSwing || (demo.demonstration && serve.isTossing) {
+      if serve.acceptsSwing {
         let blue = project(serve.target)
         let distance = max(1, hypot(blue.x - from.x, blue.y - from.y))
         to = CGPoint(x: from.x + 56 * (blue.x - from.x) / distance,
                      y: from.y + 56 * (blue.y - from.y) / distance)
-        if demo.demonstration && serve.isTossing {
-          progress = reduceMotion ? 0.55 : min(1, (serve.tossProgress ?? 0) * 4)
+        if demo.demonstration && !reduceMotion {
+          progress = clamp((demo.stageTime - ServeLessonTarget.swingStart) / ServeLessonTarget.swingDuration, 0, 1)
         }
       } else if serve.pickedBlue {
         return
+      } else if demo.demonstration, let initial = demo.initialBlue {
+        from = project(initial)
+        to = project(goal)
+        // Project the actual blue center on every frame. Interpolating the
+        // screen endpoints separately can drift from the ring in perspective.
+        dragPoint = project(serve.target)
       } else {
+        guard serve.aimingBlue != true else { return }
         from = project(serve.target)
         to = project(goal)
+        // The player's blue marker stays put until they touch it.
+        dragPoint = from
       }
     } else if demo.stage == .rallyRecovery, let white = demo.recoveryTarget {
       guard visualAids.white else { return }
@@ -1180,7 +1195,11 @@ import SwiftUI
     } else if demo.stage == .receive || demo.stage == .volleyReceive {
       guard demo.chosenShot == nil else { return }
       let yellow = engine.contactGuide(0)
-      let movingToYellow = yellow.map { engine.players[0].destination.distance(to: $0) <= 0.3 } ?? false
+      let movingToYellow = engine.players[0].receiveFlight == engine.contactSerial
+        || yellow.map { engine.players[0].destination.distance(to: $0) <= 0.3 } == true
+      if demo.quickStart && demo.demonstration && !reduceMotion {
+        progress = clamp((demo.stageTime - (movingToYellow ? 1.05 : 0.2)) / 0.6, 0, 1)
+      }
       if demo.lesson.isFootwork && movingToYellow { return }
       if !movingToYellow, let yellow {
         guard visualAids.yellow else { return }
@@ -1192,7 +1211,7 @@ import SwiftUI
         guard engine.canTapNetShot(0) else { return }
         from = CGPoint(x: player.x, y: player.y + 25); tap = true
       } else {
-        let opposite: CGFloat = engine.players[0].pos.x < PracticeEngine.width / 2 ? 1 : -1
+        let opposite: CGFloat = (yellow ?? engine.players[0].pos).x < PracticeEngine.width / 2 ? 1 : -1
         from = CGPoint(x: player.x, y: player.y + 25)
         switch demo.lesson.shot {
         case .line: to = CGPoint(x: from.x, y: from.y + 55)
@@ -1215,7 +1234,7 @@ import SwiftUI
       point = CGPoint(x: from.x + cos(progress * 2 * .pi) * 22, y: from.y + sin(progress * 2 * .pi) * 22)
     } else {
       path.move(to: from); path.addLine(to: to)
-      point = CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress)
+      point = dragPoint ?? CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress)
     }
     demoGesturePath.path = path.copy(dashingWithPhase: 0, lengths: [3, 4])
     demoGesturePath.isHidden = tap
@@ -1291,6 +1310,15 @@ import SwiftUI
     if var serveTouch = serveTouches[touch] {
       let point = touch.location(in: self)
       guard let serve = engine.servePreparation, serve.server == engine.scoring.server else { return }
+      if ended, let goal = engine.demo?.target, !serve.isTossing,
+         !serveTouch.dragging, hypot(point.x - serveTouch.start.x, point.y - serveTouch.start.y) < 8 {
+        let center = project(goal)
+        if hypot(point.x - center.x, point.y - center.y) <= 22 {
+          cupInput(CupInput(kind: "serveAim", point: goal, finished: true), side: serve.server)
+          publish?(engine)
+        }
+        return
+      }
       if let id = serveTouch.tossID {
         guard engine.acceptsServeSwipe(serve), id == serve.tossID else { return }
         let feet = project(engine.players[serve.server].pos), blue = project(serve.destination)
@@ -1316,7 +1344,7 @@ import SwiftUI
         let target = serveTouch.relative ? Vec(x:serveTouch.initialTarget.x+cursor.x-serveTouch.startCourt.x,
           y:serveTouch.initialTarget.y+cursor.y-serveTouch.startCourt.y) : cursor
         cupInput(CupInput(kind:"serveAim", point:target, finished:ended),side:serve.server)
-      } else if ended && !serve.pickedBlue {
+      } else if ended && !serve.pickedBlue && engine.demo?.target == nil {
         cupInput(CupInput(kind:"serve"), side:serve.server)
       }
       if ended { publish?(engine) }
@@ -1408,6 +1436,16 @@ import SwiftUI
         touchGestures[touch] = PracticeGesture(side:owner,intent:.reset,movementEpoch:engine.contactSerial,
           targetGuide:guide,movementOrigin:engine.players[owner].pos,
           allowsApproach:engine.offersSwipeApproach(owner),startedOnMovementRing:guide.kind)
+        applyTouch(touch)
+        continue
+      }
+      if engine.demo?.quickStart == true, engine.demo?.lesson == .crosscourt, engine.canChooseShot(0) {
+        // A first swipe owns the feet until lift. A fresh touch anywhere
+        // controls the racket, including a swipe starting near a net post.
+        let moving = engine.players[0].receiveFlight == engine.contactSerial
+        touchGestures[touch] = PracticeGesture(side: 0, intent: moving ? .shot : .movement,
+          movementEpoch: engine.contactSerial, shotEpoch: engine.shotGestureEpoch(0),
+          targetGuide: moving ? nil : engine.swipeMovementGuide(0), movementOrigin: engine.players[0].pos)
         applyTouch(touch)
         continue
       }

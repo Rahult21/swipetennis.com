@@ -1,44 +1,38 @@
 import SwiftUI
 
-private enum WarmupFeed: Int, CaseIterable {
-  case serve, forehand, backhand
-  var title: String {
-    switch self { case .serve: "Place your serve"; case .forehand: "Deep forehand"; case .backhand: "Backhand" }
-  }
-  var cue: String {
-    switch self {
-    case .serve: "Drag blue until at least half of it is inside mint. Lift your finger. When prompted, swipe forward to serve."
-    case .forehand: "Swipe toward yellow on your right. As you move, swipe long and diagonally left across the net."
-    case .backhand: "Swipe toward yellow on your left. As you move, swipe diagonally right across the net."
-    }
-  }
-  @MainActor func load(into session: PracticeSession) {
-    session.scene.engine.beginShotDemo(self == .serve ? .serveWide : .crosscourt,
-      attempt: self == .forehand ? 1 : 0, demonstration: false, quickStart: true)
-    session.scene.resetRallyPresentation()
-    session.snapshot = session.scene.engine
-    session.resume()
-  }
-}
-
-/// Free rehearsal uses academy feeds without recording mastery, scores, or a match checkpoint.
+/// First launch remembers the current step. Replays from Practice have
+/// their own attempt budget and never overwrite onboarding or match saves.
 struct MatchdayWarmup: View {
   @EnvironmentObject private var account: CoachAccountStore
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var feed: WarmupFeed = .serve
+  @AppStorage("quickStartProgressV2") private var saved = Data()
+  @State private var progress = WarmupProgress()
   @StateObject private var session = PracticeSession(engine: PracticeEngine(settings: .init(surface: .hard)))
   var required = false
   let finish: () -> Void
+
+  private var feed: WarmupFeed { progress.feed }
+  private var run: ShotDemoRun? { session.snapshot.demo }
+  private var watching: Bool { run?.demonstration == true }
+  private var nextTitle: String { feed.next == nil ? "Finish Quick Start" : "Next shot" }
+  private var attempt: Int { min(progress.tries.attempts + 1, DemoMastery.attemptLimit) }
+  private var tip: String {
+    switch feed {
+    case .serve: "Drag blue onto mint and lift. Then swipe up from your player."
+    case .forehand: "Swipe right and lift. Make a new swipe up and left."
+    case .backhand: "Swipe left and lift. Make a new swipe up and right."
+    }
+  }
+
   var body: some View {
     ZStack {
       LiveCourt(scene: session.scene, paused: session.paused)
-        .ignoresSafeArea().accessibilityLabel(feed.cue)
+        .ignoresSafeArea().accessibilityLabel(session.snapshot.lessonCue)
+        .accessibilityHidden(session.paused || watching || run?.result != nil)
         .accessibilityAction(named: "Aim serve wide") {
           if let target = session.scene.engine.demo?.target { session.scene.engine.aimServe(at: target, side: 0) }
         }
-        .accessibilityAction(named: "Set blue target") { session.scene.engine.requestServe(0) }
         .accessibilityAction(named: "Swing toward blue") {
           let id = session.scene.engine.servePreparation?.tossID
           session.scene.engine.swingServe(Vec(x: 0, y: 82), side: 0, tossID: id)
@@ -47,65 +41,114 @@ struct MatchdayWarmup: View {
         .accessibilityAction(named: "Swing crosscourt") {
           session.scene.engine.selectShotSwipe(Vec(x: feed == .forehand ? -44 : 44, y: -44), side: 0)
         }
-      if !session.paused {
-        HStack(alignment: .top) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Quick Start · \(feed.rawValue + 1) of \(WarmupFeed.allCases.count)").font(.caption.bold())
-            Text(feed.title).font(.caption.bold()).accessibilityIdentifier("warmupFeed")
-            if feed == .serve && session.snapshot.servePreparation?.pickedBlue == true {
-              Text(session.snapshot.instruction.title).font(.caption2.bold())
-                .accessibilityIdentifier("serveControlStatus")
-            } else {
-              Text(feed.cue).font(.caption2).fixedSize(horizontal: false, vertical: true)
-            }
-          }.frame(maxWidth: 230, alignment: .leading)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .foregroundStyle(.white).background(.black.opacity(0.43), in: RoundedRectangle(cornerRadius: 10))
-            .padding(.top, 8).allowsHitTesting(false)
-          Spacer()
-          Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
-            .buttonStyle(.plain).accessibilityLabel("Pause Quick Start")
-        }.padding(.horizontal, 7).frame(maxHeight: .infinity, alignment: .top)
-      }
-      if session.paused || session.snapshot.demo?.result != nil {
+      if session.paused || run?.result != nil {
         ViewThatFits(in: .vertical) {
-          warmupOptions
-          ScrollView { warmupOptions }
+          options
+          ScrollView { options }
         }
-        .frame(maxWidth: 430).padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .padding(12)
+        .frame(maxWidth: 400).padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(14)
+      } else {
+        VStack {
+          HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("Quick Start · \(feed.rawValue + 1) of \(WarmupFeed.allCases.count)").font(.caption.bold())
+              Text(feed.title).font(.headline).accessibilityIdentifier("warmupFeed")
+              Text(session.snapshot.lessonCue).font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(feed == .serve ? "serveControlStatus" : "warmupCue")
+            }.frame(maxWidth: 268, alignment: .leading).padding(12)
+              .foregroundStyle(.white).background(.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 14))
+              .allowsHitTesting(false)
+            Spacer()
+            Button { session.pause() } label: { CourtControlIcon(symbol: "pause.fill") }
+              .buttonStyle(.plain).accessibilityLabel("Pause Quick Start")
+          }
+          Spacer()
+          HStack {
+            if watching {
+              Label("Watch first", systemImage: "eye.fill")
+              Button("Your turn") { start(watch: false) }.buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("warmupPlay")
+            } else {
+              Text("Your turn · \(attempt) of \(DemoMastery.attemptLimit)")
+              Button("Watch again") { start(watch: true) }.buttonStyle(.bordered)
+            }
+          }.font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+        }.padding(.horizontal, 10).padding(.vertical, 6)
       }
     }.statusBarHidden(true)
     .onAppear {
-      session.scene.engine.settings.playerName = account.displayName
-      session.scene.reduceMotion = reduceMotion
-      feed.load(into: session)
+      guard run == nil else { return }
+      if required, let restored = try? JSONDecoder().decode(WarmupProgress.self, from: saved) {
+        progress = restored
+        if progress.tries.isComplete { advance(); return }
+      }
+      start(watch: true)
+    }
+    .onChange(of: run?.result) { _, result in
+      guard let result, result.id == run?.id, progress.record(result, for: feed) else { return }
+      save()
     }
     .onDisappear { session.pause() }
     .onChange(of: phase) { _, newPhase in
-      if newPhase != .active { session.pause() }
+      if newPhase != .active && run?.result == nil { session.pause() }
     }
+    .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
   }
-  private var warmupOptions: some View {
-    VStack(spacing: 10) {
-      Text(session.snapshot.demo?.result?.message ?? feed.title).font(.headline)
-      Text(feed.cue).font(.subheadline)
-      if session.paused && session.snapshot.demo?.result == nil {
-        Button("Resume Quick Start", systemImage: "play.fill") { session.resume() }
-          .buttonStyle(.borderedProminent)
-      }
-      HStack {
-        Button("Try again") { feed.load(into: session) }.buttonStyle(.bordered)
-        if session.snapshot.demo?.result?.success == true {
-          Button(feed == .backhand ? "Finish Quick Start" : "Next shot") {
-            if let next = WarmupFeed(rawValue: feed.rawValue + 1) {
-              feed = next
-              next.load(into: session)
-            } else { finish() }
-          }.buttonStyle(.borderedProminent).accessibilityIdentifier("warmupNext")
+
+  private var options: some View {
+    VStack(spacing: 12) {
+      Text(feed.title).font(.subheadline.bold()).accessibilityIdentifier("warmupFeed")
+      if session.paused {
+        Text(tip)
+        Button("Resume Quick Start", systemImage: "play.fill") { session.resume() }.buttonStyle(.borderedProminent)
+        Button("Skip this shot") { advance() }
+      } else if watching {
+        Text(tip).font(.headline)
+        Text("Take your time. You can watch again whenever you need.").font(.subheadline)
+        Button("Your turn") { start(watch: false) }.buttonStyle(.borderedProminent)
+          .accessibilityIdentifier("warmupPlay")
+        Button("Watch again") { start(watch: true) }
+      } else if progress.tries.isComplete {
+        Text(progress.tries.isMastered ? "Nice shot!" : "Let’s keep going.").font(.title2.bold())
+        Text(progress.tries.isMastered ? (feed.next?.title ?? "You’re ready to play.") :
+          "You can revisit this shot anytime in Practice → Quick Start.").font(.subheadline)
+        Button(nextTitle) { advance() }.buttonStyle(.borderedProminent).accessibilityIdentifier("warmupNext")
+      } else {
+        Text(run?.result?.message ?? tip).font(.headline)
+        Button("Try \(attempt) of \(DemoMastery.attemptLimit)") { start(watch: false) }
+          .buttonStyle(.borderedProminent).accessibilityIdentifier("warmupRetry")
+        HStack(spacing: 24) {
+          Button("Watch again") { start(watch: true) }
+          Button("Skip this shot") { advance() }
         }
       }
-      if !required { Button("Close Quick Start") { dismiss() } }
-    }.frame(maxWidth: .infinity).multilineTextAlignment(.center)
+      if !required { Button("Close Quick Start", action: finish) }
+    }.controlSize(.large).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+  }
+
+  private func start(watch: Bool) {
+    guard !progress.tries.isComplete else { return }
+    session.scene.engine.settings.playerName = account.displayName
+    session.scene.reduceMotion = reduceMotion
+    session.scene.engine.beginShotDemo(feed.lesson, attempt: feed.feedSide, demonstration: watch, quickStart: true)
+    session.scene.resetRallyPresentation()
+    session.snapshot = session.scene.engine
+    session.resume()
+  }
+  private func save() {
+    if required, let data = try? JSONEncoder().encode(progress) { saved = data }
+  }
+  private func advance() {
+    guard feed.next != nil else {
+      if required { saved = Data() }
+      finish()
+      return
+    }
+    progress.advance()
+    save()
+    start(watch: true)
   }
 }

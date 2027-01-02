@@ -67,8 +67,16 @@ struct CourtGuideCard: View {
       Button { showFilm = true } label: {
         Label("Watch quick start",systemImage:"play.rectangle")
       }.accessibilityIdentifier("rewatchQuickStart")
-      Text("Set the blue circle before the toss. During the toss it stays fixed. Swipe toward it to serve. The ribbon grows from 5 to 15 metres with your swipe and its tip shows the intended bounce. A longer swipe lands deeper. Yellow shows where to meet the ball after the bounce. White marks the opposite side of your baseline from where your opponent will meet the ball, within three feet of center. Tap the camera under Pause to change angles. Skip the coin toss for a random first server. Your player approaches incoming short balls automatically. Tap your half or make a small swipe to keep running to yellow, even diagonally. Hiding yellow in Controls keeps the same footwork. Use a fresh swipe to hit. If you arrive just short, your player dives for a defensive lob. Finish your shot swipe before or at the bounce for clean contact. A slightly late swipe has a one-in-three chance of a mishit. Swipe farther for a deeper, harder return. A short swipe plays a softer ball. Flick in one direction to hit. Flick forward after contact to follow your shot to net. Get under a lob for an automatic smash. Reachable smashes and volleys land four times in five. In solo matches, the opponent will often chase them down and send up two or three defensive lobs. The gold short-ball ring calls you forward. Set your route before the bounce. Watch the energy bars beside the score and run at rally pace to recover. Set your feet early for a stronger drive, or stretch for a shorter block.")
-        .font(.subheadline).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 10) {
+        Label("Serve · Drag blue to aim, lift, then swipe up when prompted.", systemImage: "scope")
+        Label("Move · Swipe toward yellow and lift your finger.", systemImage: "figure.run")
+        Label("Hit · Swipe again. Go straight up for the line or diagonally to hit across the court.", systemImage: "arrow.up.left")
+        Label("Recover · After you hit, move toward white to get ready for the next ball.", systemImage: "arrow.uturn.backward")
+      }.font(.subheadline).foregroundStyle(.secondary)
+      DisclosureGroup("More match tips") {
+        Text("A longer swipe sends the ball deeper. Finish by the bounce for clean contact. The ribbon tip shows your aim. Gold marks a short ball. After your shot, flick forward to follow it to the net. You can change the camera under Pause and adjust the court markings in Controls.")
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
       ForEach(topics.indices, id: \.self) { index in
         Button {
           page = index

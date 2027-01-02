@@ -40,8 +40,8 @@ struct PracticeSetupView: View {
           }.accessibilityIdentifier("quickGuestPlay")
         } footer: { Text("Play a seven-point tiebreak right away. Starting replaces the saved match on this device.") }
         Section {
-          Label("Master the first five skills", systemImage: "lock.fill").font(.headline)
-          Text("\(demos.progress.requiredMasteredCount)/5 complete. Complete the academy foundations to unlock custom match setup.")
+          Label("Finish the first five skills", systemImage: "lock.fill").font(.headline)
+          Text("\(demos.progress.requiredCompletedCount)/5 complete. Complete the academy foundations to unlock custom match setup.")
             .font(.subheadline).foregroundStyle(.secondary)
           CourtMenuLink { ShotDemoHub() } label: {
             Label("Continue guided demo", systemImage: "figure.tennis")
@@ -103,7 +103,7 @@ struct PracticeSetupView: View {
           Label(savedMatch == nil ? "Take the court" : "Start new match", systemImage: demos.progress.unlocksCourt ? "play.fill" : "lock.fill").frame(maxWidth: .infinity)
         }.buttonStyle(.borderedProminent).controlSize(.large)
           .disabled(!demos.progress.unlocksCourt)
-          .accessibilityHint(demos.progress.unlocksCourt ? "Start with your selected settings" : "Master the first five guided-demo skills to unlock")
+          .accessibilityHint(demos.progress.unlocksCourt ? "Start with your selected settings" : "Finish the first five guided-demo skills to unlock")
           .accessibilityIdentifier("takeCourt").padding(.horizontal, 20).padding(.vertical, 10)
           .background(.bar)
       }

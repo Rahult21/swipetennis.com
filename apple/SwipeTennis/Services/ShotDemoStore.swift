@@ -54,12 +54,12 @@ import SwiftUI
   let owner: String
   let scene: TennisScene
   @Published private(set) var snapshot: PracticeEngine
-  @Published private(set) var streak: Int
-  @Published private(set) var mastered: Bool
+  @Published private(set) var progress: DemoMastery
+  let reviewing: Bool
+  var completed: Bool { progress.isComplete }
   @Published private(set) var paused = false
   private let store: ShotDemoStore
   private var processed: UUID?
-  private var retryTask: Task<Void, Never>?
   private var stopped = false
 
   init(lesson: DemoLesson, store: ShotDemoStore) {
@@ -67,10 +67,10 @@ import SwiftUI
     self.store = store
     owner = store.profile
     let saved = store.progress.mastery(lesson)
-    streak = saved.completedAttempts
-    mastered = saved.isMastered
+    reviewing = saved.isComplete
+    progress = saved.isComplete ? DemoMastery() : saved
     scene = TennisScene(settings: .init())
-    scene.engine.beginShotDemo(lesson, attempt: saved.attempts, demonstration: saved.attempts == 0)
+    scene.engine.beginShotDemo(lesson, attempt: saved.isComplete ? 0 : saved.attempts, demonstration: true)
     snapshot = scene.engine
     scene.publish = { [weak self] engine in self?.receive(engine) }
   }
@@ -78,39 +78,28 @@ import SwiftUI
     snapshot = engine
     guard !stopped, let result = engine.demo?.result, processed != result.id else { return }
     processed = result.id
-    store.record(result, lesson: lesson, owner: owner)
-    let saved = store.progress(for: owner).mastery(lesson)
-    streak = saved.completedAttempts
-    mastered = saved.isMastered
-    if !result.demonstration && !mastered { scheduleRetry() }
+    if reviewing {
+      progress.record(result)
+    } else {
+      store.record(result, lesson: lesson, owner: owner)
+      progress = store.progress(for: owner).mastery(lesson)
+    }
   }
   func begin(demonstration: Bool) {
-    guard !stopped, !mastered else { return }
-    retryTask?.cancel()
+    guard !stopped, !completed else { return }
     processed = nil
     paused = false
     scene.suspended = false
-    scene.engine.beginShotDemo(lesson, attempt: store.progress(for: owner).mastery(lesson).attempts,
+    scene.engine.beginShotDemo(lesson, attempt: progress.attempts,
       demonstration: demonstration)
     scene.resetRallyPresentation()
     scene.resetClock()
     snapshot = scene.engine
   }
-  private func scheduleRetry() {
-    retryTask?.cancel()
-    guard !paused, !stopped, !mastered else { return }
-    let attempt = snapshot.demo?.id
-    retryTask = Task { [weak self] in
-      do { try await Task.sleep(nanoseconds: 2_200_000_000) } catch { return }
-      guard let self, !self.paused, !self.stopped, self.snapshot.demo?.id == attempt else { return }
-      self.begin(demonstration: false)
-    }
-  }
   func pause() {
     paused = true
     scene.suspended = true
     scene.resetClock()
-    retryTask?.cancel()
     Immersion.shared.stop()
   }
   func resume() {
@@ -118,7 +107,6 @@ import SwiftUI
     paused = false
     scene.suspended = false
     scene.resetClock()
-    if snapshot.demo?.result?.demonstration == false && !mastered { scheduleRetry() }
   }
   func stop() {
     pause()
@@ -126,7 +114,7 @@ import SwiftUI
     scene.publish = nil
   }
   func input(_ action: (inout PracticeEngine) -> Void) {
-    guard !paused, !mastered, snapshot.demo?.demonstration == false else { return }
+    guard !paused, !completed, snapshot.demo?.demonstration == false else { return }
     action(&scene.engine)
     snapshot = scene.engine
   }

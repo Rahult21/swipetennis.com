@@ -82,33 +82,65 @@ struct DemoOutcome: Equatable {
   let demonstration: Bool
 }
 
+/// One clean return (or completed drill) is enough. Reaching the cap
+/// unlocks the next skill without recording a successful shot.
 struct DemoMastery: Codable, Equatable {
-  static let target = 6
-  var streak = 0
-  var attempts = 0
-  var recentAttempts: [UUID] = []
-  private(set) var earnedMastery = false
-  var isMastered: Bool { earnedMastery || streak >= Self.target }
-  var completedAttempts: Int { min(streak, Self.target) }
+  static let attemptLimit = 3
+  private(set) var attempts = 0
+  private var recentAttempts: [UUID] = []
+  private(set) var isMastered = false
+  var isComplete: Bool { isMastered || attempts >= Self.attemptLimit }
+
+  // Retain progress from both earlier streak formats, including partially
+  // finished skills and players who already tried a lesson three times.
   enum CodingKeys: String, CodingKey { case streak, attempts, recentAttempts, earnedMastery }
   init() {}
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    streak = try values.decode(Int.self, forKey: .streak)
     attempts = try values.decode(Int.self, forKey: .attempts)
     recentAttempts = try values.decode([UUID].self, forKey: .recentAttempts)
-    // Older saves used a two-attempt target. Preserve earned skills without
-    // treating new two-to-five-attempt streaks as completed after a relaunch.
-    earnedMastery = try values.decodeIfPresent(Bool.self, forKey: .earnedMastery) ?? (streak >= 2)
+    let streak = try values.decode(Int.self, forKey: .streak)
+    let earned = try values.decodeIfPresent(Bool.self, forKey: .earnedMastery)
+    isMastered = earned == true || streak > 0
+  }
+  func encode(to encoder: Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    try values.encode(attempts, forKey: .attempts)
+    try values.encode(recentAttempts, forKey: .recentAttempts)
+    try values.encode(isMastered, forKey: .earnedMastery)
+    try values.encode(isMastered ? 1 : 0, forKey: .streak)
   }
   @discardableResult mutating func record(_ outcome: DemoOutcome) -> Bool {
-    guard !outcome.demonstration, !isMastered, !recentAttempts.contains(outcome.id) else { return false }
+    guard !outcome.demonstration, !isComplete, !recentAttempts.contains(outcome.id) else { return false }
     attempts += 1
-    streak = outcome.success ? min(Self.target, streak + 1) : 0
-    earnedMastery = streak >= Self.target
+    isMastered = outcome.success
     recentAttempts.append(outcome.id)
-    if recentAttempts.count > 32 { recentAttempts.removeFirst(recentAttempts.count - 32) }
     return true
+  }
+}
+
+enum WarmupFeed: Int, Codable, CaseIterable {
+  case serve, forehand, backhand
+  var lesson: DemoLesson { self == .serve ? .serveWide : .crosscourt }
+  var feedSide: Int { self == .forehand ? 1 : 0 }
+  var title: String {
+    switch self { case .serve: "Place your serve"; case .forehand: "Crosscourt forehand"; case .backhand: "Crosscourt backhand" }
+  }
+  var next: WarmupFeed? { Self(rawValue: rawValue + 1) }
+}
+
+struct WarmupProgress: Codable {
+  private(set) var feed: WarmupFeed = .serve
+  private(set) var tries = DemoMastery()
+
+  @discardableResult mutating func record(_ result: DemoOutcome, for step: WarmupFeed) -> Bool {
+    guard step == feed else { return false }
+    return tries.record(result)
+  }
+  mutating func advance() {
+    guard let next = feed.next else { return }
+    feed = next
+    tries = DemoMastery()
   }
 }
 
@@ -116,16 +148,16 @@ struct DemoProgress: Codable, Equatable {
   var lessons: [String: DemoMastery] = [:]
   var lastLesson: DemoLesson?
   func mastery(_ lesson: DemoLesson) -> DemoMastery { lessons[lesson.rawValue] ?? DemoMastery() }
-  var remaining: [DemoLesson] { DemoLesson.allCases.filter { !mastery($0).isMastered } }
-  var requiredRemaining: [DemoLesson] { DemoLesson.courtEntrySkills.filter { !mastery($0).isMastered } }
+  var remaining: [DemoLesson] { DemoLesson.allCases.filter { !mastery($0).isComplete } }
+  var requiredRemaining: [DemoLesson] { DemoLesson.courtEntrySkills.filter { !mastery($0).isComplete } }
   var unlocksCourt: Bool { requiredRemaining.isEmpty }
-  var requiredMasteredCount: Int { DemoLesson.courtEntrySkills.count - requiredRemaining.count }
+  var requiredCompletedCount: Int { DemoLesson.courtEntrySkills.count - requiredRemaining.count }
   var next: DemoLesson? {
     if !unlocksCourt {
       if let lastLesson, requiredRemaining.contains(lastLesson) { return lastLesson }
       return requiredRemaining.first
     }
-    if let lastLesson, !mastery(lastLesson).isMastered { return lastLesson }
+    if let lastLesson, !mastery(lastLesson).isComplete { return lastLesson }
     return remaining.first
   }
   @discardableResult mutating func record(_ result: DemoOutcome, lesson: DemoLesson) -> Bool {
@@ -149,8 +181,7 @@ struct DemoProgressArchive: Codable {
     for lesson in DemoLesson.allCases {
       let previous = guest.mastery(lesson), current = owned.mastery(lesson)
       if (previous.isMastered && !current.isMastered)
-        || (previous.isMastered == current.isMastered
-          && (previous.streak > current.streak || (previous.streak == current.streak && previous.attempts > current.attempts))) {
+        || (previous.isMastered == current.isMastered && previous.attempts > current.attempts) {
         owned.lessons[lesson.rawValue] = previous
       }
     }
@@ -167,7 +198,7 @@ struct DemoLessonFlow {
   private(set) var current: DemoLesson?
   init(first: DemoLesson) { current = first }
   @discardableResult mutating func advance(after finished: DemoLesson, progress: DemoProgress) -> Bool {
-    guard current == finished, progress.mastery(finished).isMastered else { return false }
+    guard current == finished, progress.mastery(finished).isComplete else { return false }
     current = progress.next
     return true
   }
@@ -187,6 +218,17 @@ enum DemoPace {
 }
 
 enum ServeLessonTarget {
+  // A short hold at each end makes the lift a distinct action.
+  static let liftTime = 2.0
+  static let swingStart = liftTime + ServePreparation.placementPause
+  static let swingDuration = 0.55
+  static func dragPosition(from blue: Vec, to mint: Vec, time: Double) -> Vec {
+    let t = clamp((time - 0.45) / 1.25, 0, 1)
+    if t == 1 { return mint }
+    let mix = t * t * (3 - 2 * t)
+    return Vec(x: blue.x + (mint.x - blue.x) * mix, y: blue.y + (mint.y - blue.y) * mix)
+  }
+
   static let blueRadius = 0.58
   static let mintRadius = 0.84
 
@@ -228,14 +270,14 @@ struct ShotDemoRun {
   var splitAfterRecovery = false
   var instruction: String {
     if stage == .rallyRecovery {
-      if recoveredAt == nil { return "Return sent. Swipe toward WHITE now and reach the recovery circle." }
+      if recoveredAt == nil { return "Swipe back to the white circle." }
       if lesson == .recoverySplit && !splitAfterRecovery {
-        return bounceWindowOpen ? "Tap NOW to split. Your shot is within 3 m of its bounce." : "At white, watch the far court. Tap as your shot bounces."
+        return bounceWindowOpen ? "Tap now for a split step." : "At white, watch the far court. Tap as your shot bounces."
       }
       return "Ready at white. Watch your opponent, then swipe toward the next yellow circle."
     }
     if lesson.isFootwork && stage == .receive {
-      return "Swipe toward YELLOW and reach it before the ball. Your player returns automatically; then go back to white."
+      return "Swipe toward yellow. Your player will hit automatically."
     }
     if stage == .approachFlight { return "Your shot is away. Tap green or swipe toward it to follow your shot in." }
     if stage == .volleyReceive { return "Swipe toward yellow if you need to move. Once in position, tap for a volley before the bounce." }
@@ -245,6 +287,44 @@ struct ShotDemoRun {
 }
 
 extension PracticeEngine {
+  var lessonCue: String {
+    guard let run = demo else { return "" }
+    if run.stage == .finishFlight { return "Watch where the ball lands." }
+    if let goal = run.target, let serve = servePreparation {
+      if serve.isTossing { return "Your player hits the toss automatically." }
+      let aligned = ServeLessonTarget.accepts(blue: serve.target, mint: goal)
+      if serve.aimingBlue == true && aligned { return "On target! Lift your finger." }
+      if serve.pickedBlue && aligned {
+        return serve.acceptsSwing ? "Swipe up from your player to serve." : "Aim set. Get ready to swipe up."
+      }
+      if run.demonstration { return "Watch blue slide into the mint ring." }
+      return serve.pickedBlue ? "Drag blue closer, or tap the mint ring to aim." : "Drag blue into the mint ring, then lift."
+    }
+    guard run.stage == .receive, let yellow = contactGuide(0) else { return run.instruction }
+    let right = yellow.x > Self.width / 2
+    let moving = players[0].receiveFlight == contactSerial || players[0].destination.distance(to: yellow) <= 0.3
+    if run.lesson == .crosscourt {
+      if run.chosenShot != nil { return "Swing set. Watch the return." }
+      if !moving { return right ? "Swipe right toward yellow. Lift your finger." : "Swipe left toward yellow. Lift your finger." }
+      return right ? "Now swipe up and left to hit across the net." : "Now swipe up and right to hit across the net."
+    }
+    if run.lesson.isFootwork && moving { return "Your player hits automatically. Watch for white." }
+    if run.chosenShot != nil { return "Swing set. Watch the return." }
+    if moving {
+      switch run.lesson {
+      case .downLine, .firstReturn: return "Swipe straight up to hit."
+      case .shortAngle: return right ? "Swipe sideways to the left." : "Swipe sideways to the right."
+      case .centerLob: return "Swipe straight down to lift the ball."
+      case .dropShot: return "Draw a small, quick circle."
+      case .secondReturn: return right ? "Swipe up and left to return." : "Swipe up and right to return."
+      case .overhead: return "Tap when you reach yellow to smash."
+      case .approachVolley: return "Swipe up to hit. After contact, swipe up again."
+      default: break
+      }
+    }
+    return run.instruction
+  }
+
   mutating func beginShotDemo(_ lesson: DemoLesson, attempt: Int, demonstration: Bool, quickStart: Bool = false) {
     self = PracticeEngine(settings: .init(difficulty: .easy, surface: .hard, allCourtTraining: false, playerName: settings.playerName))
     let run = ShotDemoRun(lesson: lesson, demonstration: demonstration, attempt: attempt, quickStart: quickStart)
@@ -254,7 +334,7 @@ extension PracticeEngine {
       demo = run
       if let placement = lesson.placement {
         let target = ServeGeometry.target(placement, from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true, leftHanded: athleteModel(0).leftHanded)
-        let initial = ServeGeometry.target(placement == .body ? .wide : .body,
+        let initial = ServeGeometry.target(placement == .wide ? .center : .wide,
           from: players[0].pos, receiver: players[1].pos, server: 0, fromRight: true, leftHanded: athleteModel(0).leftHanded)
         servePreparation?.target = initial
         servePreparation?.destination = initial
@@ -315,18 +395,21 @@ extension PracticeEngine {
         demo?.stageTime = 0
         if demo?.serveAdjusted != true { demo?.failure = "Drag blue to choose your serve placement first." }
         else if let target = demo?.target, let shot = flight {
-          if demo?.quickStart == true {
-            if !ServeLessonTarget.accepts(blue: shot.servePlacement ?? shot.landing, mint: target) {
-              demo?.failure = "Move blue until at least half of it overlaps mint, then serve."
-            }
-          } else if shot.landing.distance(to: target) > 0.5 {
-            demo?.failure = "Bring the center of blue into the mint target before serving."
+          if !ServeLessonTarget.accepts(blue: shot.servePlacement ?? shot.landing, mint: target) {
+            demo?.failure = "Drag blue into mint until the target lights up. Then lift your finger."
           }
         }
       }
       return
     }
     guard let previous = flight, let run = demo else { return }
+    // The first two swipes are separate actions. Keep the feed at the
+    // server until movement, then hold it short of the bounce if needed.
+    // The gesture clock continues so a slow reader can still follow the hand.
+    if run.quickStart && !run.demonstration && run.lesson == .crosscourt && previous.hitter == 1 {
+      guard players[0].receiveFlight == contactSerial else { return }
+      if run.chosenShot == nil && previous.progress >= 0.55 { return }
+    }
     if previous.hitter == 1 { prepareNetEffort(0, flight: previous, dt: dt) }
     updateFootwork(dt)
     updateDemoRecovery()
@@ -358,7 +441,7 @@ extension PracticeEngine {
           finishShotDemo(success: false, message: "After each return, swipe toward white and reach it before the opponent hits."); return
         }
         guard run.lesson != .recoverySplit || demo?.splitAfterRecovery == true else {
-          finishShotDemo(success: false, message: "At white, tap again as your shot bounces on the far court (within 3 m)."); return
+          finishShotDemo(success: false, message: "At white, tap as your ball bounces on the far side."); return
         }
         guard let window = BallContactWindow.next(flight: current, player: players[1].pos, side: 1, after: previous.progress),
           current.progress + 0.000001 >= window.entry else {
@@ -406,21 +489,24 @@ extension PracticeEngine {
     }
     if let window = receive,
       current.progress + 0.000001 >= window.entry {
-      let explicitlyChosen = run.chosenShot == run.lesson.shot && run.chosenEpoch == shotGestureEpoch(0)
+      let crossAngle = run.lesson == .crosscourt && run.chosenShot == .angle
+      let explicitlyChosen = (run.chosenShot == run.lesson.shot || crossAngle) && run.chosenEpoch == shotGestureEpoch(0)
       var failure: String?
-      if !explicitlyChosen && !run.lesson.isFootwork { failure = "Choose the shot with the shown gesture BEFORE the ball reaches you." }
+      if !explicitlyChosen && !run.lesson.isFootwork { failure = "Lift after moving. Use a new swipe to hit before the ball arrives." }
       if run.lesson.isFootwork && (window.volley || players[0].pos.distance(to: current.contact) > Self.contactRadius + 0.000001) {
         failure = "Reach the yellow circle and let the ball bounce for this baseline rally."
       }
       if run.lesson == .overhead && !window.overhead { failure = "Get under yellow earlier and meet the lob above your head." }
       if run.stage == .volleyReceive && (!window.volley || window.overhead) { failure = "Move closer to the net and meet the reply before it bounces." }
       if run.lesson == .secondReturn && players[0].pos.y >= Self.length { failure = "Step inside your baseline to yellow for the second serve." }
-      let hittingX = players[0].pos.x
+      // Judge the side of the incoming ball, even while the player's
+      // feet are still crossing the center line to set up the swing.
+      let hittingX = run.lesson == .crosscourt ? current.landing.x : players[0].pos.x
       returnBall(0, volley: window.volley, overhead: window.overhead, random: { 0.5 })
       if let outgoing = flight {
         if [.crosscourt, .shortAngle, .secondReturn].contains(run.lesson),
           (hittingX - Self.width / 2) * (outgoing.landing.x - Self.width / 2) >= 0 {
-          failure = "Swipe toward the OPPOSITE side of the court."
+          failure = hittingX > Self.width / 2 ? "On your second swipe, aim up and left." : "On your second swipe, aim up and right."
         }
         if run.lesson == .centerLob && abs(outgoing.landing.x - Self.width / 2) > 0.5 {
           failure = "Swipe straight back, without a sideways angle, for a center lob."
@@ -465,8 +551,14 @@ extension PracticeEngine {
   mutating func performDemoScript() {
     guard let run = demo, run.result == nil else { return }
     if phase == .serving, let target = run.target {
-      if run.stageTime >= 0.4 && !run.scriptTap { aimServe(at: target, side: 0); demo?.scriptTap = true }
-      if let serve = servePreparation, serve.acceptsSwing, !run.scriptShot {
+      if let blue = run.initialBlue, !run.scriptTap, run.stageTime >= 0.45 {
+        let point = ServeLessonTarget.dragPosition(from: blue, to: target, time: run.stageTime)
+        let lifted = run.stageTime >= ServeLessonTarget.liftTime
+        aimServe(at: point, side: 0, finished: lifted)
+        demo?.scriptTap = lifted
+      }
+      if let serve = servePreparation, serve.acceptsSwing, !run.scriptShot,
+         run.stageTime >= ServeLessonTarget.swingStart + ServeLessonTarget.swingDuration {
         swingServe(Vec(x: 0, y: 82), side: 0, tossID: serve.tossID)
         demo?.scriptShot = true
       }
@@ -488,7 +580,7 @@ extension PracticeEngine {
       return
     }
     guard run.stage == .receive || run.stage == .volleyReceive else { return }
-    if run.stageTime >= 0.3 && !run.scriptTap, let yellow = contactGuide(0) {
+    if run.stageTime >= (run.quickStart ? 0.8 : 0.3) && !run.scriptTap, let yellow = contactGuide(0) {
       swipeCourt(0, delta: Vec(x: yellow.x - players[0].pos.x, y: yellow.y - players[0].pos.y))
       demo?.scriptTap = true
     }
@@ -500,7 +592,7 @@ extension PracticeEngine {
       return
     }
     // At faster volley pace the old fixed delay could demonstrate a late swing.
-    let shotCueTime = phase == .serving ? 1.25 : min(1.25, (flight?.duration ?? 3.8) * 0.24)
+    let shotCueTime = run.quickStart ? 1.75 : phase == .serving ? 1.25 : min(1.25, (flight?.duration ?? 3.8) * 0.24)
     if !run.lesson.isFootwork && run.stageTime >= shotCueTime && !run.scriptShot {
       let opposite = players[0].pos.x < Self.width / 2 ? 1.0 : -1.0
       switch run.lesson.shot {

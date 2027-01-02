@@ -9,10 +9,10 @@ struct QuickStartFilm: View {
   @State private var chapter = 0
   private let titles = ["Place your serve", "Move to the return", "Drive a deep forehand", "Play a shorter backhand"]
   private let cues = [
-    "Aim blue. During the toss, swipe toward it. A longer swipe lands deeper, at the pace set by the speed meter.",
-    "Your player moves to receive. Swipe on your half when set to hit the return.",
-    "Reach the ball on your racket side. Swipe farther toward the far court for a deeper return.",
-    "Reach the ball on the opposite side. Use a shorter diagonal swipe to land closer to the net."
+    "Drag blue to aim. Lift your finger, then swipe up from your player when prompted.",
+    "Yellow shows where to meet the ball. Swipe toward it, then lift before you swing.",
+    "Make a new swipe diagonally across the net. A longer swipe sends the ball deeper.",
+    "Move to the other side. Use a shorter diagonal swipe to land closer to the net."
   ]
   var body: some View {
     NavigationStack {

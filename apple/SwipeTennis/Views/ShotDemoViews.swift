@@ -8,8 +8,8 @@ struct ShotDemoLink: View {
       Label {
         VStack(alignment: .leading, spacing: 3) {
           Text("Tennis academy").font(.headline)
-          Text(demos.progress.remaining.isEmpty ? "All skills mastered"
-            : demos.progress.unlocksCourt ? "Watch, try, and master each skill" : "Master the first five skills to take the court")
+          Text(demos.progress.remaining.isEmpty ? "All lessons complete"
+            : demos.progress.unlocksCourt ? "Watch a shot, then try it yourself" : "Finish five lessons to unlock custom matches")
             .font(.subheadline).foregroundStyle(.secondary)
         }
       } icon: { Image(systemName: "figure.tennis").foregroundStyle(TennisTheme.accent) }
@@ -25,24 +25,19 @@ struct ShotDemoHub: View {
     CourtMenu(.list) {
       Section {
         Label("Learn every skill", systemImage: "figure.tennis").font(.title2.bold())
-        Text("Watch, then try. \(DemoMastery.target) clean attempts in a row master a skill. For the first two skills, one attempt is a \(ShotDemoRun.exchangesPerAttempt)-exchange rally with recovery after every return. A miss restarts that skill's streak.")
+        Text("Watch first. One successful try finishes a lesson. After three tries you can move on either way.")
           .font(.subheadline).foregroundStyle(.secondary)
         ProgressView(value: Double(count), total: Double(DemoLesson.allCases.count))
-        Text("\(count) of \(DemoLesson.allCases.count) skills mastered").font(.subheadline.weight(.semibold))
+        Text("\(count) of \(DemoLesson.allCases.count) lessons complete").font(.subheadline.weight(.semibold))
       } footer: {
-        Text("Mastered skills disappear from this demo. Progress saves on this iPhone. Ball pace builds toward match speed as you advance. Feeds alternate sides for forehand and backhand practice. Demo drills do not earn leaderboard CP.")
+        Text("Progress saves on this iPhone. You can replay a lesson anytime. Practice doesn’t affect your score.")
       }
       Section {
-        Label(demos.progress.unlocksCourt ? "Take the court is unlocked" : "Unlock Take the court",
+        Label(demos.progress.unlocksCourt ? "Custom matches unlocked" : "Finish lessons 1–5 to unlock custom matches",
           systemImage: demos.progress.unlocksCourt ? "lock.open.fill" : "lock.fill").font(.headline)
-        Text("\(demos.progress.requiredMasteredCount) of 5 required skills mastered")
+        Text("\(demos.progress.requiredCompletedCount) of 5 foundations complete")
           .font(.subheadline).foregroundStyle(.secondary)
-        if !demos.progress.unlocksCourt {
-          Text("Complete skills 1–5: rally and recovery, recover and split step, crosscourt, down the line, and short angle.")
-            .font(.subheadline)
-        }
       }
-      AcademyRecommendation(owner:demos.profile) { selected = $0 }.id(demos.profile)
       if let error = demos.storageError { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) } }
       if let next = demos.progress.next {
         Section {
@@ -50,7 +45,7 @@ struct ShotDemoHub: View {
             Label("Continue with \(next.title.lowercased())", systemImage: "play.fill").font(.headline)
           }.accessibilityIdentifier("continueShotDemo")
         }
-        Section("Still to master") {
+        Section("Up next") {
           ForEach(demos.progress.remaining) { lesson in
             Button { selected = lesson } label: {
               HStack(spacing: 12) {
@@ -62,18 +57,26 @@ struct ShotDemoHub: View {
                   }
                 }
                 Spacer()
-                Text("\(demos.progress.mastery(lesson).completedAttempts)/\(DemoMastery.target)").monospacedDigit().foregroundStyle(.secondary)
+                if demos.progress.mastery(lesson).attempts > 0 {
+                  Text("Try \(demos.progress.mastery(lesson).attempts + 1) of \(DemoMastery.attemptLimit)")
+                    .font(.caption).foregroundStyle(.secondary)
+                }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
               }.padding(.vertical, 4)
             }.accessibilityIdentifier("demoLesson_\(lesson.rawValue)")
           }
         }
-      } else {
-        Section {
-          ContentUnavailableView("Every skill mastered", systemImage: "checkmark.seal.fill",
-            description: Text("You're ready to put them together in Play & practice. Your mastered skills will stay out of this demo."))
+      }
+      if count > 0 {
+        Section("Practice again") {
+          ForEach(DemoLesson.allCases.filter { demos.progress.mastery($0).isComplete }) { lesson in
+            Button { selected = lesson } label: {
+              Label(lesson.title, systemImage: demos.progress.mastery(lesson).isMastered ? "checkmark.circle" : "arrow.clockwise")
+            }.accessibilityIdentifier("reviewLesson_\(lesson.rawValue)")
+          }
         }
       }
+      AcademyRecommendation(owner:demos.profile) { selected = $0 }.id(demos.profile)
     }.listStyle(.insetGrouped).navigationTitle("Tennis academy")
       .onChange(of: demos.profile) { _, _ in selected = nil }
       .fullScreenCover(item: $selected) { lesson in
@@ -117,33 +120,28 @@ struct ShotDemoLessonView: View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 9) {
         HStack {
-          Label(watching ? "Watch the motion" : session.mastered ? "Mastered" : "Your turn",
-            systemImage: watching ? "eye" : session.mastered ? "checkmark.seal.fill" : "hand.draw")
+          Label(watching ? "Watch the motion" : session.completed ? "Lesson complete" : "Your turn",
+            systemImage: watching ? "eye" : session.completed ? "checkmark.circle" : "hand.draw")
             .font(.subheadline.weight(.semibold)).foregroundStyle(TennisTheme.accent)
           Spacer()
-          HStack(spacing: 5) {
-            ForEach(0..<DemoMastery.target) { index in
-              Image(systemName: index < session.streak ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(index < session.streak ? TennisTheme.accent : .secondary)
-            }
-          }.accessibilityElement(children: .ignore).accessibilityLabel("\(session.streak) of \(DemoMastery.target) consecutive clean attempts")
+          if !watching && !session.completed {
+            let number = session.progress.attempts + (run?.result == nil ? 1 : 0)
+            Text("Try \(number) of \(DemoMastery.attemptLimit)").font(.subheadline).monospacedDigit()
+          }
         }
-        Text(run?.instruction ?? session.lesson.instruction).font(.subheadline)
-          .fixedSize(horizontal: false, vertical: true)
-        if !watching && session.snapshot.humanServing && session.snapshot.servePreparation?.pickedBlue == true {
-          Text(session.snapshot.instruction.title).font(.caption.weight(.semibold))
+        if run?.result == nil {
+          Text(session.snapshot.lessonCue).font(.subheadline).fixedSize(horizontal: false, vertical: true)
         }
         if session.lesson.isFootwork {
-          Text("\(run?.completedExchanges ?? 0)/\(ShotDemoRun.exchangesPerAttempt) exchanges · \(ShotDemoRun.exchangesPerAttempt) exchanges = one clean attempt")
+          Text("\(run?.completedExchanges ?? 0) of \(ShotDemoRun.exchangesPerAttempt) returns and recoveries")
             .font(.caption.weight(.semibold)).monospacedDigit()
             .accessibilityIdentifier("demoExchangeProgress")
         }
-        if watching { Text("Watch only — this attempt doesn't count.").font(.caption).foregroundStyle(.secondary) }
         if let error = demos.storageError { Text(error).font(.caption).foregroundStyle(.red) }
       }.padding(.horizontal, 16).padding(.vertical, 10).background(.bar)
       ZStack {
         LiveCourt(scene:session.scene,paused:session.paused)
-          .accessibilityLabel("Demo court. \(run?.instruction ?? "")")
+          .accessibilityLabel("Demo court. \(session.snapshot.lessonCue)")
           .accessibilityAction(named: "Move to yellow") {
             session.input { engine in if let point = engine.contactGuide(0) { engine.tapCourt(0, at: point) } }
           }
@@ -168,14 +166,12 @@ struct ShotDemoLessonView: View {
           VStack {
             Spacer()
             VStack(spacing: 6) {
-              Label(session.mastered ? "Skill mastered!" : result.message,
-                systemImage: session.mastered || result.success ? "checkmark.circle.fill" : "arrow.clockwise")
+              Label(session.completed && !result.success ? "Ready to move on" : result.message,
+                systemImage: result.success ? "checkmark.circle.fill" : "lightbulb")
                 .font(.headline).multilineTextAlignment(.center)
-              Text(session.mastered ? (demos.progress.next == nil ? "All skills mastered. Returning to your progress."
-                : "Saved. Your next unfinished skill starts shortly.")
-                : watching ? "Try the same moves yourself."
-                : result.success ? "\(session.streak)/\(DemoMastery.target) clean attempts. \(session.lesson.isFootwork ? "Another rally" : "Another ball") is coming."
-                : "Streak restarted. Try the same skill again.")
+              Text(session.completed ? (result.success ? "Well played!" : "You can practice this skill again anytime.")
+                : watching ? "Start when you’re ready. Watching doesn’t count as a try."
+                : "Watch again or take another turn when you’re ready.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }.padding(16).frame(maxWidth: .infinity).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
               .padding(16).accessibilityElement(children: .combine)
@@ -185,18 +181,20 @@ struct ShotDemoLessonView: View {
     }.courtMenuSurface().navigationTitle(session.lesson.title).navigationBarTitleDisplayMode(.inline)
       .safeAreaInset(edge: .bottom) {
         HStack(spacing: 12) {
-          if !session.mastered {
+          if !session.completed {
             Button("Watch demo", systemImage: "eye") { session.begin(demonstration: true) }
               .buttonStyle(.bordered).accessibilityIdentifier("watchShotDemo")
           }
-          if session.mastered {
-            Button(demos.progress.next == nil ? "Finish demo" : "Next skill", systemImage: "arrow.right") { onNext() }
+          if session.completed {
+            Button(session.reviewing || demos.progress.next == nil ? "Finish" : "Next skill", systemImage: "arrow.right") {
+              if session.reviewing { dismiss() } else { onNext() }
+            }
               .buttonStyle(.borderedProminent).accessibilityIdentifier("nextDemoLesson")
           } else if watching || run?.result != nil {
             Button(watching ? "Your turn" : "Try again", systemImage: "play.fill") { session.begin(demonstration: false) }
               .buttonStyle(.borderedProminent).accessibilityIdentifier("tryDemoShot")
           } else {
-            Text("\(session.streak)/\(DemoMastery.target) in a row").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            Text("Take your time").font(.subheadline).foregroundStyle(.secondary)
           }
         }.controlSize(.large).frame(maxWidth: .infinity).padding(.horizontal, 12).padding(.vertical, 10).background(.bar)
       }
@@ -219,13 +217,7 @@ struct ShotDemoLessonView: View {
         else { UIApplication.shared.isIdleTimerDisabled = true }
       }
       .onChange(of: reduceMotion) { _, value in session.scene.reduceMotion = value }
-      .task(id: session.mastered && !session.paused) {
-        guard session.mastered, !session.paused else { return }
-        do { try await Task.sleep(nanoseconds: 1_800_000_000) } catch { return }
-        guard !Task.isCancelled else { return }
-        onNext()
-      }
-      .sensoryFeedback(.success, trigger: session.mastered)
+      .sensoryFeedback(.success, trigger: session.progress.isMastered)
   }
   private func selectAccessibleShot() {
     session.input { engine in
