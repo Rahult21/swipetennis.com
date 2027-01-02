@@ -199,9 +199,11 @@ enum TourApparel {
     let yoke = continuousYoke ? (kit.model == .raul ? 8192 : 4096) : 0
     let layout = piece.rawValue | (design.pattern.rawValue << 4) | (mark << 7) | ((pique ? 1 : 0) << 10) | ((backMark ? 1 : 0) << 11) | yoke
     let accent = components(trim)
-    let tailoring: Int
+    var tailoring: Int
     if #available(iOS 18, *) { tailoring = kit.model.isWoman ? 32768 : 16384 }
     else { tailoring = 0 }
+    // Bit 12 selects the yoke on men's shirts and smooth panels on women's tops.
+    if kit.model.usesAthleticSeparates && (piece == .jersey || piece == .inset) { tailoring |= 4096 }
     garment.custom.value = SIMD4(accent.x, accent.y, accent.z, Float(layout | tailoring | (7 << 20)))
     return garment
   }

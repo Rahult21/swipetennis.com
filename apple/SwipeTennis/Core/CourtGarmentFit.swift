@@ -373,6 +373,15 @@ enum CourtGarmentFit {
   // Continue the existing shirt panels across the top of the skort or
   // shorts. The UVs, side inserts and stitch line stay on the same cloth.
   static func womensShirt(_ p: CourtPoint3D, hip: Float, athlete: AthleteModel) -> CourtPoint3D {
+    if athlete.usesAthleticSeparates {
+      // Keep the shirt untucked, with the same smooth waist-to-rib curve as
+      // Sara's dress. Leave the neckline, embroidery and armholes in place.
+      let cut: Float = athlete == .tessa ? 0.093 : 0.081
+      let drop = (cut-0.038)*ramp(p.y-hip-cut,0.136,0)
+      let q = p-CourtPoint3D(0,drop,0)
+      let section = shirtSection(q.y,hip:hip)
+      return belt(q,width:section.width,depth:section.depth,center:section.center,blend:shirtPanel(q))
+    }
     let top = tourTop(p,hip:hip,athlete:athlete)
     let h = p.y-hip
     guard h < 0.245 else { return top }
@@ -387,6 +396,80 @@ enum CourtGarmentFit {
     let panel = CourtPoint3D(width*cos(a),p.y-drop*flare,-0.026-depth*sin(a))
     let fitted = top+(panel-top)*ramp(h,0.245,0.149)
     return gatheredTop(fitted,hip:hip)
+  }
+
+  private static func shirtPanel(_ p: CourtPoint3D) -> Float {
+    ramp(p.y,1.37,1.24)*ramp(abs(p.x),0.224,0.184)
+  }
+
+  private static func shirtSection(_ y: Float, hip: Float) -> (width: Float, depth: Float, center: Float) {
+    let body = SaraAthleticFit.section(y)
+    let hem = ramp(y-hip,0.185,0.038)
+    return (body.width*1.065+0.030*hem,body.depth*1.055+0.018*hem,body.center-0.006*hem)
+  }
+
+  // Use the tangent of the fitted section across both panels so the
+  // imported crinkles do not survive as dark patches in the lighting.
+  static func womensShirtNormal(at p: CourtPoint3D, original: CourtPoint3D, hip: Float) -> CourtPoint3D {
+    let blend = shirtPanel(p)
+    guard blend > 0 else { return original }
+    let section = shirtSection(p.y,hip:hip)
+    let u = p.x/section.width, v = (p.z-section.center)/section.depth
+    guard u*u+v*v > 0.65 else { return original }
+    let a = shirtSection(p.y-0.001,hip:hip), b = shirtSection(p.y+0.001,hip:hip)
+    let x = u/section.width, z = v/section.depth
+    let slope = x*u*(b.width-a.width)+z*(b.center-a.center+v*(b.depth-a.depth))
+    let normal = simd_normalize(CourtPoint3D(x,-500*slope,z))
+    guard simd_dot(original,normal) > 0 else { return original }
+    return simd_normalize(original+(normal-original)*blend)
+  }
+
+  // These rigs already have shoulder joints 10–14% wider than Sara's.
+  // Fit the skin and clothing around their original bones, preserving
+  // the elbow, wrist, racket grip and the stroke solver's reach.
+  struct AthleticSeparates {
+    typealias Point = CourtPoint3D
+    let shoulder, elbow, wrist, hip, knee, ankle: Point
+
+    private func axis(_ p: Point, _ a: Point, _ b: Point) -> Point {
+      let d = b-a
+      return a+d*min(1,max(0,simd_dot(p-a,d)/max(1e-8,simd_length_squared(d))))
+    }
+
+    func arm(_ point: Point) -> Point {
+      let x = abs(point.x)
+      guard point.y > 1.035, point.y < 1.535, x > 0.125 else { return point }
+      let p = Point(x,point.y,point.z)
+      let upper = p-axis(p,shoulder,elbow), lower = p-axis(p,elbow,wrist)
+      let radial = simd_length_squared(upper) < simd_length_squared(lower) ? upper : lower
+      let coverage = ramp(x,0.125,0.194)*ramp(simd_length(radial),0.133,0.086)
+      let trim = 0.134-0.065*ramp(p.y,1.20,1.32)+0.05*ramp(p.y,1.35,1.43)
+      let q = p-radial*(coverage*trim*ramp(p.y,wrist.y-0.010,wrist.y+0.065))
+      return [point.x < 0 ? -q.x : q.x,q.y,q.z]
+    }
+
+    func leg(_ point: Point) -> Point {
+      let x = abs(point.x)
+      guard point.y > 0.18, point.y < knee.y+0.194, x < 0.28 else { return point }
+      let p = Point(x,point.y,point.z)
+      let mid = p.y > knee.y ? axis(p,knee,hip) : axis(p,ankle,knee)
+      // Align Sara's quad and calf landmarks to each knee. Taper before
+      // the liner and sock, with a continuous transition over the patella.
+      let delta = Point(0,0.5067-knee.y,0)
+      let shaped = SaraAthleticFit.leg(p+delta)-delta
+      let h = p.y-knee.y
+      let blend = ramp(p.y,0.18,0.285)*ramp(h,0.194,0.103)
+      let bulk = blend*(-0.050+0.192*ramp(h,-0.13,-0.02))
+      let joint = ramp(h,-0.10,0)*ramp(h,0.125,0)
+      var q = p+(shaped-p)*blend+Point(p.x-mid.x,0,p.z-mid.z)*bulk
+      q.x += (p.x-mid.x)*0.041*joint
+      return [point.x < 0 ? -q.x : q.x,q.y,q.z]
+    }
+
+    func hem(_ p: Point) -> Point {
+      let room = ramp(p.y,0.935,0.748)
+      return p+Point(p.x*0.048,0,(p.z+0.03)*0.068)*room
+    }
   }
 
   // Sara's short sleeves are sewn directly to the chest. Keep more
@@ -612,7 +695,7 @@ enum SaraAthleticFit {
     ramp(p.y,1.012,1.058)*(1-ramp(p.y,1.215,1.303))*(1-ramp(abs(p.x),0.161,0.189))
   }
 
-  private static func section(_ y: Float) -> (width: Float, depth: Float, center: Float) {
+  fileprivate static func section(_ y: Float) -> (width: Float, depth: Float, center: Float) {
     // The obliques slope out to the ribs above the natural waist. Keep
     // the abdomen slightly forward as the back curves into the waistband.
     let hip = 1-ramp(y,1.009,1.137)

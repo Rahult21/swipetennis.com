@@ -129,6 +129,7 @@ extension AthleteModel {
     default: false
     }
   }
+  var usesAthleticSeparates: Bool { self == .mara || self == .tessa || self == .bea }
   var usesFittedStance: Bool { self == .sara || usesTourPolish }
   var usesRefinedCourtModel: Bool { avatar.surface != .tour }
   var usesFittedReplayPresentation: Bool { avatar.fittedReplay }

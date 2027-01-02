@@ -278,6 +278,57 @@ final class CourtGarmentFitTests: XCTestCase {
     }
   }
 
+  func testAthleticSeparatesFitPreservesReachAndFillsTheKnee() {
+    XCTAssertEqual(Set(AthleteModel.allCases.filter(\.usesAthleticSeparates)),[.mara,.tessa,.bea])
+    // Bind measurements from the three tour models, in metres.
+    let rigs: [CourtGarmentFit.AthleticSeparates] = [
+      .init(shoulder:[0.188,1.430,-0.025],elbow:[0.376,1.220,-0.028],wrist:[0.505,1.072,-0.187],
+            hip:[0.127,0.910,-0.020],knee:[0.150,0.504,-0.054],ankle:[0.184,0.090,-0.034]),
+      .init(shoulder:[0.186,1.432,-0.025],elbow:[0.379,1.228,-0.028],wrist:[0.512,1.086,-0.192],
+            hip:[0.124,0.940,-0.020],knee:[0.150,0.522,-0.054],ankle:[0.184,0.091,-0.034]),
+      .init(shoulder:[0.182,1.430,-0.024],elbow:[0.365,1.219,-0.028],wrist:[0.492,1.071,-0.184],
+            hip:[0.124,0.899,-0.020],knee:[0.150,0.498,-0.054],ankle:[0.184,0.089,-0.034])
+    ]
+    let mirror = CourtPoint3D(-1,1,1)
+    for rig in rigs {
+      for joint in [rig.shoulder,rig.elbow,rig.wrist] {
+        XCTAssertLessThan(simd_distance(rig.arm(joint),joint),0.00001)
+      }
+      let center = (rig.shoulder+rig.elbow)*0.5
+      let arm = center+CourtPoint3D(0,0,0.051)
+      let radius = simd_distance(rig.arm(arm),center)
+      XCTAssertTrue((0.045...0.054).contains(radius))
+      XCTAssertEqual(rig.arm(arm*mirror),rig.arm(arm)*mirror)
+      for y: Float in [0,0.075,0.105] {
+        let outer = rig.knee+CourtPoint3D(0.053,y,0)
+        XCTAssertGreaterThan(rig.leg(outer).x,outer.x+0.004)
+        XCTAssertEqual(rig.leg(outer*mirror),rig.leg(outer)*mirror)
+      }
+      for point in [rig.ankle,rig.hip,rig.knee+[0.05,0.195,0]] { XCTAssertEqual(rig.leg(point),point) }
+      XCTAssertEqual(rig.hem([0.16,0.955,0]),[0.16,0.955,0])
+      XCTAssertGreaterThan(rig.hem([0.18,0.73,0]).x,0.187)
+    }
+  }
+
+  func testAthleticShirtSmoothsAlternatingFoldsAndKeepsTheNeckline() {
+    for model in [AthleteModel.mara,.tessa,.bea] {
+      let hip: Float = model == .tessa ? 0.940 : 0.910
+      func fit(_ p: CourtPoint3D) -> CourtPoint3D {
+        CourtGarmentFit.womensShirt(p,hip:hip,athlete:model)
+      }
+      let neck = CourtPoint3D(0.08,1.43,-0.08)
+      XCTAssertEqual(fit(neck),neck)
+      for y: Float in [1.08,1.14,1.20,1.24] {
+        let a = fit([0,y,-0.110]), b = fit([0,y,-0.145])
+        XCTAssertLessThan(abs(a.z-b.z),0.003)
+        let n = CourtGarmentFit.womensShirtNormal(at:a,original:[0,0.4,-0.9],hip:hip)
+        let m = CourtGarmentFit.womensShirtNormal(at:b,original:[0,-0.4,-0.9],hip:hip)
+        XCTAssertGreaterThan(simd_dot(n,m),0.99)
+        XCTAssertLessThan(n.z,-0.88)
+      }
+    }
+  }
+
   func testWomensShirtContinuesOverTheWaistWithoutFoldingBack() {
     for model in AthleteModel.allCases where model.isWoman && model != .sara {
       let hip: Float = 0.93

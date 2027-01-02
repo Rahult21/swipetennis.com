@@ -1227,7 +1227,9 @@ void tourApparel(realitykit::surface_parameters parameters) {
     constexpr sampler atlas(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     const float4 style = parameters.uniforms().custom_parameter();
     const uint packedStyle = uint(style.w);
-    const uint layout = packedStyle & 65535;
+    // Decode the women's smooth panel flag before interpreting men's yoke bits.
+    const bool smoothPanel = (packedStyle & (32768 | 4096)) == (32768 | 4096);
+    const uint layout = packedStyle & (smoothPanel ? 0xefffu : 0xffffu);
     const float bend = float((packedStyle >> 16) & 15) / 15.f;
     const float turn = (float((packedStyle >> 20) & 15)-7.f) / 7.f;
     const uint piece = layout & 15;
@@ -1289,7 +1291,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         if (piece != 1) {
             // Shallow folds fan away from the tuck. Keep the chest clear
             // for embroidery and feather each fold before the armhole.
-            const float gather = (1.0f-smoothstep(.09f,.38f,v)) * smoothstep(.04f,.11f,v);
+            const float gather = smoothPanel ? 0.f : (1.0f-smoothstep(.09f,.38f,v)) * smoothstep(.04f,.11f,v);
             const float phase = 6.2831853f*(12.0f*u + .43f*sin(18.84956f*u) + .87f*v);
             const float crease = sin(phase) + .36f*sin(2.0f*phase+.72f);
             color *= half(1.0f + .048f*gather*crease);
@@ -1298,7 +1300,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
             const float bias = v - .44f - 1.12f*side;
             const float tension = (1.0f-smoothstep(.045f,.21f,side))
                                 * (1.0f-smoothstep(.045f,.22f,abs(bias)));
-            slope.y += .092f*tension*cos(45.0f*bias+1.6f*sin(13.0f*u));
+            if (!smoothPanel) slope.y += .092f*tension*cos(45.0f*bias+1.6f*sin(13.0f*u));
             const float inset = 1.0f-smoothstep(.042f,.055f,side);
             roughness += .075f*inset;
             if (!seamless) stitch = max(stitch,apparelLine(side-.052f,.0018f)*.78f);
@@ -1433,7 +1435,7 @@ void tourApparel(realitykit::surface_parameters parameters) {
         const float detail = 1.f-smoothstep(.008f,.032f,fwidth(h));
         const float fold = .68f*gather*sin(wave)+.74f*ribs*sin(56.f*bias);
         // On the one-piece dress use faint tension along the side seams.
-        const float tension = piece == 10 ? .10f+.20f*pull : 1.f;
+        const float tension = (piece == 10 || smoothPanel) ? .10f+.20f*pull : 1.f;
         color *= half(1.f+.126f*detail*fold*tension);
         slope.y += detail*tension*(.17f*gather*cos(wave)+.15f*ribs*cos(56.f*bias));
         if (piece == 0 && pique) {

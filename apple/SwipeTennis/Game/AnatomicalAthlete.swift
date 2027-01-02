@@ -1372,6 +1372,9 @@ import UIKit
             interviewTime: Float? = nil, ballHold: Float = 0, palmUp: Float = 0) {
     let woman = hairStyle.isWoman
     let closeStance = plantedPortrait && woman
+    // Only relax the standing portrait. A match, walk or warm-up must
+    // keep the recorded knee flexion and planted foot targets.
+    let tallStance = closeStance && hairStyle.usesAthleticSeparates && !handshake && !winnerStep && p.walkWeight == 0
     let balancedLobby = plantedPortrait && !usesMeasuredFit
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
     let saraCourt = woman && profile.model.usesFittedStance && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
@@ -1502,7 +1505,7 @@ import UIKit
       let ankle = right ? feetTargets.right.ankle : feetTargets.left.ankle
       let d = socket-ankle
       let limit = (legs[i].upper+legs[i].lower)*(0.995-0.003*step-0.017*athletic)
-      let reach = min(span,limit)+max(0,limit-span)*step
+      let reach = tallStance ? (legs[i].upper+legs[i].lower)*0.997 : min(span,limit)+max(0,limit-span)*step
       let height = sqrt(max(0,reach*reach-d.x*d.x-d.z*d.z))
       var drop = d.y-height
       if fittedMatch {
@@ -1577,7 +1580,7 @@ import UIKit
         let ankle = i == 1 ? feetTargets.right.ankle : feetTargets.left.ankle
         let socket = hip+hipAxis*((anchor(i == 1 ? .thighR : .thighL).x-hipMid.x)*socketWidth)
         let leg = socket-ankle
-        let limit = (legs[i].upper+legs[i].lower)*(0.993-0.001*step-0.013*athletic)
+        let limit = (legs[i].upper+legs[i].lower)*((tallStance ? 0.997 : 0.993)-0.001*step-0.013*athletic)
         let distance = simd_length(leg)
         if pass == 0 && (strideLoad > 0 || brace > 0) {
           // Start transferring weight just before a long stride runs
@@ -2761,7 +2764,8 @@ import UIKit
         let low = min(1,max(0,((early ? 0.86 : 0.78)-source.y)/0.21))
         kneeGuide += (h+thigh-kneeGuide)*(low*low*(3-2*low))
       }
-      if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
+      if tallStance { kneeGuide = (h+ankle)*0.5+forwardKnee*0.12 }
+      else if closeStance { kneeGuide.x += (right ? -0.010 : 0.010)*modelScale/(169.0/180.0) }
       if raulWalk || (handshake && woman && p.walking) {
         // Bend along the sole while it carries weight. A second hinge
         // inherited from the taller capture snaps when that leg straightens.

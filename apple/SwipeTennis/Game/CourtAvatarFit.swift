@@ -85,6 +85,12 @@ import simd
     let digits = athlete.usesFittedStance ? SaraAthleticFit.digits(
       joints:model.jointNames.map { String($0.split(separator:"/").last ?? "") },
       translations:model.jointTransforms.map(\.translation)) : [:]
+    let separates: CourtGarmentFit.AthleticSeparates? = {
+      guard athlete.usesAthleticSeparates, let shoulder = bind("upperArmR"),
+            let elbow = bind("forearmR"), let wrist = bind("handR"),
+            let hip = bind("thighR"), let knee = bind("shinR"), let ankle = bind("footR") else { return nil }
+      return .init(shoulder:shoulder,elbow:elbow,wrist:wrist,hip:hip,knee:knee,ankle:ankle)
+    }()
     let cut = CourtGarmentFit.MensCut(athlete)
     let garments = !athlete.avatar.mensTourFit ? nil : MensGarments(
       fit:.init(athlete:athlete,hip:hipHeight))
@@ -407,6 +413,25 @@ import simd
             if tankShoulder { blend *= 0.65 }
             return simd_normalize(n*(1-blend)+target*blend)
           })
+        }
+        if let separates {
+          switch material {
+          case "Skin":
+            part.positions = .init(part.positions.map { $0.y < 0.9 ? separates.leg($0) : separates.arm($0) })
+            changed = true
+          case "Skort","Shorts","Liner":
+            part.positions = .init(part.positions.map(separates.hem))
+            changed = true
+          case "TankSkin","CrewSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge":
+            part.positions = .init(part.positions.map(separates.arm))
+            changed = true
+          default: break
+          }
+          if ["Tank","Shirt","SidePanel"].contains(material), let normals = part.normals {
+            part.normals = .init(zip(part.positions,normals).map {
+              CourtGarmentFit.womensShirtNormal(at:$0,original:$1,hip:hipHeight)
+            })
+          }
         }
         let dress = athlete == .sara && ["Fabric","SaraFabric","Piping","SaraPiping"].contains(material)
         if dress {
