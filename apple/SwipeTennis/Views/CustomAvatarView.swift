@@ -5,7 +5,7 @@ import SwiftUI
 
 struct CustomAvatarView: View {
   let onSaved: (AthleteModel) -> Void
-  @State private var female = false
+  @State private var female = AthleteModel.selected.isWoman
   @State private var illustrated = true
   @State private var croppedHair = false
   @State private var tone = SkinTone.honey
@@ -21,6 +21,8 @@ struct CustomAvatarView: View {
   @State private var build = 0
   @State private var profile = 0
   @State private var lips = 0
+  @State private var shoulders = 0
+  @State private var jaw = 0
   @State private var wantsScan = false
   @State private var replace = false
 
@@ -113,6 +115,8 @@ struct CustomAvatarView: View {
             Text("Male").tag(false)
             Text("Female").tag(true)
           }.pickerStyle(.segmented).accessibilityIdentifier("playerBody")
+          Text(draft.model.leftHanded ? "Left-handed · Same as your selected player" : "Right-handed · Same as your selected player")
+            .font(.footnote).foregroundStyle(.secondary)
           if basicFit {
             Text("Basic fit from your eyes and mouth. Adjust the features below or try a clearer photo for more detail.")
               .font(.footnote)
@@ -133,7 +137,7 @@ struct CustomAvatarView: View {
           }
           if !female {
             Picker("Haircut",selection:$croppedHair) {
-              Text("Swept").tag(false)
+              Text("Natural").tag(false)
               Text("Close crop").tag(true)
             }.pickerStyle(.segmented)
           }
@@ -146,6 +150,8 @@ struct CustomAvatarView: View {
             ForEach(PlayerEyes.allCases,id:\.self) { Text($0.rawValue).tag($0) }
           }
           adjustment("Build",["Lean","Medium","Broad"],$build)
+          adjustment("Shoulders",["Narrow","Fitted","Wide"],$shoulders)
+          adjustment("Jaw",["Narrow","Fitted","Wide"],$jaw)
           adjustment("Nose profile",["Flatter","Fitted","Deeper"],$profile)
           adjustment("Upper lip",["Thinner","Fitted","Fuller"],$lips)
           Text("Change your clothing and gear in Avatar after saving.")
@@ -230,6 +236,8 @@ struct CustomAvatarView: View {
     if var rig = face.rig {
       rig.illustrated = illustrated
       rig.setBuild(Float(build))
+      rig.shoulders += Float(shoulders)*4
+      rig.jaw = max(-8,min(8,rig.jaw+Float(jaw)*2.5))
       rig.noseDepth = max(-5,min(5,rig.noseDepth+Float(profile)*3))
       rig.upperLip = max(-2,min(2,rig.upperLip+Float(lips)*1.5))
       face.rig = rig
@@ -287,7 +295,7 @@ struct CustomAvatarView: View {
   }
 
   @ViewBuilder private func preview(_ asset: CustomFaceAsset) -> some View {
-    let key = "\(asset.id)-\(illustrated)-\(croppedHair)-\(build)-\(profile)-\(lips)-\(angle)-\(tone)-\(hair)-\(eyes)"
+    let key = "\(asset.id)-\(illustrated)-\(croppedHair)-\(build)-\(shoulders)-\(jaw)-\(profile)-\(lips)-\(angle)-\(tone)-\(hair)-\(eyes)"
     KitPreview(azimuth:[Float(-0.55),0,0.55,0][angle+1],closeUp:angle != 2,windTime:nil,previewKit:kit(asset)) { image in
       if draft?.id == asset.id { snapshot = (key,image) }
     }
@@ -318,6 +326,8 @@ struct CustomAvatarView: View {
     build = 0
     profile = 0
     lips = 0
+    shoulders = 0
+    jaw = 0
     scanner?.viewfinder?.clear()
     scanner?.cancel()
     scanner = nil

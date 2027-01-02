@@ -933,6 +933,9 @@ struct TourPortrait {
     case .sara: (jaw,chin,cheek,arch,smile,width,lid) = (0,0,0,1.5,0,0,0.95)
     case .bea:  (jaw,chin,cheek,arch,smile,width,lid) = (2.4,1.2,2.0,1.6,1.8,2.3,0.50)
     case .mara: (jaw,chin,cheek,arch,smile,width,lid) = (3.8,1.4,1.0,1.6,1.4,2.4,0.74)
+    case .tessa: (jaw,chin,cheek,arch,smile,width,lid) = (1.1,0.9,1.8,1.3,1.1,0.7,0.56)
+    case .remy: (jaw,chin,cheek,arch,smile,width,lid) = (-1.5,1.6,0.9,1.2,1.6,1.2,0.35)
+    case .luca: (jaw,chin,cheek,arch,smile,width,lid) = (-2.1,1.3,1.5,1.0,0.9,1.7,0.52)
     case .man:  (jaw,chin,cheek,arch,smile,width,lid) = (-2.2,2.4,1.4,1.4,2.0,0.6,0.48)
     case .nico: (jaw,chin,cheek,arch,smile,width,lid) = (-3.4,1.2,2.0,1.9,2.5,2.6,0.42)
     case .raul: (jaw,chin,cheek,arch,smile,width,lid) = (0,0.15,0.68,0.94,0,0.12,0.28)
@@ -943,7 +946,7 @@ struct TourPortrait {
   /// Use the same clock as the recorded line. Eye contact breaks before
   /// the nod and returns before the chin rises. No random drift in replays.
   static func interview(_ p: inout AthletePose, athlete: AthleteModel, time: Float, afterLineSmile: Float = 0) {
-    guard athlete == .mara || athlete == .raul else { return }
+    guard athlete.usesTourPolish || athlete == .raul else { return }
     let mara = athlete == .mara
     func beat(_ t: Float, _ start: Float, _ hold: Float, _ travel: Float) -> Float {
       let x = Double((t-start)/travel)
@@ -999,6 +1002,26 @@ struct TourPortrait {
     return simd_normalize(surface+(round-surface)*weight)
   }
 
+  // Shade the cheek, bridge and jaw as continuous arcs. Retain the
+  // authored nostrils, lip seam and eyelid normals, including at profile.
+  static func surfaceNormal(at p: CourtPoint3D, normal n: CourtPoint3D, model: AthleteModel) -> CourtPoint3D {
+    guard p.y > 1.515, p.y < 1.699, p.z < -0.075 else { return n }
+    let base = model == .mara ? maraCheekNormal(at:p,normal:n) : n
+    func bell(_ d: Float,_ r: Float) -> Float {
+      let t = max(0,1-abs(d)/r)
+      return t*t*(3-2*t)
+    }
+    let x = abs(p.x)
+    let cheek = bell(x-0.042,0.031)*bell(p.y-1.636,0.029)
+    let nose = bell(x,0.020)*bell(p.y-1.648,0.030)
+    let jaw = bell(x-0.046,0.035)*bell(p.y-1.569,0.043)
+    let blend = (0.48*cheek+0.40*nose+0.31*jaw)*min(1,max(0,(-p.z-0.075)*25))
+    guard blend > 0 else { return base }
+    let arc = simd_normalize(CourtPoint3D(p.x*(1+2*nose),0.72*(p.y-1.631),p.z+0.062))
+    let target = simd_dot(arc,base) < 0 ? -arc : arc
+    return simd_normalize(base+(target-base)*blend)
+  }
+
   func includes(_ name: String) -> Bool {
     if athlete == .raul { return name.split(separator:"_").first == "Head" }
     if athlete == .sara {
@@ -1046,6 +1069,19 @@ struct TourPortrait {
       dx = jaw*angle + 0.52*cheek*pad + width*corner
       dy += smile*corner*(1+0.10*side)+0.5*pad
       dz += cheek*pad+chin*tip-0.9*corner
+      if athlete.usesTourPolish {
+        // Ease the corners relative to each mouth seam. Add depth to
+        // the lip pads without opening the mouth or stretching the teeth.
+        let center = fade(x,27)
+        let bow = fade(x-7,9)*fade(y-mouth-5,7)
+        dy += 0.78*bow-0.83*fade(y-mouth+5,8)*center-1.45*corner
+        dz += (athlete.isWoman ? 1.75 : 1.35)*center*fade(y-mouth,12)
+        dz += 1.35*fade(x,15)*fade(y-1634,23)+0.86*orbit*fade(y-eye+15,13)
+        if athlete == .nico {
+          dx += 1.1*fade(x-55,24)*fade(y-1575,28)
+          dz += 1.8*fade(x,28)*fade(y-1568,23)
+        }
+      }
       if reverse {
         // Release the baked smile, support the lower eyelid and
         // carry the cheek smoothly into the masseter.

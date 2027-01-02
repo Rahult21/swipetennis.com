@@ -875,9 +875,9 @@ extension CourtPresentationTests {
 
 extension CourtPresentationTests {
   func testPortraitAndWalkPilotCoverageAndFaceBoundaries() throws {
-    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul]
-    XCTAssertEqual(AthleteModel.allCases.filter { TourPortrait($0) != nil }.count,6)
-    XCTAssertEqual(AthleteModel.allCases.filter { CeremonyStyle.profile($0) != nil }.count,6)
+    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul,.tessa,.remy,.luca]
+    XCTAssertEqual(AthleteModel.allCases.filter { TourPortrait($0) != nil }.count,cast.count)
+    XCTAssertEqual(AthleteModel.allCases.filter { CeremonyStyle.profile($0) != nil }.count,cast.count)
     for model in cast {
       let portrait = try XCTUnwrap(TourPortrait(model))
       let style = try XCTUnwrap(CeremonyStyle.profile(model))
@@ -900,8 +900,8 @@ extension CourtPresentationTests {
     XCTAssertEqual(sara.fitted([0.02,1.606,-0.14]),[0.02,1.606,-0.14])
   }
 
-  func testSixWalksKeepContactAndTurnWithoutCrossingEitherSide() {
-    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul]
+  func testRosterWalksKeepContactAndTurnWithoutCrossingEitherSide() {
+    let cast: [AthleteModel] = [.sara,.bea,.mara,.man,.nico,.raul,.tessa,.remy,.luca]
     for side in 0...1 {
       var traces = Set<[CourtPoint3D]>()
       for model in cast {

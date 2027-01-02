@@ -157,9 +157,7 @@ struct SlamRound: Codable, Identifiable {
     settings.opponentSpecialty = opponent.playStyle
     // Fixed per draw. No account rating or player specialty enters the opponent profile.
     settings.botST = rating
-    let ramp = settings.slamExperience
-    settings.botCapabilities = BotCapabilities(revision:1, run:0.91 + 0.19*ramp,
-      pace:0.91 + 0.18*ramp, reaction:1.16 - 0.36*ramp, error:1.28 - 0.58*ramp, risk:0.9 + 0.2*ramp)
+    settings.botCapabilities = settings.tournamentCapabilities(for:opponent)
     var engine = PracticeEngine(settings:settings)
     engine.playerModels = [player, opponent]
     return engine
@@ -287,6 +285,30 @@ struct SlamJourney: Codable, Identifiable {
 extension PracticeSettings {
   /// A specialty is a preference. Experienced opponents take openings
   /// outside their favourite pattern, even when playing from the baseline.
+  // Retain the draw's strength curve. Apply small style biases to *new*
+  // matches only, so a saved match continues with its original capabilities.
+  func tournamentCapabilities(for opponent: AthleteModel) -> BotCapabilities {
+    let t = slamExperience
+    var run = 0.91+0.19*t, pace = 0.91+0.18*t
+    var reaction = 1.16-0.36*t, error = 1.28-0.58*t, risk = 0.9+0.2*t
+    switch opponent.playStyle {
+    case .aggressiveBaseliner: pace += 0.028; risk += 0.055; error += 0.025
+    case .chipAndCharger: reaction -= 0.024; risk += 0.036
+    case .serveAndVolley: pace += 0.017; reaction -= 0.023
+    case .grinder: run += 0.027; error -= 0.024; pace -= 0.018
+    case .counterpuncher: run += 0.024; reaction -= 0.030; risk -= 0.027
+    case .pusher: run += 0.021; risk -= 0.044; pace -= 0.027
+    case .bigServer: pace += 0.036; run -= 0.021
+    case .junkballer: pace -= 0.023; risk += 0.027
+    case .allCourt: reaction -= 0.018; run += 0.014
+    case .shotmaker:
+      if opponent == .raul { pace += 0.033; risk += 0.060 }
+      else if opponent == .sara { reaction -= 0.034; error -= 0.022; risk += 0.017 }
+      else { risk += 0.028; reaction -= 0.015 }
+    }
+    return BotCapabilities(revision:1,run:run,pace:pace,reaction:reaction,error:error,risk:risk)
+  }
+
   var slamExperience: Double { clamp(((botST ?? 3) - 3) / 6.5,0,1) }
 
   func slamReply(_ usual: (Vec, ShotKind), incoming: BallFlight, contact: Vec,

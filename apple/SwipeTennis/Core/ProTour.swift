@@ -144,9 +144,7 @@ struct ProTourSeason: Codable, Identifiable {
 
     init(_ player: AthleteModel) {
       id = player
-      // Three women in the offline lineup do not yet have ranked bot profiles.
-      let base = AvatarBotProfile.roster.first { $0.avatar == player }?.target
-      strength = base ?? (player == .sara ? 8.5 : player == .tessa ? 7.9 : 7.6)
+      strength = AvatarBotProfile.roster.first { $0.avatar == player }?.target ?? 7.6
       switch player.playStyle {
       case .grinder, .pusher, .counterpuncher: bestSurface = .clay
       case .serveAndVolley, .chipAndCharger, .bigServer: bestSurface = .grass
@@ -455,9 +453,7 @@ struct ProTourSeason: Codable, Identifiable {
     settings.tournament = true
     settings.opponentSpecialty = round.opponent.playStyle
     settings.botST = round.rating
-    let ramp = settings.slamExperience
-    settings.botCapabilities = BotCapabilities(revision:1,run:0.91+0.19*ramp,pace:0.91+0.18*ramp,
-      reaction:1.16-0.36*ramp,error:1.28-0.58*ramp,risk:0.9+0.2*ramp)
+    settings.botCapabilities = settings.tournamentCapabilities(for:round.opponent)
     var game = PracticeEngine(settings:settings)
     game.playerModels = [player,round.opponent]
     active = game

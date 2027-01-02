@@ -160,7 +160,7 @@ import UIKit
       shade(9,p[.rightElbow],p[.grip],0.19)
       projected[10].isEnabled = racketVisible
       if racketVisible { shade(10,racket.position,p[.strings],0.24) }
-    } else if plantedPortrait && model.usesRefinedCourtModel {
+    } else if plantedPortrait && (model.usesRefinedCourtModel || model.usesTourPolish) {
       // The Court portrait's key light comes from above and camera-left.
       stamp.position = [hip.x+0.17,0.008,hip.z+0.13]
       stamp.scale = [0.51,1,1.23]

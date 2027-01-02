@@ -183,7 +183,10 @@ struct AvatarBotProfile: Equatable, Codable {
     seed(.zuri, .medium, 5.0, run: 1.04, reaction: 1.00, error: 0.99, pace: 0.98, risk: 0.86),
     seed(.etta, .medium, 5.4, run: 1.01, reaction: 0.96, error: 0.88, pace: 1.00, risk: 0.94),
     seed(.faye, .medium, 5.8, run: 1.02, reaction: 0.92, error: 0.93, pace: 1.04, risk: 1.02),
-    seed(.lina, .medium, 6.3, run: 1.04, reaction: 0.88, error: 0.89, pace: 1.04, risk: 1.05)
+    seed(.lina, .medium, 6.3, run: 1.04, reaction: 0.88, error: 0.89, pace: 1.04, risk: 1.05),
+    seed(.iconPlayer, .hard, 7.6, run: 1.07, reaction: 0.86, error: 0.73, pace: 1.03, risk: 1.03),
+    seed(.tessa, .hard, 7.9, run: 1.09, reaction: 0.85, error: 0.78, pace: 1.10, risk: 1.13),
+    seed(.sara, .hard, 8.5, run: 1.12, reaction: 0.75, error: 0.68, pace: 1.07, risk: 1.09)
   ]
 
   static func suggestedOpponents(for level: CupLevel, excluding player: AthleteModel) -> [AthleteModel] {

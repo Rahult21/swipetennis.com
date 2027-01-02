@@ -54,7 +54,7 @@ private struct Autograph {
       // flares her elbows. Guide them down during the autograph, then
       // return to the original bend plane for the toss.
       var pole = CourtPoint3D(0.32*sign,-0.23,0.16)
-      if model == .sara {
+      if model?.usesFittedStance == true {
         pole += (CourtPoint3D(0.075*sign,-0.42,0.10)-pole)*lift
       }
       pose[right ? .rightHip : .leftHip] = hip
@@ -75,7 +75,7 @@ private struct Autograph {
     if model != nil {
       // Let the writing elbow drop as the pen leaves the ball, before
       // the wrist reaches the hip and straightens the arm.
-      let settled = model == .sara ? 1-contact : 1-ramp(0.18,0.82)+ramp(3.12,3.65)
+      let settled = model?.usesFittedStance == true ? 1-contact : 1-ramp(0.18,0.82)+ramp(3.12,3.65)
       LobbyPose.relaxArm(&pose, right:true, weight:settled, sway:sway)
       pose[.rightElbow] += [0.017,0,-0.008]*settled
       pose[.grip] += [0.044,0,-0.028]*settled
@@ -97,7 +97,7 @@ private struct Autograph {
       pose.smile = [0.24+0.37*smile,0.20+0.29*smile]
     }
     if model == .raul { pose.gaze = LobbyPose.raulGaze(.autograph, at:t) }
-    if model == .sara {
+    if model?.usesFittedStance == true {
       let sign = ramp(0.17,0.78)*(1-ramp(2.77,3.38))
       let thankYou = ramp(2.90,3.74)*(1-ramp(5.76,7.08))
       pose.smile = [0.47-0.23*sign+0.44*thankYou,0.42-0.21*sign+0.38*thankYou]
@@ -226,7 +226,7 @@ private enum LobbyPose {
                           move: LobbyMove, time t: Float, homePosition: Bool = false) {
     let closeStance = model.isWoman
     let raul = model == .raul
-    let sara = model == .sara
+    let fitted = model.usesFittedStance
     let phase = t * (2 * .pi / Float(move.duration))
     // A slightly quicker inhale leaves more time for the shoulders
     // to settle. The phase still closes at the end of the idle loop.
@@ -297,9 +297,9 @@ private enum LobbyPose {
       pose[.leftHip].y -= 0.20*shift
     }
     if homePosition { RaulLobbyMotion.settle(&pose,move:move,time:t) }
-    if raul && move == .interview { interviewGesture(&pose,time:t) }
+    if (raul || model.usesTourPolish) && move == .interview { interviewGesture(&pose,time:t) }
     if homePosition { RaulLobbyMotion.align(&pose,move:move) }
-    if sara { SaraLobbyMotion.follow(&pose,move:move,time:t) }
+    if fitted { SaraLobbyMotion.follow(&pose,move:move,time:t) }
     let leg = LimbGeometry(upper:0.465,lower:0.445)
     let depth = (pose[.leftShoe].z + pose[.rightShoe].z) * 0.5
     let width: Float = Float(model.heightCM) * (closeStance ? 0.115/173 : 0.146/188)
@@ -590,7 +590,7 @@ struct MatchdayPlayer: UIViewRepresentable {
           if move == .autograph { pose.blink = max(pose.blink,LobbyPose.blink(time,at:5.97)) }
           if move == .interview { pose.blink = max(pose.blink,LobbyPose.blink(time,at:5.68)) }
         } else {
-          pose.blink = model == .raul ? max(pose.blink,face.blink) : face.blink
+          pose.blink = model == .raul || model.usesTourPolish ? max(pose.blink,face.blink) : face.blink
         }
         pose.smile += (warmth-pose.smile)*face.smile
         if stockPortrait && move == .interview {
@@ -619,7 +619,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       stockPortrait = kit.customFace == nil
       self.homeLobby = homeLobby
       raulMotion = homeLobby && kit.isStockRaul
-      let refined = model.usesRefinedCourtModel
+      let refined = model.usesRefinedCourtModel || model.usesTourPolish
       let stamp = CourtReplayView.shadowStamp(opacity:refined ? 0.34 : 0.46)
       let contact = refined ? CourtReplayView.shadowStamp(opacity:0.64) : nil
       player = ReplayAthlete(side:0,sphere:.generateSphere(radius:1),shadow:stamp,kitOverride:kit,footShadow:contact,portrait:true,projectShadow:true,
@@ -654,8 +654,8 @@ struct MatchdayPlayer: UIViewRepresentable {
         ink.append(stroke)
       }
       // Extend the foot below Sara’s pinky without lowering the grille.
-      let extra: Float = model == .sara ? SaraAthleticFit.Microphone.extensionBelowGrip : 0
-      let diameter: Float = model == .sara ? 2*SaraAthleticFit.Microphone.radius : 0.029
+      let extra: Float = model.usesFittedStance ? SaraAthleticFit.Microphone.extensionBelowGrip : 0
+      let diameter: Float = model.usesFittedStance ? 2*SaraAthleticFit.Microphone.radius : 0.029
       let handle = ModelEntity(mesh:.generateBox(size:[diameter,0.214+extra,diameter], cornerRadius:0.014),materials:[graphite])
       handle.position.y = 0.046-extra*0.5
       let grille = ModelEntity(mesh:.generateSphere(radius:0.032),materials:[SimpleMaterial(color:.gray,roughness:0.93,isMetallic:true)])
@@ -764,7 +764,7 @@ struct MatchdayPlayer: UIViewRepresentable {
         if !bodyMoving && speech < 0.001 && !Immersion.shared.isSpeaking(inLobby:model) { return }
         // Avoid skipping a large part of a hand gesture after a slow
         // frame or an app resume. Props and body use the same clock.
-        let step = min(event.deltaTime,raulMotion || model == .sara ? 1.0/30 : 0.10)
+        let step = min(event.deltaTime,raulMotion || model.usesFittedStance ? 1.0/30 : 0.10)
         elapsed += step
         if bodyMoving {
           moveTime += step
@@ -842,15 +842,15 @@ struct MatchdayPlayer: UIViewRepresentable {
       } else {
         ball.isEnabled = false
         let raise = min(1, t/0.60) * min(1,max(0,(6.32-t)/0.73))
-        let lift = model == .sara ? SaraLobbyMotion.microphone(t) : raise*raise*(3-2*raise)
+        let lift = model.usesFittedStance ? SaraLobbyMotion.microphone(t) : raise*raise*(3-2*raise)
         var pose = LobbyPose.standing(dip:0.01)
         var hand: CourtPoint3D = [0.20-0.08*lift,1.00+0.24*lift,-0.19-0.15*lift]
-        if model == .sara { hand += CourtPoint3D(0.012,-0.045,-0.046)*(1-lift) }
+        if model.usesFittedStance { hand += CourtPoint3D(0.012,-0.045,-0.046)*(1-lift) }
         let mouth: CourtPoint3D = [0,-0.074,-0.073]
         let axis = simd_normalize(pose[.head]+mouth-hand)
         // Keep Sara’s elbow below the shoulder so the fitted sleeve
         // folds at the underarm while the forearm lifts the microphone.
-        let pole: CourtPoint3D? = model == .sara ? [0.09,-0.42,0.10] : nil
+        let pole: CourtPoint3D? = model.usesFittedStance ? [0.09,-0.42,0.10] : nil
         LobbyPose.reach(&pose,right:true,hand:hand,elbowPole:pole)
         // Face the gripping hand along the handle of the visible prop.
         pose[.strings] = hand+axis*0.49
@@ -861,13 +861,13 @@ struct MatchdayPlayer: UIViewRepresentable {
         let answer = max(0,-cos(phase))
         if model != .raul {
           let nod = max(0,cos(phase*3-1.42))
-          let sara = model == .sara
-          pose.gaze = [0.14+(sara ? 0.085 : 0.055)*sin(phase),0.039-0.092*nod*nod]
+          let fitted = model.usesFittedStance
+          pose.gaze = [0.14+(fitted ? 0.085 : 0.055)*sin(phase),0.039-0.092*nod*nod]
           // Keep eye contact through the nod and reacquire the interviewer
           // before the head has finished rising.
-          pose.eyeTarget = [0.17+(sara ? 0.11 : 0.05)*sin(phase+0.26),0.024-0.042*nod]
+          pose.eyeTarget = [0.17+(fitted ? 0.11 : 0.05)*sin(phase+0.26),0.024-0.042*nod]
           pose.blink = max(LobbyPose.blink(t,at:0.52),LobbyPose.blink(t,at:3.1))
-          pose.smile = sara ? [0.81-0.44*answer,0.71-0.41*answer] : [0.65-0.26*answer,0.59-0.24*answer]
+          pose.smile = fitted ? [0.81-0.44*answer,0.71-0.41*answer] : [0.65-0.26*answer,0.59-0.24*answer]
           LobbyPose.relaxArm(&pose, weight:1, sway:sin(phase*2))
         } else {
           // His eyes settle on the interviewer just ahead of a single nod.
@@ -902,8 +902,8 @@ struct MatchdayPlayer: UIViewRepresentable {
       LobbyPose.stageStance(&pose,model:model,move:move,time:clip,homePosition:homeLobby)
       if model.leftHanded { pose = pose.reflectedForLeftHand(across:0) }
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
-      if model == .sara && !moving { pose.sampleTime = nil }
-      let interviewTime = move == .interview && (model == .sara || model == .raul) ? clip : nil
+      if model.usesFittedStance && !moving { pose.sampleTime = nil }
+      let interviewTime = move == .interview && (model.usesFittedStance || model == .raul) ? clip : nil
       express(&pose,time:clip,moving:moving)
       if rest > 0 {
         RaulLobbyMotion.lowerRacket(&pose,by:rest)
@@ -928,7 +928,7 @@ struct MatchdayPlayer: UIViewRepresentable {
       let beat = Autograph(time: time)
       var pose = beat.pose(leftHanded:model.leftHanded,model:model,homePosition:homeLobby)
       pose.applyBreeze(at:time,position:.zero,side:0,venue:.mesa,reduceMotion:!moving)
-      if model == .sara && !moving { pose.sampleTime = nil }
+      if model.usesFittedStance && !moving { pose.sampleTime = nil }
       express(&pose,time:beat.t,moving:moving)
       let cup = raulMotion
         ? RaulLobbyAction(move:.autograph,time:beat.t).autographCup(release:Autograph.release)

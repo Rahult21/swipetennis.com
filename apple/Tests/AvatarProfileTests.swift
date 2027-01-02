@@ -10,7 +10,7 @@ final class AvatarProfileTests: XCTestCase {
       XCTAssertEqual(profile.solver,model == .raul ? .ilan : model)
       XCTAssertEqual(profile.forward,model == .raul ? 1 : -1)
       XCTAssertEqual(profile.scale*180,Float(model.heightCM),accuracy:0.0001)
-      XCTAssertEqual(model.usesFittedReplayPresentation,model.isWoman || model == .raul)
+      XCTAssertEqual(model.usesFittedReplayPresentation,model.isWoman || model == .raul || model.usesTourPolish)
       XCTAssertEqual(model.usesMensCourtFit,!model.isWoman && model != .raul)
       XCTAssertEqual(model.usesRefinedCourtModel,model == .raul || model == .sara)
       XCTAssertEqual(model.needsDriveClearance,model.usesMensCourtFit || [.mara,.iconPlayer,.zuri,.lina,.tessa,.faye].contains(model))
@@ -102,4 +102,63 @@ final class AvatarProfileTests: XCTestCase {
     XCTAssertEqual(UserDefaults.standard.data(forKey:AvatarLockerState.key),saved)
   }
   #endif
+}
+
+extension AvatarProfileTests {
+  func testFittedLockerKeepsAnatomicalSidesThroughoutRacketRoll() {
+    for model in AthleteModel.allCases where model.usesFittedStance {
+      let base = AthletePose.lockerBase(for:model)
+      let sign: Float = model.leftHanded ? -1 : 1
+      for tick in 0...88 {
+        var posed = base
+        posed.poseForLocker(model:model,closeUp:true,time:Double(tick)*0.1)
+        let midpoint = (posed[.leftHip]+posed[.rightHip])*0.5
+        XCTAssertEqual(posed.leftHanded,model.leftHanded)
+        XCTAssertLessThan(posed[.leftShoe].x,posed[.rightShoe].x)
+        XCTAssertLessThan(posed[.leftKnee].x,posed[.rightKnee].x)
+        XCTAssertGreaterThan(sign*(posed[posed.racketHand].x-midpoint.x),0.19,model.rawValue)
+        XCTAssertLessThan(sign*(posed[model.leftHanded ? .grip : .leftHand].x-midpoint.x),-0.04)
+        XCTAssertEqual(simd_distance(posed[.strings],posed[posed.racketHand]),0.49,accuracy:0.00001)
+        XCTAssertLessThan(abs(posed[.rightShoulder].y-posed[.leftShoulder].y),0.007,model.rawValue)
+        if tick == 50 {
+          XCTAssertGreaterThan(sign*(posed.eyeTarget?.x ?? 0),0.1)
+          XCTAssertLessThan(posed.eyeTarget?.y ?? 0,-0.2)
+        }
+      }
+    }
+  }
+
+  func testCreatorAlwaysUsesSelectableSharedFaceMaps() {
+    for female in [false,true] {
+      for left in [false,true] {
+        let model = AthleteModel.creatorBase(woman:female,leftHanded:left)
+        XCTAssertTrue(model.isSelectable)
+        XCTAssertTrue(model.usesFittedStance)
+        XCTAssertEqual(model.avatar.surface,.tour)
+        XCTAssertEqual(model.leftHanded,left)
+        XCTAssertEqual(model.isWoman,female)
+        XCTAssertEqual(AthleteModel.playerSelection(model.rawValue),model)
+      }
+    }
+  }
+
+  func testTournamentProfilesAndSavedCapabilities() throws {
+    let cast = AthleteModel.allCases
+    XCTAssertEqual(AvatarBotProfile.roster.count,cast.count)
+    XCTAssertEqual(Set(AvatarBotProfile.roster.map(\.avatar)),Set(cast))
+    var setup = PracticeSettings()
+    setup.botST = 8.5
+    for model in cast {
+      let caps = setup.tournamentCapabilities(for:model)
+      setup.botCapabilities = caps
+      let saved = try JSONEncoder().encode(setup)
+      XCTAssertEqual(try JSONDecoder().decode(PracticeSettings.self,from:saved).botCapabilities,caps)
+      XCTAssertEqual(ProTourSeason.Entry(model).strength,AvatarBotProfile.roster.first { $0.avatar == model }?.target)
+    }
+    let raul = setup.tournamentCapabilities(for:.raul)
+    let sara = setup.tournamentCapabilities(for:.sara)
+    XCTAssertGreaterThan(raul.pace,sara.pace)
+    XCTAssertGreaterThan(raul.risk,sara.risk)
+    XCTAssertLessThan(sara.reaction,raul.reaction)
+  }
 }

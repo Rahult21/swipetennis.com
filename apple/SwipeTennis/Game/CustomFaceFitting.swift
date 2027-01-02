@@ -337,7 +337,9 @@ final class CustomFaceFitting {
       Self.clear(&paint)
     }
     guard let rig else { throw FitError.badCapture }
-    return try PlayerDraft(man:bake(.man,rig:rig),woman:bake(.woman,rig:rig),
+    let left = AthleteModel.selected.leftHanded
+    return try PlayerDraft(man:bake(.creatorBase(woman:false,leftHanded:left),rig:rig),
+                           woman:bake(.creatorBase(woman:true,leftHanded:left),rig:rig),
                            tone:PlayerDraft.tone(brightness),basic:portraitCount > 0 && detailCount == 0)
   }
 

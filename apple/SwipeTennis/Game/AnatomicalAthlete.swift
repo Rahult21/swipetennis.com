@@ -162,7 +162,7 @@ import UIKit
     guard let skeleton = AvatarSkeleton(paths:copy.jointNames,points:bindPoints,
                                         scale:profile.scale,overrides:fittedAnchors) else { return nil }
     let keys = skeleton.index
-    if let rig = kit.customFace?.rig, kit.model == (rig.female ? .woman : .man) {
+    if let rig = kit.customFace?.rig, profile.surface == .tour, kit.model.isWoman == rig.female {
       CourtAvatarFit.apply(copy,rig:rig)
     } else if let shape = kit.customFace?.shape {
       CourtAvatarFit.personalize(copy,shape:shape,left:bindPoints[keys[.eyeL]!],right:bindPoints[keys[.eyeR]!])
@@ -229,10 +229,10 @@ import UIKit
     let center = points[keys[.palmL]!] - points[keys[.handL]!]
     let shaft = simd_normalize(points[keys[.gripAxisL]!] - points[keys[.palmL]!])
     // A pen and the interview microphone have their own narrower grasp.
-    let saraRacket = profile.model == .sara && (lobbyMove == nil || lobbyMove == .racketTaps)
-    let saraMic = profile.model == .sara && lobbyMove == .interview
-    let thumbTargets: [SIMD3<Float>] = saraRacket ? SaraAthleticFit.thumbGrip
-      : saraMic ? SaraAthleticFit.Microphone.thumb
+    let fittedRacket = profile.model.usesSharedCourtRig && (lobbyMove == nil || lobbyMove == .racketTaps)
+    let fittedMic = profile.model.usesFittedStance && lobbyMove == .interview
+    let thumbTargets: [SIMD3<Float>] = fittedRacket ? SaraAthleticFit.thumbGrip
+      : fittedMic ? SaraAthleticFit.Microphone.thumb
       : [[0.019,0.036,0.015],[0.028,0.010,-0.009],[0.016,-0.021,-0.003]]
     var grips: [Int:simd_quatf] = [:]
     for digit in 1...5 {
@@ -248,13 +248,13 @@ import UIKit
           let z = simd_dot(at,shaft)
           let radial = at-z*shaft
           let from = max(0.001,simd_length(radial))
-          let slide = saraMic
+          let slide = fittedMic
             ? SaraAthleticFit.Microphone.slide(digit:digit,segment:segment,height:z)
             : simd_dot(bone,shaft)*0.62
           let chordSquared = length*length - slide*slide
-          let radius: Float = saraRacket || saraMic
+          let radius: Float = fittedRacket || fittedMic
             ? SaraAthleticFit.gripRadius(from:from,chordSquared:chordSquared,digit:digit,segment:segment,
-                                         handleRadius:saraMic ? SaraAthleticFit.Microphone.radius/scale : 0.0175)
+                                         handleRadius:fittedMic ? SaraAthleticFit.Microphone.radius/scale : 0.0175)
             : [0.028,0.025,0.024][segment-1]
           let cosine = (from*from+radius*radius-chordSquared)/(2*from*radius)
           let bend = simd_quatf(angle:-acos(max(-1,min(1,cosine))),axis:shaft)
@@ -299,7 +299,7 @@ import UIKit
       let right = digits[2] == "R"
       let line = rest[keys[right ? .gripAxisR : .gripAxisL]!]-rest[keys[right ? .palmR : .palmL]!]
       let angles: [Float] = [0.71,1.08,0.77]
-      let cascade: Float = profile.model == .sara ? [0.39,0.77,0.90,1.01,1.10][finger-1]
+      let cascade: Float = profile.model.usesFittedStance ? [0.39,0.77,0.90,1.01,1.10][finger-1]
         : (finger == 1 ? 0.46 : 0.95+Float(finger-2)*0.035)
       let bend = angles[segment-1]*cascade
       let leftFist = fistRotations[finger*10+segment]!
@@ -511,7 +511,7 @@ import UIKit
           return pbr
         }
         var base = Self.material(name,kit:kit,personalSkin:personalSkin,fittedHair:fittedHair)
-        if kit.customFace?.croppedHair == true && kit.model == .man &&
+        if kit.customFace?.croppedHair == true && !kit.model.isWoman &&
            ["GroomBase","GroomStrands","HairlineFibres","SweepFibres","LockBody","LooseLayers","LooseFringe"].contains(name) {
           Self.hide(&base)
           return base
@@ -689,7 +689,7 @@ import UIKit
     if name == "LooseFringe" && (kit.headwear != .plain || kit.model == .ellis || kit.model == .tomas) {
       return false
     }
-    if kit.customFace?.rig?.head?.registeredPortrait == true && kit.model == .man &&
+    if kit.customFace?.rig?.head?.registeredPortrait == true && !kit.model.isWoman &&
        ["LooseFringe","LooseLayers","LockBody"].contains(name) { return false }
     return kit.model != .ellis || !["LooseLayers","LockBody","SweepFibres"].contains(name)
   }
@@ -832,6 +832,14 @@ import UIKit
       color = kit.model == .mara && kit.customFace == nil
         ? UIColor(red:0.85,green:0.82,blue:0.79,alpha:1)
         : UIColor(red:0.94,green:0.92,blue:0.90,alpha:1)
+      if kit.model.usesSharedCourtRig {
+        // Preserve the iris pigment and its painted catchlight. A glossy
+        // clearcoat reflects the court across the lower half of the eye.
+        mat.roughness = .init(floatLiteral:0.62)
+        mat.specular = .init(floatLiteral:0.045)
+        mat.clearcoat = .init(floatLiteral:0)
+        break
+      }
       mat.roughness = .init(floatLiteral:0.24)
       mat.specular = .init(floatLiteral:0.28)
       mat.clearcoat = .init(floatLiteral:0.30)
@@ -1345,7 +1353,9 @@ import UIKit
     // The fitted fist already gives the thumb its own opposition axis.
     let curl = simd_slerp(relaxed,finger.fist,fold*open)
     guard finger.segment == 1 else { return curl }
-    return simd_quatf(angle:fan*open,axis:leftPalmNormal)*curl
+    let side: Float = finger.side == 0 ? 1 : -1
+    let axis = leftPalmNormal * SIMD3<Float>(side,1,1)
+    return simd_quatf(angle:side*fan*open,axis:axis)*curl
   }
 
   func pose(_ p: AthletePose, handshake: Bool, renderMesh: Bool = true, plantedPortrait: Bool = false,
@@ -1355,17 +1365,17 @@ import UIKit
     let closeStance = plantedPortrait && woman
     let balancedLobby = plantedPortrait && !usesMeasuredFit
     let fittedMatch = p.fittedMatch && !handshake && !plantedPortrait && p.walkWeight == 0
-    let saraCourt = profile.model == .sara && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
-    let blink = profile.surface == .sara
+    let saraCourt = woman && profile.model.usesFittedStance && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
+    let blink = profile.model.usesFittedStance
       ? SaraFaceFit.closure(blink:p.blink,contact:p.contactWeight,serve:p.serviceArmWeight) : p.blink
     // A captured bend can cross the hinge axis on a differently sized rig.
     // Use the rendered athlete's lengths and anatomical bend guides.
     let standardMen = !woman && !usesMeasuredFit
     let fittedMan = standardMen && fittedMatch && p.serviceArmWeight == 0
-    let fittedWoman = woman && profile.model != .sara && fittedMatch && p.serviceArmWeight == 0
+    let fittedWoman = woman && !profile.model.usesFittedStance && fittedMatch && p.serviceArmWeight == 0
     // The non-airborne slide braces on the free hand. Follow the bend
     // through that plant without changing the normal stride or stroke.
-    let slide = fittedMatch && (profile.model == .sara || usesMeasuredFit)
+    let slide = fittedMatch && (profile.model.usesFittedStance || usesMeasuredFit)
       && p.floorBrace > 0 && p.diveWeight == 0
     let trackKnees = fittedMan || fittedWoman || slide
     let diveLanding = fittedMan && p.diveWeight > 0.75 && p.floorBrace > 0
@@ -1379,7 +1389,7 @@ import UIKit
     let raulLegs = usesMeasuredFit && fittedMatch && p.diveWeight == 0 && p.floorBrace == 0
     // Filter twist about each bone without delaying its endpoints. Allow
     // quicker pronation during the service reach and through impact.
-    let saraLobby = profile.model == .sara && plantedPortrait && uprightPortrait
+    let saraLobby = profile.model.usesFittedStance && plantedPortrait && uprightPortrait
     let rollTime = fittedMan || measuredStride || saraCourt || saraLobby ? p.sampleTime : nil
     let effortRoll: Float = saraCourt ? max(p.serviceArmWeight,p.contactWeight) : 0
     let socketWidth: Float = closeStance ? 0.86 : 1
@@ -1664,8 +1674,8 @@ import UIKit
     set(.head,at:headCenter,rotation:head)
     let ease = (1 - 0.58*p.focus) * (1 - 0.75*p.lipRound)
     let mara = hairStyle == .mara && tourPortrait
-    let recoveryBreath: Float = saraCourt ? p.recoveryBreath*(1-p.focus)*(1-effortRoll) : 0
-    let restingSmile: Float = (saraCourt ? 0.075+0.065*recoveryBreath : mara ? 0.08 : 0.14) * ease
+    let recoveryBreath: Float = saraCourt || (fittedMan && profile.model.usesTourPolish) ? p.recoveryBreath*(1-p.focus)*(1-effortRoll) : 0
+    let restingSmile: Float = (saraCourt || profile.model.usesTourPolish ? 0.075+0.065*recoveryBreath : mara ? 0.08 : 0.14) * ease
     var smile = SIMD2(max(p.smile.x, restingSmile), max(p.smile.y, restingSmile*0.94)) * (1 - 0.62*fistAccent)
     if hairStyle.hasClosedSmile {
       if tourPortrait {
@@ -1859,7 +1869,7 @@ import UIKit
     let sway = hang*bendHair(tail)
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
-    let ripple = profile.model == .sara ? p.hairTipLag : SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
+    let ripple = profile.model.usesFittedStance ? p.hairTipLag : SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
     let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.31)
     set(.tailTip,at:tip,rotation:sway*bendHair(tipAngle))
     for (i,lock) in bobLocks.enumerated() {
@@ -2344,7 +2354,7 @@ import UIKit
           // A tennis handle crosses the palm diagonally. Let that diagonal
           // vary between the knuckle line and the heel of the hand as the
           // racket lays back, without moving the grip off the handle.
-          let microphone = interviewTime != nil && profile.model == .sara && hitting
+          let microphone = interviewTime != nil && profile.model.usesFittedStance && hitting
           let diagonal = microphone ? 0 : max(-0.44,min(0.44,simd_dot(handle,alongArm)-simd_dot(knuckles,restHand)))
           let gripAxis = simd_normalize(knuckles+restHand*diagonal)
           let bind = handBasis(gripAxis,towardWrist:offset)
@@ -2427,7 +2437,7 @@ import UIKit
         }
         let finishing = fittedRacketArm && p.forehandFinish > 0
         let carryGrip = hitting ? finishing || !fittedRacketArm || p.serviceArmWeight > 0 : fittedMatch && !fittedFreeArm
-        if (profile.model == .sara || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
+        if (profile.model.usesFittedStance || (woman && (fittedMatch || handshake)) || (standardMen && fittedMatch)) && carryGrip {
           // A palm axis nearly parallel to the handle can admit opposite
           // wrist rolls. Transport the previous grip through this ambiguity
           // before solving the wrist and elbow around the fixed palm.
@@ -2646,7 +2656,7 @@ import UIKit
       // Beyond anatomical pronation the wrist supplies no reliable roll
       // sign. Ease to neutral through that seam during a frame-by-frame seek.
       let roll = atan2(sin(signedRoll),max(0.18,cos(signedRoll)))
-      let fraction = profile.model == .sara ? SaraAthleticFit.Forearm.rollFraction(t) : t
+      let fraction = profile.model.usesSharedCourtRig ? SaraAthleticFit.Forearm.rollFraction(t) : t
       let sleeve = simd_quatf(angle:max(-1.48,min(1.48,roll))*fraction,axis:axis)*foreFrame
       let wristFrame = wristRoll[index].follow(sleeve,from:e,to:wristPoint,time:rollTime,speed:19+10*effortRoll)
       set(twist,at:e+(wristPoint-e)*t,rotation:wristFrame)
@@ -2832,8 +2842,8 @@ import UIKit
         : finger.side == hittingIndex ? 1 : p.supportGrip
       let fist = finger.side != hittingIndex ? max(p.reactionFist,p.victoryLift) : 0
       var relaxed = simd_quatf(angle:finger.bend*relaxedCurl,axis:finger.axis)
-      if let interviewTime, profile.surface == .sara, plantedPortrait, !handshake,
-         finger.side == 0, hittingIndex == 1, holding == 0, fist == 0 {
+      if let interviewTime, profile.model.usesFittedStance, plantedPortrait, !handshake,
+         finger.side != hittingIndex, holding == 0, fist == 0 {
         relaxed = interviewFinger(finger,relaxed:relaxed,time:interviewTime)
       }
       if ballHold > 0 && finger.side != hittingIndex { relaxed = simd_slerp(relaxed,finger.cup,ballHold) }

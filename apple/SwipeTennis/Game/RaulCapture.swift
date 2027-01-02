@@ -16,6 +16,12 @@ struct RaulCapture: UIViewControllerRepresentable {
     private var job: Task<Void,Never>?
     private let status = UILabel()
     private var stage: ARView?
+    private let rosterOnly = ProcessInfo.processInfo.environment["SWIPETENNIS_REVIEW_ROSTER"] == "1"
+    private var captureFrame: CGRect {
+      guard rosterOnly else { return view.bounds }
+      let side = view.bounds.width
+      return CGRect(x:0,y:(view.bounds.height-side)*0.5,width:side,height:side)
+    }
     private var captures: [String] = []
     private var metrics: [[String:Any]] = []
     private var link: CADisplayLink?
@@ -50,7 +56,7 @@ struct RaulCapture: UIViewControllerRepresentable {
     @objc private func pauseRun() { interrupted = true }
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
-      stage?.frame = view.bounds
+      stage?.frame = captureFrame
       status.frame = CGRect(x:0,y:view.safeAreaInsets.top,width:view.bounds.width,height:64)
     }
     private func mount(_ surface: ARView) async throws {
@@ -58,7 +64,7 @@ struct RaulCapture: UIViewControllerRepresentable {
       stage?.removeFromSuperview()
       stage = surface
       surface.isUserInteractionEnabled = false
-      surface.frame = view.bounds
+      surface.frame = captureFrame
       view.insertSubview(surface,belowSubview:status)
       surface.layoutIfNeeded()
       try await Task.sleep(for:.milliseconds(800))
@@ -85,6 +91,20 @@ struct RaulCapture: UIViewControllerRepresentable {
       guard !interrupted, UIApplication.shared.applicationState == .active,
             view.bounds.height > view.bounds.width else { throw Failure.interrupted }
     }
+    // Square render targets keep the entire head in the draw thumbnail.
+    // Use the locker camera, neutral kit and a repeatable point in the idle loop.
+    private func rosterPortraits() async throws {
+      for model in AthleteModel.selectionOrder(women:true) + AthleteModel.selectionOrder(women:false) {
+        let kit = AthleteKit.tour(model)
+        let locker = CourtReplayView(surface:.grass,studio:true,previewKit:kit)
+        guard locker.hasFittedPlayers else { throw Failure.invalidClip }
+        try await mount(locker)
+        KitPreview.draw(locker,kit:kit,base:AthletePose.lockerBase(for:model),time:RaulBaseline.lockerTime,closeUp:true)
+        locker.portraitCamera(azimuth:0,closeUp:true)
+        try await save("Tour"+model.rawValue)
+      }
+    }
+
     private func portraits() async throws {
       for (move,time) in [(LobbyMove.racketTaps,RaulBaseline.tapsTime),(.interview,RaulBaseline.interviewTime),(.autograph,2.1)] {
         let lobby = MatchdayPlayer.Stage(model:pair.player,move:move,homeLobby:true,reviewKit:.tour(pair.player))
@@ -218,8 +238,6 @@ struct RaulCapture: UIViewControllerRepresentable {
       }
     }
     private func profile(_ court: CourtReplayView,_ clips:[RaulBaseline],_ label:String) async throws {
-      status.text = "Timing • "+label+"\nTap the court repeatedly for input samples"
-      stamps = []; touches = []; footprint = []; pendingTouch = nil
       let cycle = clips.reduce(0) { $0+$1.frames.count }
       animate = { [weak self] t in
         var index = Int(t/PointReplay.tick) % cycle
@@ -231,13 +249,49 @@ struct RaulCapture: UIViewControllerRepresentable {
           index -= sample.frames.count
         }
       }
+      try await measure(label)
+    }
+
+    // Exercise the actual doubles renderer and live pose coordinator, without
+    // accounts, network play or substituting identical models for the team.
+    private func doublesReview() async throws {
+      let models: [AthleteModel] = [.mara,.nico,.sara,.raul]
+      let team = DoublesMatchCourt.Coordinator(models:models,partnerName:nil)
+      let court = CourtReplayView(surface:.hard,venue:.harbor,models:[models[0],models[3]],reviewTourKit:true)
+      court.addDoublesPair(partner:models[1],opponent:models[2])
+      guard court.hasFittedPlayers else { throw Failure.invalidClip }
+      try await mount(court)
+      let lens = DoublesCourtCamera(size:view.bounds.size,role:.baseline).frame
+      var drill = DoublesDrill(role:.baseline,feed:.drive)
+      var previous: Double = 0
+      animate = { t in
+        if drill.winner != nil { drill = DoublesDrill(role:.baseline,feed:.drive) }
+        drill.tick(min(0.08,max(0,t-previous)))
+        previous = t
+        let poses = team.poses(drill,reduced:false)
+        court.drawDoubles(poses,ball:drill.ball.doublesCourt.world(height:Float(drill.height)),
+                          camera:lens,time:drill.time,reduced:false)
+      }
+      animate?(0)
+      try await save("doubles")
+      try await measure("doubles")
+    }
+
+    private func measure(_ label: String) async throws {
+      status.text = "Timing • "+label+"\nTap the court repeatedly for input samples"
+      stamps = []; touches = []; footprint = []; pendingTouch = nil
       let clock = CADisplayLink(target:self,selector:#selector(tick(_:)))
       link = clock
       clock.preferredFramesPerSecond = 60
       clock.add(to:.main,forMode:.common)
       defer { clock.invalidate(); link = nil; animate = nil }
-      try await Task.sleep(for:.seconds(17))
-      try checkSession()
+      // Initial shader loading can delay the first display callback.
+      // Count the sample window from that callback, with a bounded timeout.
+      for _ in 0..<120 {
+        try await Task.sleep(for:.milliseconds(500))
+        try checkSession()
+        if let first = stamps.first, let last = stamps.last, last-first >= 17 { break }
+      }
       guard let first = stamps.first, let last = stamps.last, last-first >= 16, !footprint.isEmpty else {
         throw Failure.missingSamples
       }
@@ -262,6 +316,20 @@ struct RaulCapture: UIViewControllerRepresentable {
       }
       do {
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        if rosterOnly {
+          try await rosterPortraits()
+          let data = try JSONEncoder().encode(captures)
+          try data.write(to:folder.appending(path:"report.json"),options:.atomic)
+          status.text = "Roster portraits saved"
+          return
+        }
+        if ProcessInfo.processInfo.environment["SWIPETENNIS_REVIEW_DOUBLES"] == "1" {
+          try await doublesReview()
+          let data = try JSONSerialization.data(withJSONObject:metrics,options:[.prettyPrinted,.sortedKeys])
+          try data.write(to:folder.appending(path:"report.json"),options:.atomic)
+          status.text = "Doubles review saved"
+          return
+        }
         let clips = RaulBaseline.strokes.compactMap { RaulBaseline($0,pair:pair) }
         guard clips.count == RaulBaseline.strokes.count else { throw Failure.invalidClip }
         try await portraits()

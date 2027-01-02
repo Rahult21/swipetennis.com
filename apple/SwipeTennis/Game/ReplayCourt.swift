@@ -141,7 +141,7 @@ enum ReplayAngle: String, CaseIterable {
 
 @MainActor final class CourtReplayView: ARView {
   private let court = AnchorEntity(world: .zero)
-  private let saraPortrait: Bool
+  private let fittedPortrait: Bool
   private let raulPortrait: Bool
   private var selectedOfficial: MatchOfficial?
   private var portraitModel: AthleteModel?
@@ -234,7 +234,7 @@ enum ReplayAngle: String, CaseIterable {
       return dot
     }
     let showcase = studio && previewKit?.isStockRaul == true
-    saraPortrait = studio && previewKit?.isStockSara == true
+    fittedPortrait = studio && previewKit?.usesFittedPortrait == true
     raulPortrait = showcase
     let stamp = raulPortrait ? Self.shadowStamp(opacity:0.34) : Self.shadowStamp()
     let footShadow = raulPortrait ? Self.shadowStamp(opacity:0.64) : (studio ? nil : Self.shadowStamp(opacity:0.66))
@@ -1197,9 +1197,9 @@ enum ReplayAngle: String, CaseIterable {
       return
     }
     if closeUp, let eyes = players[0].eyeCenter {
-      // Orbit Sara's skull instead of her eye plane so the knot stays
+      // Orbit the skull behind the eye plane so the hair stays
       // in frame at profile angles. This runs only in the Face preview.
-      let offset = saraPortrait ? CourtPoint3D(0,-0.005,0.102) : CourtPoint3D(0,-0.025,0)
+      let offset = fittedPortrait ? CourtPoint3D(0,-0.005,0.102) : CourtPoint3D(0,-0.025,0)
       let target = eyes + offset
       camera.camera.fieldOfViewInDegrees = 18
       camera.look(at:target,from:target+[1.31*sin(azimuth),0.036,-1.31*cos(azimuth)],relativeTo:nil)

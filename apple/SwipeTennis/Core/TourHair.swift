@@ -176,7 +176,7 @@ struct TourHair {
     var locks = Surface()
     guard lift > 0 else { return locks }
     let coiled = curl > 0.80
-    let count = athlete == .mara ? 48 : coiled ? 36 : athlete.isWoman ? 31 : 27
+    let count = athlete == .mara ? 58 : athlete == .nico ? 46 : coiled ? 36 : athlete.isWoman ? 31 : 27
     for j in 0..<count {
       let phase = Float(j)*2.399963
       let a = part+Self.tau*(Float(j)+0.5+0.13*sin(phase))/Float(count)
@@ -185,13 +185,13 @@ struct TourHair {
       let start = 0.95 - 0.035*sin(phase)
       let end = 0.10 + 0.075*cos(phase)
       let bone = cos(a) < -0.57 ? "groomNape" : sin(a) < 0 ? "groomCrownL" : "groomCrownR"
-      let rows = athlete == .mara ? 28 : 18
+      let rows = athlete == .mara || athlete == .nico ? 28 : 18
       locks.sheet(columns:6,rows:rows) { c,r in
         let u = Float(6-c)/6, t = Float(r)/Float(rows)
         let arc = sin(.pi*t), side = 2*u-1
         let loop = phase+t*(athlete == .mara ? 21+2*cos(phase) : coiled ? 16 : 11)
         let wave = (coiled ? 0.16 : 0.09)*curl*sin(loop)*arc + 0.062*sin(phase+t*5)*arc
-        let width: Float = athlete == .mara ? 0.125 : 0.21
+        let width: Float = athlete == .mara ? 0.111 : athlete == .nico ? 0.162 : 0.21
         let angle = a+turn*t+wave + side*(width+0.05*sin(phase))*(1-0.68*t*t)
         let v = min(0.986,start+(end-start)*t+(coiled ? 0.039*cos(loop)*arc : 0))
         let p = sample(angle,v), n = outward(p)
@@ -200,7 +200,8 @@ struct TourHair {
         let coil = coiled ? 0.28+0.45*cos(loop) : 0.20*curl*sin(phase+15*t)
         // Vary the height of Mara’s short curls, pinning both ends and
         // the edges of each ribbon to the existing headband clearance.
-        let relief: Float = athlete == .mara ? 0.0032*arc*roll*(1+sin(loop+phase)) : 0
+        let layer: Float = athlete.usesTourPolish ? 0.0018*arc*roll*(1+cos(phase+loop)) : 0
+        let relief: Float = athlete == .mara ? 0.0041*arc*roll*(1+sin(loop+phase)) : layer
         let height = lift*0.001*arc*(roll+coil*(1-side*side))-0.001+relief
         let ridge = side*arc*(athlete == .mara ? 0.53 : 0.075+0.14*curl)
         if athlete == .mara {

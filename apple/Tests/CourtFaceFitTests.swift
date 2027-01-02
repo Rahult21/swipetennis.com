@@ -772,7 +772,7 @@ extension CourtFaceFitTests {
       XCTAssertEqual(sample.jawOpen,input.jawOpen)
       XCTAssertEqual(sample.lipRound,input.lipRound)
       XCTAssertEqual(sample.blink,input.blink)
-      if model == .mara || model == .raul {
+      if model.usesTourPolish || model == .raul {
         XCTAssertLessThan(sample.smile.x,input.smile.x)
         XCTAssertLessThan(sample.eyeTarget!.y,input.eyeTarget!.y)
         XCTAssertLessThan(simd_distance(sample.eyeTarget!,input.eyeTarget!),0.09)

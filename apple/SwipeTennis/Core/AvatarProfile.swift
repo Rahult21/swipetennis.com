@@ -29,7 +29,7 @@ struct AvatarProfile {
   var forward: Float { skeleton == .raul ? 1 : -1 }
   var scale: Float { Float(model.heightCM) / 180 }
   var mensTourFit: Bool { skeleton == .tour && !model.isWoman }
-  var fittedReplay: Bool { model.isWoman || model == .raul }
+  var fittedReplay: Bool { model.isWoman || model == .raul || model.usesTourPolish }
   var driveClearance: Bool {
     switch model {
     case .mara,.iconPlayer,.zuri,.lina,.tessa,.faye: true
@@ -104,7 +104,22 @@ struct AvatarProfile {
 }
 
 extension AthleteModel {
+  // The creator needs both a selectable identity and the shared face-map UVs.
+  // Choose right-handed bodies by default and keep the left-handed alternative.
+  static func creatorBase(woman: Bool, leftHanded: Bool) -> Self {
+    if woman { return leftHanded ? .mara : .bea }
+    return leftHanded ? .nico : .luca
+  }
+
   var avatar: AvatarProfile { AvatarProfile(self) }
+  // Shared motion and grip controls are independent of the texture atlas.
+  var usesTourPolish: Bool {
+    switch self {
+    case .mara, .nico, .tessa, .bea, .remy, .luca: true
+    default: false
+    }
+  }
+  var usesFittedStance: Bool { self == .sara || usesTourPolish }
   var usesRefinedCourtModel: Bool { avatar.surface != .tour }
   var usesFittedReplayPresentation: Bool { avatar.fittedReplay }
   var usesSharedCourtRig: Bool { avatar.skeleton == .tour }

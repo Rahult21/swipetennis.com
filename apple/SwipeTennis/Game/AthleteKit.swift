@@ -36,7 +36,7 @@ extension SkinTone {
 }
 
 extension AthleteKit {
-  var isStockSara: Bool { model == .sara && customFace == nil }
+  var usesFittedPortrait: Bool { model.usesFittedStance }
   var isStockRaul: Bool { model.avatar.skeleton == .raul && customFace == nil }
   var liveRaulPreview: Bool {
     #if targetEnvironment(simulator)
@@ -206,7 +206,7 @@ struct LockerRoom: View {
     if visible {
       let face = angle == .face
       let rotation = orbit + Float(drag) * 0.012
-      let faceAngle: Float = kit.isStockSara ? rotation : 0.18
+      let faceAngle: Float = kit.usesFittedPortrait ? rotation : 0.18
       let cameraAngle = face && !kit.isStockRaul ? faceAngle : angle.radians + rotation
       LockerPortrait(face:face,detail:angle == .detail,front:angle == .front,cameraAngle:cameraAngle,kit:kit) { renderedKit = selection }
     } else { Color.clear }
@@ -216,7 +216,6 @@ struct LockerRoom: View {
     let selection = appearance + [angle.rawValue]
     CourtMenu(.form) {
       Section("Your player") {
-        #if ENABLE_PLAYER_CREATOR
         CourtMenuLink("Create My Player") {
           CustomAvatarView { fitted in
             selectBase(fitted,usePlayer:true)
@@ -224,7 +223,6 @@ struct LockerRoom: View {
             orbit = 0
           }
         }.accessibilityIdentifier("customAvatarEditor")
-        #endif
 
         if let face = media.face, face.model.isSelectable {
           Button {

@@ -585,7 +585,6 @@ final class SwipeTennisUITests: XCTestCase {
     add(portrait)
   }
 
-  #if ENABLE_PLAYER_CREATOR
   // Seed Photos with two copies of the bundled TourRaul portrait on a fresh simulator.
   // Opt in explicitly to keep this test out of personal photo libraries.
   func testCreatePlayerPhotoRoundTrip() throws {
@@ -749,7 +748,6 @@ final class SwipeTennisUITests: XCTestCase {
     }
   }
 
-  #endif
 
   func testProfileMediaAndAvatarControls() {
     let app = XCUIApplication()
@@ -772,7 +770,6 @@ final class SwipeTennisUITests: XCTestCase {
     app.buttons["playerOutfits"].tap()
     XCTAssertTrue(app.scrollViews["womenRoster"].waitForExistence(timeout: 8))
     let fitter = app.descendants(matching: .any)["customAvatarEditor"].firstMatch
-    #if ENABLE_PLAYER_CREATOR
     for _ in 0..<4 where !fitter.isHittable { app.swipeUp() }
     waitForHitTarget(fitter)
     fitter.tap()
@@ -784,11 +781,6 @@ final class SwipeTennisUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["faceCaptureUnavailable"].waitForExistence(timeout:5))
     #else
     XCTAssertTrue(app.buttons["startFaceScan"].waitForExistence(timeout:5))
-    #endif
-    #else
-    XCTAssertFalse(fitter.exists)
-    XCTAssertFalse(app.buttons["Create My Player"].exists)
-    XCTAssertTrue(app.scrollViews["menRoster"].exists)
     #endif
   }
 
