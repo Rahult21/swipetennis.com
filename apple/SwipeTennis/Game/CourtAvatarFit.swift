@@ -420,7 +420,7 @@ import simd
             part.positions = .init(part.positions.map { $0.y < 0.9 ? separates.leg($0) : separates.arm($0) })
             changed = true
           case "Skort","Shorts","Liner":
-            part.positions = .init(part.positions.map(separates.hem))
+            part.positions = .init(part.positions.map { separates.hem($0,skort:material == "Skort") })
             changed = true
           case "TankSkin","CrewSkin","Tank","TankBinding","Shirt","SidePanel","Sleeves","SleeveEdge":
             part.positions = .init(part.positions.map(separates.arm))

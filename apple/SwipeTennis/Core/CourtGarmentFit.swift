@@ -450,11 +450,10 @@ enum CourtGarmentFit {
 
     func leg(_ point: Point) -> Point {
       let x = abs(point.x)
-      guard point.y > 0.18, point.y < knee.y+0.194, x < 0.28 else { return point }
+      guard point.y > 0.18, point.y < knee.y+0.295, x < 0.28 else { return point }
       let p = Point(x,point.y,point.z)
       let mid = p.y > knee.y ? axis(p,knee,hip) : axis(p,ankle,knee)
-      // Align Sara's quad and calf landmarks to each knee. Taper before
-      // the liner and sock, with a continuous transition over the patella.
+      // Align Sara's quad and calf landmarks to each knee.
       let delta = Point(0,0.5067-knee.y,0)
       let shaped = SaraAthleticFit.leg(p+delta)-delta
       let h = p.y-knee.y
@@ -463,12 +462,29 @@ enum CourtGarmentFit {
       let joint = ramp(h,-0.10,0)*ramp(h,0.125,0)
       var q = p+(shaped-p)*blend+Point(p.x-mid.x,0,p.z-mid.z)*bulk
       q.x += (p.x-mid.x)*0.041*joint
-      return [point.x < 0 ? -q.x : q.x,q.y,q.z]
+      return upperThigh([point.x < 0 ? -q.x : q.x,point.y,q.z],skort:false)
     }
 
-    func hem(_ p: Point) -> Point {
+    // The hems sit 16–20 cm above the knee. The original inner edge
+    // turns back toward the outside before it gets there. Add most of
+    // the width on the inside and release it only under the liner.
+    private func upperThigh(_ p: Point, skort: Bool) -> Point {
+      let h = p.y-knee.y
+      guard h > 0.096, h < 0.295 else { return p }
+      let release = ramp(h,0.295,0.230)
+      // The shorts follow each thigh. The skirt spans both legs and
+      // needs only the outer clearance, with no pull at the centre seam.
+      let x = abs(p.x)
+      let side = skort ? x*0.024 : (x-0.179)*0.130*ramp(x,0,0.040)
+      let width = side*ramp(h,0.096,0.231)
+      let depth = (p.z+0.040)*0.086*ramp(h,0.130,0.223)
+      return p+Point(p.x < 0 ? -width : width,0,depth)*release
+    }
+
+    func hem(_ p: Point, skort: Bool) -> Point {
       let room = ramp(p.y,0.935,0.748)
-      return p+Point(p.x*0.048,0,(p.z+0.03)*0.068)*room
+      let cloth = p+Point(p.x*0.048,0,(p.z+0.03)*0.068)*room
+      return upperThigh(cloth,skort:skort)
     }
   }
 

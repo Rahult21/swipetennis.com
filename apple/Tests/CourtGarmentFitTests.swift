@@ -304,9 +304,37 @@ final class CourtGarmentFitTests: XCTestCase {
         XCTAssertGreaterThan(rig.leg(outer).x,outer.x+0.004)
         XCTAssertEqual(rig.leg(outer*mirror),rig.leg(outer)*mirror)
       }
-      for point in [rig.ankle,rig.hip,rig.knee+[0.05,0.195,0]] { XCTAssertEqual(rig.leg(point),point) }
-      XCTAssertEqual(rig.hem([0.16,0.955,0]),[0.16,0.955,0])
-      XCTAssertGreaterThan(rig.hem([0.18,0.73,0]).x,0.187)
+      for point in [rig.ankle,rig.hip,rig.knee+[0.05,0.296,0]] { XCTAssertEqual(rig.leg(point),point) }
+      XCTAssertEqual(rig.hem([0.16,0.955,0],skort:true),[0.16,0.955,0])
+      XCTAssertGreaterThan(rig.hem([0.18,0.73,0],skort:true).x,0.187)
+    }
+
+    // Inner and outer edges sampled from the fitted meshes in millimetres,
+    // every 20 mm from 100 mm above the knee through the garment opening.
+    let edges: [[(Float,Float)]] = [
+      [(70.5,181.6),(66.8,184.6),(63.2,190.4),(60.0,197.4),(57.8,205.5),(56.5,209.5)],
+      [(72.1,180.8),(68.4,182.4),(64.2,187.2),(60.2,192.4),(56.6,198.0),(53.8,200.7)],
+      [(72.1,180.5),(68.1,183.6),(64.1,188.9),(60.2,195.7),(57.7,203.2),(56.8,206.0)]
+    ]
+    for (rig,rows) in zip(rigs,edges) {
+      var lastWidth: Float = 0
+      var lastInner: Float = 0.1
+      for (i,row) in rows.enumerated() {
+        let y = rig.knee.y+0.100+Float(i)*0.020
+        let inner = CourtPoint3D(row.0/1000,y,-0.04)
+        let outer = CourtPoint3D(row.1/1000,y,-0.04)
+        let edge = rig.leg(inner), width = rig.leg(outer).x-edge.x
+        XCTAssertGreaterThan(width,lastWidth+0.001)
+        XCTAssertLessThan(edge.x,lastInner)
+        XCTAssertEqual(rig.leg(inner*mirror),edge*mirror)
+        XCTAssertEqual(edge.y,y)
+        lastWidth = width
+        lastInner = edge.x
+      }
+      XCTAssertTrue((0.158...0.173).contains(lastWidth))
+      let centre = CourtPoint3D(0,rig.knee.y+0.19,-0.12)
+      XCTAssertEqual(rig.hem(centre,skort:true).x,0)
+      XCTAssertEqual(rig.hem(centre,skort:false).x,0)
     }
   }
 
