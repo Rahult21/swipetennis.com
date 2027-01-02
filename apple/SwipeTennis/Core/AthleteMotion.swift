@@ -205,6 +205,31 @@ struct AthletePose {
     return max(0,0.29-offset.y)*near*high*overheadFollow
   }
 
+  /// Turn the finished serve to the server's right at either baseline. Doing
+  /// this after reflection keeps the bearing independent of racket hand.
+  mutating func faceAdCourt(game: PracticeEngine, side: Int) {
+    let yaw = -20 * Float.pi / 180 * serviceArmWeight
+    let turn = simd_quatf(angle:yaw,axis:[0,1,0])
+    let feet = game.players[side].pos
+    let toss = game.servePreparation.map { $0.tossProgress ?? 0 }
+    let landing = game.serveLanding?.progress
+    // Pivot about the held ball through release. Keep the stance planted
+    // while the ball rises, transferring the pivot to contact during takeoff.
+    let palm = ServiceToss.palm(feet:feet,side:side,progress:min(Float(toss ?? 1),ServiceToss.release),
+                                leftHanded:leftHanded)
+    let impact = serviceImpact(at:feet,side:side,explosive:false,leftHanded:leftHanded)
+    let lift = Float(ServeMotion.jumpHeight(tossProgress:toss,landingProgress:landing)) / 10
+    let shift = (impact-palm)*lift
+    let pivot = palm+shift
+    for joint in BodyJoint.allCases {
+      self[joint] = pivot+turn.act(self[joint]-pivot)
+    }
+    soleHeading = soleHeading.map { $0 + SIMD2(repeating:yaw) }
+    // Carry the fitted lead toe with the airborne body, returning it to
+    // the original service marker by touchdown.
+    serviceToe.x += (shift-turn.act(shift)).z
+  }
+
   func reflectedForLeftHand(across centerX: Float = Float(PracticeEngine.width)/2) -> Self {
     var out = self
     for j in BodyJoint.allCases { out[j].x = 2*centerX-self[j].x }
@@ -672,7 +697,11 @@ struct AthleteMotion {
     // Keep smoothing, foot plants and the walk transition in the same
     // anatomical frame as the stroke. Mirror only the finished pose.
     let pose = sampleAnatomical(game:game,side:side,hit:hit,dt:dt,reduceMotion:reduceMotion)
-    return model.leftHanded ? pose.reflectedForLeftHand() : pose
+    var result = model.leftHanded ? pose.reflectedForLeftHand() : pose
+    if result.serviceArmWeight > 0, side == game.scoring.server, !game.scoring.serveFromRight {
+      result.faceAdCourt(game:game,side:side)
+    }
+    return result
   }
 
   private mutating func sampleAnatomical(game: PracticeEngine, side: Int, hit: Bool, dt: Double, reduceMotion: Bool) -> AthletePose {

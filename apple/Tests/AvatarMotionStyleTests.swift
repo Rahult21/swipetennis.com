@@ -3,6 +3,58 @@ import simd
 @testable import TennisCore
 
 final class AvatarMotionStyleTests: XCTestCase {
+  func testAdCourtTurnsTheWholeServeWithoutMovingTheTossOrContact() throws {
+    let tick = PointReplay.tick
+    for model in AthleteModel.allCases {
+      for side in 0...1 {
+        var game = PracticeEngine(settings:.init(local:true))
+        game.playerModels = [model,model]
+        game.scoring = PracticeScore(format:.tennis,firstServer:side)
+        let deuce = game.scoring
+        game.scoring.award(side)
+        game.start()
+        game.setUpTestServe(side)
+        var server = AthleteMotion()
+        server.model = model
+        var reference = server
+        let yaw = -20 * Float.pi / 180
+        let turn = simd_quatf(angle:yaw,axis:[0,1,0])
+        var struck = false
+        for _ in 0..<240 {
+          // Hold court coordinates and timing identical to isolate the turn.
+          var straight = game
+          straight.scoring = deuce
+          let hit = !struck && game.contactSerial > 0
+          let original = reference.sample(game:straight,side:side,hit:hit,dt:tick,reduceMotion:false)
+          let pose = server.sample(game:game,side:side,hit:hit,dt:tick,reduceMotion:false)
+          if hit {
+            struck = true
+            XCTAssertLessThan(simd_distance(pose[.strings],try XCTUnwrap(game.flight?.strikeOrigin)),0.0001)
+          }
+          if let progress = game.servePreparation?.tossProgress, Float(progress) <= ServiceToss.release {
+            let hand: BodyJoint = model.leftHanded ? .grip : .leftHand
+            XCTAssertEqual(simd_distance(pose[hand],game.worldBall),
+                           simd_distance(original[hand],game.worldBall),accuracy:0.0001)
+          }
+          if pose.serviceArmWeight == 1 {
+            let soles = try XCTUnwrap(pose.soleHeading), base = try XCTUnwrap(original.soleHeading)
+            for i in 0...1 { XCTAssertEqual(soles[i]-base[i],yaw,accuracy:0.0001) }
+            for joint in BodyJoint.allCases {
+              let expected = turn.act(original[joint]-original[.leftShoe])
+              XCTAssertLessThan(simd_distance(pose[joint]-pose[.leftShoe],expected),0.0001)
+              XCTAssertEqual(pose[joint].y,original[joint].y,accuracy:0.0001)
+            }
+          } else if struck && pose.serviceArmWeight == 0 {
+            for joint in BodyJoint.allCases { XCTAssertEqual(pose[joint],original[joint]) }
+            break
+          }
+          game.step(tick,random:{ 0.9 })
+        }
+        XCTAssertTrue(struck)
+      }
+    }
+  }
+
   func testLeftHandedTossFollowsFreePalmThroughReleaseOnBothEnds() throws {
     for side in 0...1 {
       var game = PracticeEngine(settings:.init(local:true))
