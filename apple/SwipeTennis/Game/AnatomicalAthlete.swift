@@ -553,9 +553,12 @@ import UIKit
         let portrait: Float = kit.customFace == nil
           ? (kit.model.isWoman ? 1 : -1)*(1+kit.model.ageFraction)
           : (kit.model.isWoman ? 0 : 0.5)
-        // Bit zero selects visor shading. Bit one selects Mara's facial finish.
-        let finish: Float = kit.model == .mara && kit.customFace == nil ? 2 : 0
-        skin.custom.value = [0,finish + (kit.headwear == .visor ? 1 : 0),portrait,0]
+        // Send the face flag only on the active head panel. The older tour
+        // women carry their head on the top cut, the men on the body.
+        let facePanel = kit.model.isWoman ? (name == "CrewSkin" || name == "TankSkin") : name == "Skin"
+        let flags = kit.model.avatar.skinFlags(visor:kit.headwear == .visor,night:nightCourt,
+          face:facePanel && kit.customFace == nil && officialCoat == nil)
+        skin.custom.value = [0,Float(flags),portrait,0]
         if name != "HairRoots" && officialCoat == nil {
           // The trimmed official portrait has no limbs to shade.
           // Negative values select the UV0 atlas on older systems.

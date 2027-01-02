@@ -59,6 +59,14 @@ struct AvatarProfile {
     return look
   }
 
+  /// Bit layout shared with tourSkin. Keep saved photo pigment and non-face
+  /// panels out of the roster correction, even on a customized outfit.
+  func skinFlags(visor: Bool, night: Bool, face: Bool) -> Int {
+    let shade = visor ? 1 : 0
+    guard face, model.usesTourPolish else { return shade }
+    return shade | (model == .mara ? 2 : 0) | 4 | (night ? 8 : 0)
+  }
+
   func shadowFill(_ tone: SkinTone) -> Float {
     if surface == .sara { return 0 }
     switch tone {

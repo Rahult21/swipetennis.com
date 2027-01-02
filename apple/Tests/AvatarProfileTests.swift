@@ -162,3 +162,22 @@ extension AvatarProfileTests {
     XCTAssertLessThan(sara.reaction,raul.reaction)
   }
 }
+
+extension AvatarProfileTests {
+  func testSkinShaderPreservesVisorsAndOnlyBalancesStockTourFaces() {
+    let sharedFaces: Set<AthleteModel> = [.mara,.tessa,.bea,.nico,.remy,.luca]
+    for player in AthleteModel.allCases {
+      for visor in [true,false] {
+        for night in [true,false] {
+          let profile = player.avatar
+          let flags = profile.skinFlags(visor:visor,night:night,face:true)
+          XCTAssertEqual(flags & 1 != 0,visor)
+          XCTAssertEqual(flags & 2 != 0,player == .mara)
+          XCTAssertEqual(flags & 4 != 0,sharedFaces.contains(player))
+          XCTAssertEqual(flags & 8 != 0,night && sharedFaces.contains(player))
+          XCTAssertEqual(profile.skinFlags(visor:visor,night:night,face:false),visor ? 1 : 0)
+        }
+      }
+    }
+  }
+}
