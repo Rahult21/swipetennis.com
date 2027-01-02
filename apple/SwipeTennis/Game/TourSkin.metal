@@ -1143,9 +1143,21 @@ void tourHair(realitykit::surface_parameters p) {
         const float coverage = smoothstep(.0f,.12f,side)*smoothstep(.0f,.15f,1.f-st.y);
         surface.set_opacity(half(tip*coverage));
     }
+    // Keep the streaks aligned with the curved geometry. Filter the
+    // secondary highlights as the projected width falls below a pixel.
+    half glint = 0.h;
+    if (control.z > .5f) {
+        const float strands = control.z > 1.5f ? 9.f : 12.f;
+        const float flow = arc*strands + .22f*sin(phase+9.f*st.y);
+        const float filter = 1.f-smoothstep(.12f,.52f,fwidth(flow));
+        const float comb = sin(6.283185f*flow)*filter;
+        const float crest = center*center;
+        glint = half(crest*(.56f+.26f*comb+.18f*fold));
+        color *= half(.96f+.12f*comb+.09f*crest);
+    }
     surface.set_base_color(color);
-    surface.set_roughness(half(.66f-.04f*fold-.025f*center));
-    surface.set_specular(half((braid ? .105f : .145f)+.023f*center));
+    surface.set_roughness(half(.66f-.04f*fold-.025f*center)-.070h*glint);
+    surface.set_specular(half((braid ? .105f : .145f)+.023f*center)+.050h*glint);
     surface.set_metallic(0.h);
 }
 

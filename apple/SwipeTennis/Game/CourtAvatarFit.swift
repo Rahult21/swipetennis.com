@@ -510,7 +510,7 @@ import simd
         return MeshResource.Model(id:mesh.id,parts:parts)
       })
     }
-    if fitHair(&contents,athlete:athlete,headwear:headwear,labels:component.materials.map { $0.name ?? "" },joints:joints) {
+    if fitHair(&contents,athlete:athlete,stock:tourPortrait && !personal,headwear:headwear,labels:component.materials.map { $0.name ?? "" },joints:joints) {
       changed = true
     }
     if changed {
@@ -896,7 +896,7 @@ import simd
   /// Replace only complete fitted grooms. Missing charts, joints or slots
   /// leave the original skinned parts intact, including the original tail.
   @available(iOS 18, *)
-  private static func fitHair(_ contents: inout MeshResource.Contents, athlete: AthleteModel,
+  private static func fitHair(_ contents: inout MeshResource.Contents, athlete: AthleteModel, stock: Bool,
                               headwear: KitProp, labels: [String], joints: [String]) -> Bool {
     guard !athlete.usesRefinedCourtModel,
           let head = joints.firstIndex(of:"head"), let tie = joints.firstIndex(of:"tailBase"),
@@ -904,7 +904,7 @@ import simd
     let parts = contents.models.flatMap { $0.parts }
     guard let scalp = parts.first(where:{ $0.materialIndex == slot }),
           let uv = scalp.textureCoordinates,
-          let hair = TourHair(athlete,points:Array(scalp.positions),uv:Array(uv)) else { return false }
+          let hair = TourHair(athlete,points:Array(scalp.positions),uv:Array(uv),stock:stock) else { return false }
     let bones = Dictionary(uniqueKeysWithValues:joints.enumerated().compactMap { i,key in
       key.hasPrefix("groom") || key == "tailTip" || key == "head" ? (key,i) : nil
     })

@@ -113,3 +113,47 @@ final class TourHairTests: XCTestCase {
     XCTAssertNil(TourHair.Band([]))
   }
 }
+
+extension TourHairTests {
+  func testCurlDetailUsesParentGuidesAndLeavesOtherCutsIntact() throws {
+    let (p,u) = chart(), (tail,uv) = chart(tail:true)
+    for model in [AthleteModel.mara,.nico,.bea,.tessa,.luca,.remy] {
+      let style = try XCTUnwrap(TourHair(model,points:p,uv:u))
+      let original = try XCTUnwrap(TourHair(model,points:p,uv:u,stock:false))
+      let sweep = style.sweep(), base = original.sweep()
+      let count = model == .mara ? 58 : model == .nico ? 46 : 0
+      if count == 0 {
+        XCTAssertEqual(base.vertices.map(\.point),sweep.vertices.map(\.point))
+        XCTAssertEqual(base.indices,sweep.indices)
+        continue
+      }
+      XCTAssertEqual(style.foundation().vertices.map(\.point),original.foundation().vertices.map(\.point))
+      XCTAssertEqual(sweep.vertices.map(\.point),style.sweep().vertices.map(\.point))
+      let hairs = model == .mara ? 290 : 322
+      // Two rounded ridges per parent, plus the individual 12-segment strips.
+      XCTAssertEqual(sweep.indices.count-base.indices.count,(count*8+hairs)*12*6)
+      XCTAssertEqual(Set(sweep.vertices.map(\.bone)),Set(base.vertices.map(\.bone)))
+      let stride = 7*29+13*(10+2*hairs/count)
+      XCTAssertEqual(sweep.vertices.count,count*stride)
+      for k in 0..<count {
+        let start = k*stride
+        for v in sweep.vertices[(start+7*29)..<(start+stride)] {
+          let t = (1-v.uv.y)*28, r = min(27,Int(t))
+          let a = sweep.vertices[start+7*r+3], b = sweep.vertices[start+7*r+10]
+          XCTAssertEqual(v.bone,a.bone)
+          XCTAssertEqual(v.weight,a.weight+(b.weight-a.weight)*(t-Float(r)),accuracy:0.000001)
+          let axis = a.point+(b.point-a.point)*(t-Float(r))
+          XCTAssertLessThan(simd_distance(v.point,axis),0.020)
+        }
+      }
+      if model == .mara {
+        let pony = try XCTUnwrap(style.pony(points:tail,uv:uv))
+        let old = try XCTUnwrap(original.pony(points:tail,uv:uv))
+        XCTAssertEqual(pony.indices.count-old.indices.count,(15*8+90)*12*6)
+        XCTAssertEqual(pony.vertices.filter { $0.uv.y == 1 }.map(\.point),
+                       old.vertices.filter { $0.uv.y == 1 }.map(\.point))
+        XCTAssertTrue(pony.vertices.allSatisfy { $0.bone == "tailTip" && (0...1).contains($0.weight) })
+      }
+    }
+  }
+}

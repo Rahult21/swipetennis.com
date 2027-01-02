@@ -37,6 +37,7 @@ struct TourHair {
 
   private static let tau = 2*Float.pi
   private let athlete: AthleteModel
+  private let detailedCurls: Bool
   private let part, hand, lift, curl: Float
   private var cap: [Point]
   private let cols = 96, rows = 22
@@ -59,9 +60,10 @@ struct TourHair {
     return grid
   }
 
-  init?(_ athlete: AthleteModel, points: [Point], uv: [UV]) {
+  init?(_ athlete: AthleteModel, points: [Point], uv: [UV], stock: Bool = true) {
     guard let grid = Self.grid(points,uv,columns:cols,rows:rows) else { return nil }
     self.athlete = athlete
+    detailedCurls = stock && (athlete == .mara || athlete == .nico)
     // Part angle, comb direction, lift in mm and degree of curl.
     switch athlete {
     case .woman:        (part,hand,lift,curl) = (0.22,1,3,0.16)
@@ -170,6 +172,80 @@ struct TourHair {
     return body
   }
 
+  /// Grow smaller curls on the existing six-column lock grid. The same
+  /// vertices supply both the anchor and the skin weights, including the
+  /// handoff to the tail joint. Append to the same material once at load.
+  private func curlDetail(_ surface: inout Surface, start: Int, rows: Int, tail: Bool, seed: Int) {
+    let nico = athlete == .nico
+    let phase = Float(seed)*2.399963
+    let count = tail ? 6 : nico ? 7 : 5
+    // Two overlapping arcs, staggered so their ends tuck into the
+    // undercoat. Keep a longer uninterrupted flow on the tied length.
+    for group in 0..<2 {
+      let phi = phase + Float(group)*3.43
+      let from: Float = group == 0 ? 0.025+0.075*abs(sin(phi)) : 0.32+0.15*abs(cos(phi))
+      let to: Float = group == 0 ? 0.55+0.19*abs(cos(phi)) : 0.95+0.04*sin(phi)
+      let radius: Float = tail ? 0.0040 : nico ? 0.0043 : 0.0031
+      let height = radius*(1.05+0.33*cos(phi*1.73))
+      let turns: Float = (tail ? 9 : nico ? 7 : 8)+1.1*cos(phi)
+      let steps = 12
+      var spine = [Vertex](), axes = [Point]()
+      for row in 0...steps {
+        let t = Float(row)/Float(steps)
+        let level = (from+(to-from)*t)*Float(rows)
+        let r = min(rows-1,Int(level)), f = level-Float(r)
+        let j = start+r*7+3
+        let a = surface.vertices[j], b = surface.vertices[j+7]
+        let center = a.point+(b.point-a.point)*f
+        let n = simd_normalize(a.normal+(b.normal-a.normal)*f)
+        let lower = surface.vertices[j+2].point-surface.vertices[j-2].point
+        let upper = surface.vertices[j+9].point-surface.vertices[j+5].point
+        let span = lower+(upper-lower)*f
+        let across = span/max(0.00001,simd_length(span))
+        let curlAngle = phi+turns*t
+        let arch = sin(.pi*t)
+        let side = sin(curlAngle)*radius*arch
+        let rise = (height*(1+0.40*cos(curlAngle))*arch)-0.0014
+        let point = center+across*side+n*rise
+        let normal = simd_normalize(n+across*(0.42*sin(curlAngle)*arch))
+        let weight = a.weight+(b.weight-a.weight)*f
+        spine.append(Vertex(point,normal,t,1-level/Float(rows),a.bone,weight))
+        axes.append(across)
+      }
+      // Relax the turns before fanning out the fibers. Keep the same
+      // anchors and weights so the arc cannot slide along its parent.
+      for _ in 0..<2 {
+        let previous = spine
+        for i in 1..<steps {
+          let a = previous[i-1], v = previous[i], b = previous[i+1]
+          let point = v.point*0.5+(a.point+b.point)*0.25
+          let normal = simd_normalize(v.normal*2+a.normal+b.normal)
+          spine[i] = Vertex(point,normal,v.uv.x,v.uv.y,v.bone,v.weight)
+        }
+      }
+      // First a rounded ridge, then a few finer tapered edge hairs.
+      // Stagger the tips and bury both ends to avoid detached flyaways.
+      for strand in -1..<(count+1-group)/2 {
+        let ridge = strand < 0
+        let key = phi+Float(strand)*2.399963
+        let width: Float = ridge ? radius*0.95 : 0.00027+0.00009*cos(key)
+        let columns = ridge ? 4 : 1
+        surface.sheet(columns:columns,rows:steps) { c,r in
+          let v = spine[r], axis = axes[r]
+          let u = Float(c)/Float(columns), side = 2*u-1, t = v.uv.x
+          let arch = max(0,sin(.pi*t))
+          let offset: Float = ridge ? 0 : radius*(0.82*sin(key)+0.28*sin(key+7*t))
+          let taper = (0.08+0.92*arch)*(1-0.32*t)
+          let x = (offset+width*side)*taper
+          let y: Float = ridge ? -radius*0.50*side*side : 0.0007+0.00085*sin(key+5*t)
+          let p = v.point+axis*x+v.normal*(y*arch)
+          let normal = simd_normalize(v.normal+axis*(ridge ? 0.61*side : 0.24*sin(key)))
+          return Vertex(p,normal,u,v.uv.y,v.bone,v.weight)
+        }
+      }
+    }
+  }
+
   /// Build broad, overlapping locks. Each starts inside the dense layer.
   /// The two edges tuck in and the centre catches a continuous highlight.
   func sweep() -> Surface {
@@ -186,14 +262,22 @@ struct TourHair {
       let end = 0.10 + 0.075*cos(phase)
       let bone = cos(a) < -0.57 ? "groomNape" : sin(a) < 0 ? "groomCrownL" : "groomCrownR"
       let rows = athlete == .mara || athlete == .nico ? 28 : 18
+      // The clumps move with their parent locks. Let the tips of the
+      // fuller high top travel further than the tightly gathered crown.
+      let flexibility: Float = detailedCurls ? (athlete == .nico ? 0.28 : 0.17)+0.045*sin(phase) : 0.12
+      let frequency: Float = detailedCurls ? (coiled ? 13.5 : 17)+1.5*cos(phase)
+        : athlete == .mara ? 21+2*cos(phase) : coiled ? 16 : 11
+      let amplitude: Float = detailedCurls ? (coiled ? 0.124 : 0.086) : coiled ? 0.16 : 0.09
+      let startIndex = locks.vertices.count
       locks.sheet(columns:6,rows:rows) { c,r in
         let u = Float(6-c)/6, t = Float(r)/Float(rows)
         let arc = sin(.pi*t), side = 2*u-1
-        let loop = phase+t*(athlete == .mara ? 21+2*cos(phase) : coiled ? 16 : 11)
-        let wave = (coiled ? 0.16 : 0.09)*curl*sin(loop)*arc + 0.062*sin(phase+t*5)*arc
+        let loop = phase+t*frequency
+        let wave = amplitude*curl*sin(loop)*arc + 0.062*sin(phase+t*5)*arc
         let width: Float = athlete == .mara ? 0.111 : athlete == .nico ? 0.162 : 0.21
         let angle = a+turn*t+wave + side*(width+0.05*sin(phase))*(1-0.68*t*t)
-        let v = min(0.986,start+(end-start)*t+(coiled ? 0.039*cos(loop)*arc : 0))
+        let depth: Float = detailedCurls ? 0.024 : 0.039
+        let v = min(0.986,start+(end-start)*t+(coiled ? depth*cos(loop)*arc : 0))
         let p = sample(angle,v), n = outward(p)
         let across = Point(cos(angle),0,sin(angle))
         let roll = (1-side*side)*(0.75+0.25*sin(phase+5*t))
@@ -209,10 +293,13 @@ struct TourHair {
           let crown = min(1,max(0,(p.y-1.79)/0.028))
           let rise = height*(1-0.48*crown)
           let flow = n+across*ridge+along*(0.35*arc*roll*cos(loop+phase))
-          return Vertex(p+n*rise,simd_normalize(flow),u,1-t,bone,0.12*arc*arc)
+          return Vertex(p+n*rise,simd_normalize(flow),u,1-t,bone,flexibility*arc*arc)
         }
         let normal = simd_normalize(n+across*(ridge+(coiled ? 0.13*sin(loop)*arc : 0)))
-        return Vertex(p+n*height,normal,u,1-t,bone,0.12*arc*arc)
+        return Vertex(p+n*height,normal,u,1-t,bone,flexibility*arc*arc)
+      }
+      if detailedCurls {
+        curlDetail(&locks,start:startIndex,rows:rows,tail:false,seed:j)
       }
     }
     return locks
@@ -336,6 +423,7 @@ struct TourHair {
       let core = j < 0, columns = core ? 36 : 6
       let phase = Float(j)*2.399963
       let reach: Float = core ? 0.963 : 0.985+0.056*sin(phase)
+      let startIndex = tail.vertices.count
       tail.sheet(columns:columns,rows:30) { c,r in
         let u = Float(c)/Float(columns), v = Float(r)/30
         let t = v*reach, level = t*19, i = min(18,Int(level))
@@ -359,15 +447,20 @@ struct TourHair {
         var offset = radial*(radius+fan)+bridge
         if athlete == .mara && !core {
           // Stagger the loose curls while keeping the tie and guides fixed.
-          let bend = phase+17*t
-          offset += (x*sin(bend)+z*cos(bend))*(0.004*open*v)
+          let bend = phase+(detailedCurls ? 19+3*cos(phase) : 17)*t
+          let swing: Float = detailedCurls ? 0.0058+0.0016*sin(phase) : 0.004
+          offset += (x*sin(bend)+z*cos(bend))*(swing*open*v)
         }
         let tilt: Float = core ? 0 : 0.18*(2*u-1)
         let n = simd_normalize(x*(0.80*cos(angle+tilt))+z*sin(angle+tilt))
         // The shortest lock ends at 92.9% of the guide. Complete the
         // handoff before then so every free end follows the tip joint.
-        let k = min(1,max(0,(t-0.28)/0.64))
+        let delay: Float = detailedCurls && !core ? 0.045*sin(phase) : 0
+        let k = min(1,max(0,(t-0.28-delay)/(0.64-delay)))
         return Vertex(center+offset,n,u,1-v,"tailTip",k*k*(3-2*k))
+      }
+      if detailedCurls && !core {
+        curlDetail(&tail,start:startIndex,rows:30,tail:true,seed:j)
       }
     }
     return tail

@@ -519,7 +519,8 @@ import UIKit
         if fittedHair, let kind = Self.hairSurfaces[name], Self.showsHair(name,kit:kit),
            kit.customFace?.rig?.illustrated != true, let shader = Self.tourHairShader,
            var hair = try? CustomMaterial(from:base,surfaceShader:shader) {
-          hair.custom.value = [kind,kit.model == .luca ? 0.84 : 1,0,0]
+          let curls: Float = kit.customFace != nil ? 0 : kit.model == .mara ? 1 : kit.model == .nico ? 2 : 0
+          hair.custom.value = [kind,kit.model == .luca ? 0.84 : 1,curls,0]
           return hair
         }
         if name == "Teeth" { teeth = (i,base) }
@@ -1873,7 +1874,11 @@ import UIKit
     set(.tailBase,at:base,rotation:sway)
     let tip = base+sway.act(anchor(.tailTip)-anchor(.tailBase))
     let ripple = profile.model.usesFittedStance ? p.hairTipLag : SIMD2<Float>(p.hemRipple.x,-p.hemRipple.y)*1.7
-    let tipAngle = limited((p.hairSway+tipSway+ripple)*tipBend,to:0.31)
+    // The input lag is derived from recorded hair velocity. Use it
+    // directly so a replay seek never depends on the preceding frame.
+    let curledTail = tourPortrait && hairStyle == .mara
+    let endLag = curledTail ? ripple*1.65 : ripple
+    let tipAngle = limited((p.hairSway+tipSway+endLag)*(curledTail ? 0.42 : tipBend),to:0.31)
     set(.tailTip,at:tip,rotation:sway*bendHair(tipAngle))
     for (i,lock) in bobLocks.enumerated() {
       let sign: Float = i == 0 ? -1 : 1
@@ -1897,6 +1902,11 @@ import UIKit
       var drift = drag + p.hairSway * (crownSection ? 0.58 : 1.02)
       drift *= crownSection ? -crown * 0.92 : (0.18 + 0.61 * tied) * lee
       let limit: Float = woman ? (crownSection ? 0.115 : 0.19) : (crownSection ? 0.21 : 0.32)
+      if tourPortrait && (hairStyle == .nico || hairStyle == .mara) {
+        let response: Float = hairStyle == .nico ? 0.84 : 0.42
+        let drag = p.hairTipLag*(response*(1+0.21*sign))
+        drift += crownSection ? -drag : drag*0.52
+      }
       let bend = limited(drift + flutter, to:limit)
       transforms[index].rotation = bendHair(bend) * bindRotation[index]
     }
