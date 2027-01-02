@@ -115,6 +115,26 @@ final class TourHairTests: XCTestCase {
 }
 
 extension TourHairTests {
+  func testNicoReducesOnlyTheCrestAndPreservesTheRootFit() throws {
+    let (points,uv) = chart()
+    let vertex = TourHair.Vertex([0.116,1.850,-0.192],[0,1,0],0.45,0.7,"groomCrownR",0.26)
+    let nico = try XCTUnwrap(TourHair(.nico,points:points,uv:uv))
+    let fit = nico.fittedCrest(vertex)
+    XCTAssertEqual(fit.point.y,1.811,accuracy:0.00001)
+    XCTAssertEqual(fit.point.x,0.110,accuracy:0.00001)
+    XCTAssertEqual(fit.point.z,-0.186,accuracy:0.00001)
+    XCTAssertEqual(fit.bone,vertex.bone)
+    XCTAssertEqual(fit.weight,vertex.weight)
+    XCTAssertEqual(fit.uv,vertex.uv)
+    let root = TourHair.Vertex([-0.1,1.720,0.06],[0,1,0],0,1)
+    XCTAssertEqual(nico.fittedCrest(root).point,root.point)
+    for (model,stock) in [(AthleteModel.mara,true),(.nico,false)] {
+      let style = try XCTUnwrap(TourHair(model,points:points,uv:uv,stock:stock))
+      XCTAssertEqual(style.fittedCrest(vertex).point,vertex.point)
+    }
+    check(nico.fringe())
+  }
+
   func testWavesStayOnTheirGuidesAndLeaveOtherCutsIntact() throws {
     let (p,u) = chart()
     for model in [AthleteModel.mara,.nico,.bea,.tessa,.luca,.remy] {
@@ -133,8 +153,10 @@ extension TourHairTests {
       let initial = original.foundation().vertices
       if model == .nico {
         XCTAssertTrue(style.nape().vertices.isEmpty)
-        XCTAssertGreaterThan(fitted[0].point.y-initial[0].point.y,0.012)
-        for (a,b) in zip(fitted,initial) where b.point.y < 1.73 {
+        // Undo the height change to check the liner still fills the crown.
+        let unscaled = 1.720 + (fitted[0].point.y-1.720)/0.70
+        XCTAssertGreaterThan(unscaled-initial[0].point.y,0.012)
+        for (a,b) in zip(fitted,initial) where b.point.y < 1.720 {
           XCTAssertEqual(a.point,b.point)
         }
       } else {

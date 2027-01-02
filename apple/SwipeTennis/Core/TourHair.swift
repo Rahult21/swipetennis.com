@@ -259,6 +259,31 @@ struct TourHair {
     return a + (b-a)*(y-Float(r))
   }
 
+  // Resize the finished cut in bind space so the opaque liner, cards,
+  // flyaways and unbanded fringe all follow the same silhouette. Nico's
+  // upper band edge averages 1.720 m. Keep the temples and nape fixed.
+  func fittedCrest(_ vertex: Vertex) -> Vertex {
+    guard flowing, athlete == .nico, vertex.point.y > 1.720 else { return vertex }
+    let scale: Float = 0.70
+    var p = vertex.point, n = vertex.normal
+    p.y = 1.720 + (p.y-1.720)*scale
+    n.y /= scale
+
+    // Reduce only the overhang beyond the head's width and depth.
+    // Transform normals by the inverse scale on each compressed axis.
+    for axis in [0,2] {
+      let center: Float = axis == 0 ? 0 : -0.049
+      let radius: Float = axis == 0 ? 0.096 : 0.123
+      let delta = p[axis]-center
+      let excess = abs(delta)-radius
+      if excess > 0 {
+        p[axis] -= (delta < 0 ? -excess : excess)*(1-scale)
+        n[axis] /= scale
+      }
+    }
+    return Vertex(p,simd_normalize(n),vertex.uv.x,vertex.uv.y,vertex.bone,vertex.weight)
+  }
+
   func foundation() -> Surface {
     var body = Surface()
     body.sheet(columns:cols,rows:rows) { c,r in
@@ -273,7 +298,7 @@ struct TourHair {
       let angle = u*Self.tau
       let fold = 0.064*sin(10*angle+hand*4*v+curl*sin(16*v))*sin(.pi*v)
       let normal = simd_normalize(outward(p)+Point(cos(angle),0,sin(angle))*fold)
-      return Vertex(p,normal,u,v)
+      return fittedCrest(Vertex(p,normal,u,v))
     }
     return body
   }
@@ -329,7 +354,7 @@ struct TourHair {
       let relief: Float = round ? 0.64 : 0.29
       let p = v.center+(side+face*relief)*v.width
       let normal = simd_normalize(side*(round ? 0.74 : 0.39)+face+v.normal*(round ? 0 : 0.7))
-      return Vertex(p,normal,0.30*u,1-t,bone,v.weight)
+      return fittedCrest(Vertex(p,normal,0.30*u,1-t,bone,v.weight))
     }
     let cards = athlete == .nico ? 5 : 4
     for i in 0..<(cards+fibers) {
@@ -366,7 +391,7 @@ struct TourHair {
         let rise = arc*lift*(1+0.72*sin(13*t+key))
         let width = span*(fine ? 0.05+sqrt(arc) : v.width*(1-0.7*t*t))
         let p = v.center+direction*radius+normal*rise+across*(c == 0 ? -width : width)
-        return Vertex(p,normal,range+0.30*Float(c),1-t,bone,v.weight)
+        return fittedCrest(Vertex(p,normal,range+0.30*Float(c),1-t,bone,v.weight))
       }
     }
   }
@@ -574,7 +599,7 @@ struct TourHair {
         let bounce = coiled ? 0.004*arc*cos(phase+12*t) : 0
         let point = p+n*(height+bounce)-Point(0,drop*tip*tip,0)
         let normal = simd_normalize(n+across*(0.10*side)-Point(0,0.08*tip,0))
-        return Vertex(point,normal,u,1-t,bone,0.12*t*t)
+        return fittedCrest(Vertex(point,normal,u,1-t,bone,0.12*t*t))
       }
     }
     return fringe
