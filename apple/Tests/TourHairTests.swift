@@ -115,63 +115,59 @@ final class TourHairTests: XCTestCase {
 }
 
 extension TourHairTests {
-  func testCurlDetailUsesParentGuidesAndLeavesOtherCutsIntact() throws {
-    let (p,u) = chart(), (tail,uv) = chart(tail:true)
+  func testWavesStayOnTheirGuidesAndLeaveOtherCutsIntact() throws {
+    let (p,u) = chart()
     for model in [AthleteModel.mara,.nico,.bea,.tessa,.luca,.remy] {
       let style = try XCTUnwrap(TourHair(model,points:p,uv:u))
       let original = try XCTUnwrap(TourHair(model,points:p,uv:u,stock:false))
       let sweep = style.sweep(), base = original.sweep()
-      let count = model == .mara ? 58 : model == .nico ? 46 : 0
-      if count == 0 {
+      XCTAssertTrue(base.sections.isEmpty)
+      let layout = CurlDynamics.Layout(model)
+      if layout.count == 0 {
         XCTAssertEqual(base.vertices.map(\.point),sweep.vertices.map(\.point))
         XCTAssertEqual(base.indices,sweep.indices)
         continue
       }
+      check(sweep)
       XCTAssertEqual(style.foundation().vertices.map(\.point),original.foundation().vertices.map(\.point))
       XCTAssertEqual(sweep.vertices.map(\.point),style.sweep().vertices.map(\.point))
-      let hairs = model == .mara ? 290 : 322
-      let layout = CurlDynamics.Layout(model)
       XCTAssertEqual(Set(sweep.sections.map(\.guide)),Set(0..<layout.crown))
-      // Two ridges, individual strips and round, tapered loops per parent.
-      let loopIndices = 16*5*6
-      XCTAssertEqual(sweep.indices.count-base.indices.count,(count*8+hairs)*12*6+count*3*loopIndices)
-      XCTAssertEqual(Set(sweep.vertices.map(\.bone)),Set(base.vertices.map(\.bone)))
-      let stride = 7*29+13*(10+2*hairs/count)+3*17*6
-      XCTAssertEqual(sweep.vertices.count,count*stride)
-      for k in 0..<count {
-        let start = k*stride
-        XCTAssertEqual(sweep.sections[k].range,start..<(start+stride))
-        let firstLoop = start+stride-3*17*6
-        for index in (start+7*29)..<(start+stride) {
-          let v = sweep.vertices[index]
-          let t = (1-v.uv.y)*28, r = min(27,Int(t))
-          let a = sweep.vertices[start+7*r+3], b = sweep.vertices[start+7*r+10]
-          XCTAssertEqual(v.bone,a.bone)
-          XCTAssertEqual(v.weight,a.weight+(b.weight-a.weight)*(t-Float(r)),accuracy:0.000001)
-          let axis = a.point+(b.point-a.point)*(t-Float(r))
-          XCTAssertLessThan(simd_distance(v.point,axis),index >= firstLoop ? 0.025 : 0.020)
-          if index >= firstLoop {
-            let row = (index-firstLoop)/6%17
-            if row == 0 || row == 16 {
-              XCTAssertLessThan(simd_distance(v.point,axis),0.007)
-            }
-          }
-        }
-      }
-      if model == .mara {
-        let pony = try XCTUnwrap(style.pony(points:tail,uv:uv))
-        let old = try XCTUnwrap(original.pony(points:tail,uv:uv))
-        XCTAssertEqual(pony.indices.count-old.indices.count,(15*8+90)*12*6+15*2*loopIndices)
-        XCTAssertEqual(pony.sections.map(\.guide),Array(layout.crown..<layout.count))
-        XCTAssertEqual(pony.vertices.filter { $0.uv.y == 1 }.map(\.point),
-                       old.vertices.filter { $0.uv.y == 1 }.map(\.point))
-        XCTAssertTrue(pony.vertices.allSatisfy { $0.bone == "tailTip" && (0...1).contains($0.weight) })
+      XCTAssertEqual(sweep.sections.flatMap(\.range),Array(sweep.vertices.indices))
+      XCTAssertTrue(sweep.vertices.allSatisfy { $0.weight >= 0 && $0.weight <= 0.4 })
+      // Each ribbon and all its finer hairs share the same bone and
+      // continuous weight curve. No sliding during replay interpolation.
+      for section in sweep.sections {
+        let vertices = sweep.vertices[section.range]
+        let rows = Dictionary(grouping:vertices,by:{ $0.uv.y })
+        XCTAssertEqual(Set(vertices.map(\.bone)).count,1)
+        XCTAssertTrue(rows.values.allSatisfy { Set($0.map(\.weight)).count == 1 })
+        XCTAssertEqual(rows[1]?.first?.weight,0)
+        XCTAssertGreaterThan(rows.count,20)
+        XCTAssertGreaterThan(vertices.map(\.weight).max() ?? 0,0.10)
       }
     }
   }
-}
 
-extension TourHairTests {
+  func testLoosePonySpreadsBelowElasticAndEndsInSeparateCurls() throws {
+    let (p,u) = chart(), (tail,uv) = chart(tail:true)
+    let style = try XCTUnwrap(TourHair(.mara,points:p,uv:u))
+    let pony = try XCTUnwrap(style.pony(points:tail,uv:uv))
+    let layout = CurlDynamics.Layout(.mara)
+    XCTAssertEqual(pony.sections.map(\.guide),Array(layout.crown..<layout.count))
+    XCTAssertEqual(pony.sections.flatMap(\.range),Array(pony.vertices.indices))
+    XCTAssertTrue(pony.vertices.allSatisfy { $0.bone == "tailTip" && (0...1).contains($0.weight) })
+    let middle = pony.vertices.filter { $0.uv.y == 0.5 }.map(\.point.x)
+    let tips = pony.vertices.filter { $0.uv.y == 0 }.map(\.point.y)
+    let width = try XCTUnwrap(middle.max()) - XCTUnwrap(middle.min())
+    let variation = try XCTUnwrap(tips.max()) - XCTUnwrap(tips.min())
+    XCTAssertGreaterThan(width,0.105)
+    XCTAssertLessThan(width,0.20)
+    XCTAssertGreaterThan(variation,0.025)
+    XCTAssertGreaterThan(try XCTUnwrap(tips.min()),1.545)
+    XCTAssertLessThan(try XCTUnwrap(tips.min()),1.57)
+    XCTAssertNil(style.pony(points:Array(repeating:.zero,count:tail.count),uv:uv))
+  }
+
   func testCurlInertiaSettlesAndResetsAcrossCuts() {
     for model in [AthleteModel.mara,.nico] {
       let count = model == .mara ? 31 : 23

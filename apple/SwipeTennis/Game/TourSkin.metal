@@ -1166,14 +1166,28 @@ void tourHair(realitykit::surface_parameters p) {
     // Keep the streaks aligned with the curved geometry. Filter the
     // secondary highlights as the projected width falls below a pixel.
     half glint = 0.h;
-    if (control.z > .5f) {
-        const float strands = control.z > 1.5f ? 9.f : 12.f;
-        const float flow = arc*strands + .22f*sin(phase+9.f*st.y);
-        const float filter = 1.f-smoothstep(.12f,.52f,fwidth(flow));
-        const float comb = sin(6.283185f*flow)*filter;
-        const float crest = center*center;
-        glint = half(crest*(.56f+.26f*comb+.18f*fold));
-        color *= half(.96f+.12f*comb+.09f*crest);
+    if (control.z > 1.5f && cap) {
+        // A soft, short grain below the longer swept locks.
+        const float2 cut = float2(132.f*st.x,22.f*st.y);
+        const float amount = 1.f-smoothstep(.36f,1.2f,fwidth(cut.x));
+        const half fuzz = half(amount*saraGrain(cut+float2(sin(9.f*st.y),0.f)));
+        color = mix(color,tint,.24h)*(1.h+.51h*fuzz);
+        surface.set_emissive_color(half3(.005h,.0028h,.0016h)*(.56h+fuzz));
+    } else if (control.z > .5f && !cap) {
+        // Keep the foundation quiet. Vary the widths and brightness of
+        // the fibres along each lock, filtering them at court distance.
+        const float path = st.x+.009f*sin(13.f*st.y+phase);
+        const float strand = path*(lock ? 15.f : 28.f);
+        const float pixel = fwidth(strand);
+        const float visible = 1.f-smoothstep(.46f,1.13f,pixel);
+        const float coarse = saraGrain(float2(strand*.48f,st.y*2.f));
+        const float detail = saraGrain(float2(strand*1.7f+.9f*coarse,st.y*4.f))*visible;
+        const float fine = sin(7.92f*strand+4.f*coarse)*(1.f-smoothstep(.22f,.54f,pixel));
+        const float sheen = .5f+.5f*cos(13.f*st.y+1.1f*fold+2.f*coarse);
+        glint = half((.39f+.61f*center)*(.31f+.38f*sheen+.59f*detail+.16f*fine));
+        color *= half(.97f+.42f*coarse+.68f*detail+.12f*fine);
+        color += half3(.021h,.011h,.006h)*glint;
+        surface.set_emissive_color(half3(.011h,.005h,.003h)*max(0.h,glint));
     }
     surface.set_base_color(color);
     surface.set_roughness(half(.66f-.04f*fold-.025f*center)-.070h*glint);
